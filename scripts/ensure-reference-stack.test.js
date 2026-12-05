@@ -1124,6 +1124,35 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
       ).toThrow(/does not pin: b@2\.0\.0/)
     })
 
+    it("reads a git+ssh source whose address holds an @ as that source, not as an alias", () => {
+      const lock = [
+        "---",
+        "lockfileVersion: '9.0'",
+        "---",
+        "lockfileVersion: '9.0'",
+        "importers:",
+        "  .: {}",
+        "  reference-implementation:",
+        "    dependencies:",
+        "      private:",
+        "        specifier: git+ssh://git@example.com/o/private.git#abc",
+        "        version: git+ssh://git@example.com/o/private.git#abc",
+        "packages:",
+        "  private@git+ssh://git@example.com/o/private.git#abc:",
+        "    resolution: {commit: abc, repo: ssh://git@example.com/o/private.git, type: git}",
+        "snapshots:",
+        "  private@git+ssh://git@example.com/o/private.git#abc: {}",
+        "",
+      ].join("\n")
+      const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
+      temporaryRoots.push(project)
+      const stageRoot = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
+      temporaryRoots.push(stageRoot)
+      writeFileSync(join(project, "pnpm-lock.yaml"), lock)
+      writeFileSync(join(stageRoot, "pnpm-lock.yaml"), lock)
+      expect(() => assertStageUsesWorkspaceLock(project, stageRoot)).not.toThrow()
+    })
+
     it("fails closed when the workspace lock has no reference implementation importer", () => {
       const run = check({ packages: [TSX], referenceImporter: false }, { packages: [TSX] })
       expect(run).toThrow(/reference-implementation/)

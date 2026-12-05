@@ -396,3 +396,70 @@ test("a source dependency the installed lock does not list fails closed", () => 
     assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /tarball-dep@file:.*not in the installed lock/.test(problem)))
   })
 })
+
+test("a source dependency with no readable resolution on either side fails closed", () => {
+  const without = SOURCES_LOCK.replace(/ {4}resolution: .*\n/g, "")
+  withSources({ installedLock: without }, root => {
+    const problems = installProblems(root, without, HOST)
+    assert.ok(problems.some(problem => /git-dep@https:.*no readable resolution/.test(problem)))
+    assert.ok(problems.some(problem => /tarball-dep@file:.*no readable resolution/.test(problem)))
+  })
+})
+
+test("a source dependency whose resolution is written as a block on both sides fails closed", () => {
+  const block = SOURCES_LOCK.replace(/ {4}resolution: \{(.*)\}\n/g, (_all, inner: string) => `    resolution:\n${inner.split(", ").map(pair => `      ${pair}\n`).join("")}`)
+  withSources({ installedLock: block }, root => {
+    assert.ok(installProblems(root, block, HOST).some(problem => /git-dep@https:.*no readable resolution/.test(problem)))
+  })
+})
+
+test("a source dependency with two store folders at the locked version fails, naming both", () => {
+  withSources({}, root => {
+    writePackage(join(root, "node_modules/.pnpm/git-dep@https+++codeload.github.com+o+git-dep+tar.gz+abc123_peer@1.0.0/node_modules/git-dep"), "2.0.0")
+    const problems = installProblems(root, SOURCES_LOCK, HOST)
+    assert.ok(problems.some(problem => /git-dep@https:.*more than one store folder/.test(problem) && problem.includes("git-dep@https+++codeload.github.com+o+git-dep+tar.gz+abc123 ") && problem.includes("abc123_peer@1.0.0")))
+  })
+})
+
+test("a registry copy of the same name and version is not the source dependency", () => {
+  withSources({}, root => {
+    rmSync(join(root, "node_modules/.pnpm/git-dep@https+++codeload.github.com+o+git-dep+tar.gz+abc123"), { force: true, recursive: true })
+    writePackage(join(root, "node_modules/.pnpm/git-dep@2.0.0/node_modules/git-dep"), "2.0.0")
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /git-dep@https:.* is in the lockfile but not in the install/.test(problem)))
+  })
+})
+
+test("a git+ssh dependency whose address holds an @ is read as that source, not as an alias", () => {
+  const lock = `---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      private:
+        specifier: git+ssh://git@example.com/o/private.git#abc
+        version: git+ssh://git@example.com/o/private.git#abc
+
+packages:
+
+  private@git+ssh://git@example.com/o/private.git#abc:
+    resolution: {commit: abc, repo: ssh://git@example.com/o/private.git, type: git}
+    version: 3.0.0
+
+snapshots:
+
+  private@git+ssh://git@example.com/o/private.git#abc: {}
+`
+  const root = mkdtempSync(join(tmpdir(), "product-lock-ssh-"))
+  try {
+    writeFileSync(join(root, "pnpm-lock.yaml"), lock)
+    mkdirSync(join(root, "node_modules/.pnpm"), { recursive: true })
+    writeFileSync(join(root, "node_modules/.pnpm/lock.yaml"), lock)
+    writePackage(join(root, "node_modules/private"), "3.0.0")
+    writePackage(join(root, "node_modules/.pnpm/private@git+ssh+++git@example.com+o+private.git+abc/node_modules/private"), "3.0.0")
+    assert.deepEqual(installProblems(root, lock, HOST), [])
+  } finally {
+    rmSync(root, { force: true, recursive: true })
+  }
+})
