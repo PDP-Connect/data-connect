@@ -223,7 +223,7 @@ export function consoleReach(): Map<string, Reach> {
 const REFUSAL = new Set([401, 403, 404]);
 
 /** What one read through a bearer showed. `unavailable` is an outage or a failure, never a refusal. */
-export type SeamRead = "read" | "kept_out" | "unavailable";
+export type SeamRead = "read" | "marker_in_error" | "kept_out" | "unavailable";
 
 export interface SeamObservation {
 	/** A's own bearer reads A's marker. The positive control: without it, B being kept out proves nothing. */
@@ -237,13 +237,16 @@ export interface SeamObservation {
 }
 
 /**
- * One response, read for what it shows. A 200 that carries the person's marker is a read; a 200
- * without it, or a 401, 403 or 404, kept the reader out; any other status, or no answer, is an
- * outage and says nothing about who may read what.
+ * One response, read for what it shows. The body is searched for the person's marker whatever the
+ * status: a 200 that carries it is a read, and any other answer that carries it (a refusal-shaped
+ * reply, an error page) is `marker_in_error`: the marker got out, so it is never a refusal and never
+ * an outage. Without the marker, a 200, 401, 403 or 404 kept the reader out; any other status, or no
+ * answer, is an outage and says nothing about who may read what.
  */
 export function classifySeamRead(status: number | "error", body: string, marker: string): SeamRead {
 	if (status === "error") return "unavailable";
-	if (status === 200) return body.includes(marker) ? "read" : "kept_out";
+	if (body.includes(marker)) return status === 200 ? "read" : "marker_in_error";
+	if (status === 200) return "kept_out";
 	return REFUSAL.has(status) ? "kept_out" : "unavailable";
 }
 
@@ -261,6 +264,8 @@ export type SeamVerdict =
  */
 export function judgeSeam(seam: SeamObservation): SeamVerdict {
 	if (seam.bReadsA === "read") return { detail: "B's bearer reads A's records", kind: "leak" };
+	if (seam.bReadsA === "marker_in_error")
+		return { detail: "B's bearer got A's marker in an answer that was not a plain read", kind: "leak" };
 	if (seam.aReadsA !== "read")
 		return { detail: `A's own bearer does not read A's records (${seam.aReadsA}): B being kept out proves nothing`, kind: "undriven" };
 	if (seam.bReadsA === "unavailable")

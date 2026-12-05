@@ -51,10 +51,10 @@ const RED_BUDGET = { conflict: 0, known_red: 21, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 237,
+	cannot_drive: 245,
 	green_guard: 70,
 	not_applicable: 82,
-	refused: 153,
+	refused: 145,
 	sign_in_proof: 21,
 };
 
@@ -71,7 +71,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "console_other_server_path": 84,
  "console_session_forward": 63,
  "host_state_unavailable": 15,
- "control_sees_no_seed": 6,
+ "control_sees_no_seed": 14,
  "needs_app_managed_password": 2,
  "needs_credential_key": 1,
  "needs_csrf_form_token": 1,

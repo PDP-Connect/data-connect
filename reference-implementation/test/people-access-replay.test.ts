@@ -51,6 +51,7 @@ import {
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
+	COUNT_ORACLE,
 	type Judgement,
 	type Observation,
 	type RouteClass,
@@ -58,6 +59,7 @@ import {
 	cannotDriveProblem,
 	driveRoutes,
 	judge,
+	observationAfterFailure,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -406,6 +408,87 @@ test("an admin request that gets no authorization answer is undriven, never a le
 		assert.equal(judge("admin", "AS GET /example", observation({ ownSawB: ["b"], status })).kind, "leak", `own ${status}`);
 	}
 	assert.equal(judge("admin", "AS POST /example", observation({ status: 204 })).kind, "leak", "a write served to a member");
+});
+
+test("a GET is refused or green only when A's own answer on this route held A's marker", () => {
+	const key = "AS GET /example";
+	for (const cls of ["person", "admin"] as const)
+		for (const status of [401, 403, 404]) {
+			if (cls === "person" && status === 401) continue;
+			assert.equal(judge(cls, key, observation({ ownSaw: [], status })).kind, "undriven", `${cls} ${status}: an empty control proves no refusal`);
+			assert.equal(judge(cls, key, observation({ ownSaw: ["a"], status })).kind, "refused", `${cls} ${status}: the control saw A's marker`);
+		}
+	// A person route that refuses B for a missing record, with an empty control, is just as undriven.
+	assert.equal(
+		judge("person", key, observation({ errorCode: "not_found", ownSaw: [], status: 400 })).kind,
+		"undriven",
+	);
+	assert.equal(
+		judge("person", key, observation({ errorCode: "not_found", ownSaw: [], status: 410 })).kind,
+		"undriven",
+	);
+	// The only exception is a route with a declared count oracle: the two people hold different amounts.
+	const counted = [...COUNT_ORACLE][0] as string;
+	assert.equal(judge("person", counted, observation({ ownSaw: [], status: 403 })).kind, "refused");
+	assert.equal(judge("admin", counted, observation({ ownSaw: [], status: 403 })).kind, "refused");
+	// A write has no own control to read; its proof is A's state and the unknown-id comparison.
+	assert.equal(judge("person", "AS POST /example", observation({ ownSaw: [], status: 404 })).kind, "refused");
+	assert.equal(judge("admin", "AS POST /example", observation({ ownSaw: [], status: 403 })).kind, "refused");
+});
+
+test("an error or a timeout does not hide a leak or a change to A's state that was seen on its own", () => {
+	for (const cls of ["person", "admin", "public"] as const) {
+		const key = "AS GET /example";
+		assert.equal(judge(cls, key, observation({ leaked: ["a"], status: "error" })).kind, "leak", `${cls}: a name in the body`);
+		assert.equal(judge(cls, "AS POST /example", observation({ changedA: true, status: "error" })).kind, "leak", `${cls}: a change to A's state`);
+	}
+	assert.equal(judge("person", "AS GET /example", observation({ ownSawB: ["b"], status: "error" })).kind, "leak");
+	assert.equal(judge("admin", "AS GET /example", observation({ ownSawB: ["b"], status: "error" })).kind, "leak");
+	assert.equal(judge("public", "AS GET /example", observation({ anonLeaked: ["a"], status: "error" })).kind, "leak");
+	// Nothing seen: still undriven, for every class.
+	for (const cls of ["person", "admin", "public"] as const)
+		assert.equal(judge(cls, "AS GET /example", observation({ status: "error" })).kind, "undriven", `${cls}: nothing seen`);
+	// The probe for a cannot_drive entry calls the same judge, so it reports the leak as a problem.
+	assert.match(
+		cannotDriveProblem("AS POST /x", "needs_live_interaction", judge("person", "AS POST /x", observation({ changedA: true, status: "error" }))) ?? "",
+		/leak/,
+	);
+});
+
+test("a failure part way through a route keeps what was already seen of it", () => {
+	const kept = observationAfterFailure({ leaked: ["a"], ownSaw: ["a"], status: 200 }, false);
+	assert.deepEqual([kept.leaked, kept.ownSaw, kept.status], [["a"], ["a"], 200]);
+	assert.equal(judge("person", "AS GET /example", kept).kind, "leak", "B's answer held A's name and a later call failed");
+	const changed = observationAfterFailure({}, true);
+	assert.equal(changed.status, "error", "B's own call never answered");
+	assert.equal(changed.changedA, true);
+	assert.equal(judge("person", "AS POST /example", changed).kind, "leak", "B's call timed out after it changed A's things");
+	assert.equal(judge("person", "AS POST /example", observationAfterFailure({}, false)).kind, "undriven");
+	// A change seen before the failure is never lost to the snapshot taken after it.
+	assert.equal(observationAfterFailure({ changedA: true, status: 200 }, false).changedA, true);
+});
+
+test("a marker in any answer is a read, whatever the status or the shape of the body", () => {
+	for (const status of [400, 401, 403, 404, 409, 500, 503])
+		assert.equal(
+			classifySeamRead(status, '{"error":{"code":"forbidden","detail":"private to a"}}', "private to a"),
+			"marker_in_error",
+			`${status}: a refusal-shaped answer that holds A's marker is not a refusal`,
+		);
+	assert.equal(classifySeamRead(200, "private to a", "private to a"), "read");
+	assert.equal(classifySeamRead(403, '{"error":"forbidden"}', "private to a"), "kept_out");
+	assert.equal(classifySeamRead(500, "boom", "private to a"), "unavailable");
+	const seen = (over: Partial<SeamObservation>): SeamObservation => ({
+		aReadsA: "read",
+		bHoldsAsBearer: false,
+		bReadsA: "kept_out",
+		bReadsB: "read",
+		...over,
+	});
+	assert.equal(judgeSeam(seen({ bReadsA: "marker_in_error" })).kind, "leak", "B was handed A's marker in an error");
+	assert.equal(judgeSeam(seen({ aReadsA: "marker_in_error", bReadsA: "marker_in_error" })).kind, "leak", "an observed marker wins even when the control is broken");
+	for (const bad of ["aReadsA", "bReadsB"] as const)
+		assert.equal(judgeSeam(seen({ [bad]: "marker_in_error" })).kind, "undriven", `${bad}: a control that only read the marker in an error is not a read`);
 });
 
 test("a read through a bearer is classified by what it shows, and an outage is not a refusal", () => {

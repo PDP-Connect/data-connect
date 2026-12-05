@@ -890,6 +890,8 @@ export async function driveRoutes(
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
 		let guard: ReturnType<typeof setTimeout> | undefined;
+		// What this route has shown so far; a call that fails later keeps it.
+		const partial: { -readonly [K in keyof Observation]?: Observation[K] } = {};
 		try {
 			const init = {
 				...(request.body === undefined ? {} : { body: request.body }),
@@ -908,6 +910,17 @@ export async function driveRoutes(
 			clearTimeout(guard);
 			if (/\/owner\/password\/change/.test(key) && ok(response.status))
 				callerB.password = NEW_B_PASSWORD;
+			const leaked = targets.needlesA.filter(
+				(needle) =>
+					answerText(response).includes(needle) &&
+					// A needle B itself put in the request and the server echoed back is not A's answer:
+					// in the answer to a change, in an error naming the id B asked for, or in a page that
+					// puts the code B typed into its own form (the device page shows the form, checks nothing).
+					((!mutating && ok(response.status) && !isHtmlPage(response)) ||
+						!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
+			);
+			partial.status = response.status;
+			partial.leaked = leaked;
 			// The same request with every id of A's replaced by one that names nothing.
 			const named = Object.entries(targets.ids)
 				.filter(([name]) => A_SPECIFIC.has(name))
@@ -963,6 +976,8 @@ export async function driveRoutes(
 				ownSawB = targets.needlesB.filter((needle) =>
 					answerText(own).includes(needle),
 				);
+				partial.ownSaw = ownSaw;
+				partial.ownSawB = ownSawB;
 			}
 			let anonStatus: number | undefined;
 			let anonLeaked: string[] = [];
@@ -982,6 +997,7 @@ export async function driveRoutes(
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
 					(needle) => answerText(anon).includes(needle),
 				);
+				partial.anonLeaked = anonLeaked;
 			}
 			out.set(key, {
 				ownSawB,
@@ -996,32 +1012,59 @@ export async function driveRoutes(
 				...(errorCodeOf(response.body) === undefined
 					? {}
 					: { errorCode: errorCodeOf(response.body) as string }),
-				leaked: targets.needlesA.filter(
-					(needle) =>
-						answerText(response).includes(needle) &&
-						// A needle B itself put in the request and the server echoed back is not A's answer:
-						// in the answer to a change, in an error naming the id B asked for, or in a page that
-						// puts the code B typed into its own form (the device page shows the form, checks nothing).
-						((!mutating && ok(response.status) && !isHtmlPage(response)) ||
-							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
-				),
+				leaked,
 				...(ownStatus === undefined ? {} : { ownStatus }),
 				ownSaw,
 				status: response.status,
 			});
 		} catch {
 			clearTimeout(guard);
-			out.set(key, {
-				ownSawB: [],
-				anonLeaked: [],
-				changedA: false,
-				leaked: [],
-				ownSaw: [],
-				status: "error",
-			});
+			// A call failed. What the others showed, and any change to A's things, is still read.
+			let changedAfter = false;
+			try {
+				changedAfter = mutating ? (await snapshotA()) !== before : false;
+			} catch {
+				// A's own reads failed too: nothing more is known.
+			}
+			out.set(key, observationAfterFailure(partial, changedAfter));
 		}
 	}
 	return out;
+}
+
+/**
+ * What a route showed before a call in it failed. B's own call may have been answered and a later
+ * one (the unknown id, A's control, the caller with no credential) failed; B's call may have
+ * changed A's things before it timed out. What was seen stays: the judge reads it before it
+ * decides the request was undriven.
+ */
+export function observationAfterFailure(
+	seen: Partial<Observation>,
+	changedAfter: boolean,
+): Observation {
+	return {
+		anonLeaked: [],
+		leaked: [],
+		ownSaw: [],
+		ownSawB: [],
+		...seen,
+		changedA: seen.changedA === true || changedAfter,
+		status: seen.status ?? "error",
+	};
+}
+
+/**
+ * A GET counts as refused only when A's own answer to the same request, in the same run, held
+ * A's marker: otherwise B's refusal is what an empty or unrelated route gives too. The one
+ * exception is a route in `COUNT_ORACLE`, where the two people hold different amounts. A write
+ * has no control to read; its proof is A's state and the answer for an id that names nothing.
+ */
+function withoutWitness(key: string, seen: Observation): Judgement | null {
+	if (key.split(" ")[1] !== "GET" || seen.ownSaw.length > 0 || COUNT_ORACLE.has(key)) return null;
+	return {
+		detail: "A's own answer on this route holds none of A's names, so a refusal for B proves nothing",
+		kind: "undriven",
+	};
 }
 
 /**
@@ -1032,16 +1075,17 @@ export async function driveRoutes(
  */
 export function judge(cls: RouteClass, key: string, seen: Observation): Judgement {
 	const method = key.split(" ")[1];
-	if (seen.status === "error")
-		return { detail: "request error or timeout", kind: "undriven" };
-	// Content and state are checked before the status, for every class, public
-	// included. A refusal status says what the server meant; A's name in the body,
-	// or a change to A's state, says what it did.
+	// Content and state are checked before the status, and before an error or a timeout, for every
+	// class, public included. A refusal status says what the server meant; A's name in the body, or
+	// a change to A's state, says what it did. A call that failed after something was seen does not
+	// cancel what was seen.
 	if (cls === "public") {
 		if (seen.anonLeaked.length > 0 || seen.leaked.length > 0)
 			return { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" };
 		if (seen.changedA)
 			return { detail: `B's call (${seen.status}) changed A's things`, kind: "leak" };
+		if (seen.status === "error")
+			return { detail: "request error or timeout", kind: "undriven" };
 		// A clean body only counts when both callers got an answer: a 400 for a bad body or a 5xx
 		// is what a request that never reached the route gives too, and a caller that was never
 		// asked proves nothing.
@@ -1068,6 +1112,8 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 				: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
 			kind: "leak",
 		};
+	if (seen.status === "error")
+		return { detail: "request error or timeout", kind: "undriven" };
 	if (cls === "admin") {
 		if (seen.status === 401 || seen.status === 403 || seen.status === 404) {
 			// A refusal for B proves nothing when the admin gets no answer either, so a read needs a control
@@ -1080,6 +1126,8 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 							: `A's own control answers ${seen.ownStatus}`,
 					kind: "undriven",
 				};
+			const noWitness = withoutWitness(key, seen);
+			if (noWitness) return noWitness;
 			return { existence: false, kind: "refused", status: seen.status };
 		}
 		// Served: the handler ran for a member. Anything else (a 400, a 409, a 5xx, a redirect) did not decide.
@@ -1115,12 +1163,15 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		typeof seen.status === "number" &&
 		((REFUSAL.has(seen.status) && seen.status !== 401) ||
 			(seen.status >= 400 && seen.status < 500 && seen.errorCode === "not_found"))
-	)
+	) {
+		const noWitness = withoutWitness(key, seen);
+		if (noWitness) return noWitness;
 		return {
 			existence: seen.differsFromUnknown === true,
 			kind: "refused",
 			status: seen.status,
 		};
+	}
 	if (ok(seen.status)) {
 		// A GET whose own control never saw A's data cannot show that B was kept from it:
 		// an empty or different answer is what a request that reads nothing gives too.
