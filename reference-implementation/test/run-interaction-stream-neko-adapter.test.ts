@@ -1223,9 +1223,20 @@ function stageViewport(width: number, height: number): Record<string, unknown> {
 }
 
 test("n.eko image: the generated phone and foldable screens and their Modes names match the generator", async () => {
-  const { renderXorgConf } = (await import("../../docker/neko/xorg-screens.mjs")) as { renderXorgConf: (text: string) => string };
+  const { namingProblems, renderXorgConf } = (await import("../../docker/neko/xorg-screens.mjs")) as {
+    namingProblems: (text: string) => string[];
+    renderXorgConf: (text: string) => string;
+  };
   const xorg = await readFile(XORG_CONF, "utf8");
   assert.equal(renderXorgConf(xorg), xorg, "xorg.conf is stale: run node docker/neko/xorg-screens.mjs --write");
+  assert.deepEqual(namingProblems(xorg), []);
+  // A handwritten name removed from Modes, and a name with no Modeline, are both reported.
+  assert.deepEqual(namingProblems(xorg.replace(/^( *Modes [^\n]*?) "412x915_30\.00"/m, "$1")), [
+    "Modeline 412x915_30.00 is not named in Modes",
+  ]);
+  assert.deepEqual(namingProblems(xorg.replace(/^( *Modes "[^"]+")/m, '$1 "999x999_30.00"')), [
+    "Modes names 999x999_30.00, which has no Modeline",
+  ]);
 });
 
 test("n.eko image offers every screen it defines: each Modeline is named in the Screen section's Modes list", async () => {

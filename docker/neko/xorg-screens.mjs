@@ -5,7 +5,8 @@
 // section's Modes list come from the one table below, so they cannot drift: the X dummy driver offers a mode only if
 // it is named in Modes (xf86-video-dummy copies its output modes from the validated mode list).
 //
-//   node docker/neko/xorg-screens.mjs          check that xorg.conf is up to date (exit 1 if not)
+//   node docker/neko/xorg-screens.mjs          check that xorg.conf is up to date and every Modeline is named in Modes
+//                                              and every Modes name has a Modeline (exit 1 if not)
 //   node docker/neko/xorg-screens.mjs --write  rewrite xorg.conf
 //
 // Chromium will not make a window narrower than 500 px, so a phone is given a 504 px wide screen. Heights are 2.5%
@@ -84,6 +85,17 @@ export function renderXorgConf(text) {
   return withBlock.replace(MODES_LINE_RE, `${modes[1]} ${names}`);
 }
 
+/** Modelines that Modes does not name (never offered), and Modes names without a Modeline (orphans). */
+export function namingProblems(text) {
+  const declared = [...text.matchAll(/Modeline "([^"]+)"/g)].map((match) => match[1]);
+  const modes = text.match(MODES_LINE_RE);
+  const named = modes ? [...modes[2].matchAll(/"([^"]+)"/g)].map((match) => match[1]) : [];
+  return [
+    ...declared.filter((name) => !named.includes(name)).map((name) => `Modeline ${name} is not named in Modes`),
+    ...named.filter((name) => !declared.includes(name)).map((name) => `Modes names ${name}, which has no Modeline`),
+  ];
+}
+
 const CONF = new URL("./xorg.conf", import.meta.url);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -91,8 +103,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const next = renderXorgConf(current);
   if (process.argv.includes("--write")) {
     writeFileSync(CONF, next);
-  } else if (next !== current) {
-    console.error("docker/neko/xorg.conf is out of date: run node docker/neko/xorg-screens.mjs --write");
-    process.exit(1);
+  } else {
+    const problems = namingProblems(current);
+    if (next !== current) {
+      problems.push("docker/neko/xorg.conf is out of date: run node docker/neko/xorg-screens.mjs --write");
+    }
+    if (problems.length > 0) {
+      console.error(problems.join("\n"));
+      process.exit(1);
+    }
   }
 }
