@@ -17,7 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 
 /** `/attached/att_<16 hex>/control.sock`: the longest thing Gozar adds under its home. */
 export const SOCKET_TAIL_BYTES = Buffer.byteLength("/attached/att_0123456789abcdef/control.sock");
@@ -311,13 +311,6 @@ async function moveState(legacy: string, target: string, files: MoveFiles, waitM
 // reset takes the move lock of every home this install may use FIRST, before it looks at or removes
 // anything, and does the whole wipe while holding them. The lock files are never removed.
 
-/**
- * What the app itself writes directly inside a home: Gozar's state, and the marker of a move. A
- * reset removes these by exact name from a home an owner chose by hand, and nothing else in it.
- */
-const OWN_ENTRY_NAMES = new Set(["identities", "embedding-state.json", "custody", "setup", "attached", MARKER]);
-const ownEntry = (name: string) => OWN_ENTRY_NAMES.has(name) || /^resolver-[0-9a-f]{12}\.sock$/.test(name);
-
 /** The homes this install may use, where a mover may hold a lock: the ones to lock before a reset. */
 async function homesToLock(dataDir: string, where: HomeWhere): Promise<string[]> {
   const { state, dot } = await homeCandidates(dataDir, where);
@@ -331,18 +324,23 @@ async function homesToRemove(dataDir: string, where: HomeWhere): Promise<string[
 }
 
 /**
- * A home an owner chose with `PDPP_REACHABILITY_HOME` may be a folder the app did not create, so a reset
- * never removes the folder: only the app's own entries inside it (`ownEntry`). Whatever else it holds
- * stays, and a folder with none of those entries is left as it is.
+ * A home an owner chose with `PDPP_REACHABILITY_HOME` may be a folder the app did not create, and the
+ * app's own entry names are generic (`setup`, `identities`), so a reset never removes anything inside it.
+ * This is its real path when it exists, so overlaps are compared on real paths; null otherwise.
  */
-async function chosenHomeEntries(where: HomeWhere): Promise<{ folder: string; entries: string[] } | null> {
+async function chosenHome(where: HomeWhere): Promise<string | null> {
   const chosen = (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim();
   if (!chosen || !isAbsolute(chosen)) return null;
-  const info = await lstat(chosen).catch(() => null);
-  if (!info?.isDirectory()) return null;
-  const names = await readdir(chosen).catch(() => [] as string[]);
-  return { folder: chosen, entries: names.filter(ownEntry).map((name) => join(chosen, name)) };
+  return realpath(chosen).catch(() => null);
 }
+
+/** A path with its parents resolved, even when the path itself (or some of its parents) does not exist yet. A link at the end is kept, not followed. */
+async function canonical(path: string): Promise<string> {
+  const parent = dirname(path);
+  return parent === path ? path : join(await canonical(parent).then((p) => realpath(p).catch(() => p)), basename(path));
+}
+
+const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
 /** A home and its half-finished copies (`<home>.incoming-*`): real folders only, never a link or a file. */
 async function homeFolders(home: string): Promise<string[]> {
@@ -358,17 +356,30 @@ async function homeFolders(home: string): Promise<string[]> {
 
 export type ResetPlan = { remove: string[]; notes: string[] };
 
-/** What a reset would remove of remote access files, for its preview, and what it leaves and why. Reads only; takes no lock. */
+/** Remove `path` except `keep`, which may be the path, inside it or outside it. Compared on real paths; a link inside is removed as a link, never followed. */
+async function removeAround(path: string, keep: string | null, remove: (path: string) => Promise<void>): Promise<void> {
+  const here = await canonical(path);
+  if (keep === null || !inside(keep, here) && !inside(here, keep)) return remove(path);
+  if (inside(here, keep)) return; // the path is the hand-set home, or inside it
+  // The hand-set home is inside this path: remove everything around it, and keep the folders that lead to it.
+  const info = await lstat(path).catch(() => null);
+  if (!info?.isDirectory()) return remove(path);
+  for (const name of await readdir(path)) await removeAround(join(path, name), keep, remove);
+}
+
+/**
+ * What a reset would remove of remote access files, for its preview, and what it leaves and why. Reads
+ * only; takes no lock. The hand-set home (if any) is never removed, nor is anything inside it.
+ */
 export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}): Promise<ResetPlan> {
-  const [homes, chosen] = await Promise.all([homesToRemove(dataDir, where), chosenHomeEntries(where)]);
-  const remove = (await Promise.all(homes.map(homeFolders))).flat();
-  const notes: string[] = [];
-  if (chosen) {
-    remove.push(...chosen.entries);
-    notes.push(chosen.entries.length
-      ? `${chosen.folder} was set by hand: only the remote access entries inside it are removed; the folder and anything else in it stay.`
-      : `${chosen.folder} was set by hand and holds no remote access files: not removed.`);
+  const [homes, keep] = await Promise.all([homesToRemove(dataDir, where), chosenHome(where)]);
+  const remove: string[] = [];
+  for (const path of (await Promise.all(homes.map(homeFolders))).flat()) {
+    if (keep === null || !inside(await canonical(path), keep)) remove.push(path);
   }
+  const notes = keep === null ? [] : [
+    `${keep} was set by hand (PDPP_REACHABILITY_HOME): left alone, nothing inside it is removed, even where it sits inside a folder this reset removes. To clear it, delete it yourself.`,
+  ];
   return { remove, notes };
 }
 
@@ -385,21 +396,25 @@ async function holding<T>(homes: string[], work: () => Promise<T>, waitMs: numbe
 export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where: HomeWhere & { waitMs?: number } = {}): Promise<string[]> {
   const waitMs = where.waitMs ?? 30_000;
   const removed: string[] = [];
+  let attempting: string | null = null;
   try {
     return await holding(await homesToLock(dataDir, where), async () => {
+      const keep = await chosenHome(where);
       const remove = async (path: string) => {
+        attempting = path;
         await rm(path, { recursive: true, force: true });
+        attempting = null;
         removed.push(path);
       };
-      for (const path of (await remoteAccessPlan(dataDir, where)).remove) await remove(path);
-      for (const path of paths) {
-        if (await lstat(path).then(() => true, () => false)) await remove(path);
+      const roots = [...(await homesToRemove(dataDir, where).then((homes) => Promise.all(homes.map(homeFolders)))).flat(), ...paths];
+      for (const path of roots) {
+        if (await lstat(path).then(() => true, () => false)) await removeAround(path, keep, remove);
       }
       return removed;
     }, waitMs);
   } catch (error) {
-    // What was removed before the failure, so a partial wipe can say so.
-    if (error instanceof Error) Object.assign(error, { removed });
+    // What was removed before the failure, and the remove that failed: it may have removed part of its tree.
+    if (error instanceof Error) Object.assign(error, { removed, failedAt: attempting });
     throw error;
   }
 }

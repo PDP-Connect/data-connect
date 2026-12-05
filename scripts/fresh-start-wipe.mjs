@@ -10,12 +10,14 @@
 //       Take the move lock of every home this install may use, before looking at or removing anything,
 //       then, holding them, remove the remote access folders and each path given. A start that is
 //       moving the files holds the same lock, so a reset never wipes under a live move; a holder that
-//       stops frees it at once. The lock files are never removed. A home set by hand is never removed:
-//       only the app's own entries inside it.
+//       stops frees it at once. The lock files are never removed. A home set by hand
+//       (PDPP_REACHABILITY_HOME) is never touched: nothing inside it is removed, even where it sits inside
+//       another folder the reset removes (compared on real paths). It is not locked: it is never moved.
 //
 // Wait: FRESH_START_LOCK_WAIT_MS (default 30000) per lock.
-// Exit codes: 0 done; 2 another DataConnect process holds a lock (nothing removed); 3 failed before
-// anything was removed; 1 failed after removing some (what was removed is printed).
+// Exit codes: 0 done; 2 another DataConnect process holds a lock (nothing removed); 3 failed with no
+// remove attempted (nothing removed); 1 a remove was attempted and failed, or some paths were removed
+// first: what was removed is printed, and the failed path "may have removed part of" its tree.
 import { remoteAccessPlan, wipeUnderMoveLocks } from "../reference-implementation/server/reachability/socket-home.ts"
 
 const [mode, dataDir, ...paths] = process.argv.slice(2)
@@ -39,7 +41,9 @@ if (mode === "list") {
       console.error(`${message}. Close DataConnect or wait for it, then run this again.`)
       process.exit(2)
     }
-    console.error(`Failed: ${message}`)
-    process.exit(removed.length ? 1 : 3)
+    const failedAt = error && typeof error === "object" && typeof error.failedAt === "string" ? error.failedAt : null
+    if (failedAt) console.error(`Failed: may have removed part of ${failedAt}: ${message}`)
+    else console.error(`Failed: ${message}`)
+    process.exit(failedAt || removed.length ? 1 : 3)
   }
 }
