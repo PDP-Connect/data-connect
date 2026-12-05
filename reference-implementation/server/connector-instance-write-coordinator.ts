@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 
 const DEFAULT_ACTIVE_LIMIT = 4;
@@ -13,13 +14,54 @@ const DEFAULT_SLOW_HOLD_LOG_MS = 1000;
 const DEFAULT_BACKGROUND_WAIT_MS = 30_000;
 const DEFAULT_BACKGROUND_QUIET_MS = 1500;
 const DEFAULT_BACKGROUND_MAX_DEFER_MS = 20_000;
+// The longest a write may hold the gate. Past it the write is stalled: it is cancelled where it can be, every
+// waiter is refused with a code of its own (not busy), and the gate stays with the writer until the writer
+// settles. See `ConnectorInstanceStalledError`.
+const DEFAULT_HOLD_LIMIT_MS = 300_000;
 
+/** Why a writer was refused. Only a gate that a live writer holds answers busy. */
+export type AdmissionRefusalReason = "gate_held" | "queue_full";
+
+/**
+ * A write was refused because the per-source gate (or the global writer slots) is held by a writer that is
+ * still within its hold limit: saving is queued behind other saving, and waiting always ends. A client may
+ * wait for this without an attempt bound. Anything that is not a held gate must not use this class.
+ */
 export class ConnectorInstanceAdmissionError extends Error {
   readonly code = "connector_instance_busy";
+  readonly reason: AdmissionRefusalReason;
 
-  constructor() {
+  constructor(reason: AdmissionRefusalReason = "gate_held") {
     super("connector-instance writer admission is saturated");
     this.name = "ConnectorInstanceAdmissionError";
+    this.reason = reason;
+  }
+}
+
+/**
+ * A write was refused because the writer that holds the gate has held it past the hold limit
+ * (`PDPP_INGEST_WRITE_HOLD_LIMIT_MS`) and has not settled. Waiting does not end on its own, so this is a
+ * different code from busy and a client must keep an attempt bound for it.
+ */
+export class ConnectorInstanceStalledError extends Error {
+  readonly code = "connector_instance_storage_stalled";
+
+  constructor(options?: ErrorOptions) {
+    super("connector-instance write has held the gate past its limit and has not finished", options);
+    this.name = "ConnectorInstanceStalledError";
+  }
+}
+
+/**
+ * A storage lock that is not the writer gate (for example a row lock on a shared blob) stayed taken past its
+ * wait. The wait may or may not end, so it is a retryable storage failure with its own code, never busy.
+ */
+export class StorageLockTimeoutError extends Error {
+  readonly code = "storage_lock_timeout";
+
+  constructor(options?: ErrorOptions) {
+    super("a storage lock stayed taken past its wait", options);
+    this.name = "StorageLockTimeoutError";
   }
 }
 
@@ -36,9 +78,21 @@ export interface ConnectorInstanceWriteOwnership {
 interface Waiter {
   /** Index upkeep, which hands the gate to any waiting record save first. */
   readonly background: boolean;
-  readonly queuedAt: number;
+  /** When the writer first asked for the gate. Upkeep ages from here, not from when it joined the queue. */
+  readonly requestedAt: number;
   readonly reject: (error: Error) => void;
   readonly resolve: () => void;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
+/** The writer that currently holds a per-source gate, and whether it has outlived the hold limit. */
+interface Hold {
+  readonly background: boolean;
+  readonly controller: AbortController;
+  readonly phase: string;
+  readonly startedAt: number;
+  admitted: boolean;
+  stalled: boolean;
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
@@ -46,6 +100,7 @@ interface KeyedGate {
   /** The holder is index upkeep, whose steps are bounded. A record save waits for it longer than for another save. */
   backgroundHeld: boolean;
   held: boolean;
+  hold: Hold | null;
   readonly waiters: Waiter[];
 }
 
@@ -66,11 +121,15 @@ const monotonicMs = () => performance.now();
 
 let activeWriters = 0;
 let activeBackgroundWriters = 0;
+/** Admitted writers that have outlived the hold limit; when they are all of the active writers, waiting is not going to end. */
+let stalledAdmittedWriters = 0;
 /** When a record save on each source last held or released the gate. */
 const lastSaveAt = new Map<string, number>();
 const admissionWaiters: Waiter[] = [];
 const keyedGates = new Map<string, KeyedGate>();
 const activeOwnerships = new Map<symbol, string>();
+/** Carries the live write's abort signal to the storage layer, so a stalled write is cancelled where it runs. */
+const writeScope = new AsyncLocalStorage<{ readonly connectorInstanceId: string; readonly signal: AbortSignal }>();
 let writePhaseHookForTest:
   | ((stage: "before_key_acquire" | "after_acquire", context: { connectorInstanceId: string }) => Promise<void> | void)
   | null = null;
@@ -85,6 +144,15 @@ export function __setConnectorInstanceWritePhaseHookForTest(
     | null
 ): void {
   writePhaseHookForTest = hook;
+}
+
+/**
+ * The abort signal of the write scope the caller is running in, or undefined outside one. It aborts when the
+ * write outlives the hold limit. A storage transaction that sees it aborted ends its connection, which rolls
+ * the transaction back and releases its database locks.
+ */
+export function currentConnectorInstanceWriteSignal(): AbortSignal | undefined {
+  return writeScope.getStore()?.signal;
 }
 
 function configuredPositiveInteger(name: string, fallback: number): number {
@@ -113,6 +181,43 @@ export function connectorInstanceLockWaitMs(): number {
   return configuredPositiveInteger("PDPP_INGEST_LOCK_WAIT_MS", DEFAULT_LOCK_WAIT_MS);
 }
 
+/** The longest one write may hold the gate before it counts as stalled (`PDPP_INGEST_WRITE_HOLD_LIMIT_MS`). */
+export function connectorInstanceWriteHoldLimitMs(): number {
+  return configuredPositiveInteger("PDPP_INGEST_WRITE_HOLD_LIMIT_MS", DEFAULT_HOLD_LIMIT_MS);
+}
+
+/**
+ * Every wait and age the gate uses, read together so their order always holds whatever the settings are:
+ * the quiet window never exceeds the deferral cap, a save waits for an upkeep step at least as long as for
+ * another save, and an upkeep waiter may wait in the queue for the deferral cap plus a wait at least as long as
+ * the cap, so it is promoted and then reaches the gate before its own wait runs out. Without that last rule a
+ * small wait setting would drop every upkeep waiter just before its promotion.
+ */
+function gateTimings() {
+  const lockWaitMs = connectorInstanceLockWaitMs();
+  const maxDeferMs = configuredPositiveInteger("PDPP_INGEST_BACKGROUND_MAX_DEFER_MS", DEFAULT_BACKGROUND_MAX_DEFER_MS);
+  const quietMs = Math.min(
+    maxDeferMs,
+    configuredPositiveInteger("PDPP_INGEST_BACKGROUND_QUIET_MS", DEFAULT_BACKGROUND_QUIET_MS)
+  );
+  const saveWaitsForUpkeepMs = Math.max(
+    lockWaitMs,
+    configuredPositiveInteger("PDPP_INGEST_BACKGROUND_WAIT_MS", DEFAULT_BACKGROUND_WAIT_MS)
+  );
+  return {
+    lockWaitMs,
+    maxDeferMs,
+    quietMs,
+    saveWaitsForUpkeepMs,
+    /**
+     * Total time since the request that an upkeep waiter may wait: to be aged, then to wait out the holder of the
+     * moment. The second part is never shorter than the deferral cap, so no wait setting can drop an aged upkeep
+     * waiter before the gate reaches it.
+     */
+    upkeepTotalWaitMs: maxDeferMs + Math.max(saveWaitsForUpkeepMs, maxDeferMs),
+  };
+}
+
 /**
  * A holder that keeps the slot longer than the lock wait makes the next caller
  * fail with the admission error. Logging long holds (connection id, phase and
@@ -134,26 +239,46 @@ function removeWaiter(waiters: Waiter[], waiter: Waiter): void {
   }
 }
 
-function boundedWait(waiters: Waiter[], background: boolean, timeoutMs: number = connectorInstanceLockWaitMs()): Promise<void> {
+/** Refuse every waiter at once: the gate's holder is stalled and waiting behind it does not end. */
+function rejectAllWaiters(waiters: Waiter[], error: () => Error): void {
+  for (const waiter of waiters.splice(0)) {
+    clearTimeout(waiter.timer);
+    waiter.reject(error());
+  }
+}
+
+/**
+ * Join a queue and wait up to `timeoutMs`. `refusal` says what a timeout means at that moment: busy while the
+ * holder is within its hold limit, stalled once it is not.
+ */
+function boundedWait(
+  waiters: Waiter[],
+  background: boolean,
+  timeoutMs: number,
+  refusal: () => Error,
+  requestedAt: number = monotonicMs()
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let waiter: Waiter;
     const timer = setTimeout(() => {
       removeWaiter(waiters, waiter);
-      reject(new ConnectorInstanceAdmissionError());
-    }, timeoutMs);
-    waiter = { background, queuedAt: monotonicMs(), reject, resolve, timer };
+      reject(refusal());
+    }, Math.max(1, timeoutMs));
+    waiter = { background, requestedAt, reject, resolve, timer };
     waiters.push(waiter);
   });
 }
 
 /**
- * Who gets the gate next: the oldest record save, else the oldest upkeep step. An upkeep step that has waited
- * `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS` goes first, so constant saving cannot starve upkeep.
+ * Who gets the gate next: an upkeep step that has waited `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS` since it asked
+ * (oldest first), else the oldest record save, else the oldest upkeep step. Constant saving cannot starve upkeep.
  */
 function takeNextWaiter(waiters: Waiter[]): Waiter | undefined {
   const now = monotonicMs();
-  const maxDeferMs = configuredPositiveInteger("PDPP_INGEST_BACKGROUND_MAX_DEFER_MS", DEFAULT_BACKGROUND_MAX_DEFER_MS);
-  const aged = waiters.find((waiter) => waiter.background && now - waiter.queuedAt >= maxDeferMs);
+  const { maxDeferMs } = gateTimings();
+  const aged = waiters
+    .filter((waiter) => waiter.background && now - waiter.requestedAt >= maxDeferMs)
+    .sort((left, right) => left.requestedAt - right.requestedAt)[0];
   const next = aged ?? waiters.find((waiter) => !waiter.background) ?? waiters[0];
   if (next) {
     removeWaiter(waiters, next);
@@ -161,21 +286,46 @@ function takeNextWaiter(waiters: Waiter[]): Waiter | undefined {
   return next;
 }
 
-/** How long a record save waits when a bounded upkeep step is what it waits for. */
-function backgroundWaitMs(): number {
-  return Math.max(connectorInstanceLockWaitMs(), configuredPositiveInteger("PDPP_INGEST_BACKGROUND_WAIT_MS", DEFAULT_BACKGROUND_WAIT_MS));
+/**
+ * Join the queue of a held gate. Record saves and upkeep steps are admitted separately: a queue full of saves
+ * must not keep an upkeep step out (it could never then be promoted), and upkeep steps must not fill the
+ * saves' queue. Promotion (`takeNextWaiter`) then decides order.
+ */
+function queueIsFull(waiters: readonly Waiter[], background: boolean): boolean {
+  return waiters.filter((waiter) => waiter.background === background).length >= queueLimit();
 }
 
-async function acquireAdmission(background: boolean): Promise<void> {
+/** How long a waiter may wait: a save for another save, a save for an upkeep step, or upkeep for its whole deferral and step. */
+function waitBudgetMs(background: boolean, heldByBackground: boolean, requestedAt: number): number {
+  const timings = gateTimings();
+  if (background) {
+    return Math.max(timings.lockWaitMs, timings.upkeepTotalWaitMs - (monotonicMs() - requestedAt));
+  }
+  return heldByBackground ? timings.saveWaitsForUpkeepMs : timings.lockWaitMs;
+}
+
+async function acquireAdmission(background: boolean, requestedAt: number): Promise<void> {
   if (activeWriters < activeLimit()) {
     activeWriters += 1;
     return;
   }
-  if (admissionWaiters.length >= queueLimit()) {
-    throw new ConnectorInstanceAdmissionError();
+  if (stalledAdmittedWriters >= activeWriters && activeWriters > 0) {
+    throw new ConnectorInstanceStalledError();
+  }
+  if (queueIsFull(admissionWaiters, background)) {
+    throw new ConnectorInstanceAdmissionError("queue_full");
   }
   // A save waits longer when a slot is held by upkeep, which is bounded and frees it soon.
-  await boundedWait(admissionWaiters, background, background || activeBackgroundWriters > 0 ? backgroundWaitMs() : undefined);
+  await boundedWait(
+    admissionWaiters,
+    background,
+    waitBudgetMs(background, activeBackgroundWriters > 0, requestedAt),
+    () =>
+      stalledAdmittedWriters >= activeWriters && activeWriters > 0
+        ? new ConnectorInstanceStalledError()
+        : new ConnectorInstanceAdmissionError("gate_held"),
+    requestedAt
+  );
 }
 
 function releaseAdmission(): void {
@@ -188,22 +338,42 @@ function releaseAdmission(): void {
   activeWriters = Math.max(0, activeWriters - 1);
 }
 
-async function acquireKey(connectorInstanceId: string, background: boolean): Promise<() => void> {
-  const gate = keyedGates.get(connectorInstanceId) ?? { backgroundHeld: false, held: false, waiters: [] };
+function gateRefusal(gate: KeyedGate): Error {
+  return gate.hold?.stalled ? new ConnectorInstanceStalledError() : new ConnectorInstanceAdmissionError("gate_held");
+}
+
+async function acquireKey(
+  connectorInstanceId: string,
+  background: boolean,
+  requestedAt: number = monotonicMs()
+): Promise<{ gate: KeyedGate; release: () => void }> {
+  const gate = keyedGates.get(connectorInstanceId) ?? { backgroundHeld: false, held: false, hold: null, waiters: [] };
   keyedGates.set(connectorInstanceId, gate);
+  const release = () => releaseKey(connectorInstanceId, gate);
   if (!gate.held) {
     gate.held = true;
     gate.backgroundHeld = background;
-    return () => releaseKey(connectorInstanceId, gate);
+    return { gate, release };
   }
-  if (gate.waiters.length >= queueLimit()) {
-    throw new ConnectorInstanceAdmissionError();
+  // A writer that outlived the hold limit is not going to free the gate by waiting: say so at once.
+  if (gate.hold?.stalled) {
+    throw new ConnectorInstanceStalledError();
   }
-  await boundedWait(gate.waiters, background, background || gate.backgroundHeld ? backgroundWaitMs() : undefined);
-  return () => releaseKey(connectorInstanceId, gate);
+  if (queueIsFull(gate.waiters, background)) {
+    throw new ConnectorInstanceAdmissionError("queue_full");
+  }
+  await boundedWait(
+    gate.waiters,
+    background,
+    waitBudgetMs(background, gate.backgroundHeld, requestedAt),
+    () => gateRefusal(gate),
+    requestedAt
+  );
+  return { gate, release };
 }
 
 function releaseKey(connectorInstanceId: string, gate: KeyedGate): void {
+  gate.hold = null;
   const next = takeNextWaiter(gate.waiters);
   if (next) {
     // The gate is handed over, never freed: whoever holds it next is known before the holder resumes.
@@ -216,6 +386,54 @@ function releaseKey(connectorInstanceId: string, gate: KeyedGate): void {
   gate.backgroundHeld = false;
   if (keyedGates.get(connectorInstanceId) === gate) {
     keyedGates.delete(connectorInstanceId);
+  }
+}
+
+/**
+ * Start the liveness clock for the writer that now holds `gate`. At the hold limit the writer is stalled:
+ * its abort signal fires (storage cancels the work where it can), every writer waiting behind it is refused
+ * with the stalled code, and later arrivals are refused at once. The gate is never taken from a writer that
+ * has not settled: it goes on only when the writer's own call returns or throws.
+ */
+function beginHold(connectorInstanceId: string, gate: KeyedGate, background: boolean, phase: string): Hold {
+  const controller = new AbortController();
+  const hold: Hold = {
+    admitted: false,
+    background,
+    controller,
+    phase,
+    startedAt: monotonicMs(),
+    stalled: false,
+    timer: setTimeout(() => markStalled(connectorInstanceId, gate, hold), connectorInstanceWriteHoldLimitMs()),
+  };
+  hold.timer.unref?.();
+  gate.hold = hold;
+  return hold;
+}
+
+function markStalled(connectorInstanceId: string, gate: KeyedGate, hold: Hold): void {
+  hold.stalled = true;
+  if (hold.admitted) {
+    stalledAdmittedWriters += 1;
+  }
+  console.error(
+    `[connector-instance-write] stalled hold ${JSON.stringify({
+      connector_instance_id: connectorInstanceId,
+      hold_ms: Math.round(monotonicMs() - hold.startedAt),
+      phase: hold.phase,
+    })}`
+  );
+  rejectAllWaiters(gate.waiters, () => new ConnectorInstanceStalledError());
+  if (hold.admitted && stalledAdmittedWriters >= activeWriters) {
+    rejectAllWaiters(admissionWaiters, () => new ConnectorInstanceStalledError());
+  }
+  hold.controller.abort(new ConnectorInstanceStalledError());
+}
+
+function endHold(hold: Hold): void {
+  clearTimeout(hold.timer);
+  if (hold.stalled && hold.admitted) {
+    stalledAdmittedWriters = Math.max(0, stalledAdmittedWriters - 1);
   }
 }
 
@@ -252,11 +470,13 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /**
  * Index upkeep waits here before it asks for the gate: until no record save on this source has held it for
- * `PDPP_INGEST_BACKGROUND_QUIET_MS`, or `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS` has passed, so upkeep is never starved.
+ * `PDPP_INGEST_BACKGROUND_QUIET_MS`, or `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS` has passed since it asked, so
+ * upkeep is never starved. The same asking time ages it in the queue afterwards, so the whole deferral is one
+ * bound, not one per stage.
  */
-async function yieldToRecordSaves(connectorInstanceId: string): Promise<void> {
-  const quietMs = configuredPositiveInteger("PDPP_INGEST_BACKGROUND_QUIET_MS", DEFAULT_BACKGROUND_QUIET_MS);
-  const deadline = monotonicMs() + configuredPositiveInteger("PDPP_INGEST_BACKGROUND_MAX_DEFER_MS", DEFAULT_BACKGROUND_MAX_DEFER_MS);
+async function yieldToRecordSaves(connectorInstanceId: string, requestedAt: number): Promise<void> {
+  const { maxDeferMs, quietMs } = gateTimings();
+  const deadline = requestedAt + maxDeferMs;
   while (monotonicMs() < deadline) {
     const gate = keyedGates.get(connectorInstanceId);
     const saveHolds = gate?.held === true && !gate.backgroundHeld;
@@ -266,7 +486,7 @@ async function yieldToRecordSaves(connectorInstanceId: string): Promise<void> {
       return;
     }
     // biome-ignore lint/performance/noAwaitInLoops: polling a short quiet window is the point.
-    await sleep(Math.min(100, quietMs));
+    await sleep(Math.min(100, quietMs, Math.max(1, deadline - monotonicMs())));
   }
 }
 
@@ -324,24 +544,32 @@ export async function withConnectorInstanceWrite<T>(
 
   // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
   let releaseKey: (() => void) | null = null;
+  let hold: Hold | null = null;
   let admitted = false;
   let nextOwnership: ConnectorInstanceWriteOwnership | null = null;
   let heldSince = 0;
   const background = options.background === true;
+  const requestedAt = monotonicMs();
   try {
     if (writePhaseHookForTest) {
       await writePhaseHookForTest("before_key_acquire", { connectorInstanceId });
     }
     if (background) {
-      await yieldToRecordSaves(connectorInstanceId);
+      await yieldToRecordSaves(connectorInstanceId, requestedAt);
     }
-    releaseKey = await acquireKey(connectorInstanceId, background);
+    const acquired = await acquireKey(connectorInstanceId, background, requestedAt);
+    releaseKey = acquired.release;
     heldSince = Date.now();
+    hold = beginHold(connectorInstanceId, acquired.gate, background, options.phase ?? "unlabelled");
     if (!background) {
       lastSaveAt.set(connectorInstanceId, monotonicMs());
     }
-    await acquireAdmission(background);
+    await acquireAdmission(background, requestedAt);
     admitted = true;
+    hold.admitted = true;
+    if (hold.stalled) {
+      stalledAdmittedWriters += 1;
+    }
     if (background) {
       activeBackgroundWriters += 1;
     }
@@ -349,10 +577,22 @@ export async function withConnectorInstanceWrite<T>(
     if (writePhaseHookForTest) {
       await writePhaseHookForTest("after_acquire", { connectorInstanceId });
     }
-    return await operation(nextOwnership);
+    const granted = nextOwnership;
+    const { signal } = hold.controller;
+    return await writeScope.run({ connectorInstanceId, signal }, () => operation(granted));
+  } catch (error) {
+    // A write that was cancelled for outliving the hold limit fails as stalled whatever the storage layer threw
+    // when its connection was ended, so its caller is told the truth and does not wait on it as busy.
+    if (hold?.stalled && !(error instanceof ConnectorInstanceStalledError)) {
+      throw new ConnectorInstanceStalledError({ cause: error });
+    }
+    throw error;
   } finally {
     if (nextOwnership) {
       activeOwnerships.delete(nextOwnership.token);
+    }
+    if (hold) {
+      endHold(hold);
     }
     if (admitted) {
       if (background) {
@@ -385,10 +625,22 @@ export async function withConnectorInstanceControlPlaneWrite<T>(
 
   // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
   let releaseKey: (() => void) | null = null;
+  let hold: Hold | null = null;
   try {
-    releaseKey = await acquireKey(connectorInstanceId, false);
-    return await operation();
+    const acquired = await acquireKey(connectorInstanceId, false);
+    releaseKey = acquired.release;
+    hold = beginHold(connectorInstanceId, acquired.gate, false, "control-plane");
+    const { signal } = hold.controller;
+    return await writeScope.run({ connectorInstanceId, signal }, operation);
+  } catch (error) {
+    if (hold?.stalled && !(error instanceof ConnectorInstanceStalledError)) {
+      throw new ConnectorInstanceStalledError({ cause: error });
+    }
+    throw error;
   } finally {
+    if (hold) {
+      endHold(hold);
+    }
     releaseKey?.();
   }
 }

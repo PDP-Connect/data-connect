@@ -361,6 +361,50 @@ test("rs.records.ingest: a batch whose retryable failures are all 'busy' answers
   );
 });
 
+test("rs.records.ingest: a batch with any stalled line answers connector_instance_storage_stalled, so a client keeps its attempt bound", async () => {
+  const busy = Object.assign(new Error("writer admission saturated"), { code: "connector_instance_busy" });
+  const stalled = Object.assign(new Error("write outlived its hold limit"), { code: "connector_instance_storage_stalled" });
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      executeRecordsIngest(
+        defaultInput({ body: '{"id":"r1"}\n{"id":"r2"}\n{"id":"r3"}' }),
+        defaultDeps({
+          ingestRecord: () => {
+            calls += 1;
+            throw calls === 2 ? stalled : busy;
+          },
+        })
+      ),
+    (err) => {
+      assert.ok(err instanceof RecordsIngestSystemicFailureError);
+      assert.equal(err.code, "connector_instance_storage_stalled", "one stalled line outranks busy lines");
+      assert.equal(err.retryableFailureCount, 3);
+      return true;
+    }
+  );
+});
+
+test("rs.records.ingest: a storage lock that is not the writer gate is never answered as busy", async () => {
+  const lock = Object.assign(new Error("a storage lock stayed taken"), { code: "storage_lock_timeout" });
+  await assert.rejects(
+    () =>
+      executeRecordsIngest(
+        defaultInput({ body: '{"id":"r1"}' }),
+        defaultDeps({
+          ingestRecord: () => {
+            throw lock;
+          },
+        })
+      ),
+    (err) => {
+      assert.ok(err instanceof RecordsIngestSystemicFailureError);
+      assert.equal(err.code, "ingest_batch_storage_error");
+      return true;
+    }
+  );
+});
+
 test("rs.records.ingest: one retryable failure that is not 'busy' keeps the storage-error code for the whole batch", async () => {
   const busy = Object.assign(new Error("writer admission saturated"), { code: "connector_instance_busy" });
   let calls = 0;

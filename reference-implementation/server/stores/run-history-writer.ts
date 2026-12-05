@@ -428,16 +428,19 @@ export async function writePostgresRunHistoryForSpineEvent(
     // already landed makes this a no-op, never overwriting finalized
     // facts_json with a stale in-flight progress snapshot. jsonb `||`
     // is a single atomic statement — no read-then-write race window.
-    const mergeJson = collectionRateMergeJson(event.data);
-    if (mergeJson !== null) {
-      // A finished wait is stored as JSON null; the reader treats that as no wait.
+    const merge = progressFactsMerge(event.data);
+    if (merge !== null) {
+      // SQLite's json_patch removes a key set to null; jsonb `||` would store the null. A wait that ended is
+      // removed the same way here, so both backends hold the same facts: the key is there only while waiting.
+      const { ingest_wait: wait, ...rest } = merge;
+      const payload = wait === undefined || wait === null ? rest : { ...rest, ingest_wait: wait };
       await client.query(
         `UPDATE run_history
-         SET facts_json = COALESCE(facts_json, '{}'::jsonb) || $1::jsonb
+         SET facts_json = (COALESCE(facts_json, '{}'::jsonb) - $4::text) || $1::jsonb
          WHERE run_id = $2
            AND connector_instance_id = $3
            AND status = 'running'`,
-        [mergeJson, event.runId, event.connectorInstanceId]
+        [JSON.stringify(payload), event.runId, event.connectorInstanceId, wait === undefined ? "" : "ingest_wait"]
       );
     }
     return;

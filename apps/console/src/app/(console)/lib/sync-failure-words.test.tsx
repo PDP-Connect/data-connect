@@ -493,3 +493,14 @@ test("the runtime's two catch-all failure reasons have words as typed reasons, a
     assert.equal(spoof.known, false, `${code} in a connector's text is not DataConnect's`);
   }
 });
+
+test("a sync stopped because storage stopped finishing writes says so, offers Sync again, and never promises a retry", () => {
+  const STALLED = "This sync stopped because DataConnect's storage stopped finishing writes.";
+  for (const [trigger, armed] of [["scheduled", true], ["manual", false], ["scheduled", false]] as const) {
+    const answer = page({ code: "ingest_storage_stalled", status: "failed", trigger, accepted: 0, armed });
+    assert.equal(answer.words, STALLED);
+    assert.equal(answer.action?.label, "Sync again");
+    assert.equal(answer.problem, true);
+    assert.doesNotMatch(answer.words, /busy|try again|ingest_storage_stalled/i, "it is not the busy words, and the code never reaches the person");
+  }
+});

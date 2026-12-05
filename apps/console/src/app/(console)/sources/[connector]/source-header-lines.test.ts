@@ -24,3 +24,13 @@ test("two connections of the same source put the account on the line under the t
 test("a connection with no name of its own says nothing under the title", () => {
   for (const displayName of ["ChatGPT", "chatgpt", "  ChatGPT  ", "", "ChatGPT · "]) assert.equal(accountPartOfName(displayName, "ChatGPT"), null, displayName);
 });
+
+test("the service's name is dropped only after an explicit separator, never from inside a longer word", () => {
+  assert.equal(accountPartOfName("Slackware", "Slack"), "Slackware");
+  assert.equal(accountPartOfName("Slack-ware", "Slack"), "Slack-ware");
+  assert.equal(accountPartOfName("Slack Work", "Slack"), "Slack Work");
+  assert.equal(accountPartOfName("Slack · Work", "Slack"), "Work");
+  assert.equal(accountPartOfName("Slack | Work", "Slack"), "Work");
+  assert.equal(accountPartOfName("Slack – Work", "Slack"), "Work");
+  assert.deepEqual(sourceHeaderLines({ displayName: "Slackware", serviceName: "Slack", sameSourceConnections: 2 }), { account: "Slackware", title: "Slack" });
+});

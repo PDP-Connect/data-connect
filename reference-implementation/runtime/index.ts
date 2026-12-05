@@ -129,10 +129,13 @@ import {
   buildIngestHttpFailure,
 } from "./ingest-failures.ts";
 import {
+  DEFAULT_INGEST_MAX_BUSY_WAIT_MS,
   DEFAULT_INGEST_RETRY_POLICY,
   INGEST_SATURATED_FAILURE_REASON,
+  INGEST_STORAGE_STALLED_FAILURE_REASON,
   type IngestRetryPolicy,
   isBusySavingAnswer,
+  isStorageStalledAnswer,
   isRetryableFetchError,
   isRetryableIngestStatus,
   nextIngestRetryDelayMs,
@@ -634,6 +637,8 @@ export interface RuntimeRunConnectorOptions {
    * Test seam for ingest-retry backoff jitter. Defaults to `Math.random`.
    */
   ingestRetryRandom?: () => number;
+  /** Test seam for the clock the busy-wait ceiling is read from. Defaults to `Date.now`. */
+  ingestRetryNow?: () => number;
   /**
    * Test seam for the ingest-retry backoff. Defaults to a real timer. Injected
    * so a test can prove the retry SEQUENCE (attempt counts, delays honored,
@@ -3044,6 +3049,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     ingestRetryPolicy = DEFAULT_INGEST_RETRY_POLICY,
     ingestRetrySleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     ingestRetryRandom = Math.random,
+    ingestRetryNow = Date.now,
     testOnlyTerminalProcessingFaultInjector = null,
     testOnlyStreamEvidenceAfterClaimFaultInjector = null,
   } = opts;
@@ -4681,7 +4687,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // attempts already saved part of the batch, so each one moves forward). Only cancellation or the
     // run's own time limit ends the wait. The fact is stored so the page can say so.
     let waitingSince: string | null = null;
-    for (let attempt = 1; ; attempt += 1) {
+    let firstBusyAt: number | null = null;
+    // Set when the sync must stop because DataConnect's storage stopped finishing writes, not because it is busy.
+    let stalled = false;
+    const maxBusyWaitMs = ingestRetryPolicy.maxBusyWaitMs ?? DEFAULT_INGEST_MAX_BUSY_WAIT_MS;
+    // Two separate counts: busy answers are the expected wait and never spend the attempt budget; any other
+    // retryable answer spends it, and its backoff grows from its own count, not from the busy waits before it.
+    let busyAnswers = 0;
+    let otherFailures = 0;
+    for (;;) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's status and wait out its backoff before the next.
       response = await fetchWithNetworkRetry(
         url,
@@ -4702,12 +4716,35 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return response;
       }
       lastRetryableBody = await response.text().catch(() => "");
-      const busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
+      let busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
+      if (busySaving) {
+        busyAnswers += 1;
+      } else {
+        otherFailures += 1;
+        if (waitingSince !== null) {
+          // The wait is over: the server answered something else. Say so now, so the page does not keep
+          // saying "waiting for saving" through this failure's backoff, and start a fresh wait if busy returns.
+          await recordIngestWait(stream, waitingSince, null);
+          waitingSince = null;
+          firstBusyAt = null;
+        }
+      }
       if (busySaving && waitingSince === null) {
         waitingSince = new Date().toISOString();
+        firstBusyAt = ingestRetryNow();
         await recordIngestWait(stream, null, waitingSince);
       }
-      if (!busySaving && attempt >= maxAttempts) {
+      // Busy answers mean a live writer holds the gate, so waiting ends. If they last past the ceiling, the
+      // server's own stall answer did not reach us; stop rather than wait for ever.
+      if (busySaving && firstBusyAt !== null && ingestRetryNow() - firstBusyAt >= maxBusyWaitMs) {
+        stalled = true;
+        busySaving = false;
+        break;
+      }
+      if (isStorageStalledAnswer(response.status, lastRetryableBody)) {
+        stalled = true;
+      }
+      if (!busySaving && otherFailures >= maxAttempts) {
         break;
       }
       // Cancellation/timeout already owns this run's terminal outcome; don't
@@ -4722,6 +4759,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           status: response.status,
         });
       }
+      const attempt = busySaving ? busyAnswers : otherFailures;
       const delayMs = nextIngestRetryDelayMs({
         attempt,
         policy: ingestRetryPolicy,
@@ -4747,8 +4785,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // The last response's body is folded in so the server's own diagnosis
     // (`ingest_batch_storage_error`, `connector_instance_busy`, `run_terminal`)
     // survives into the terminal message alongside the saturation framing.
+    await recordIngestWait(stream, waitingSince, null);
     const exhausted = buildIngestHttpFailure(
-      `Ingest for ${stream} exhausted ${maxAttempts} attempts against a retryable ingest endpoint`,
+      stalled
+        ? `Ingest for ${stream} stopped: DataConnect's storage did not finish a write in time`
+        : `Ingest for ${stream} exhausted ${maxAttempts} attempts against a retryable ingest endpoint`,
       stream,
       batchSize,
       // `response` is non-null here: the loop only breaks after an assignment.
@@ -4756,8 +4797,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       lastRetryableBody,
       (response as Response).headers.get("content-type")
     );
-    exhausted.failure_reason = INGEST_SATURATED_FAILURE_REASON;
-    exhausted.pdpp_error_code = INGEST_SATURATED_FAILURE_REASON;
+    const exhaustedReason = stalled ? INGEST_STORAGE_STALLED_FAILURE_REASON : INGEST_SATURATED_FAILURE_REASON;
+    exhausted.failure_reason = exhaustedReason;
+    exhausted.pdpp_error_code = exhaustedReason;
     throw exhausted;
   }
 

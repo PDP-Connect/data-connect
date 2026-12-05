@@ -72,7 +72,7 @@ import {
   resolveRequestBindings,
 } from "./connection-identity.ts";
 import {
-  ConnectorInstanceAdmissionError,
+  StorageLockTimeoutError,
   connectorInstanceLockWaitMs,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -6936,8 +6936,8 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
     }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === "55P03") {
-      // biome-ignore lint/style/useErrorCause: preserve the coordinator's no-argument admission error contract.
-      throw new ConnectorInstanceAdmissionError();
+      // A row lock on a shared blob, not the writer gate: it is not known to end, so it is never `connector_instance_busy`.
+      throw new StorageLockTimeoutError({ cause: err });
     }
     throw err;
   }

@@ -32,6 +32,8 @@ import {
   ConnectorInstanceAdmissionError,
   connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
+  connectorInstanceWriteHoldLimitMs,
+  currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
@@ -688,6 +690,11 @@ export function getStorageBackendKind() {
 
 export function isPostgresStorageBackend() {
   return activeBackend === "postgres";
+}
+
+/** Test seam: a fake pool lets a test drive `withPostgresTransaction` without a database. Pass null to undo. */
+export function __setPostgresPoolForTest(fake: PgPool | null): void {
+  pool = fake;
 }
 
 export function getPostgresPool(): PgPool {
@@ -1502,8 +1509,10 @@ async function acquireConnectorInstanceXactLock(client: PoolClient, connectorIns
       // connector-instance-write-coordinator.ts), so the original
       // lock_timeout error is not chained via `cause` — it carries no
       // information beyond the SQLSTATE already checked above.
+      // The advisory lock is the cross-process form of the writer gate: a live transaction holds it, and every
+      // transaction inside a write is bounded by the hold limit (see `withPostgresTransaction`), so this is busy.
       // biome-ignore lint/style/useErrorCause: matches ConnectorInstanceAdmissionError's existing no-arg constructor contract.
-      throw new ConnectorInstanceAdmissionError();
+      throw new ConnectorInstanceAdmissionError("gate_held");
     }
     throw err;
   }
@@ -1558,26 +1567,68 @@ export async function withPostgresTransaction<T>(
   options?: { lockConnectorInstanceId?: string; lockConnectorInstanceIds?: readonly string[] }
 ): Promise<T> {
   const client = await getPostgresPool().connect();
+  // Inside a connector-instance write the transaction shares that write's liveness bound: Postgres itself
+  // ends a statement or an idle transaction that outlives the hold limit, and when the write is aborted this
+  // transaction's connection is ended, which rolls it back and frees its locks (the gate's holder is bounded
+  // by the work that holds it, never handed to another writer by force). Outside a write nothing changes.
+  const writeSignal = currentConnectorInstanceWriteSignal();
+  let released = false;
+  const endConnection = (reason: unknown) => {
+    if (!released) {
+      released = true;
+      client.release(reason instanceof Error ? reason : new Error("connector-instance write aborted"));
+    }
+  };
+  let abortedPromise: Promise<never> | null = null;
+  const onAbort = () => endConnection(writeSignal?.reason);
+  if (writeSignal) {
+    if (writeSignal.aborted) {
+      endConnection(writeSignal.reason);
+      throw writeSignal.reason;
+    }
+    abortedPromise = new Promise<never>((_resolve, reject) => {
+      writeSignal.addEventListener("abort", () => reject(writeSignal.reason), { once: true });
+    });
+    // Never an unhandled rejection when the transaction ends first.
+    abortedPromise.catch(() => undefined);
+    writeSignal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
     await client.query("BEGIN");
+    if (writeSignal) {
+      const boundMs = connectorInstanceWriteHoldLimitMs();
+      await client.query(`SET LOCAL statement_timeout = ${boundMs}`);
+      await client.query(`SET LOCAL idle_in_transaction_session_timeout = ${boundMs}`);
+    }
     if (options?.lockConnectorInstanceId) {
       await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
     }
     if (options?.lockConnectorInstanceIds) {
       await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
     }
-    const value = await fn(client);
+    const work = fn(client);
+    if (abortedPromise) {
+      // The work may be stuck on something that is not a query; the abort still ends this call.
+      work.catch(() => undefined);
+    }
+    const value = await (abortedPromise ? Promise.race([work, abortedPromise]) : work);
     await client.query("COMMIT");
     return value;
   } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original transaction error.
+    if (!released) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // Rollback failure must not hide the original transaction error.
+      }
     }
     throw err;
   } finally {
-    client.release();
+    writeSignal?.removeEventListener("abort", onAbort);
+    if (!released) {
+      released = true;
+      client.release();
+    }
   }
 }
 

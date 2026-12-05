@@ -12,7 +12,8 @@ export interface SourceHeaderLines {
   account: string | null;
 }
 
-const SEPARATORS = /^\s*(?:·|-|–|—|:|\|)\s*/u;
+/** What may stand between the service name and the account: a middle dot, colon or bar, or a dash that has a space beside it. */
+const SEPARATORS = /^(?:\s*[·:|]\s*|\s+[-–—]\s*|\s*[-–—]\s+)/u;
 
 /** The part of a connection's display name that is not the source's name: "ChatGPT · Alex" gives "Alex". */
 export function accountPartOfName(displayName: string, serviceName: string): string | null {
@@ -21,7 +22,9 @@ export function accountPartOfName(displayName: string, serviceName: string): str
   if (!name || name.toLowerCase() === service.toLowerCase()) {
     return null;
   }
-  const rest = name.toLowerCase().startsWith(service.toLowerCase()) ? name.slice(service.length).replace(SEPARATORS, "").trim() : name;
+  // The service name is dropped only when an explicit separator follows it: "Slackware" is not "Slack" plus "ware".
+  const afterName = name.toLowerCase().startsWith(service.toLowerCase()) ? name.slice(service.length) : null;
+  const rest = afterName !== null && SEPARATORS.test(afterName) ? afterName.replace(SEPARATORS, "").trim() : name;
   return rest && rest.toLowerCase() !== service.toLowerCase() ? rest : null;
 }
 

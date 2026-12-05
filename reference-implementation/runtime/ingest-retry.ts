@@ -107,7 +107,16 @@ export interface IngestRetryPolicy {
   maxDelayMs: number;
   /** Ceiling on a single sleep derived from a server `Retry-After`. */
   maxRetryAfterMs: number;
+  /**
+   * The longest one batch may keep waiting on busy answers (`DEFAULT_INGEST_MAX_BUSY_WAIT_MS` when absent).
+   * The server's own hold limit already turns a writer that never finishes into a different answer; this
+   * is the runtime's own backstop, so a wrong or missing server answer cannot leave a sync waiting forever.
+   */
+  maxBusyWaitMs?: number;
 }
+
+/** Default for {@link IngestRetryPolicy.maxBusyWaitMs}: four times the server's default hold limit. */
+export const DEFAULT_INGEST_MAX_BUSY_WAIT_MS = 1_200_000;
 
 /**
  * Default bounds, sized against the failure this fix targets.
@@ -141,6 +150,14 @@ export const DEFAULT_INGEST_RETRY_POLICY: Readonly<IngestRetryPolicy> = Object.f
  * problem, the second is a data or configuration defect.
  */
 export const INGEST_SATURATED_FAILURE_REASON = "ingest_endpoint_saturated";
+
+/**
+ * `failure_reason` when DataConnect's storage stopped finishing writes: a writer held the gate past its hold
+ * limit (the server answers `connector_instance_storage_stalled`), or busy answers lasted past
+ * `maxBusyWaitMs`. Waiting more does not help, so the sync stops with this reason and says so, and the
+ * scheduler does not resume it as an ordinary busy stop.
+ */
+export const INGEST_STORAGE_STALLED_FAILURE_REASON = "ingest_storage_stalled";
 
 /**
  * Is this HTTP status one the server is telling us to retry?
@@ -208,18 +225,32 @@ export function isRetryableIngestStatus(status: number): boolean {
  *
  * STRUCTURED input only: the `error.code` field of the JSON body, never its message text.
  */
-const BUSY_SAVING_CODES: ReadonlySet<string> = new Set(["connector_instance_busy"]);
+const BUSY_SAVING_CODE = "connector_instance_busy";
+const STORAGE_STALLED_CODE = "connector_instance_storage_stalled";
 
-export function isBusySavingAnswer(status: number, bodyText: string): boolean {
+function ingestAnswerCode(status: number, bodyText: string): string | null {
   if (status !== 503) {
-    return false;
+    return null;
   }
   try {
     const code = (JSON.parse(bodyText) as { error?: { code?: unknown } } | null)?.error?.code;
-    return typeof code === "string" && BUSY_SAVING_CODES.has(code);
+    return typeof code === "string" ? code : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isBusySavingAnswer(status: number, bodyText: string): boolean {
+  return ingestAnswerCode(status, bodyText) === BUSY_SAVING_CODE;
+}
+
+/**
+ * The server says a writer held its gate past the hold limit and has not finished. Waiting does not end on its
+ * own, so unlike a busy answer this keeps the attempt bound and ends the sync with
+ * {@link INGEST_STORAGE_STALLED_FAILURE_REASON}.
+ */
+export function isStorageStalledAnswer(status: number, bodyText: string): boolean {
+  return ingestAnswerCode(status, bodyText) === STORAGE_STALLED_CODE;
 }
 
 /**

@@ -118,6 +118,24 @@ test("SQLite: a run that is waiting for DataConnect to finish saving says so unt
   }
 });
 
+test("a stored `ingest_wait: null` (what an earlier build wrote) reads as no wait, and a cleared wait leaves no key behind", async () => {
+  initDb(makeTemporaryDbPath("pdpp-ingest-wait-null-"));
+  try {
+    const runId = "run_wait_null";
+    const instanceId = "cin_wait_null";
+    const read = () => getDb().prepare("SELECT status, facts_json FROM run_history WHERE run_id = ?").get(runId) as { facts_json: string | null; status: string };
+    await emitSpineEvent(started(runId, instanceId));
+    await emitSpineEvent(progress(runId, instanceId, { since: SINCE }, "wait"));
+    getDb().prepare("UPDATE run_history SET facts_json = ? WHERE run_id = ?").run(JSON.stringify({ ingest_wait: null }), runId);
+    assert.equal(summaryOf(runId, instanceId, read())?.waiting_for_save, undefined, "a stored JSON null is not a wait");
+    await emitSpineEvent(progress(runId, instanceId, { since: SINCE }, "wait-again"));
+    await emitSpineEvent(progress(runId, instanceId, null, "resume"));
+    assert.equal(Object.hasOwn(JSON.parse(read().facts_json ?? "{}"), "ingest_wait"), false, "clearing removes the key");
+  } finally {
+    closeDb();
+  }
+});
+
 test("PostgreSQL: the same wait is stored and cleared", { skip: !POSTGRES_URL }, async () => {
   assert.ok(POSTGRES_URL);
   await withTemporaryPostgresDatabase(
@@ -132,6 +150,9 @@ test("PostgreSQL: the same wait is stored and cleared", { skip: !POSTGRES_URL },
       assert.deepEqual(summaryOf(runId, instanceId, await read())?.waiting_for_save, { since: SINCE });
       await emitSpineEvent(progress(runId, instanceId, null, "resume"));
       assert.equal(summaryOf(runId, instanceId, await read())?.waiting_for_save, undefined);
+      const facts = (await read()).facts_json;
+      const parsed = (typeof facts === "string" ? JSON.parse(facts) : facts) as Record<string, unknown>;
+      assert.equal(Object.hasOwn(parsed, "ingest_wait"), false, "clearing removes the key, as SQLite does, instead of storing a JSON null");
     }
   );
 });

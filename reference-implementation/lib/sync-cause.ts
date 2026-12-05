@@ -78,6 +78,8 @@ export const STOPPED_SYNC = "This sync was stopped.";
 
 const STOPS = {
   busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true, resumedByScheduler: true },
+  /** A write held DataConnect's storage past its limit and did not finish. Waiting did not help, and the scheduler does not resume it early. */
+  storageStalled: { head: () => "This sync stopped because DataConnect's storage stopped finishing writes.", list: () => "Stopped: DataConnect's storage was stuck.", label: () => "Stopped", kept: true, retry: false, button: true, failure: true },
   closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
   saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
   /** The same fault with nothing promised: the scheduler does not retry it by itself. */
@@ -105,6 +107,7 @@ const CONNECTOR_REPORTED_CODES = ["connector_reported_failed", "connector_report
 const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_cancelled", "owner_cancel_forced", "system_cancelled", "interaction_handler_invalid_response", "runtime_error"];
 const STOP_CODES: Record<string, WordedStop> = {
   ingest_endpoint_saturated: STOPS.busy,
+  ingest_storage_stalled: STOPS.storageStalled,
   controller_terminated_before_run_finished: STOPS.closed,
   ingest_envelope_contract_violation: STOPS.saveFault,
   ingest_response_invalid: STOPS.saveFault,
