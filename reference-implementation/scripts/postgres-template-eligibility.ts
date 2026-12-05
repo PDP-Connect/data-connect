@@ -101,6 +101,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Ordinary identity cases clone; the four explicit boot-migration cases keep cold databases.
   "test/connector-source-identity-move.test.ts",
   "test/connector-summary-dirty-hooks.test.ts",
+  "test/connector-summary-evidence-admitted-unit-postgres.test.ts",
   "test/connector-summary-evidence-canonical-count-cancel-isolation.test.ts",
   "test/connector-summary-evidence-direct-write-source-revision-detection.test.ts",
   "test/connector-summary-evidence-engine-n-slope-postgres.test.ts",
