@@ -47,6 +47,14 @@ import {
 export const SQLITE_INLINE_BUILD_MAX_ROWS = 200_000;
 
 /**
+ * And up to this many bytes of database times the indexes to build: each index is a pass over the file's pages, and a
+ * table of large bodies reads far more per row than the row line assumes (the 300,000 rows of 2 KB bodies measured below,
+ * 600 MB, took 2.5 s). Rows under their line but bytes over this build at start-up, or not while the app runs, like a
+ * table over the row line.
+ */
+export const SQLITE_INLINE_BUILD_MAX_BYTES = 1024 ** 3;
+
+/**
  * The most row-by-index work a start-up build takes on: one index over a million rows is one million. At the slowest
  * rate measured (5.6 microseconds a row) this is about 560 s, inside the 600 s start-up limit of the hosted reference
  * service; beyond it the build is left alone and the log says so.
@@ -144,6 +152,7 @@ export interface SqliteRelationKeyIndexOutcome {
 
 export interface SqliteSettleOptions {
 	log: (message: string) => void;
+	maxInlineBytes?: number;
 	maxInlineRows?: number;
 	/** See `SQLITE_START_BUILD_MAX_ROW_INDEXES`. */
 	maxStartRowIndexes?: number;
@@ -155,6 +164,13 @@ export interface SqliteSettleOptions {
 	phase: "start" | "running";
 	/** The build is install-wide: it indexes every person's rows. */
 	scope: SystemScope;
+}
+
+/** The size of the database file, from its page count and page size: a measure of what an index build reads. */
+function databaseBytes(db: SqliteIndexDatabase): number {
+	const count = db.prepare("PRAGMA page_count").get() as { page_count?: number } | undefined;
+	const size = db.prepare("PRAGMA page_size").get() as { page_size?: number } | undefined;
+	return Number(count?.page_count ?? 0) * Number(size?.page_size ?? 0);
 }
 
 function buildInline(
@@ -201,6 +217,7 @@ export function settleSqliteRelationKeyIndexes(
 	db: SqliteIndexDatabase,
 	{
 		log,
+		maxInlineBytes = SQLITE_INLINE_BUILD_MAX_BYTES,
 		maxInlineRows = SQLITE_INLINE_BUILD_MAX_ROWS,
 		maxStartRowIndexes = SQLITE_START_BUILD_MAX_ROW_INDEXES,
 		phase,
@@ -241,16 +258,24 @@ export function settleSqliteRelationKeyIndexes(
 		);
 		return outcome;
 	}
-	if (rows * todo.length <= maxInlineRows) {
+	const bytes = databaseBytes(db);
+	const overBytes = bytes * todo.length > maxInlineBytes;
+	if (rows * todo.length <= maxInlineRows && !overBytes) {
 		outcome.built = buildInline(db, todo, log, { largeTable: false });
 		return outcome;
 	}
+	// What puts the build past the inline line: its rows, or the bytes those rows take.
+	const them = todo.length === 1 ? "it" : "them";
+	const size =
+		rows * todo.length > maxInlineRows
+			? `records has more than ${Math.floor(maxInlineRows / todo.length)} rows for ${them}`
+			: `the database is about ${Math.round(bytes / 1024 ** 2)} MiB (over ${Math.floor(maxInlineBytes / todo.length / 1024 ** 2)} MiB for ${them}), and its large records make each index a long pass`;
 	if (phase === "start") {
 		const seconds = Math.ceil(
 			rows * ESTIMATED_SECONDS_PER_ROW * todo.length,
 		);
 		log(
-			`[PDPP] relationship-key indexes: building ${todo.length} index(es) on a store of more than ${Math.floor(maxInlineRows / todo.length)} records before DataConnect starts, once. This takes at least ${seconds} s, more on a larger store; DataConnect shows Starting until it is done.`,
+			`[PDPP] relationship-key indexes: building ${todo.length} index(es) before DataConnect starts, once, because ${size}. This takes at least ${seconds} s, more on a larger store; DataConnect shows Starting until it is done.`,
 		);
 		preparing?.start();
 		try {
@@ -262,7 +287,7 @@ export function settleSqliteRelationKeyIndexes(
 	}
 	outcome.deferred = todo.map(({ index }) => index.field);
 	log(
-		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${Math.floor(maxInlineRows / todo.length)} rows for ${todo.length === 1 ? "it" : "them"}, and building ${todo.length === 1 ? "it" : "them"} while DataConnect runs would block saves for seconds or more and could fail them. They are reconsidered at the next start; a very large store may remain deferred.`,
+		`[PDPP] relationship-key indexes: ${todo.length} missing; ${size}, and building ${them} while DataConnect runs would block saves for seconds or more and could fail them. They are reconsidered at the next start; a very large store may remain deferred.`,
 	);
 	return outcome;
 }
@@ -282,11 +307,13 @@ export interface SqliteRelationKeyIndexMaintainer {
 export function createSqliteRelationKeyIndexMaintainer({
 	getDb,
 	log,
+	maxInlineBytes,
 	maxInlineRows,
 	scope,
 }: {
 	getDb: () => SqliteIndexDatabase;
 	log: (message: string) => void;
+	maxInlineBytes?: number;
 	maxInlineRows?: number;
 	/** The build is install-wide: it indexes every person's rows. */
 	scope: SystemScope;
@@ -307,6 +334,7 @@ export function createSqliteRelationKeyIndexMaintainer({
 			log,
 			phase: "running",
 			scope,
+			...(maxInlineBytes === undefined ? {} : { maxInlineBytes }),
 			...(maxInlineRows === undefined ? {} : { maxInlineRows }),
 		});
 		settledSignature = declaredRelationKeyIndexesSignature(outcome.declared);

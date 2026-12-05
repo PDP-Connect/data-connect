@@ -49,18 +49,35 @@ const CLEANUP_LOCK_TIMEOUT_MS = 5000;
 
 /**
  * The slowest read rate a healthy build is assumed to sustain. A `CREATE INDEX CONCURRENTLY` reads the table twice, so a
- * build that has run longer than `heap / 25 MB/s` (floor 10 minutes) is on a volume too slow or too busy to finish in
- * reasonable time, and is cancelled instead of competing for I/O indefinitely.
+ * build that has run longer than `relation size / 25 MB/s` (floor 10 minutes) is on a volume too slow or too busy to
+ * finish in reasonable time, and is cancelled instead of competing for I/O indefinitely. The size is the whole relation
+ * (heap, TOAST and indexes): the build reads each row's `record_json`, and for a table whose bodies sit in TOAST the heap
+ * alone is a small part of what it reads.
  */
 const DEADLINE_ASSUMED_BYTES_PER_SECOND = 25 * 1024 ** 2;
 const DEADLINE_FLOOR_MS = 10 * 60_000;
+/** A retry after a deadline skip doubles the deadline, up to this; at the cap it is still retried, with the same deadline. */
+const DEADLINE_RETRY_CAP_MS = 24 * 60 * 60_000;
 
-/** The background build's deadline for a table of this heap size: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`. */
-export function defaultRelationKeyIndexDeadlineMs(heapBytes: number): number {
+/** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`. */
+export function defaultRelationKeyIndexDeadlineMs(sizes: {
+	heapBytes: number;
+	totalBytes: number;
+}): number {
 	return Math.max(
 		DEADLINE_FLOOR_MS,
-		Math.ceil(heapBytes / DEADLINE_ASSUMED_BYTES_PER_SECOND) * 1000,
+		Math.ceil(
+			Math.max(sizes.heapBytes, sizes.totalBytes) /
+				DEADLINE_ASSUMED_BYTES_PER_SECOND,
+		) * 1000,
 	);
+}
+
+/** The deadline for the retry after a build ran past `hitMs`: twice as long, up to a day (a deadline already past a day stays). */
+function longerDeadlineMs(hitMs: number): number {
+	return hitMs >= DEADLINE_RETRY_CAP_MS
+		? hitMs
+		: Math.min(DEADLINE_RETRY_CAP_MS, hitMs * 2);
 }
 
 /**
@@ -105,6 +122,8 @@ const INDEX_FILL_FACTOR = 0.9;
 /** The sample that measures key widths: about this many pages of `records`, at most this many rows, for at most this long. */
 const SAMPLE_PAGES = 512;
 const SAMPLE_MAX_ROWS = 30_000;
+/** The fewest pages the default sample reads, whatever the row estimate says. */
+const SAMPLE_MIN_PAGES = 32;
 const SAMPLE_TIMEOUT = "30s";
 const PAGE_BYTES = 8192;
 /** Used when `maintenance_work_mem` cannot be read: the PostgreSQL default, so the sort is assumed to spill. */
@@ -220,6 +239,7 @@ export function rowsChangedMaterially(then: number, now: number): boolean {
 
 /** The test seam for the sample (a seed makes the pages it picks repeatable, a page count sizes it), and what the pass remembers. */
 export interface RelationKeyIndexSampleOptions {
+	maxRows?: number;
 	pages?: number;
 	seed?: number;
 	/**
@@ -227,6 +247,39 @@ export interface RelationKeyIndexSampleOptions {
 	 * They are not checked again while the table's row estimate stays within `SPACE_ROWS_RETRY_CHANGE` of it.
 	 */
 	unproven?: ReadonlyMap<string, number>;
+}
+
+/**
+ * The share of `records`, in percent, that the space sample reads. About `SAMPLE_PAGES` pages, but no more rows than half
+ * the row limit are expected, so the limit seldom applies: when it does, the rows kept are a random draw of the ones
+ * sampled, not the first ones met. An explicit page count (a test seam) is taken as given.
+ */
+export function relationKeyIndexSamplePercent({
+	heapBytes,
+	maxRows = SAMPLE_MAX_ROWS,
+	pages,
+	tuples,
+}: {
+	heapBytes: number;
+	maxRows?: number;
+	pages?: number;
+	tuples: number;
+}): number {
+	const heapPages = Math.max(1, Math.ceil(heapBytes / PAGE_BYTES));
+	if (pages !== undefined) {
+		return Math.min(100, (pages / heapPages) * 100);
+	}
+	if (!(tuples > 0)) {
+		return 100;
+	}
+	// Pages that hold about half the row limit, never fewer than a few: a row estimate far above what the heap holds
+	// (statistics that lag) must not shrink the sample to nothing.
+	const rowsPerPage = tuples / heapPages;
+	const wantedPages = Math.max(
+		SAMPLE_MIN_PAGES,
+		Math.min(SAMPLE_PAGES, Math.floor(maxRows / 2 / rowsPerPage)),
+	);
+	return Math.min(100, (wantedPages / heapPages) * 100);
 }
 
 /** The table's row estimate (`reltuples`), or null when it was never analyzed. */
@@ -365,8 +418,13 @@ export async function readRelationKeyIndexSpaceEstimates(
 		index,
 		position,
 	}));
-	const pages = Math.max(1, Math.ceil(heapBytes / PAGE_BYTES));
-	const percent = Math.min(100, ((sample.pages ?? SAMPLE_PAGES) / pages) * 100);
+	const percent = relationKeyIndexSamplePercent({
+		heapBytes,
+		tuples,
+		...(sample.maxRows === undefined ? {} : { maxRows: sample.maxRows }),
+		...(sample.pages === undefined ? {} : { pages: sample.pages }),
+	});
+	const maxRows = Math.trunc(sample.maxRows ?? SAMPLE_MAX_ROWS);
 	const repeatable = sample.seed === undefined ? "" : ` REPEATABLE (${Math.trunc(sample.seed)})`;
 	const sql = `SELECT count(*)::int AS sampled,
        avg(pg_column_size(connector_instance_id))::float8 AS w_instance,
@@ -375,11 +433,15 @@ export async function readRelationKeyIndexSpaceEstimates(
   FROM (SELECT connector_instance_id, stream
                ${columns.map(({ expression, position }) => `, ${expression} AS e${position}`).join("")}
           FROM records TABLESAMPLE SYSTEM (${percent})${repeatable}
-         LIMIT ${SAMPLE_MAX_ROWS}) sample`;
+         ORDER BY random()
+         LIMIT ${maxRows}) sample`;
 	let row: Record<string, number | null> | undefined;
 	await session.query("BEGIN");
 	try {
 		await session.query(`SET LOCAL statement_timeout = '${SAMPLE_TIMEOUT}'`);
+		if (sample.seed !== undefined) {
+			await session.query("SELECT setseed($1)", [(Math.trunc(sample.seed) % 1000) / 1000]);
+		}
 		row = (await session.query<Record<string, number | null>>(sql)).rows[0];
 	} catch (error) {
 		return all({
@@ -646,6 +708,8 @@ export interface RelationKeyIndexBuildOptions {
 }
 
 export interface RelationKeyIndexSkip {
+	/** Set when the build ran past this deadline (ms): a later pass retries with a longer one. */
+	deadlineMs?: number;
 	field: string | null;
 	reason: string;
 	/** True when the cause can clear on its own (space freed, a lock released), so a later pass may succeed. */
@@ -1021,12 +1085,14 @@ export async function buildPostgresRelationKeyIndexes(
 		reason: string,
 		retryable: boolean,
 		rowsEstimate?: number,
+		deadlineHitMs?: number,
 	) => {
 		result.skipped.push({
 			field,
 			reason,
 			retryable,
 			...(rowsEstimate === undefined ? {} : { rowsEstimate }),
+			...(deadlineHitMs === undefined ? {} : { deadlineMs: deadlineHitMs }),
 		});
 		log(`skipped${field ? ` ${field}` : ""}: ${reason}`);
 	};
@@ -1195,7 +1261,7 @@ export async function buildPostgresRelationKeyIndexes(
 			}
 			const deadlineMs =
 				options.deadlineMs === undefined
-					? defaultRelationKeyIndexDeadlineMs(sizes.heapBytes)
+					? defaultRelationKeyIndexDeadlineMs(sizes)
 					: options.deadlineMs;
 			if (replacing) {
 				log(
@@ -1226,6 +1292,8 @@ export async function buildPostgresRelationKeyIndexes(
 							status.index.field,
 							`dropping ${status.index.name} ran past the deadline of ${formatDuration(deadlineMs ?? 0)} and was cancelled; nothing more was started`,
 							true,
+							undefined,
+							deadlineMs ?? undefined,
 						);
 						return { ...result, exitCode: 2 };
 					}
@@ -1296,8 +1364,10 @@ export async function buildPostgresRelationKeyIndexes(
 			if (outcome === "deadline") {
 				skip(
 					status.index.field,
-					`the build ran past its deadline of ${formatDuration(deadlineMs ?? 0)} and was cancelled (the volume is too slow or too busy for it); it is not retried until the declared set changes or the server restarts; nothing more was started`,
-					false,
+					`the build ran past its deadline of ${formatDuration(deadlineMs ?? 0)} and was cancelled (the volume is too slow or too busy for it); a later pass tries again with a longer deadline; nothing more was started`,
+					true,
+					undefined,
+					deadlineMs ?? undefined,
 				);
 				return { ...result, exitCode: 2 };
 			}
@@ -1434,6 +1504,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 	// Fields whose proof of absence could not be settled, with the table's row estimate at the attempt. They are passed
 	// to every later pass so it does not scan for them again, and they are retried when that estimate moves.
 	let unproven = new Map<string, number>();
+	// The deadline for the next pass after a build ran past one: twice as long, up to a day. Null: the scaled default.
+	let longerDeadline: number | null = null;
 	let started = false;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
@@ -1504,8 +1576,14 @@ export function createPostgresRelationKeyIndexMaintainer({
 					scope,
 					signal: own.signal,
 					unproven: new Map(unproven),
+					...(longerDeadline === null ? {} : { deadlineMs: longerDeadline }),
 					...overrides,
 				});
+				const hitDeadline = result.skipped.find(
+					(entry) => entry.deadlineMs !== undefined,
+				)?.deadlineMs;
+				longerDeadline =
+					hitDeadline === undefined ? null : longerDeadlineMs(hitDeadline);
 				unproven = new Map(
 					result.skipped.flatMap((entry) =>
 						entry.field !== null && entry.rowsEstimate !== undefined

@@ -22,6 +22,7 @@
 import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
+import * as relationKeyIndexes from "../server/postgres-relation-key-indexes.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import { registerConnector } from "../server/auth.ts";
@@ -33,6 +34,7 @@ import {
 	buildPostgresRelationKeyIndexes,
 	cancelBackend,
 	createPostgresRelationKeyIndexMaintainer,
+	defaultRelationKeyIndexDeadlineMs,
 	type RelationKeyIndexBuildOptions,
 	type RelationKeyIndexReport,
 	readDeclaredRelationKeyIndexes,
@@ -474,15 +476,35 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		calls: 0,
 		declared: ["a"] as string[],
 		listFails: false,
-		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven" | "failAndSkip" | "failOnly",
+		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven" | "failAndSkip" | "failOnly" | "deadline",
 		rows: 1_000_000,
 		unprovenSeen: [] as (ReadonlyMap<string, number> | undefined)[],
+		deadlineFirstMs: 600_000,
+		deadlinesSeen: [] as (number | undefined)[],
 	};
 	const indexes = (fields: string[]) =>
 		fields.map((field) => ({ field, name: field }));
-	const fakeBuild = async (options?: { unproven?: ReadonlyMap<string, number> }) => {
+	const fakeBuild = async (options?: { deadlineMs?: number | null; unproven?: ReadonlyMap<string, number> }) => {
 		state.calls += 1;
 		state.unprovenSeen.push(options?.unproven);
+		state.deadlinesSeen.push(options?.deadlineMs ?? undefined);
+		if (state.mode === "deadline") {
+			// The build ran past the deadline it was given (its own default on the first pass).
+			return {
+				built: [],
+				declared: indexes(state.declared),
+				exitCode: 2,
+				failed: [],
+				skipped: [
+					{
+						deadlineMs: options?.deadlineMs ?? state.deadlineFirstMs,
+						field: "a",
+						reason: "the build ran past its deadline",
+						retryable: true,
+					},
+				],
+			};
+		}
 		if (state.mode === "throw") {
 			throw new Error("connect ECONNREFUSED");
 		}
@@ -687,6 +709,78 @@ test("a failure of one index with nothing else owed is not retried until the dec
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
 	}
+});
+
+test("the background deadline is scaled to the whole relation, so a table of TOAST with a small heap is not held to the floor", () => {
+	const GIB_ = 1024 ** 3;
+	const floor = defaultRelationKeyIndexDeadlineMs({ heapBytes: GIB_, totalBytes: 2 * GIB_ });
+	assert.equal(floor, 10 * 60_000, "a small table gets the floor");
+	// A 1 GiB heap whose bodies sit in 199 GiB of TOAST: the build reads all of it. At 25 MiB/s, 200 GiB is 8,192 s.
+	const toasted = defaultRelationKeyIndexDeadlineMs({ heapBytes: GIB_, totalBytes: 200 * GIB_ });
+	assert.equal(toasted, Math.ceil((200 * GIB_) / (25 * 1024 ** 2)) * 1000);
+	assert.ok(toasted > 2 * 60 * 60_000, "far past the floor");
+});
+
+test("a deadline skip is retried with a longer deadline each time, never recorded as permanent", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "deadline";
+		await maintainer.runAfterStart();
+		assert.equal(state.calls, 1);
+		assert.equal(state.deadlinesSeen[0], undefined, "the first pass uses the deadline scaled to the table");
+		assert.equal(
+			readRelationKeyIndexMaintenanceReceipt()?.retry.state,
+			"exhausted",
+			"the periodic check will look again: the same deadline is not a reason to give up",
+		);
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "retried with no change to the declared set");
+		assert.equal(state.deadlinesSeen[1], 1_200_000, "twice the deadline that was hit");
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3);
+		assert.equal(state.deadlinesSeen[2], 2_400_000);
+		// The growth stops at a day, and the index is still not given up.
+		for (let attempt = 0; attempt < 8; attempt += 1) {
+			t.mock.timers.tick(30 * MINUTE);
+			await maintainer.checkManifests();
+		}
+		const seen = state.deadlinesSeen.filter((ms): ms is number => ms !== undefined);
+		assert.equal(Math.max(...seen), 24 * 60 * 60_000, `capped at a day: ${seen.join(",")}`);
+		const callsBefore = state.calls;
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, callsBefore + 1, "still retried at the cap");
+		// A pass that builds clears the growth.
+		state.mode = "ok";
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		state.declared = ["a", "b"];
+		state.mode = "deadline";
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen.at(-1), undefined, "a new pass starts from the scaled deadline again");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("the space sample is sized from the row count so that its row limit rarely applies", () => {
+	const percentOf = relationKeyIndexes.relationKeyIndexSamplePercent;
+	const PAGE = 8192;
+	// 100 rows a page: 512 pages would be 51,200 rows, past the 30,000 limit: sample fewer pages, at most half the limit.
+	const narrow = percentOf({ heapBytes: 100_000 * PAGE, tuples: 10_000_000 });
+	assert.ok((10_000_000 * narrow) / 100 <= 15_000 * 1.001, `expected rows ${(10_000_000 * narrow) / 100}`);
+	assert.ok(narrow > 0);
+	// 2 rows a page (wide rows): 512 pages is 1,024 rows, so the page count stands.
+	const wide = percentOf({ heapBytes: 100_000 * PAGE, tuples: 200_000 });
+	assert.ok(Math.abs(wide - (512 / 100_000) * 100) < 1e-9, `${wide}`);
+	// A small table is read whole.
+	assert.equal(percentOf({ heapBytes: 10 * PAGE, tuples: 1000 }), 100);
+	// An explicit page count (a test seam) is honoured as given.
+	assert.ok(Math.abs(percentOf({ heapBytes: 100_000 * PAGE, pages: 50, tuples: 10_000_000 }) - 0.05) < 1e-9);
 });
 
 test("an index that could not be proved empty is not retried by waiting: only a moved row estimate, a changed set, or an operator run tries it again", async (t) => {
@@ -1526,6 +1620,53 @@ if (POSTGRES_URL) {
 			}
 		});
 
+		await t.test("a sample larger than its row limit is a random draw, not the first rows it met", async () => {
+			await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
+			await postgresQuery("CREATE SCHEMA pdpp_cluster");
+			const clusterUrl = `${POSTGRES_URL}${POSTGRES_URL.includes("?") ? "&" : "?"}options=-c%20search_path%3Dpdpp_cluster%2Cpublic`;
+			const clusterClient = new pg.Client({ connectionString: clusterUrl });
+			await clusterClient.connect();
+			try {
+				await postgresQuery("CREATE TABLE pdpp_cluster.records (LIKE public.records INCLUDING DEFAULTS)");
+				// Written in this order into a fresh table, so the first pages hold only the short keys: 3,000 keys of 5 bytes,
+				// then 3,000 of 256 bytes. The true average key is about 130 bytes.
+				await postgresQuery(
+					`INSERT INTO pdpp_cluster.records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+           SELECT $1, $2, $3, 's_' || n, jsonb_build_object('id', 's_' || n, 'message_id', 'a' || (n % 1000)), '2026-01-01T00:00:00Z', 's_' || n
+             FROM generate_series(1, 3000) AS n`,
+					[connectorId, connectorInstanceId, childStream],
+				);
+				await postgresQuery(
+					`INSERT INTO pdpp_cluster.records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+           SELECT $1, $2, $3, 'l_' || n, jsonb_build_object('id', 'l_' || n, 'message_id', repeat(md5(n::text), 8)), '2026-01-01T00:00:00Z', 'l_' || n
+             FROM generate_series(1, 3000) AS n`,
+					[connectorId, connectorInstanceId, childStream],
+				);
+				await postgresQuery("ANALYZE pdpp_cluster.records");
+				const heap = Number(
+					(await postgresQuery("SELECT pg_relation_size('pdpp_cluster.records')::text AS n")).rows[0]?.n,
+				);
+				const declared = (await withPoolSession((session) => readDeclaredRelationKeyIndexes(session))).filter(
+					(index) => index.field === "message_id",
+				);
+				// Every page is sampled, and the row limit (300 of 6,000) applies.
+				const space = (
+					await readRelationKeyIndexSpaceEstimates(clusterClient as never, declared, heap, scope, {
+						maxRows: 300,
+						pages: 1_000_000,
+						seed: 7,
+					})
+				).get(indexName);
+				assert.equal(space?.kind, "estimated");
+				const keyBytes = space?.kind === "estimated" ? space.keyBytes : 0;
+				// The fixed part of the key (instance and stream) is about 50 bytes; the first 300 rows alone would give about 56.
+				assert.ok(keyBytes > 120, `the sample saw only the first rows: ${keyBytes} bytes of key`);
+			} finally {
+				await clusterClient.end();
+				await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
+			}
+		});
+
 		await t.test("a store with no usable statistics defers, says why, and is retried; report-only says there is no estimate", async () => {
 			await postgresQuery(
 				"UPDATE pg_class SET reltuples = -1 WHERE oid = to_regclass('records')",
@@ -2054,6 +2195,8 @@ if (POSTGRES_URL) {
 				const settled = await running;
 				assert.equal(settled.exitCode, 2);
 				assert.match(settled.skipped[0]?.reason ?? "", /deadline/);
+				assert.equal(settled.skipped[0]?.retryable, true, "a slow volume can recover: a later pass, with a longer deadline, tries again");
+				assert.equal(settled.skipped[0]?.deadlineMs, 600, "the skip says which deadline was hit");
 				assert.equal(await buildsRunning(), 0);
 			} finally {
 				await writer.release();

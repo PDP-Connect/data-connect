@@ -240,7 +240,7 @@ The builder (`server/postgres-relation-key-indexes.ts`):
   that is free, if free space cannot be measured, or if there is nothing to estimate from. The estimate is the number of
   rows of `records` (`reltuples`, set by `ANALYZE`; autovacuum runs it) times the share of a sample of pages that carry the
   field (the index is partial) times the average width of the three keys (read from that sample, because `pg_stats`
-  has nothing for `record_json->>'field'` until an index over it exists) plus 20 bytes of entry overhead, over a 90% fill;
+  has nothing for `record_json->>'field'` until an index over it exists; the sample is sized from the row count so its 30,000-row limit rarely applies, and when it does the rows kept are a random draw of the sampled ones, not the first met) plus 20 bytes of entry overhead, over a 90% fill;
   plus sort files of about the same size again unless `maintenance_work_mem` holds the whole sort; times 1.25. At least
   1 GiB is always required. A heap-based rule cannot do this: a store whose bodies live in TOAST has a small heap and
   wide keys. A table that was never analyzed has no row count, so the build defers, says so, and is retried (an empty
@@ -261,8 +261,8 @@ The builder (`server/postgres-relation-key-indexes.ts`):
   each estimate. The estimate trails the table by what changed
   since the last `ANALYZE`, which autovacuum keeps to about a tenth; the 1.25 covers that;
 - waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
-- cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
-  100 GB table), because a volume that slow is too busy for it; the command has no deadline unless `--deadline-minutes` is given;
+- cancels a build that runs past its deadline, `relation size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
+  100 GB table), because a volume that slow is too busy for it. The relation size is the whole of `records` (heap, TOAST and indexes), because the build reads each row's `record_json`: a table whose bodies sit in TOAST has a small heap and a large read. A background pass that hits its deadline is retried with twice the deadline (up to a day, then the same), never given up; the command has no deadline unless `--deadline-minutes` is given;
 - drops an index left invalid by an interrupted build, or defined differently from the declaration (judged by
   `pg_get_indexdef`, not by name; a unique index of the same name and columns counts as different), and builds it again; the disk check credits the bytes of the index it is about to drop, since they are free by the time the build needs them; both that drop and the build are cancelled by Ctrl-C, a stop or the deadline (the deadline is also set on the server as the statement's own timeout, so it holds even when no cancel request gets through; at most one cancel request is in flight at a time, each is bounded to 5 s, and the next statement on the connection starts only after it has finished, so a late request cannot cancel it; a request that was sent and got no answer may still have been accepted, and a failed reset of the statement timeout leaves the session short, so in either case the connection is retired: nothing more runs on it, the pass ends with a retryable skip, and the next pass starts on a new connection), so a drop waiting on an old transaction cannot hold the pass; a cancelled build drops its partial index;
 - yields to a booting process's schema bootstrap, which cancels a build in progress.
@@ -280,7 +280,7 @@ minutes after the last attempt, for as long as the indexes are missing, so room 
 restart or a manifest change. A blocked repair drop (`DROP INDEX CONCURRENTLY` of an invalid or differently defined
 index) is a skip of this kind; any other drop error is a failure of that index. A pass that fails as a whole (it cannot connect, or its catalog read fails) counts as an attempt of the
 declared set it was started for, and is tried again by that check no sooner than 30 minutes later, not at once. A skip
-that cannot clear by itself (free space not measurable, a deadline passed) and a failure of one index are not retried
+that cannot clear by itself (free space not measurable) and a failure of one index are not retried
 until the declared set changes or the server restarts; a retryable skip in the same pass (index B skipped for low disk after
 index A failed) is still retried, and retries A with it. The retry pacing is kept in memory, so a restart tries again at
 once. The deployment diagnostics say when the next attempt is.
@@ -303,8 +303,8 @@ timeout if the build is slower than that. There is no background build. The size
 
 | Records | What happens |
 |---|---|
-| up to 200,000, counting rows times the indexes to build (one index over 200,000 rows, or ten over 20,000) | built on the spot, at start-up or later; about one to two seconds in all |
-| more than that | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
+| up to 200,000, counting rows times the indexes to build (one index over 200,000 rows, or ten over 20,000), and up to 1 GiB of database file times the indexes to build (`SQLITE_INLINE_BUILD_MAX_BYTES`, so large bodies under the row line count) | built on the spot, at start-up or later; about one to two seconds in all |
+| more than either | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
 | more than 100,000,000 rows times indexes to build | not built at start-up either (`SQLITE_START_BUILD_MAX_ROW_INDEXES`, about 560 s at the slowest measured rate, inside the platform's start-up limit); the log says the store belongs on PostgreSQL |
 
 Measured, building the index on a second connection (a worker thread) while the first did an indexed read every 5 ms

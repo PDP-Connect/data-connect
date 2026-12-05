@@ -269,6 +269,46 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		logged.length = 0;
 	});
 
+	await t.test("large bodies under the row line are left for start-up while running, and built at start-up with the Preparing note", () => {
+		const markerEvents: string[] = [];
+		const preparing = {
+			start() {
+				markerEvents.push("start");
+			},
+			stop() {
+				markerEvents.push("stop");
+			},
+		};
+		logged.length = 0;
+		// Few rows, well under the row line, but the file's pages are more than the byte line allows.
+		const running = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineBytes: 4096,
+			maxInlineRows: 1_000_000,
+			phase: "running",
+			scope,
+		});
+		assert.deepEqual(running.built, [], "a running app does not build what would hold the write lock for long");
+		assert.deepEqual(running.deferred, ["message_id"]);
+		assert.match(logged.join("\n"), /bytes|MiB|MB/);
+		assert.equal(
+			db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName),
+			undefined,
+		);
+		const atStart = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineBytes: 4096,
+			maxInlineRows: 1_000_000,
+			phase: "start",
+			preparing,
+			scope,
+		});
+		assert.deepEqual(atStart.built, ["message_id"]);
+		assert.deepEqual(markerEvents, ["start", "stop"]);
+		db.exec(`DROP INDEX ${indexName}`);
+		logged.length = 0;
+	});
+
 	await t.test("a running app counts rows only up to the inline line, not up to the start-up bound", () => {
 		const limits: unknown[] = [];
 		const watched = new Proxy(db, {
