@@ -471,3 +471,44 @@ test("an error that did not come out of a start under the owner owes nothing to 
   assert.equal(await awaitStartCleanup("a string", 10), true);
   assert.equal(await awaitStartCleanup(undefined, 10), true);
 });
+
+test("one frozen error thrown by two starts keeps the first start's unsettled clean-up, whichever wait asks", async () => {
+  const shared = Object.freeze(new Error("cached dependency failure"));
+  let finishRelease: () => void = () => undefined;
+  const first = setup({ cleanupDeadlineMs: 20 });
+  const second = setup({ cleanupDeadlineMs: 20 });
+  await first.owner
+    .run(async () => {
+      first.owner.own("scheduler", () => new Promise<void>((resolve) => (finishRelease = resolve)));
+      throw shared;
+    })
+    .catch(() => undefined);
+  await second.owner
+    .run(async () => {
+      throw shared;
+    })
+    .catch(() => undefined);
+  assert.equal(await awaitStartCleanup(shared, 20), false, "the first start's release is still running");
+  assert.equal(await awaitStartCleanup(shared, 20), false, "and still is on a second ask");
+  finishRelease();
+  assert.equal(await awaitStartCleanup(shared, 1000), true);
+});
+
+test("one frozen error thrown by two starts waits for the later start's release too, and keeps waiting for both", async () => {
+  const shared = Object.freeze(new Error("cached dependency failure"));
+  let finishFirst: () => void = () => undefined;
+  let finishSecond: () => void = () => undefined;
+  for (const finish of ["first", "second"] as const) {
+    const { owner } = setup({ cleanupDeadlineMs: 20 });
+    await owner
+      .run(async () => {
+        owner.own("scheduler", () => new Promise<void>((resolve) => (finish === "first" ? (finishFirst = resolve) : (finishSecond = resolve))));
+        throw shared;
+      })
+      .catch(() => undefined);
+  }
+  finishFirst();
+  assert.equal(await awaitStartCleanup(shared, 20), false, "the second start's release is still running");
+  finishSecond();
+  assert.equal(await awaitStartCleanup(shared, 1000), true);
+});

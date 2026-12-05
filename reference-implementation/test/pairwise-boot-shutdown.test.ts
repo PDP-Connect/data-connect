@@ -359,3 +359,41 @@ for (const [name, thrown] of [
     assert.match(seen[0]?.message ?? "", /still running/);
   });
 }
+
+// One frozen Error can be thrown by two start attempts (a cached dependency failure). The error is the key, so the
+// second attempt, which holds nothing, must not hide the first attempt's release that is still running.
+test("two starts that throw one frozen error: both waits report running until the first start's release ends", async () => {
+  const shared = Object.freeze(new Error("cached dependency failure"));
+  const stuck = deferred();
+  const firstFailure = await startThatFails(shared, () => stuck.promise).catch((error: unknown) => error);
+  const secondFailure = await startThatFails(shared, async () => undefined).catch((error: unknown) => error);
+  assert.equal(firstFailure, shared);
+  assert.equal(secondFailure, shared);
+
+  const waitFor = async (limitMs: number) => {
+    const calls: string[] = [];
+    const seen: boolean[] = [];
+    const result = await runCliStartup({
+      cleanupWaitMs: limitMs,
+      closeStorage: async () => {
+        calls.push("closeStorage");
+        return { closed: true };
+      },
+      onFailed: (_error, closeOutcome) => void seen.push(closeOutcome.closed),
+      onStarted: () => undefined,
+      start: () => Promise.reject(shared),
+    });
+    return { calls, result, seen };
+  };
+
+  // The second attempt had nothing to wait for, and it ran last; the first attempt's release still counts.
+  const whileRunning = await waitFor(5);
+  assert.equal(whileRunning.result.ok, false);
+  assert.deepEqual(whileRunning.calls, [], "storage stays open under the first start's running release");
+  assert.deepEqual(whileRunning.seen, [false]);
+
+  stuck.release();
+  const afterRelease = await waitFor(1000);
+  assert.deepEqual(afterRelease.calls, ["closeStorage"], "storage closes once the first release has ended");
+  assert.deepEqual(afterRelease.seen, [true]);
+});

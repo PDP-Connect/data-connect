@@ -26,6 +26,29 @@ export class StartupFailed extends Error {
   }
 }
 
+/**
+ * Records a start's clean-up under its error without ever dropping what an earlier start left there. One error object
+ * can be thrown by two attempts (a cached dependency failure, a shared frozen error); the later attempt may hold
+ * nothing while the earlier one still has a release running, so the entry becomes a promise that settles only when both
+ * have settled. A rejection from either is kept (the promises are built never to reject, so this is a guard).
+ */
+function recordStartCleanup(error: object, cleanup: Promise<void>): void {
+  const earlier = startCleanups.get(error);
+  if (!earlier) {
+    startCleanups.set(error, cleanup);
+    return;
+  }
+  const both = Promise.allSettled([earlier, cleanup]).then((results) => {
+    for (const result of results) {
+      if (result.status === "rejected") {
+        throw result.reason;
+      }
+    }
+  });
+  both.catch(() => undefined); // a waiter that never asks must not turn a kept rejection into an unhandled one
+  startCleanups.set(error, both);
+}
+
 function isObject(value: unknown): value is object {
   return (typeof value === "object" && value !== null) || typeof value === "function";
 }
@@ -324,7 +347,7 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
         }
         // A thrown string, number or null cannot be keyed, so it is wrapped once; every other value is rethrown as it is.
         const rejection = isObject(error) ? error : new StartupFailed(error);
-        startCleanups.set(rejection, cleanup);
+        recordStartCleanup(rejection, cleanup);
         throw rejection;
       }
     },
