@@ -676,3 +676,61 @@ test("removing one connection of an app drops the sources only that connection p
   const [shared] = groupGrantAccessByApp([mail, twin]);
   assert.deepEqual(deriveAppReadingView(shared!, ["connection:cli_twin"]).currentRows.map((row) => row.source.connection_id), ["mail"]);
 });
+
+test("removing one connection drops its source even when another account is shown under the same name", () => {
+  const first = registration("cli_a", { client_name: "Notes", return_host: "notes.example", domain_control_verified: false });
+  const base = first.sources[0]!;
+  const reads = (id: string, account: string): Registration =>
+    registration(id, {
+      client_name: "Notes",
+      return_host: "notes.example",
+      domain_control_verified: false,
+      sources: [{ ...base, source: { ...base.source, connection_id: account }, grant_ids: [id], active_grant_ids: [id] }],
+    });
+  // Two different Gmail accounts, each read by its own registration of the app; both are shown as "Gmail".
+  const [app] = groupGrantAccessByApp([reads("cli_a", "account-a"), reads("cli_b", "account-b")]);
+  assert.ok(app);
+  assert.deepEqual(app.connections?.map((connection) => connection.sources), [["Gmail"], ["Gmail"]]);
+  assert.deepEqual(
+    deriveAppReadingView(app, []).currentRows.map((row) => row.source.connection_id).sort(),
+    ["account-a", "account-b"]
+  );
+  const afterA = deriveAppReadingView(app, ["connection:cli_a"]);
+  assert.deepEqual(afterA.currentRows.map((row) => row.source.connection_id), ["account-b"]);
+  assert.equal(afterA.reading, true);
+  const afterB = deriveAppReadingView(app, ["connection:cli_b"]);
+  assert.deepEqual(afterB.currentRows.map((row) => row.source.connection_id), ["account-a"]);
+});
+
+test("a lookalike that returns to a private or loopback address keeps the prompt and the warning next to a verified app there", () => {
+  // The verified app and the lookalike share a name and a return address, but any program on that network or machine
+  // can be at that address, so it says nothing about who the lookalike is.
+  const verifiedAt = (host: string, patch: Partial<Registration> = {}) =>
+    registration(`https://${host}/client.json`, { client_name: "Notes", return_host: host, ...patch });
+  for (const host of ["192.168.1.20", "10.0.0.7", "127.0.0.1", "intranet-box", "printer.local", "[::1]", "[fd12::1]"]) {
+    const lookalike = ofOneApp("cli_lookalike", { client_name: "Notes", return_host: host });
+    const app = groupGrantAccessByApp([verifiedAt(host), lookalike]).find((one) => one.clientIds.includes("cli_lookalike"));
+    assert.ok(app, host);
+    assert.equal(app.returnsToVerifiedOrigin, false, `${host}: no exemption`);
+    assert.equal(app.sharesName, true, `${host}: it is warned about`);
+  }
+  // On this computer, as the server reports a loopback return.
+  const local = ofOneApp("cli_local", { client_name: "Notes", return_host: "localhost", returns_to_this_computer: true });
+  const withLocal = groupGrantAccessByApp([verifiedAt("localhost", { returns_to_this_computer: true }), local]).find((one) =>
+    one.clientIds.includes("cli_local")
+  );
+  assert.equal(withLocal?.returnsToVerifiedOrigin, false);
+  assert.equal(withLocal?.sharesName, true);
+});
+
+test("two separate registrations at one public host are each vouched for by the verified app of their name", () => {
+  const verified = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  const first = ofOneApp("cli_first", { client_name: "Claude", return_host: "claude.ai" });
+  const second = ofOneApp("cli_second", { client_name: "claude", return_host: "claude.ai" });
+  const apps = groupGrantAccessByApp([verified, first, second]);
+  for (const id of ["cli_first", "cli_second"]) {
+    const app = apps.find((one) => one.clientIds.includes(id));
+    assert.equal(app?.returnsToVerifiedOrigin, true, id);
+    assert.equal(app?.sharesName, false, id);
+  }
+});

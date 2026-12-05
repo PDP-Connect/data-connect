@@ -85,7 +85,9 @@ export interface AppAccessInstanceRow {
 
 /**
  * The host an app sends the owner back to: the first redirect address's host
- * and nothing else (no path, query, code or state).
+ * and nothing else (no path, query, code or state). Only a web address (http or https) names a place: a custom-scheme
+ * or native-app redirect (`myapp://...`, `com.example.app:/...`) has no machine in it, what follows the scheme is the
+ * app's own label, so it has no host.
  */
 export function redirectHost(redirectUris: unknown): string | null {
   const redirect = Array.isArray(redirectUris) ? redirectUris[0] : null;
@@ -93,7 +95,11 @@ export function redirectHost(redirectUris: unknown): string | null {
     return null;
   }
   try {
-    return new URL(redirect).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const url = new URL(redirect);
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      return null;
+    }
+    return url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   } catch {
     return null;
   }

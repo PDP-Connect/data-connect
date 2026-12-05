@@ -11,7 +11,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { revokeGrant, revokeGrantPackage, requirePersistedGrantState } from "../server/auth.ts";
-import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, redirectHost, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
 import { readAppHistory, readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
@@ -777,4 +777,14 @@ test("a source is marked only when all its active access is single use", () => {
   assert.equal(project([shortLived, ongoing])?.short_lived, undefined);
   assert.equal(project([ongoing, shortLived])?.short_lived, undefined);
   assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
+});
+
+test("only a web redirect names a place: a custom-scheme or native-app redirect has no host to name", () => {
+  assert.equal(redirectHost(["https://App.Example.com/callback"]), "app.example.com");
+  assert.equal(redirectHost(["http://[::1]/return"]), "::1");
+  // The part after `myapp://` is the app's own label, not a machine, and `com.example.app:/cb` has none.
+  assert.equal(redirectHost(["myapp://app.example.com/callback"]), null);
+  assert.equal(redirectHost(["com.example.app:/oauth2redirect"]), null);
+  assert.equal(redirectHost(["urn:ietf:wg:oauth:2.0:oob"]), null);
+  assert.equal(redirectHost([]), null);
 });

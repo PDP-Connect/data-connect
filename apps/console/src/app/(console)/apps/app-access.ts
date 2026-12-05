@@ -61,10 +61,24 @@ export interface AppAccess {
 /** One registration of an app: a single client id with the access it holds. */
 export interface AppConnection {
   clientId: string;
+  /** The grants this registration reads through now. */
+  grantIds: string[];
   inForce: boolean;
   lastRead: string | null;
   since: string | null;
+  /** The names of its sources, for display only: two different sources can have the same name. */
   sources: string[];
+  /** Which sources it reads now, by `appSourceKeys`: ids, never names. */
+  sourceKeys: string[];
+}
+
+/**
+ * The ids that say which data sources an access row covers: the connection ids it names, or, for a row that names
+ * none, the canonical source itself. Two different accounts that are shown under one name still have different keys.
+ */
+export function appSourceKeys(row: Pick<AppAccess["sourceAccess"][number], "all_accounts" | "connection_ids" | "source">): string[] {
+  const ids = row.all_accounts ? row.connection_ids ?? [] : row.source.connection_id ? [row.source.connection_id] : row.connection_ids ?? [];
+  return ids.length > 0 ? ids.map((id) => `connection:${id}`) : [`source:${JSON.stringify(canonicalAppAccessSource(row.source))}`];
 }
 
 /** The connections of this row that can read now; a row that joins several says how many. */
@@ -99,6 +113,46 @@ export function canonicalHost(host: string): string {
   }
   const name = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname;
   return url.port ? `${name}:${url.port}` : name;
+}
+
+/**
+ * Whether a return host is one that many programs can use, so that returning to it says nothing about who the app is.
+ * These are never evidence: this computer (`localhost`, `127.x.x.x`, `::1`), a private or link-local address
+ * (`10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `100.64-127.x`, `fc00::/7`, `fe80::/10`), a name that is only valid
+ * inside a network (no dot, or ending in `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`,
+ * `.intranet`), and anything that is not a host at all: "this computer", "no address given", and the placeholder a
+ * custom-scheme or native-app redirect leaves. Any local program can listen on such an address, so it proves nothing
+ * about which app receives the sign-in. A public host is evidence, because the sign-in goes to whoever runs that host.
+ */
+export function isSharedReturnHost(host: string): boolean {
+  const url = URL.parse(`https://${host.trim()}`);
+  if (!url || url.username || url.password || url.pathname !== "/" || url.search || url.hash || !url.hostname) {
+    return true;
+  }
+  const name = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname;
+  if (name.startsWith("[")) {
+    // An IPv6 address, as the URL parser writes it: `[::1]`, `[fd00::1]`, `[::ffff:7f00:1]`.
+    const groups = name.slice(1, -1).split(":");
+    const first = Number.parseInt(groups[0] || "0", 16);
+    if (name === "[::1]" || name === "[::]") return true;
+    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true;
+    if (groups[0] === "" && groups[1] === "" && groups[2]?.toLowerCase() === "ffff" && groups.length >= 5) {
+      // IPv4 mapped into IPv6: the address is the one inside.
+      const high = Number.parseInt(groups[3] ?? "0", 16);
+      const low = Number.parseInt(groups[4] ?? "0", 16);
+      return isSharedReturnHost(`${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`);
+    }
+    return false;
+  }
+  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name);
+  if (octets) {
+    const [a, b] = [Number(octets[1]), Number(octets[2])];
+    return (
+      a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  return !name.includes(".") || /\.(local|localhost|internal|lan|home\.arpa|localdomain|intranet)$/.test(name);
 }
 
 /** One approval inside an app: the data sources the person first allowed on one day. */
@@ -138,14 +192,19 @@ export function deriveAppReadingView(app: Pick<AppAccess, "connections" | "state
   const waiting = app.state === "waiting";
   // A source that only a removed connection provided is no longer read: what the app can read is what the connections
   // that remain provide.
+  // It is matched by ids, never by the name a source is shown under: two accounts can have the same name. A source
+  // stays when a connection that remains reads it, through a grant that is one of the row's grants.
   const removedConnection = (connection: AppConnection) => removals.has(`connection:${connection.clientId}`);
-  const providedByRemaining = app.connections?.some(removedConnection)
-    ? new Set(app.connections.filter((connection) => connection.inForce && !removedConnection(connection)).flatMap((connection) => connection.sources))
+  const remaining = app.connections?.some(removedConnection)
+    ? app.connections.filter((connection) => connection.inForce && !removedConnection(connection))
     : null;
   const stillProvided = (row: AppAccess["sourceAccess"][number]) =>
-    !providedByRemaining ||
-    providedByRemaining.has(row.name ?? "") ||
-    (row.accountNames ?? []).some((name) => providedByRemaining.has(name));
+    !remaining ||
+    remaining.some(
+      (connection) =>
+        appSourceKeys(row).some((key) => connection.sourceKeys.includes(key)) &&
+        row.active_grant_ids.some((grantId) => connection.grantIds.includes(grantId))
+    );
   const currentRows = app.state === "reading" && !removals.has("all")
     ? app.sourceAccess.filter(row => row.in_force && !removals.has(JSON.stringify(row.source)) && stillProvided(row))
     : [];
@@ -324,10 +383,12 @@ export function groupGrantAccessByApp(
     const issued = registration.sources.map((row) => row.first_issued_at).sort()[0] ?? null;
     (app.connections ??= []).push({
       clientId: registration.client_id,
+      grantIds: [...new Set(live.flatMap((row) => row.active_grant_ids))],
       inForce: live.length > 0,
       lastRead: newestRead(registration.sources.map((row) => row.last_read_at), (value) => value, now)?.at ?? null,
       since: issued,
       sources: [...new Set(live.map((row) => sourceLabel(row as AppAccess["sourceAccess"][number])))],
+      sourceKeys: [...new Set(live.flatMap((row) => appSourceKeys(row as AppAccess["sourceAccess"][number])))],
     });
     for (const row of registration.sources) {
       const inForce = row.in_force && (!row.expires_at || Date.parse(row.expires_at) > now);
@@ -467,8 +528,13 @@ export function groupGrantAccessByApp(
     // other than the verified app's address; returning to that address is not a reason to doubt it.
     const sameName = verifiedApps.filter((other) => nameKey(other.name) === appName);
     // One predicate for both: a verified app of this name that is reading now and sits at this address. Another
-    // verified app at the same address, or a stopped one of this name, vouches for nothing.
-    const vouchedFor = sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
+    // verified app at the same address, or a stopped one of this name, vouches for nothing. And the address is only
+    // evidence when nobody else can be there: the return host is what receives the sign-in, which tells who the app is
+    // only if it is a public host (see `isSharedReturnHost`). A loopback, private or unreadable address never vouches,
+    // however the name and the verified app match.
+    const vouchedFor =
+      !isSharedReturnHost(app.place) &&
+      sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
     app.returnsToVerifiedOrigin = !app.verified && vouchedFor;
     app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !vouchedFor;
   }
