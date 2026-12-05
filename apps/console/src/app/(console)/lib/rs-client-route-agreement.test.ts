@@ -82,15 +82,18 @@ test("getRecord sends the stored id as connection_id when the owner listing has 
   assert.equal(recordUrls[0]?.searchParams.has("instance_id"), false);
 });
 
+let listingInit: RequestInit | undefined;
+
 /** A fetch stub: the owner listing answers with `listing`, every other path is recorded and answers a record. */
 function stubFetch(
   t: TestContext,
   listing: () => Response | Promise<Response>
 ): URL[] {
   const recordUrls: URL[] = [];
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.pathname === "/v1/owner/connections") {
+      listingInit = init;
       return await listing();
     }
     recordUrls.push(url);
@@ -160,3 +163,74 @@ test("getRecord uses the owner listing's handle when it has one", async (t) => {
   assert.equal(recordUrls[0]?.searchParams.get("instance_id"), "inst_handle");
   assert.equal(recordUrls[0]?.searchParams.has("connection_id"), false);
 });
+
+const malformedListings: Array<[string, unknown]> = [
+  ["data is an object", { data: {} }],
+  ["data is a string", { data: "rows" }],
+  ["a row is null", { data: [null] }],
+  ["a row is a number", { data: [42] }],
+  ["a matching row has an object instance_id", { data: [{ connection_id: "cin_stored", instance_id: { evil: 1 } }] }],
+  ["a matching row has an empty instance_id", { data: [{ connection_id: "cin_stored", instance_id: "" }] }],
+  ["the body is an array", [{ connection_id: "cin_stored", instance_id: "inst_handle" }]],
+];
+
+for (const [label, body] of malformedListings) {
+  test(`getRecord ignores a well-formed JSON listing that is malformed: ${label}`, async (t) => {
+    const { getRecord } = await client;
+    const recordUrls = stubFetch(t, () => Response.json(body));
+    await getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" });
+    assert.equal(recordUrls[0]?.searchParams.get("connection_id"), "cin_stored");
+    assert.equal(recordUrls[0]?.searchParams.has("instance_id"), false, "no unvalidated value is forwarded");
+  });
+}
+
+test("getRecord skips a malformed row and still uses a valid matching row", async (t) => {
+  const { getRecord } = await client;
+  const recordUrls = stubFetch(t, () =>
+    Response.json({ data: [null, 7, { connection_id: "cin_stored", instance_id: "inst_handle" }] })
+  );
+  await getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" });
+  assert.equal(recordUrls[0]?.searchParams.get("instance_id"), "inst_handle");
+});
+
+test("the owner listing is fetched without following redirects", async (t) => {
+  const { getRecord } = await client;
+  listingInit = undefined;
+  stubFetch(t, () => Response.json({ data: [] }));
+  await getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" });
+  assert.equal(listingInit?.redirect, "manual");
+});
+
+for (const status of [301, 302, 303, 307, 308]) {
+  test(`getRecord rethrows a ${status} redirect from the owner listing instead of falling back`, async (t) => {
+    const { getRecord } = await client;
+    const recordUrls = stubFetch(t, () => new Response(null, { headers: { location: "/owner/login" }, status }));
+    await assert.rejects(
+      getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" }),
+      (error: unknown) => error instanceof ResourceServerHttpError && error.status === status
+    );
+    assert.equal(recordUrls.length, 0);
+  });
+}
+
+test("getRecord rethrows a 200 HTML page from the owner listing instead of treating it as malformed data", async (t) => {
+  const { getRecord } = await client;
+  const recordUrls = stubFetch(
+    t,
+    () => new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" }, status: 200 })
+  );
+  await assert.rejects(getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" }), SyntaxError);
+  assert.equal(recordUrls.length, 0);
+});
+
+for (const status of [400, 409, 429]) {
+  test(`getRecord rethrows ${status} from the owner listing: only the listed statuses fall back`, async (t) => {
+    const { getRecord } = await client;
+    const recordUrls = stubFetch(t, () => new Response("no", { status }));
+    await assert.rejects(
+      getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" }),
+      (error: unknown) => error instanceof ResourceServerHttpError && error.status === status
+    );
+    assert.equal(recordUrls.length, 0);
+  });
+}

@@ -212,7 +212,11 @@ export interface ConnectorManifest {
 
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
+async function authedFetch(
+  path: string,
+  params?: Record<string, string | string[] | number | undefined | null>,
+  options: { redirect?: RequestRedirect } = {}
+) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -232,6 +236,7 @@ async function authedFetch(path: string, params?: Record<string, string | string
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -476,30 +481,41 @@ export async function listExploreRecordBuckets(opts: {
   };
 }
 
+/** The statuses of the owner listing that say nothing about the owner's access: only these fall back. */
+const LISTING_FALLBACK_STATUSES: ReadonlySet<number> = new Set([404, 500, 502, 503]);
+
 /**
  * The per-app instance handle the owner listing gives a stored connection id, or undefined when it has none or the
- * listing cannot be read for a reason that says nothing about the owner's access (a server error, an unreachable
- * server, an unexpected body): the caller then sends the stored id as `connection_id`, as it did before handles.
- * An auth error (401, 403) or a failed session check is not a lookup failure and is thrown, so opening a record
- * never falls back to the stored id on behalf of a caller the server refused.
+ * listing is down: a 404, 500, 502 or 503, or an unreachable server, or a body that is JSON but not a list of rows
+ * with a usable handle. The caller then sends the stored id as `connection_id`, as it did before handles. Every
+ * other outcome is thrown, so opening a record never falls back on behalf of a caller the server refused: a 401 or
+ * 403, any other status (400, 409, 429), a failed session check, a redirect (the listing is fetched without
+ * following them, so a login redirect arrives as a 3xx and is not read as a page), and a body that is not JSON.
  */
 async function lookupOwnerInstanceHandle(connectorId: string, connectionId: string): Promise<string | undefined> {
+  let listing: unknown;
   try {
-    const listing = (await authedFetch("/v1/owner/connections", { connector_id: connectorId })) as {
-      data?: Array<{ connection_id: string; instance_id?: string }>;
-    } | null;
-    return listing?.data?.find((connection) => connection.connection_id === connectionId)?.instance_id;
+    listing = await authedFetch("/v1/owner/connections", { connector_id: connectorId }, { redirect: "manual" });
   } catch (err) {
-    const refused = err instanceof ResourceServerHttpError && (err.status === 401 || err.status === 403);
-    const lookupFailed =
-      (err instanceof ResourceServerHttpError && !refused) ||
-      err instanceof ReferenceServerUnreachableError ||
-      err instanceof SyntaxError;
-    if (lookupFailed) {
+    const down =
+      (err instanceof ResourceServerHttpError && LISTING_FALLBACK_STATUSES.has(err.status)) ||
+      err instanceof ReferenceServerUnreachableError;
+    if (down) {
       return undefined;
     }
     throw err;
   }
+  const rows = (listing as { data?: unknown } | null)?.data;
+  if (!Array.isArray(rows)) {
+    return undefined;
+  }
+  for (const row of rows) {
+    if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
+      const handle = (row as { instance_id?: unknown }).instance_id;
+      return typeof handle === "string" && handle !== "" ? handle : undefined;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -618,6 +634,7 @@ export async function searchRecordsLexical(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -681,6 +698,7 @@ export async function searchRecordsSemantic(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -771,6 +789,7 @@ export async function searchRecordsHybrid(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
