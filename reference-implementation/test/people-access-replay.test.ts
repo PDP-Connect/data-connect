@@ -53,7 +53,9 @@ import {
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
-	COUNT_ORACLE,
+	COUNT_ROUTES,
+	decodeCount,
+	type CountEvidence,
 	type Judgement,
 	type Observation,
 	type RouteClass,
@@ -344,41 +346,84 @@ test("the judge never calls an answer green when A's own control saw none of A's
 	assert.equal(judge("person", key, observation({ bodyEmpty: true })).kind, "green");
 });
 
-test("a count route is green only when each person's decoded count is the one the seed gives them", () => {
-	for (const [key, oracle] of COUNT_ORACLE) {
-		assert.notEqual(oracle.A, oracle.B, `${key}: the seed gives the two people different amounts`);
-		const seen = (over: Partial<Observation>): Observation =>
-			observation({ bodyDiffers: true, countA: oracle.A, countB: oracle.B, ownSaw: [], ...over });
-		assert.equal(judge("person", key, seen({})).kind, "green", `${key}: both counts are the seed's`);
-		// B's count is A's: B reads A's scope, whatever else differs in the text.
-		assert.equal(judge("person", key, seen({ countB: oracle.A })).kind, "leak", `${key}: B holds A's amount`);
-		// Unrelated metadata differs, the counts are equal or missing: never a pass.
-		assert.equal(judge("person", key, seen({ countA: oracle.B, countB: oracle.B })).kind, "undriven", `${key}: A's control is not A's amount`);
-		assert.equal(judge("person", key, without(without(seen({}), "countA"), "countB")).kind, "undriven", `${key}: no count at all`);
-		assert.equal(judge("person", key, without(seen({}), "countB")).kind, "undriven", `${key}: B's count is missing`);
-		assert.equal(judge("person", key, seen({ countB: oracle.B + 100 })).kind, "undriven", `${key}: B's count is nobody's`);
-		assert.equal(judge("person", key, seen({ bodyDiffers: false })).kind, "green", `${key}: the text is not the proof, the counts are`);
-		// A's names in the control do not stand in for the count.
-		assert.equal(judge("person", key, without(seen({ ownSaw: ["a"] }), "countA")).kind, "undriven", `${key}: the names are not the count`);
-		// A refusal needs A's own count to have matched the seed.
-		assert.equal(judge("person", key, observation({ countA: oracle.A, ownSaw: [], status: 404 })).kind, "refused", `${key}: refused with A's count seen`);
-		assert.equal(judge("person", key, observation({ ownSaw: ["a"], status: 404 })).kind, "undriven", `${key}: refused, A's count never seen`);
-		assert.equal(judge("person", key, observation({ countA: oracle.B, ownSaw: [], status: 404 })).kind, "undriven", `${key}: refused, A's count is not A's`);
+/** Evidence for a count route in which the seed holds A 3 items and B 2, and every probe behaved. */
+const countsOf = (over: Partial<CountEvidence> = {}): CountEvidence => ({
+	A: 3,
+	B: 2,
+	aAfterAddA: 4,
+	bAfterAddA: 2,
+	bAfterAddB: 3,
+	storedA: 3,
+	storedB: 2,
+	...over,
+});
+
+test("a count route is green only when an item added to A leaves B put and an item added to B raises it by one", () => {
+	for (const key of COUNT_ROUTES.keys()) {
+		const seen = (over: Partial<CountEvidence> = {}, rest: Partial<Observation> = {}): Observation =>
+			observation({ bodyDiffers: true, counts: countsOf(over), ownSaw: [], ...rest });
+		assert.equal(judge("person", key, seen()).kind, "green", `${key}: both probes behaved`);
+		// B's total mixes one of A's items and one of B's: it is 2, as B's own would be, until an item is added to A.
+		assert.equal(judge("person", key, seen({ B: 2, bAfterAddA: 3, bAfterAddB: 4, storedB: 1 })).kind, "leak", `${key}: B counts A's item`);
+		assert.equal(judge("person", key, seen({ B: 2, bAfterAddA: 3, bAfterAddB: 4, storedB: 2 })).kind, "leak", `${key}: B counts A's item, the totals agree`);
+		// A's count equal to B's is no proof of a leak while B does not move.
+		assert.equal(judge("person", key, seen({ A: 3, B: 3, storedA: 3, storedB: 3, aAfterAddA: 4, bAfterAddA: 3, bAfterAddB: 4 })).kind, "green", `${key}: equal totals alone are not a leak`);
+		// Anything the probes did not see is undriven, not green, whatever else differs in the text.
+		for (const missing of ["A", "B", "storedA", "storedB", "aAfterAddA", "bAfterAddA", "bAfterAddB"] as const)
+			assert.equal(judge("person", key, seen({ [missing]: undefined })).kind, "undriven", `${key}: no ${missing}`);
+		assert.equal(judge("person", key, observation({ bodyDiffers: true, ownSaw: [] })).kind, "undriven", `${key}: no probe at all`);
+		assert.equal(judge("person", key, seen({}, { bodyDiffers: false })).kind, "green", `${key}: the text is not the proof`);
+		// The control must be what the store holds, and A's own add must show in A's answer.
+		assert.equal(judge("person", key, seen({ A: 2 })).kind, "undriven", `${key}: A's answer is not what the store holds for A`);
+		assert.equal(judge("person", key, seen({ aAfterAddA: 3 })).kind, "undriven", `${key}: A's added item was not counted`);
+		assert.equal(judge("person", key, seen({ bAfterAddB: 2 })).kind, "undriven", `${key}: B's added item was not counted`);
+		assert.equal(judge("person", key, seen({ bAfterAddB: 5 })).kind, "undriven", `${key}: B moved by more than one`);
+		assert.equal(judge("person", key, seen({ storedB: 1 })).kind, "undriven", `${key}: B's total is not what the store holds for B`);
+		// A's names in the control do not stand in for the probes.
+		assert.equal(judge("person", key, observation({ ownSaw: ["a"] })).kind, "undriven", `${key}: names are not counts`);
+		// A refusal needs A's own count to match the store.
+		const refusal = (counts: CountEvidence | undefined): Observation => observation({ ...(counts ? { counts } : {}), ownSaw: ["a"], status: 404 });
+		assert.equal(judge("person", key, refusal({ A: 3, storedA: 3 })).kind, "refused", `${key}: refused with A's count seen`);
+		assert.equal(judge("person", key, refusal(undefined)).kind, "undriven", `${key}: refused, A's count never seen`);
+		assert.equal(judge("person", key, refusal({ A: 2, storedA: 3 })).kind, "undriven", `${key}: refused, A's count is not the store's`);
 	}
 });
 
-test("a count is decoded from the body the route sends, and from nothing else", () => {
-	const decode = (key: string, body: unknown) => (COUNT_ORACLE.get(key) as { decode(body: unknown): number | undefined }).decode(body);
-	assert.equal(decode("AS GET /_ref/dataset/summary", { record_count: 3 }), 3);
-	assert.equal(decode("AS GET /_ref/dataset/summary", { record_count: "3" }), undefined);
-	assert.equal(decode("AS GET /_ref/dataset/summary", null), undefined);
-	assert.equal(decode("AS GET /_ref/dataset/summary/streams", { streams: [{ record_count: 1 }, { record_count: 2 }] }), 3);
-	assert.equal(decode("AS GET /_ref/dataset/summary/streams", { streams: [{ record_count: 1 }, {}] }), undefined);
-	assert.equal(decode("AS GET /_ref/dataset/top", { rows: [{ record_count: 3, scope: "connection" }, { record_count: 9, scope: "stream" }] }), 3);
-	assert.equal(decode("AS GET /_ref/dataset/size", { rows: [{ record_count: 2 }] }), 2);
+test("a count is decoded only from a success, only as a whole non-negative number, and every row must be readable", () => {
+	const decode = (key: string, body: unknown, status: number | "error" = 200) => decodeCount(key, { body, status });
+	const summary = "AS GET /_ref/dataset/summary";
+	assert.equal(decode(summary, { record_count: 3 }), 3);
+	assert.equal(decode(summary, { record_count: 0 }), 0);
+	// An error body that holds the field is not a count.
+	for (const status of [400, 401, 403, 404, 500, "error" as const])
+		assert.equal(decode(summary, { record_count: 3 }, status), undefined, `status ${status}`);
+	for (const bad of ["3", 2.5, -1, Number.NaN, Number.POSITIVE_INFINITY, null, undefined, 1e30])
+		assert.equal(decode(summary, { record_count: bad }), undefined, `${String(bad)}`);
+	assert.equal(decode(summary, null), undefined);
+	// Fractions and negatives that would add up to the expected total are no count.
+	const streams = "AS GET /_ref/dataset/summary/streams";
+	assert.equal(decode(streams, { streams: [{ record_count: 1 }, { record_count: 2 }] }), 3);
+	assert.equal(decode(streams, { streams: [{ record_count: 1.5 }, { record_count: 1.5 }] }), undefined);
+	assert.equal(decode(streams, { streams: [{ record_count: 4 }, { record_count: -1 }] }), undefined);
+	assert.equal(decode(streams, { streams: [{ record_count: 1 }, {}] }), undefined);
+	assert.equal(decode(streams, { streams: [{ record_count: 1 }, "row"] }), undefined);
+	assert.equal(decode(streams, { streams: {} }), undefined);
+	// The top rows: a connection row must hold a count; another scope is skipped only when it says what scope it is.
+	const top = "AS GET /_ref/dataset/top";
+	const row = (record_count: unknown, scope?: unknown) => ({ ...(scope === undefined ? {} : { scope }), record_count });
+	assert.equal(decode(top, { rows: [row(3, "connection"), row(9, "stream")] }), 3);
+	assert.equal(decode(top, { rows: [row(3, "connection"), row("x", "stream")] }), 3, "a row of another scope is not counted, so its count is not read");
+	assert.equal(decode(top, { rows: [row(3, "connection"), row(9)] }), undefined, "a row that does not say its scope is unparsed");
+	assert.equal(decode(top, { rows: [row(3, "connection"), "row"] }), undefined);
+	assert.equal(decode(top, { rows: [row(1.5, "connection"), row(1.5, "connection")] }), undefined);
+	assert.equal(decode("AS GET /_ref/dataset/size", { rows: [{ record_count: 2 }, { record_count: 0 }] }), 2);
+	assert.equal(decode("AS GET /_ref/dataset/size", { rows: [{ record_count: 2 }, { record_count: "0" }] }), undefined);
 	assert.equal(decode("AS GET /_ref/grant-packages/count", { count: 2 }), 2);
-	assert.equal(decode("AS GET /_ref/explore/records/buckets", { buckets: [{ count: 7 }], extent: { count: 2 } }), 2);
-	assert.equal(decode("AS GET /_ref/explore/records/buckets", { buckets: [{ count: 7 }] }), undefined);
+	assert.equal(decode("AS GET /_ref/grant-packages/count", { count: -2 }), undefined);
+	const buckets = "AS GET /_ref/explore/records/buckets";
+	assert.equal(decode(buckets, { buckets: [{ count: 7 }], extent: { count: 2 } }), 2);
+	assert.equal(decode(buckets, { buckets: [{ count: 7 }] }), undefined);
+	assert.equal(decode(buckets, { extent: { count: 0.5 } }), undefined);
 });
 
 test("a state that could not be read after a call is undriven unless a leak was seen on its own", () => {
@@ -481,11 +526,10 @@ test("a GET is refused or green only when A's own answer on this route held A's 
 		"undriven",
 	);
 	// The only exception is a route with a declared count oracle, and its witness is A's decoded count, not a marker.
-	const counted = [...COUNT_ORACLE.keys()][0] as string;
-	const countedA = (COUNT_ORACLE.get(counted) as { A: number }).A;
+	const counted = [...COUNT_ROUTES.keys()][0] as string;
 	assert.equal(judge("person", counted, observation({ ownSaw: [], status: 403 })).kind, "undriven");
-	assert.equal(judge("person", counted, observation({ ownSaw: [], status: 403, countA: countedA })).kind, "refused");
-	assert.equal(judge("admin", counted, observation({ ownSaw: [], status: 403, countA: countedA })).kind, "refused");
+	assert.equal(judge("person", counted, observation({ counts: { A: 3, storedA: 3 }, ownSaw: [], status: 403 })).kind, "refused");
+	assert.equal(judge("admin", counted, observation({ counts: { A: 3, storedA: 3 }, ownSaw: [], status: 403 })).kind, "refused");
 	// A write has no own control to read; its proof is A's state and the unknown-id comparison.
 	assert.equal(judge("person", "AS POST /example", observation({ ownSaw: [], status: 404 })).kind, "refused");
 	assert.equal(judge("admin", "AS POST /example", observation({ ownSaw: [], status: 403 })).kind, "refused");
@@ -584,6 +628,43 @@ test("the sign-in proof reads the first answer, redirect included, and never fol
 		assert.equal(await read("/redirect-with-nothing"), "unavailable", "a redirect with no marker is no answer, not a refusal");
 		assert.equal(await read("/moved"), "kept_out", "a plain answer with none of the marker kept the reader out");
 		assert.equal(judgeSeam({ aReadsA: "read", bHoldsAsBearer: false, bReadsA: await read("/marker-in-location"), bReadsB: "read" }).kind, "leak");
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});
+
+test("the sign-in proof reads the headers of the first answer before its body, and an unreadable body does not undo them", async () => {
+	const marker = "private to a";
+	const server = createServer((request, response) => {
+		const cut = () => {
+			// Promises 100 bytes, sends one, and drops the connection: the body fails.
+			response.write("x");
+			setImmediate(() => response.destroy());
+		};
+		switch (request.url) {
+			case "/marker-in-location-then-abort":
+				response.writeHead(302, { "Content-Length": "100", Location: `/moved?note=${encodeURIComponent(marker)}` });
+				cut();
+				return;
+			case "/marker-in-link-then-abort":
+				response.writeHead(500, { "Content-Length": "100", Link: `</x?note=${marker}>; rel="next"` });
+				cut();
+				return;
+			case "/clean-headers-then-abort":
+				response.writeHead(200, { "Content-Length": "100", "Content-Type": "application/json" });
+				cut();
+				return;
+			default:
+				response.writeHead(404).end();
+		}
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const { port } = server.address() as { port: number };
+		const read = (path: string) => readAsSeam(`http://127.0.0.1:${port}${path}`, "bearer", marker);
+		assert.equal(await read("/marker-in-location-then-abort"), "marker_in_error", "a marker in Location is a marker out, whatever the body does");
+		assert.equal(await read("/marker-in-link-then-abort"), "marker_in_error", "so is one in an error's Link header");
+		assert.equal(await read("/clean-headers-then-abort"), "unavailable", "only an unreadable body with clean headers is an outage");
 	} finally {
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}

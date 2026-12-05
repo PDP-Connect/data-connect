@@ -29,7 +29,7 @@ import {
 	createRequestManualUploadArtifactStore,
 	createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { createPeopleStore } from "../../../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
@@ -143,9 +143,8 @@ export interface Observation {
 	readonly bodyDiffers?: boolean;
 	/** B's answer has no body at all. */
 	readonly bodyEmpty?: boolean;
-	/** The count a `COUNT_ORACLE` route's own answer to A decodes to, and B's answer to; undefined when none. */
-	readonly countA?: number;
-	readonly countB?: number;
+	/** What the count probes of a `COUNT_ROUTES` route showed; absent for every other route. */
+	readonly counts?: CountEvidence;
 	/** A's own state could not be read after a failed call, so a clean-looking answer proves nothing. */
 	readonly stateUnknown?: boolean;
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
@@ -206,69 +205,112 @@ const SESSION_ENDING =
 const COLLECTOR_CREDENTIAL_ROUTE =
 	/^\/_ref\/device-exporters\/:deviceId\/(heartbeat|ingest-batches|self-revoke|source-instances\/)/;
 
-/** The sum of one numeric field over the rows of a list, or undefined when the list or a value is not there. */
-function sumOf(rows: unknown, field: string, keep: (row: Record<string, unknown>) => boolean = () => true): number | undefined {
+/** A count a route sends: a non-negative whole number. A fraction, a negative, a string or a missing field is no count. */
+function wholeCount(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+const fieldOf = (body: unknown, field: string): unknown =>
+	typeof body === "object" && body !== null ? (body as Record<string, unknown>)[field] : undefined;
+
+/**
+ * The sum of `record_count` over the rows of a list. Every row must be an object, and every row that is counted must hold
+ * a whole `record_count`: one that cannot be read makes the whole count unknown, never a smaller total.
+ * A row `skip` says is not counted still has to be an object that `skip` can read.
+ */
+function sumRows(rows: unknown, skip: (row: Record<string, unknown>) => boolean | undefined = () => false): number | undefined {
 	if (!Array.isArray(rows)) return undefined;
 	let total = 0;
 	for (const row of rows) {
 		if (typeof row !== "object" || row === null) return undefined;
-		if (!keep(row as Record<string, unknown>)) continue;
-		const value = (row as Record<string, unknown>)[field];
-		if (typeof value !== "number") return undefined;
-		total += value;
+		const skipped = skip(row as Record<string, unknown>);
+		if (skipped === undefined) return undefined;
+		if (skipped) continue;
+		const count = wholeCount((row as Record<string, unknown>).record_count);
+		if (count === undefined) return undefined;
+		total += count;
 	}
 	return total;
 }
 
-const numberAt = (body: unknown, field: string): number | undefined => {
-	const value = (body as Record<string, unknown> | null)?.[field];
-	return typeof value === "number" ? value : undefined;
-};
+/** What a count counts, so the store can say how many items each person holds: `records` is every current record of the person's connection. */
+export type CountedKind = "records" | "messages" | "packages";
 
 /**
- * A route that answers with a count of the caller's own data. The seed gives A and B different amounts that are
- * both known (`seedPerson`: A holds three records, grant packages and bucketed messages more than B), so the
- * answer is decoded and compared with the amount the seed gives that person. A route is refused or green only when
- * A's own answer decodes to `A` and, for a success, B's decodes to `B`; an answer with another amount, or none,
- * proves nothing, and B's decoding to A's amount is a leak. A difference in the text of the two answers is never
- * the proof: any unrelated field can differ.
+ * A route that answers with a count of the caller's own data. A count says how many items B saw, not which, so the
+ * count is never the proof alone. Two probes make it one: one item is added to A only, and B's answer must not move;
+ * one item is added to B only, and B's answer must rise by one. A's own answer must rise by one for A's item, so the
+ * probe is not blind to what it adds. Every answer the probes use must be a success that decodes to a count. What
+ * the store holds for each person is counted in the store, not written in.
  */
-export interface CountOracle {
-	/** A's expected count, and B's: different, both from the seed. */
-	readonly A: number;
-	readonly B: number;
+export interface CountRoute {
+	/** The kind of item the route counts, and so the kind the probes add. */
+	readonly counts: CountedKind;
 	/** The count a response body holds, or undefined when the body does not hold one. */
 	readonly decode: (body: unknown) => number | undefined;
 }
 
-export const COUNT_ORACLE: ReadonlyMap<string, CountOracle> = new Map<string, CountOracle>([
-	// The summary's record count; the streams' record counts added up; the connection rows' record counts added up.
-	["AS GET /_ref/dataset/summary", { A: 3, B: 2, decode: (body) => numberAt(body, "record_count") }],
-	[
-		"AS GET /_ref/dataset/summary/streams",
-		{ A: 3, B: 2, decode: (body) => sumOf((body as { streams?: unknown } | null)?.streams, "record_count") },
-	],
+export const COUNT_ROUTES: ReadonlyMap<string, CountRoute> = new Map<string, CountRoute>([
+	["AS GET /_ref/dataset/summary", { counts: "records", decode: (body) => wholeCount(fieldOf(body, "record_count")) }],
+	// The streams' record counts added up.
+	["AS GET /_ref/dataset/summary/streams", { counts: "records", decode: (body) => sumRows(fieldOf(body, "streams")) }],
+	// The connection rows only; a row of any other scope must still say what scope it is.
 	[
 		"AS GET /_ref/dataset/top",
 		{
-			A: 3,
-			B: 2,
+			counts: "records",
 			decode: (body) =>
-				sumOf((body as { rows?: unknown } | null)?.rows, "record_count", (row) => row.scope === "connection"),
+				sumRows(fieldOf(body, "rows"), (row) => (typeof row.scope === "string" ? row.scope !== "connection" : undefined)),
 		},
 	],
-	[
-		"AS GET /_ref/dataset/size",
-		{ A: 3, B: 2, decode: (body) => sumOf((body as { rows?: unknown } | null)?.rows, "record_count") },
-	],
-	// Packages seeded for A and for B.
-	["AS GET /_ref/grant-packages/count", { A: 2, B: 1, decode: (body) => numberAt(body, "count") }],
+	["AS GET /_ref/dataset/size", { counts: "records", decode: (body) => sumRows(fieldOf(body, "rows")) }],
+	["AS GET /_ref/grant-packages/count", { counts: "packages", decode: (body) => wholeCount(fieldOf(body, "count")) }],
 	// The messages stream's records in the extent of the time buckets.
 	[
 		"AS GET /_ref/explore/records/buckets",
-		{ A: 2, B: 1, decode: (body) => numberAt((body as { extent?: unknown } | null)?.extent, "count") },
+		{ counts: "messages", decode: (body) => wholeCount(fieldOf(fieldOf(body, "extent"), "count")) },
 	],
 ]);
+
+/** A count route's answer is read only when it is a success: an error body that holds the field is not a count. */
+export function decodeCount(key: string, answer: { readonly body: unknown; readonly status: number | "error" }): number | undefined {
+	return typeof answer.status === "number" && answer.status >= 200 && answer.status < 300
+		? COUNT_ROUTES.get(key)?.decode(answer.body)
+		: undefined;
+}
+
+/** What the probes of one count route showed, each a decoded success or undefined. */
+export interface CountEvidence {
+	/** A's own answer, and B's, before anything was added; and what the store holds for each. */
+	readonly A?: number | undefined;
+	readonly B?: number | undefined;
+	readonly storedA?: number | undefined;
+	readonly storedB?: number | undefined;
+	/** After one item was added to A only: A's own answer and B's. */
+	readonly aAfterAddA?: number | undefined;
+	readonly bAfterAddA?: number | undefined;
+	/** After one item was added to B only: B's answer. */
+	readonly bAfterAddB?: number | undefined;
+}
+
+/** What a count route's evidence proves, in the order it is checked, or null when it proves B green. */
+function countVerdict(c: CountEvidence | undefined): Judgement {
+	const undriven = (detail: string): Judgement => ({ detail, kind: "undriven" });
+	if (!c) return undriven("no count probe ran for this route");
+	const { A, B, storedA, storedB, aAfterAddA, bAfterAddA, bAfterAddB } = c;
+	if (A === undefined || B === undefined || storedA === undefined || storedB === undefined)
+		return undriven("A's or B's own answer did not decode to a count, or the store held none");
+	if (aAfterAddA === undefined || bAfterAddA === undefined || bAfterAddB === undefined)
+		return undriven("an answer after an added item was not a decoded success, so the probe saw nothing");
+	if (A !== storedA) return undriven(`A's own answer counts ${A}, the store holds ${storedA} for A: the control is not what it should be`);
+	if (aAfterAddA !== A + 1) return undriven(`one item added to A moved A's own answer from ${A} to ${aAfterAddA}: B staying put would prove nothing`);
+	if (bAfterAddA !== B)
+		return { detail: `one item added to A only moved B's answer from ${B} to ${bAfterAddA}`, kind: "leak" };
+	if (B !== storedB) return undriven(`B's answer counts ${B}, the store holds ${storedB} for B`);
+	if (bAfterAddB !== bAfterAddA + 1)
+		return undriven(`one item added to B moved B's answer from ${bAfterAddA} to ${bAfterAddB}: the route does not count it`);
+	return { detail: `an item added to A left B's count at ${B}; an item added to B raised it by one`, kind: "green" };
+}
 
 const REFUSAL = new Set([401, 403, 404]);
 /** An answer that says what the route did or refused: a success, a redirect or a refusal. */
@@ -425,6 +467,24 @@ interface Targets extends PersonTargets {
  * names the other person's things, and every selector names a real object.
  * Only A's ids are used to build requests; both people's names are watched for.
  */
+/** One more grant package of a person: the item the package count route counts. */
+function addPackage(P: Person, purpose: string): Promise<{ package_id?: string }> {
+	return createHostedMcpGrantPackage({
+		authorizationDetails: [
+			{
+				access_mode: "continuous",
+				purpose_code: "https://pdpp.dev/purpose/personalization",
+				purpose_description: purpose,
+				source: { id: gmailManifest().source.id, kind: "connector" },
+				streams: [{ fields: ["id", "subject"], instance_ids: [P.connectionId], name: "messages" }],
+				type: "https://pdpp.dev/data-access",
+			},
+		],
+		clientId: P.app.clientId,
+		subjectId: P.subject,
+	}) as Promise<{ package_id?: string }>;
+}
+
 async function seedPerson(
 	world: PeopleWorld,
 	caller: Caller,
@@ -535,27 +595,7 @@ async function seedPerson(
 		).body as { data?: { token_id_public?: string }[] };
 		ids.tokenIdPublic = tokens.data?.[0]?.token_id_public ?? "no-token";
 	}
-	const makePackage = (purpose: string) =>
-		createHostedMcpGrantPackage({
-		authorizationDetails: [
-			{
-				access_mode: "continuous",
-				purpose_code: "https://pdpp.dev/purpose/personalization",
-				purpose_description: purpose,
-				source: { id: gmailManifest().source.id, kind: "connector" },
-				streams: [
-					{
-						fields: ["id", "subject"],
-						instance_ids: [P.connectionId],
-						name: "messages",
-					},
-				],
-				type: "https://pdpp.dev/data-access",
-			},
-		],
-		clientId: P.app.clientId,
-		subjectId: P.subject,
-	});
+	const makePackage = (purpose: string) => addPackage(P, purpose);
 	// A holds two packages and B one, for the count routes.
 	if (P.id === "A") await makePackage("second package of A");
 	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string };
@@ -954,7 +994,24 @@ export async function driveRoutes(
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
 	const out = new Map<string, Observation>();
+	let countsProbed = false;
+	const probeCounts = async () => {
+		countsProbed = true;
+		const evidence = await countProbes(
+			world,
+			callerA,
+			callerB,
+			ordered.filter((key) => COUNT_ROUTES.has(key)).map((key) => ({ key, request: build(key, world, targets) })),
+		);
+		for (const [key, counts] of evidence) {
+			const seen = out.get(key);
+			if (seen) out.set(key, { ...seen, counts });
+		}
+	};
 	for (const key of ordered) {
+		// The probes add items to both people's own connections and need both signed in: they run after the reads and
+		// before the first route that changes anything, since a later route may revoke a connection or end a session.
+		if (!countsProbed && rank(key) >= 1) await probeCounts();
 		const request = build(key, world, targets);
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
@@ -1047,13 +1104,6 @@ export async function driveRoutes(
 				);
 				partial.ownSaw = ownSaw;
 				partial.ownSawB = ownSawB;
-				const oracle = COUNT_ORACLE.get(key);
-				if (oracle) {
-					const countA = oracle.decode(own.body);
-					const countB = oracle.decode(response.body);
-					if (countA !== undefined) partial.countA = countA;
-					if (countB !== undefined) partial.countB = countB;
-				}
 			}
 			let anonStatus: number | undefined;
 			let anonLeaked: string[] = [];
@@ -1076,8 +1126,6 @@ export async function driveRoutes(
 				partial.anonLeaked = anonLeaked;
 			}
 			out.set(key, {
-				...(partial.countA === undefined ? {} : { countA: partial.countA }),
-				...(partial.countB === undefined ? {} : { countB: partial.countB }),
 				ownSawB,
 				...(adminStatus === undefined ? {} : { adminStatus }),
 				anonLeaked,
@@ -1108,7 +1156,83 @@ export async function driveRoutes(
 			out.set(key, observationAfterFailure(partial, changedAfter));
 		}
 	}
+	if (!countsProbed) await probeCounts();
 	return out;
+}
+
+/** What the store holds of one kind for a person: counted in the store, so no number is written in. */
+async function storedCount(kind: CountedKind, P: Person): Promise<number | undefined> {
+	const rows = await sqlAll<{ n: number | string }>(
+		kind === "packages"
+			? "SELECT COUNT(*) AS n FROM grant_packages WHERE subject_id = ?"
+			: `SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ?${kind === "messages" ? " AND stream = 'messages'" : ""}`,
+		[kind === "packages" ? P.subject : P.connectionId],
+	);
+	return wholeCount(Number(rows[0]?.n));
+}
+
+/** One more message in a person's own connection, written as the person: the item the record routes count. */
+async function addMessage(caller: Caller, P: Person, key: string, at: string): Promise<boolean> {
+	const answer = await caller.send("RS", `/v1/ingest/messages?connector_id=gmail&connector_instance_id=${P.connectionId}`, {
+		body: `${JSON.stringify({
+			data: { id: key, received_at: at, subject: `probe of ${P.id}`, thread_id: `t_${P.id.toLowerCase()}` },
+			emitted_at: at,
+			key,
+		})}\n`,
+		headers: { "Content-Type": "application/x-ndjson" },
+		method: "POST",
+	});
+	return ok(answer.status);
+}
+
+/**
+ * The count probes (see `CountRoute`). Each route is asked as A and as B before anything is added, after one item is added
+ * to A only, and after one item is added to B only; each answer must be a success that decodes to a count, or it is
+ * left out and the route stays undriven.
+ */
+async function countProbes(
+	world: PeopleWorld,
+	callerA: Caller,
+	callerB: Caller,
+	routes: readonly { key: string; request: BuiltRequest }[],
+): Promise<Map<string, CountEvidence>> {
+	const A = world.people.A;
+	const B = world.people.B;
+	const ask = async (caller: Caller, { key, request }: { key: string; request: BuiltRequest }) =>
+		decodeCount(
+			key,
+			await caller.send(request.listener, request.path, { headers: request.headers, method: "GET" }, request.credential),
+		);
+	const result = new Map<string, CountEvidence>();
+	const groups: readonly CountedKind[] = ["records", "packages"];
+	for (const group of groups) {
+		const kinds: readonly CountedKind[] = group === "records" ? ["records", "messages"] : ["packages"];
+		const mine = routes.filter(({ key }) => kinds.includes((COUNT_ROUTES.get(key) as CountRoute).counts));
+		if (mine.length === 0) continue;
+		const before = new Map<string, { A?: number | undefined; B?: number | undefined }>();
+		// What the store holds before anything is added: the control's answer must equal it.
+		const stored = new Map<CountedKind, { A?: number | undefined; B?: number | undefined }>();
+		for (const kind of kinds) stored.set(kind, { A: await storedCount(kind, A), B: await storedCount(kind, B) });
+		for (const route of mine) before.set(route.key, { A: await ask(callerA, route), B: await ask(callerB, route) });
+		const addedToA = group === "records" ? await addMessage(callerA, A, "msg_a_probe", "2026-04-03T00:00:00Z") : Boolean((await addPackage(A, "probe package of A")).package_id);
+		const afterA = new Map<string, { A?: number | undefined; B?: number | undefined }>();
+		for (const route of mine)
+			afterA.set(route.key, addedToA ? { A: await ask(callerA, route), B: await ask(callerB, route) } : {});
+		const addedToB = group === "records" ? await addMessage(callerB, B, "msg_b_probe", "2026-04-04T00:00:00Z") : Boolean((await addPackage(B, "probe package of B")).package_id);
+		for (const route of mine) {
+			const kind = (COUNT_ROUTES.get(route.key) as CountRoute).counts;
+			result.set(route.key, {
+				A: before.get(route.key)?.A,
+				B: before.get(route.key)?.B,
+				aAfterAddA: afterA.get(route.key)?.A,
+				bAfterAddA: afterA.get(route.key)?.B,
+				bAfterAddB: addedToB ? await ask(callerB, route) : undefined,
+				storedA: stored.get(kind)?.A,
+				storedB: stored.get(kind)?.B,
+			});
+		}
+	}
+	return result;
 }
 
 /**
@@ -1136,18 +1260,17 @@ export function observationAfterFailure(
 /**
  * A GET counts as refused only when A's own answer to the same request, in the same run, held
  * A's marker: otherwise B's refusal is what an empty or unrelated route gives too. A route in
- * `COUNT_ORACLE` is the exception, and its witness is stricter: A's answer must decode to the
- * amount the seed gives A, whatever names it holds. A write has no control to read; its proof is
+ * `COUNT_ROUTES` is the exception, and its witness is stricter: A's answer must decode to the
+ * amount the store holds for A, whatever names it holds. A write has no control to read; its proof is
  * A's state and the answer for an id that names nothing.
  */
 function withoutWitness(key: string, seen: Observation): Judgement | null {
 	if (key.split(" ")[1] !== "GET") return null;
-	const oracle = COUNT_ORACLE.get(key);
-	if (oracle)
-		return seen.countA === oracle.A
+	if (COUNT_ROUTES.has(key))
+		return seen.counts?.A !== undefined && seen.counts.A === seen.counts.storedA
 			? null
 			: {
-					detail: `A's own answer does not decode to the ${oracle.A} the seed gives A (${seen.countA ?? "no count"}), so a refusal for B proves nothing`,
+					detail: `A's own answer counts ${seen.counts?.A ?? "nothing"} where the store holds ${seen.counts?.storedA ?? "nothing"} for A, so a refusal for B proves nothing`,
 					kind: "undriven",
 				};
 	if (seen.ownSaw.length > 0) return null;
@@ -1267,25 +1390,8 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		};
 	}
 	if (ok(seen.status)) {
-		// A count route is judged by the amounts alone: A's answer decodes to A's amount from the seed and
-		// B's to B's. A difference in the text of the two answers is not the proof, since any unrelated
-		// field can differ, and A's names in the control do not stand in for the count.
-		const oracle = method === "GET" ? COUNT_ORACLE.get(key) : undefined;
-		if (oracle) {
-			if (seen.countB === oracle.A)
-				return { detail: `B's answer holds the ${oracle.A} that is A's amount, not B's ${oracle.B}`, kind: "leak" };
-			if (seen.countA !== oracle.A)
-				return {
-					detail: `A's own answer does not decode to the ${oracle.A} the seed gives A (${seen.countA ?? "no count"}): B being kept from it proves nothing`,
-					kind: "undriven",
-				};
-			if (seen.countB !== oracle.B)
-				return {
-					detail: `B's answer does not decode to the ${oracle.B} the seed gives B (${seen.countB ?? "no count"})`,
-					kind: "undriven",
-				};
-			return { detail: `A's answer counts ${oracle.A} and B's counts ${oracle.B}, the amounts the seed gives them`, kind: "green" };
-		}
+		// A count route is judged by what the count probes showed, never by the text of the two answers.
+		if (method === "GET" && COUNT_ROUTES.has(key)) return countVerdict(seen.counts);
 		// A GET whose own control never saw A's data cannot show that B was kept from it:
 		// an empty or different answer is what a request that reads nothing gives too.
 		if (method === "GET" && seen.ownSaw.length === 0) {

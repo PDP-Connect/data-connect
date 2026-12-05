@@ -327,7 +327,17 @@ export async function readAsSeam(url: string, bearer: string, marker: string): P
 			redirect: "manual",
 			signal: AbortSignal.timeout(15_000),
 		});
-		return classifySeamRead(response.status, answerText({ headers: response.headers, text: await response.text() }), marker);
+		// The headers are already here: read them before the body, so a body that fails or stalls cannot hide a marker
+		// in them. Only an unreadable body with clean headers is an outage.
+		const fromHeaders = classifySeamRead(response.status, answerText({ headers: response.headers, text: "" }), marker);
+		if (fromHeaders === "read" || fromHeaders === "marker_in_error") return fromHeaders;
+		let text: string;
+		try {
+			text = await response.text();
+		} catch {
+			return "unavailable";
+		}
+		return classifySeamRead(response.status, answerText({ headers: response.headers, text }), marker);
 	} catch {
 		return "unavailable";
 	}
