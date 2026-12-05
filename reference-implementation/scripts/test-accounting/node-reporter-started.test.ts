@@ -119,6 +119,25 @@ test("startup profile lines pass through only with timing enabled and keep other
   }
 });
 
+test("child CPU and RSS receipts pass through only as validated timing output", async () => {
+  const valid = `PDPP_TEST_CHILD_RUSAGE ${JSON.stringify({ file: "test/example.test.ts", userMs: 12.5, systemMs: 2, maxRssKb: 4096 })}\n`;
+  const malformed = `PDPP_TEST_CHILD_RUSAGE ${JSON.stringify({ file: "test/example.test.ts", userMs: 12.5, systemMs: 2, maxRssKb: 4096, password: "private" })}\n`;
+  const previousTiming = process.env.PDPP_TEST_TIMING;
+  try {
+    delete process.env.PDPP_TEST_TIMING;
+    assert.equal((await collect([{ data: { message: valid }, type: "test:stdout" }])).includes(valid), false);
+    process.env.PDPP_TEST_TIMING = "1";
+    const lines = await collect([
+      { data: { message: valid + malformed }, type: "test:stdout" },
+    ]);
+    assert.equal(lines.includes(valid), true);
+    assert.equal(lines.some((line) => line.includes("PDPP_TEST_CHILD_RUSAGE") && line.includes("password")), false);
+  } finally {
+    if (previousTiming === undefined) delete process.env.PDPP_TEST_TIMING;
+    else process.env.PDPP_TEST_TIMING = previousTiming;
+  }
+});
+
 test("malformed startup timing identifiers, phases, profiles, and numbers are rejected", async () => {
   const validProfile = {
     file: "test/example.test.ts",

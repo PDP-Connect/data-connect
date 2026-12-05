@@ -3,6 +3,7 @@
 import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
+import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { APP_UNCONFIRMED, appAccessEndingSoon, appOriginLine } from "./app-access-words.ts";
 import { appSourceCount } from "./unused-apps.ts";
@@ -10,7 +11,7 @@ import { appSourceCount } from "./unused-apps.ts";
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => (b.lastRead ?? "").localeCompare(a.lastRead ?? "") || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
   );
 }
 
