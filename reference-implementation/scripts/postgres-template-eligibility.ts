@@ -154,6 +154,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/owner-connection-delete-orphans.test.ts",
   "test/owner-connection-revoke-credential-postgres.test.ts",
   "test/owner-device-approval-atomicity.test.ts",
+  // Exercises the per-owner code-guess budget on a seeded database, not schema bootstrap.
+  "test/owner-device-code-guess-budget.test.ts",
   "test/owner-password-verifier.test.ts",
   "test/owner-session.test.ts",
   "test/owner-token-malformed-expiry.test.ts",
@@ -293,6 +295,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/issuance-cutover.test.ts",
   // Two migration cases need cold schemas: legacy-column rebootstrap and the collection-revision upgrade.
   "test/local-device-coverage-revision-atomicity.test.ts",
+  // Drops the wrong_attempts column and re-bootstraps to prove a database from before the column gains it.
+  "test/owner-device-wrong-code-budget.test.ts",
   // Reopens a scratch database to exercise rename receipts and installs a delete-failure trigger.
   "test/manual-import-set-lifecycle.test.ts",
   // Runs source removal and receipt reuse through a complete server on a fresh database.

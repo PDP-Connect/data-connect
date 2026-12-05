@@ -321,6 +321,237 @@ test("a stored id outside the named selector keys, in a protocol-owned part, doe
 	assert.doesNotMatch(JSON.stringify({ links: projected.links, meta: projected.meta }), /cin_a|cin%5Fa/);
 	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
 	assert.match((projected.links as Record<string, string>).kept ?? "", /k=1&instance_id=public-a$/);
-	assert.deepEqual(projected.meta, { count: { kind: "none" }, origin: { ok: true }, warnings: ["fine"] });
+	assert.deepEqual(projected.meta, { count: { kind: "none" }, warnings: ["fine"] }, "only the protocol's own meta members remain");
 	assert.equal((projected.data as Record<string, unknown>).text, "cin_a stays in application data");
+});
+
+// The record envelope names its instance by connection_id and connector_instance_id, both checked against the
+// selected instance. An instance_id the envelope already carries was not checked: it was overwritten by the
+// selected handle, so an envelope that named another instance there was relabelled as the selected one.
+test("an envelope that names a different instance in instance_id is refused, not relabelled", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const envelope = (instanceId: unknown) => ({ connection_id: "cin_a", data: {}, id: "p-1", instance_id: instanceId, object: "record" });
+	for (const other of ["public-b", "cin_b", "", "public-a ", null, 7, ["public-a"]]) {
+		assert.throws(
+			() => projectPairwiseDetailRecord(envelope(other), readMap),
+			(error: unknown) => (error as { code?: string }).code === "grant_invalid",
+			`instance_id ${JSON.stringify(other)}`
+		);
+	}
+	const same = projectPairwiseDetailRecord(envelope("public-a"), readMap) as Record<string, unknown>;
+	assert.equal(same.instance_id, "public-a", "an instance_id that is the selected handle is kept");
+	const stored = projectPairwiseDetailRecord(envelope("cin_a"), readMap) as Record<string, unknown>;
+	assert.equal(stored.instance_id, "public-a", "the stored id this envelope carries for its own instance, as the store writes it, becomes the handle");
+	const absent = projectPairwiseDetailRecord({ connection_id: "cin_a", data: {}, id: "p-1", object: "record" }, readMap) as Record<string, unknown>;
+	assert.equal(absent.instance_id, "public-a", "an envelope with none gets the handle, as before");
+});
+
+test("an expanded record that names a different instance in instance_id is refused too", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		expanded: { author: { connection_id: "cin_a", data: {}, id: "a-1", instance_id: "public-b", object: "record" } },
+		id: "p-1",
+		object: "record",
+	};
+	assert.throws(
+		() => projectPairwiseDetailRecord(record, readMap),
+		(error: unknown) => (error as { code?: string }).code === "grant_invalid"
+	);
+});
+
+// Link values were checked for the stored id but link names were not, so a name that is the stored id went through.
+test("a link whose name holds the stored id is dropped", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		id: "p-1",
+		links: { cin_a: "/x", "see-cin_a": "/y", kept: "/v1/streams/p/records/p-1" },
+		object: "record",
+	};
+	const links = (projectPairwiseDetailRecord(record, readMap) as Record<string, Record<string, string>>).links ?? {};
+	assert.deepEqual(Object.keys(links), ["kept"]);
+	assert.doesNotMatch(JSON.stringify(links), /cin_a/);
+});
+
+// `expanded` was copied through unchanged unless it was a plain object, so an array-shaped or non-object value
+// survived with whatever stored selector fields it carried. It is now rebuilt from validated relations only.
+test("an expanded value that is not a relation map, or holds a relation that is not a record or a list, is refused", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const base = { connection_id: "cin_a", data: {}, id: "p-1", object: "record" };
+	const bad: Array<[string, unknown]> = [
+		["an array of records", [{ connection_id: "cin_a", connector_instance_id: "cin_a", data: {}, id: "a-1" }]],
+		["null", null],
+		["a string", "cin_a"],
+		["a number", 7],
+		["a relation that is an array", { author: [{ connection_id: "cin_a", data: {}, id: "a-1" }] }],
+		["a relation that is a string", { author: "cin_a" }],
+		["a relation list whose items are not records", { comments: { data: ["cin_a"], has_more: false, object: "list" } }],
+	];
+	for (const [label, expanded] of bad) {
+		assert.throws(
+			() => projectPairwiseDetailRecord({ ...base, expanded }, readMap),
+			(error: unknown) => (error as { code?: string }).code === "grant_invalid",
+			label
+		);
+	}
+	const kept = projectPairwiseDetailRecord(
+		{ ...base, expanded: { author: null, comments: { data: [], has_more: false, links: { self: "/v1/x?connection_id=cin_a" }, object: "list" } } },
+		readMap
+	) as Record<string, unknown>;
+	assert.deepEqual(kept.expanded, { author: null, comments: { data: [], has_more: false, object: "list" } }, "a has_one with no match stays null, and a list is rebuilt");
+	const absent = projectPairwiseDetailRecord(base, readMap) as Record<string, unknown>;
+	assert.equal("expanded" in absent, false, "no expanded in, none out");
+});
+
+// The same stored instance listed under two sources with different handles meant the owner's reverse lookup kept the
+// last handle and the first was lost without a sign.
+test("an owner binding set that lists one stored instance under two sources is refused", () => {
+	assert.throws(
+		() =>
+			pairwiseOwnerReadMap({
+				pdpp_instance_bindings: [
+					{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a" },
+					{ instance_id: "public-c", rs_instance: "cin_a", source_id: "source-b" },
+				],
+			}),
+		(error: unknown) => (error as { code?: string }).code === "grant_invalid"
+	);
+	const separate = pairwiseOwnerReadMap({
+		pdpp_instance_bindings: [
+			{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a" },
+			{ instance_id: "public-c", rs_instance: "cin_c", source_id: "source-b" },
+		],
+	});
+	assert.equal(separate.byInternalId.get("cin_a"), "public-a");
+	assert.equal(separate.byInternalId.get("cin_c"), "public-c");
+});
+
+// Links are parsed and decoded before the stored id is looked for; meta was checked as the raw text only, so an
+// encoded form of the stored id stayed on the wire. Protocol-owned parts are now read through their decoded forms
+// (repeatedly, as a double-encoded value is still one), and only the members the protocol defines are kept.
+test("an encoded stored id in a protocol-owned meta value or link name is dropped, like the raw one", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: { text: "cin%5Fa in application data stays" },
+		id: "p-1",
+		links: { "see-cin%5Fa": "/x", "see-cin%255fa": "/y", kept: "/v1/streams/p/records/p-1" },
+		meta: {
+			field_money: { amount: { currency: "USD" } },
+			internal_note: "not a protocol member",
+			warnings: [
+				{ code: "raw", message: "see cin_a" },
+				{ code: "encoded", message: "see cin%5Fa" },
+				{ code: "lower_hex", message: "see cin%5fa" },
+				{ code: "double", message: "see cin%255Fa" },
+				{ code: "fine", message: "nothing here" },
+			],
+		},
+		object: "record",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+	assert.deepEqual(projected.meta, {
+		field_money: { amount: { currency: "USD" } },
+		warnings: [{ code: "raw" }, { code: "encoded" }, { code: "lower_hex" }, { code: "double" }, { code: "fine", message: "nothing here" }],
+	});
+	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
+	assert.equal((projected.data as Record<string, unknown>).text, "cin%5Fa in application data stays", "application data is untouched");
+});
+
+test("a top-level field the protocol does not define is absent from the answer, and data is byte-identical", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const data = { text: "cin_a in application data stays", nested: { connection_id: "cin_a", list: [1, "cin%5Fa"] } };
+	const record = {
+		connection_id: "cin_a",
+		data,
+		emitted_at: "2026-01-01T00:00:00Z",
+		id: "p-1",
+		next_cursor: "page:2",
+		next_page: { href: "/v1/instances/cin%255fa/records" },
+		note: "a later field with nothing identifying",
+		object: "record",
+		stream: "p",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+	for (const unknown of ["next_cursor", "next_page", "note", "connection_id"]) {
+		assert.equal(unknown in projected, false, `${unknown} does not reach the answer`);
+	}
+	assert.equal(JSON.stringify(projected.data), JSON.stringify(data), "the application's data object is unchanged");
+	assert.deepEqual(Object.keys(projected).sort(), ["data", "emitted_at", "id", "instance_id", "object", "stream"]);
+	const withAbsent = projectPairwiseDetailRecord(
+		{ connection_id: "cin_a", expanded: undefined, id: "p-2", links: undefined, meta: undefined, object: "record" },
+		readMap,
+	) as Record<string, unknown>;
+	assert.deepEqual(Object.keys(withAbsent).sort(), ["id", "instance_id", "object"], "absent members stay absent");
+});
+
+test("a relation whose name holds the stored id is dropped, raw or encoded, and the other relations stay", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const projected = projectPairwiseDetailRecord(
+		{
+			connection_id: "cin_a",
+			expanded: { "cin%5Fa": null, cin_a: null, "see-cin_a": null, "see-cin%255fa": null, tags: null },
+			id: "p-1",
+			object: "record",
+		},
+		readMap,
+	) as Record<string, unknown>;
+	assert.deepEqual(Object.keys(projected.expanded as object), ["tags"]);
+});
+
+test("a display_name that holds the stored id, plain or encoded, is omitted; a clean one is kept", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const data = { display_name: "cin_a stays in application data" };
+	for (const name of ["Work cin_a", "Work cin%5Fa", "Work cin%5fa", "Work cin%255Fa", { text: "cin_a" }]) {
+		const projected = projectPairwiseDetailRecord(
+			{ connection_id: "cin_a", data, display_name: name, id: "p-1", object: "record" },
+			readMap,
+		) as Record<string, unknown>;
+		assert.equal("display_name" in projected, false, `display_name ${JSON.stringify(name)} is omitted`);
+		assert.equal(JSON.stringify(projected.data), JSON.stringify(data), "data is untouched");
+	}
+	const clean = projectPairwiseDetailRecord(
+		{ connection_id: "cin_a", display_name: "Work account", id: "p-1", object: "record" },
+		readMap,
+	) as Record<string, unknown>;
+	assert.equal(clean.display_name, "Work account");
+});
+
+
+// A record with nothing to screen serializes as it always did: members keep their stored order, instance_id takes
+// the place it had, and goes last only when the stored record had none.
+test("the answer keeps the stored member order, with instance_id in its own place or last", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const stored = {
+		object: "record",
+		id: "p-1",
+		stream: "p",
+		data: { z: 1, a: 2 },
+		emitted_at: "2026-01-01T00:00:00Z",
+		display_name: "Public name",
+		record_json_bytes: 12,
+		connector_instance_id: "cin_a",
+		instance_id: "cin_a",
+		meta: {},
+	};
+	const projected = projectPairwiseDetailRecord(stored, readMap);
+	assert.equal(
+		JSON.stringify(projected),
+		JSON.stringify({
+			object: "record",
+			id: "p-1",
+			stream: "p",
+			data: { z: 1, a: 2 },
+			emitted_at: "2026-01-01T00:00:00Z",
+			display_name: "Public name",
+			record_json_bytes: 12,
+			instance_id: "public-a",
+			meta: {},
+		}),
+	);
+	const noInstanceId = projectPairwiseDetailRecord({ connection_id: "cin_a", id: "p-2", object: "record" }, readMap);
+	assert.equal(JSON.stringify(noInstanceId), JSON.stringify({ id: "p-2", object: "record", instance_id: "public-a" }));
 });

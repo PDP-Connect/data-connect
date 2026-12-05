@@ -171,6 +171,10 @@ const malformedListings: Array<[string, unknown]> = [
   ["a row is a number", { data: [42] }],
   ["a matching row has an object instance_id", { data: [{ connection_id: "cin_stored", instance_id: { evil: 1 } }] }],
   ["a matching row has an empty instance_id", { data: [{ connection_id: "cin_stored", instance_id: "" }] }],
+  ["a matching row has a whitespace-only instance_id", { data: [{ connection_id: "cin_stored", instance_id: "   " }] }],
+  ["a matching row has a tab-and-newline instance_id", { data: [{ connection_id: "cin_stored", instance_id: "\t\n" }] }],
+  ["a matching row has an instance_id with leading whitespace", { data: [{ connection_id: "cin_stored", instance_id: " inst_handle" }] }],
+  ["a matching row has an instance_id with trailing whitespace", { data: [{ connection_id: "cin_stored", instance_id: "inst_handle\n" }] }],
   ["the body is an array", [{ connection_id: "cin_stored", instance_id: "inst_handle" }]],
 ];
 
@@ -188,6 +192,20 @@ test("getRecord skips a malformed row and still uses a valid matching row", asyn
   const { getRecord } = await client;
   const recordUrls = stubFetch(t, () =>
     Response.json({ data: [null, 7, { connection_id: "cin_stored", instance_id: "inst_handle" }] })
+  );
+  await getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" });
+  assert.equal(recordUrls[0]?.searchParams.get("instance_id"), "inst_handle");
+});
+
+test("getRecord keeps scanning past a matching row whose handle is blank and uses a later valid one", async (t) => {
+  const { getRecord } = await client;
+  const recordUrls = stubFetch(t, () =>
+    Response.json({
+      data: [
+        { connection_id: "cin_stored", instance_id: "  " },
+        { connection_id: "cin_stored", instance_id: "inst_handle" },
+      ],
+    })
   );
   await getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" });
   assert.equal(recordUrls[0]?.searchParams.get("instance_id"), "inst_handle");

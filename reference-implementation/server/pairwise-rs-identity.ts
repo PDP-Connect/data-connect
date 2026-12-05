@@ -6,6 +6,7 @@ import {
 	type ValidatedPairwiseInstanceBindings,
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
+import type { ResponseRecord } from "./records.ts";
 
 type IdentityError = Error & { code: string; param?: string };
 
@@ -188,7 +189,21 @@ export function pairwiseOwnerReadMap(
 	}
 	const byHandle = new Map<string, string>();
 	const byInternalId = new Map<string, string>();
+	const sourceOfStoredId = new Map<string, string>();
 	for (const binding of bindings) {
+		// The reverse lookup is keyed by stored id alone, so one stored id under two sources, or with two handles,
+		// would have the last binding replace the first without a sign. The validator checks that per source only.
+		const priorSource = sourceOfStoredId.get(binding.rs_instance);
+		if (
+			priorSource !== undefined &&
+			(priorSource !== binding.source_id || byInternalId.get(binding.rs_instance) !== binding.instance_id)
+		) {
+			throw identityError(
+				"grant_invalid",
+				"Authenticated owner instance bindings are invalid",
+			);
+		}
+		sourceOfStoredId.set(binding.rs_instance, binding.source_id);
 		byHandle.set(binding.instance_id, binding.rs_instance);
 		byInternalId.set(binding.rs_instance, binding.instance_id);
 	}
@@ -419,6 +434,57 @@ const INTERNAL_SELECTOR_KEYS = [
 	"connector_instance_id",
 ] as const;
 
+/**
+ * What a record read does with each top-level member of the stored envelope. The answer is deny-by-default: it is
+ * built from the members classified here and nothing else, so a field a producer adds that this code has not
+ * classified never reaches the app. The table is keyed by the envelope type, so adding a member to the type fails
+ * the compiler until someone decides which of the three it is:
+ *   pass    the protocol's own member, carrying no identity; copied as it is (`data` is the application's, never inspected)
+ *   screen  a string the stored id could appear in: kept only when it is a string that does not hold the stored id
+ *   rebuild links, meta, expanded and instance_id are rebuilt from validated parts and the public handle
+ *   drop    the stored selectors; the app is given the handle instead
+ */
+const ENVELOPE_MEMBERS = {
+	connection_id: "drop",
+	connector_instance_id: "drop",
+	data: "pass",
+	deleted: "pass",
+	deleted_at: "pass",
+	display_name: "screen",
+	emitted_at: "pass",
+	expanded: "rebuild",
+	id: "pass",
+	instance_id: "rebuild",
+	links: "rebuild",
+	meta: "rebuild",
+	object: "pass",
+	record_json_bytes: "pass",
+	removal: "pass",
+	stream: "pass",
+} as const satisfies Record<keyof ResponseRecord | "links", "pass" | "screen" | "rebuild" | "drop">;
+
+function envelopeMember(key: string): "pass" | "screen" | "rebuild" | "drop" {
+	return Object.hasOwn(ENVELOPE_MEMBERS, key) ? ENVELOPE_MEMBERS[key as keyof typeof ENVELOPE_MEMBERS] : "drop";
+}
+
+type RebuiltMember = {
+	[K in keyof typeof ENVELOPE_MEMBERS]: (typeof ENVELOPE_MEMBERS)[K] extends "rebuild" ? K : never;
+}[keyof typeof ENVELOPE_MEMBERS];
+
+interface RebuildContext {
+	handle: string;
+	internalId: string;
+	readMap: PairwiseReadMap;
+}
+
+/** How each rebuilt member is made from its stored value; undefined leaves the member out. Keyed by the same table. */
+const REBUILD: Record<RebuiltMember, (item: unknown, context: RebuildContext) => unknown> = {
+	expanded: (item, { internalId, readMap }) => projectExpandedRelations(item, readMap, internalId),
+	instance_id: (_item, { handle }) => handle,
+	links: (item, { handle, internalId }) => publicProtocolLinks(item, handle, internalId),
+	meta: (item, { internalId }) => publicProtocolMeta(item, internalId),
+};
+
 /** Project record envelopes and expanded children without changing application data. */
 export function projectPairwiseDetailRecord(
 	value: unknown,
@@ -459,49 +525,80 @@ export function projectPairwiseDetailRecord(
 			"grant_invalid",
 			"Stored record is outside the authenticated instance set",
 		);
-	const projected: Record<string, unknown> = { ...record, instance_id: handle };
-	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
-	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
-	// application owns pass through as they are.
-	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle, internalId);
-	if (record.meta !== undefined) projected.meta = publicProtocolMeta(record.meta, internalId);
-	if (
-		record.expanded &&
-		typeof record.expanded === "object" &&
-		!Array.isArray(record.expanded)
-	) {
-		projected.expanded = Object.fromEntries(
-			Object.entries(record.expanded as Record<string, unknown>).map(
-				([name, expanded]) => {
-					if (expanded === null) return [name, null];
-					if (
-						expanded &&
-						typeof expanded === "object" &&
-						Array.isArray((expanded as Record<string, unknown>).data)
-					) {
-						const list = expanded as Record<string, unknown>;
-						// The relationship list wrapper is protocol-owned: it is rebuilt from the protocol's own
-						// fields, so nothing else a producer put on it (links, meta, a cursor) can carry a stored id.
-						return [
-							name,
-							{
-								data: (list.data as unknown[]).map((child) =>
-									projectPairwiseDetailRecord(child, readMap, internalId),
-								),
-								has_more: list.has_more === true,
-								object: "list",
-							},
-						];
-					}
-					return [
-						name,
-						projectPairwiseDetailRecord(expanded, readMap, internalId),
-					];
-				},
-			),
+	// The selected handle replaces whatever the envelope carries, so an instance_id that names another instance would
+	// be silently relabelled as this one. A stored envelope carries its own stored id there (records.ts sets
+	// instance_id = connection_id), and an already projected one carries the handle; anything else is refused.
+	if (record.instance_id !== undefined && record.instance_id !== handle && record.instance_id !== internalId) {
+		throw identityError(
+			"grant_invalid",
+			"Stored record envelope names a different instance",
 		);
 	}
+	// The envelope is built from the classified members only (see ENVELOPE_MEMBERS): anything else on the stored
+	// record, including a field a producer adds later, is left out. Members keep the stored order, so a record with
+	// nothing to screen serializes exactly as it did; instance_id takes its own place, or the end if it had none.
+	const rebuild = { handle, internalId, readMap };
+	const entries: Array<[string, unknown]> = [];
+	for (const [key, item] of Object.entries(record)) {
+		// An absent value (an own key holding undefined) is not serialized, so there is nothing to project.
+		if (item === undefined) continue;
+		const member = envelopeMember(key);
+		if (member === "drop") continue;
+		if (member === "rebuild") {
+			const rebuilt = REBUILD[key as RebuiltMember](item, rebuild);
+			if (rebuilt === undefined) continue;
+			entries.push([key, rebuilt]);
+		} else if (member === "screen") {
+			if (typeof item === "string" && !holdsStoredId(item, internalId)) entries.push([key, item]);
+		} else {
+			entries.push([key, item]);
+		}
+	}
+	const projected: Record<string, unknown> = Object.fromEntries(entries);
+	if (!Object.hasOwn(projected, "instance_id")) projected.instance_id = handle;
 	return projected;
+}
+
+/**
+ * The relation map of a record: each relation is null (a has_one with no match), one child record, or a list of
+ * them. Anything else is refused, so nothing of another shape reaches the answer.
+ */
+function projectExpandedRelations(expanded: unknown, readMap: PairwiseReadMap, internalId: string): Record<string, unknown> {
+	// A stored record read carries `expanded` only as a map of relations (both stores write `{}` and then fill it);
+	// null appears only as one relation's value, never as the whole field. A producer that ever emits a null `expanded`
+	// must change this check together with the record-detail compatibility test.
+	if (!expanded || typeof expanded !== "object" || Array.isArray(expanded)) {
+		throw identityError("grant_invalid", "Stored record relations are invalid");
+	}
+	// Built as entries, as before, so a relation named "__proto__" stays an own property.
+	const relations: Array<[string, unknown]> = [];
+	for (const [name, relation] of Object.entries(expanded as Record<string, unknown>)) {
+		// A relation name is protocol-owned (it comes from the manifest), so one that holds the stored id is not a
+		// relation of this record: it is dropped, as a link name is.
+		if (holdsStoredId(name, internalId)) continue;
+		if (relation === null) {
+			relations.push([name, null]);
+		} else if (
+			typeof relation === "object" &&
+			Array.isArray((relation as Record<string, unknown>).data)
+		) {
+			const list = relation as Record<string, unknown>;
+			// The relationship list wrapper is protocol-owned: it is rebuilt from the protocol's own fields, so nothing
+			// else a producer put on it (links, meta, a cursor) can carry a stored id.
+			relations.push([
+				name,
+				{
+					data: (list.data as unknown[]).map((child) => projectPairwiseDetailRecord(child, readMap, internalId)),
+					has_more: list.has_more === true,
+					object: "list",
+				},
+			]);
+		} else {
+			// A single child record. projectPairwiseDetailRecord refuses a value that is not a record.
+			relations.push([name, projectPairwiseDetailRecord(relation, readMap, internalId)]);
+		}
+	}
+	return Object.fromEntries(relations);
 }
 
 const LINK_PLACEHOLDER_ORIGIN = "http://link.invalid";
@@ -524,13 +621,14 @@ export function localReference(url: URL, origin: string): string | null {
 /**
  * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
  * path and query (its fragment is dropped): the stored selectors are replaced by the handle, and the link is dropped if the stored id still
- * appears anywhere else in it (a path segment, another query key or value).
+ * appears anywhere else in it (a path segment, another query key or value), or in its name.
  */
 function publicProtocolLinks(links: unknown, handle: string, internalId: string): Record<string, string> | undefined {
 	if (!links || typeof links !== "object" || Array.isArray(links)) return undefined;
 	const rebuilt: Record<string, string> = {};
 	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
-		if (typeof link !== "string") continue;
+		// A link's name is as much a part of the answer as its value, so a name that holds the stored id drops the link.
+		if (typeof link !== "string" || holdsStoredId(name, internalId)) continue;
 		try {
 			// The resource server writes protocol links as a path and query. Anything else (another scheme or host,
 			// credentials, `//host`, or `/\host`, which a URL parser reads as a host) would send the app's handle
@@ -556,23 +654,55 @@ function publicProtocolLinks(links: unknown, handle: string, internalId: string)
 	return rebuilt;
 }
 
-/** Protocol-owned metadata with the stored selector keys removed, and any value that carries the stored id dropped. */
-function publicProtocolMeta(value: unknown, internalId: string): unknown {
+/**
+ * The members of a record's `meta` the protocol defines: the read warnings, the money annotation of granted fields,
+ * and the count and window of a read. Anything else a producer put there is not the protocol's to vouch for, so it
+ * is not carried to the app.
+ */
+const PROTOCOL_META_MEMBERS: ReadonlySet<string> = new Set(["count", "field_money", "warnings", "window"]);
+
+/** A record's protocol-owned metadata: only the defined members, with the stored selector keys and any value or key that carries the stored id (in any decoded form) removed. */
+function publicProtocolMeta(value: unknown, internalId: string): Record<string, unknown> | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>)
+			.filter(([key]) => PROTOCOL_META_MEMBERS.has(key))
+			.map(([key, item]) => [key, publicProtocolMetaValue(item, internalId)])
+			.filter(([, item]) => item !== undefined),
+	);
+}
+
+function publicProtocolMetaValue(value: unknown, internalId: string): unknown {
 	if (typeof value === "string") return holdsStoredId(value, internalId) ? undefined : value;
-	if (Array.isArray(value)) return value.map((item) => publicProtocolMeta(item, internalId)).filter((item) => item !== undefined);
+	if (Array.isArray(value)) return value.map((item) => publicProtocolMetaValue(item, internalId)).filter((item) => item !== undefined);
 	if (value && typeof value === "object") {
 		return Object.fromEntries(
 			Object.entries(value as Record<string, unknown>)
 				.filter(([key]) => !(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) && !holdsStoredId(key, internalId))
-				.map(([key, item]) => [key, publicProtocolMeta(item, internalId)])
+				.map(([key, item]) => [key, publicProtocolMetaValue(item, internalId)])
 				.filter(([, item]) => item !== undefined),
 		);
 	}
 	return value;
 }
 
+const MAX_DECODE_ROUNDS = 5;
+
+/**
+ * Whether `text`, or any percent-decoded form of it, contains the stored id. Percent escapes are decoded one level
+ * at a time (a double-encoded value is still one stored id), with either hex case. Text that is still changing after
+ * the last round cannot be shown to be free of it and counts as holding it. Used only on protocol-owned values; the
+ * application's own data is never passed through it.
+ */
 function holdsStoredId(text: string, internalId: string): boolean {
-	return text.includes(internalId);
+	let form = text;
+	for (let round = 0; round <= MAX_DECODE_ROUNDS; round++) {
+		if (form.includes(internalId)) return true;
+		const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+		if (next === form) return false;
+		form = next;
+	}
+	return true;
 }
 
 export function clientGrantForPairwiseDetail(
