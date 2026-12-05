@@ -613,6 +613,7 @@ test("active-run overlay: a running row with a live lease renders in_progress; w
       "failed",
       "no lease composes to failed (orphaned) — existing vocabulary, not a new enum value"
     );
+    assert.equal(orphanSummary?.last_run?.terminal_reason, "orphaned_started_run");
   } finally {
     closeDb();
   }

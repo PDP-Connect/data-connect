@@ -7,6 +7,9 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { assertTestDatabaseMarker } from "../server/postgres-test-database-guard.ts";
+import { dedicatedPostgresTestUrl } from "../test/helpers/dedicated-postgres-test-url.ts";
+
 import {
   ARTIFACT_ROOT,
   EVIDENCE_ROOT,
@@ -21,11 +24,13 @@ import {
   CASE_DEFINITIONS,
   CASE_EVIDENCE_SCHEMA,
   CASE_EXECUTION_ORDER,
+  CASE_IDS,
   CASE_OUTPUT_SCHEMA,
   type CaseEvidence,
   type CaseId,
   type CaseOutput,
   canonicalJson,
+  caseCommand,
   digest,
   exactSortedValues,
   type Json,
@@ -33,7 +38,6 @@ import {
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const CASE_OUTPUT_ROOT = resolve(ARTIFACT_ROOT, "case-outputs");
-const REPORTER_PATH = resolve(REPOSITORY_ROOT, "scripts/test-accounting/node-reporter.ts");
 const EVENT_PREFIX = "PDPP_TEST_ACCOUNTING_EVENT ";
 const MAX_FAILURE_OUTPUT_LENGTH = 8000;
 
@@ -64,51 +68,11 @@ function parseBackend(argv: string[]): "postgresql" {
   return "postgresql";
 }
 
-function requirePostgresUrl(value: string | undefined): string {
-  if (!value) {
-    fail("PDPP_TEST_POSTGRES_URL is required");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return fail("PDPP_TEST_POSTGRES_URL must be a valid URL");
-  }
-  if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
-    fail("PDPP_TEST_POSTGRES_URL must use PostgreSQL");
-  }
-  if (
-    !["127.0.0.1", "localhost"].includes(parsed.hostname) ||
-    parsed.search ||
-    parsed.hash ||
-    parsed.pathname === "/"
-  ) {
-    fail("PDPP_TEST_POSTGRES_URL must name a query-free loopback test database");
-  }
-  return value;
-}
-
-function stableCommand(caseId: CaseId): string[] {
-  return [
-    "node",
-    "--test",
-    "--import",
-    "tsx",
-    "--test-reporter",
-    "scripts/test-accounting/node-reporter.ts",
-    CASE_DEFINITIONS[caseId].testFile,
-  ];
-}
-
-function runtimeCommand(caseId: CaseId): string[] {
-  return [
-    "--test",
-    "--import",
-    "tsx",
-    "--test-reporter",
-    REPORTER_PATH,
-    resolve(REPOSITORY_ROOT, CASE_DEFINITIONS[caseId].testFile),
-  ];
+async function requirePostgresUrl(value: string | undefined): Promise<string> {
+  const url = dedicatedPostgresTestUrl(value);
+  if (!url) fail("PDPP_TEST_POSTGRES_URL is required");
+  await assertTestDatabaseMarker(url);
+  return url;
 }
 
 function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): Promise<ChildResult> {
@@ -134,7 +98,7 @@ function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): 
     env.PDPP_PR89_CASE_OUTPUT_PATH = undefined;
   }
   return new Promise((resolveResult, reject) => {
-    const child = spawn(process.execPath, runtimeCommand(caseId), {
+    const child = spawn(process.execPath, caseCommand(caseId).slice(1), {
       cwd: REPOSITORY_ROOT,
       env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -229,7 +193,7 @@ async function executeCase(caseId: CaseId, postgresUrl: string): Promise<void> {
     case_id: caseId,
     case_output: output,
     case_output_digest: digest(canonicalJson(output as unknown as Json)),
-    command: stableCommand(caseId),
+    command: caseCommand(caseId),
     fixtures_digest: await fileSetDigest(REPOSITORY_ROOT, definition.fixturePaths),
     implementation_inputs_digest: await fileSetDigest(REPOSITORY_ROOT, definition.implementationInputPaths),
     oracle_code: definition.oracleCode,
@@ -253,7 +217,7 @@ function missingInputs(caseId: CaseId): string[] {
 
 export async function runSeam(argv = process.argv.slice(2)): Promise<void> {
   parseBackend(argv);
-  const postgresUrl = requirePostgresUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const postgresUrl = await requirePostgresUrl(process.env.PDPP_TEST_POSTGRES_URL);
   await rm(EVIDENCE_ROOT, { force: true, recursive: true });
   await rm(CASE_OUTPUT_ROOT, { force: true, recursive: true });
   await rm(RECEIPT_PATH, { force: true });
@@ -270,7 +234,7 @@ export async function runSeam(argv = process.argv.slice(2)): Promise<void> {
   }
   if (missing.size > 0) {
     const details = [...missing.entries()].map(([caseId, paths]) => `${caseId}: ${paths.join(", ")}`).join("\n");
-    fail(`receipt generation requires all seven executed cases; missing inputs:\n${details}`);
+    fail(`receipt generation requires all ${CASE_IDS.length} executed cases; missing inputs:\n${details}`);
   }
   await generateReceipt();
   await verifyReceipt();

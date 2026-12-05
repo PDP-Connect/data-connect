@@ -125,6 +125,33 @@ export async function denyConsentRequest(requestUri: string) {
   return body;
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || host.startsWith("127.");
+}
+
+/**
+ * The address the authorization server sent an approved app request to, as
+ * the browser may open it. The server only issues an authorization response
+ * to the app's registered redirect_uri, which it accepts only as https or as
+ * loopback http (reference-implementation/server/auth.ts,
+ * validateAuthorizationCodeRedirectUris). Anything else is refused here, so
+ * this can never become an open redirect.
+ */
+export function appAuthorizationResponse(location: string | null): string {
+  let url: URL;
+  try {
+    url = new URL(location ?? "");
+  } catch {
+    throw new Error("consent approval redirected without an absolute address");
+  }
+  const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+  if (!(allowedScheme && url.searchParams.get("code"))) {
+    throw new Error("consent approval redirected somewhere other than the app's authorization response");
+  }
+  return url.toString();
+}
+
 export async function approvePendingApproval(input: {
   kind: "consent" | "owner_device";
   approvalId: string;
@@ -142,6 +169,10 @@ export async function approvePendingApproval(input: {
     if (!(input.requestUri && input.approvalReviewRevision)) {
       throw new Error("consent approval requires reviewed request_uri and approval_review_revision");
     }
+    // An app's request ends in the authorization server's redirect to the
+    // app with a one-time code. That redirect belongs to the person's
+    // browser: following it here would open the app's callback from this
+    // process and leave the browser behind.
     const response = await fetchAs("/consent/approve", {
       body: JSON.stringify({
         approval_review_revision: input.approvalReviewRevision,
@@ -149,7 +180,11 @@ export async function approvePendingApproval(input: {
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
+      redirect: "manual",
     });
+    if (response.status === 302 || response.status === 303) {
+      return { returnTo: appAuthorizationResponse(response.headers.get("location")) };
+    }
     const body = await readBody(response);
     if (!response.ok) {
       throw new Error(describeError(body, `consent approval failed (${response.status})`));
@@ -157,10 +192,16 @@ export async function approvePendingApproval(input: {
     return body;
   }
 
+  // An owner-device request is allowed by the code the person typed from their device, which the server
+  // checks against this exact request. Without one there is nothing to send.
+  if (!input.userCode?.trim()) {
+    throw new Error("Enter the code your device shows to allow this request");
+  }
   const response = await fetchAs("/device/approve", {
     body: asForm({
       approval_id: input.approvalId,
       subject_id: subjectId,
+      user_code: input.userCode.trim(),
     }),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",

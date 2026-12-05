@@ -37,9 +37,11 @@
 //
 // See openspec/changes/surface-run-handle-resolvability.
 
+import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly ownerSession?: unknown;
   readonly params: Readonly<Record<string, string>>;
 }
 
@@ -96,13 +98,40 @@ export interface RunStatusBatchOutcomes {
   readonly unaccounted_by_stream: Readonly<Record<string, number>>;
 }
 
+/** Structural slice of `lib/spine.ts` `RunKey`: a run is its id plus its owning connection. */
+export interface RunStatusRunKey {
+  readonly connectionId: string;
+  readonly runId: string;
+}
+
 export interface MountRefRunStatusContext {
   readonly controller: RunStatusController | null | undefined;
-  /** Whole-run batch/evidence sums over every event of the run (never a timeline page). */
-  getRunRecordOutcomes: (runId: string) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
-  getLatestRunEvent?: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
-  getRunStartedEvent: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
-  getRunTerminalEvent: (runId: string) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
+  /** Whole-run batch/evidence sums over every event of one run (never a timeline page). */
+  getRunRecordOutcomes: (key: RunStatusRunKey) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
+  /**
+   * Every lifecycle read below takes the connection the route resolved for the run
+   * (`null` only when no lifecycle event names one): a run is its id plus its connection.
+   */
+  getLatestRunEvent?: (
+    runId: string,
+    connectionId: string | null,
+    scope: PersonScope
+  ) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
+  getRunStartedEvent: (
+    runId: string,
+    connectionId: string | null
+  ) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
+  getRunTerminalEvent: (
+    runId: string,
+    connectionId: string | null
+  ) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
+  /**
+   * The distinct connections with a lifecycle event for a run id, among the signed-in person's
+   * (`lib/spine.ts` `listRunLifecycleConnectionIds`).
+   */
+  listRunConnectionIds: (runId: string, scope: PersonScope) => Promise<readonly string[]> | readonly string[];
+  /** The person the owner session signed in as; the lookups above that take a scope read only that person's connections. */
+  ownerPersonScope: (req: RouteRequest) => PersonScope;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
@@ -112,12 +141,7 @@ export interface RunStatusFailureSummary {
   readonly connector_error_message: string | null;
   readonly message: string | null;
   readonly origin: string | null;
-  readonly recovery_hint?: { readonly action: "refresh_credentials"; readonly retryable: false } | null;
   readonly reason: string | null;
-}
-
-function isConnectorAuthFailure(code: string | null): boolean {
-  return code !== null && /(?:^|[_-])auth(?:entication)?[_-](?:failed|failure)$/.test(code);
 }
 
 export interface RunStatusBody {
@@ -139,7 +163,12 @@ export interface RunStatusBody {
   readonly record_outcomes: RunStatusRecordOutcomes;
   readonly run_id: string;
   readonly started_at: string | null;
-  readonly status: "active" | "completed" | "failed" | "cancelled" | "abandoned" | BrowserSurfaceRunStatus;
+  /**
+   * `unknown`: a terminal event exists for the run id but names no connection and has no unique
+   * trace link to this connection's start, so it is not this run's to claim and the run is not
+   * reported as finished or as still going.
+   */
+  readonly status: "active" | "completed" | "failed" | "cancelled" | "abandoned" | "unknown" | BrowserSurfaceRunStatus;
   readonly terminal_reason: string | null;
   readonly trace_id: string | null;
 }
@@ -174,6 +203,19 @@ export function buildRecordOutcomes(
     ...(permanentlyRejected === null ? {} : { permanently_rejected: permanentlyRejected }),
     unaccounted_by_stream: batch.unaccounted_by_stream,
   };
+}
+
+/** The run's connection is unknown, so no batch sum can be proven its own. */
+const UNKNOWN_BATCH_OUTCOMES: RunStatusBatchOutcomes = { rejected_in_batches: null, unaccounted_by_stream: {} };
+
+async function loadRecordOutcomes(
+  ctx: MountRefRunStatusContext,
+  runId: string,
+  connectionId: string | null,
+  terminal: RunStatusLifecycleEvent | null
+): Promise<RunStatusRecordOutcomes> {
+  const batch = connectionId ? await ctx.getRunRecordOutcomes({ connectionId, runId }) : UNKNOWN_BATCH_OUTCOMES;
+  return buildRecordOutcomes(batch, terminal);
 }
 
 function timelineLink(runId: string): { timeline: string } {
@@ -240,20 +282,20 @@ function readConnectorId(event: RunStatusLifecycleEvent | null): string | null {
 // runtime-authored, bounded fields already persisted on the terminal spine
 // event (`buildRunTerminalData` / the controller's launch-failure emit) —
 // no new secret surface beyond what the timeline route serves.
+//
+// The summary never derives a diagnosis or a recovery action from the
+// connector's error text, and it always keeps that text. Collection Profile
+// 0.2.0, Section 5.5: a runtime MUST NOT infer a connector-requested action
+// from `message` or an error code. Section 5.11: the connector's
+// `DONE.error.message` stays visible to the owner.
 function buildFailureSummary(terminal: RunStatusTerminalEvent): RunStatusFailureSummary | null {
   if (terminal.status !== "failed" && terminal.status !== "abandoned") {
     return null;
   }
-  const connectorError = readString(terminal.data, "connector_error_message");
-  const authFailure = isConnectorAuthFailure(connectorError);
   return {
-    connector_error_message: connectorError,
-    message:
-      readString(terminal.data, "failure_message") ??
-      readString(terminal.data, "message") ??
-      (authFailure ? "Your saved sign-in is no longer accepted. Reconnect this source to sync again." : null),
+    connector_error_message: readString(terminal.data, "connector_error_message"),
+    message: readString(terminal.data, "failure_message") ?? readString(terminal.data, "message"),
     origin: readString(terminal.data, "failure_origin"),
-    ...(authFailure ? { recovery_hint: { action: "refresh_credentials" as const, retryable: false as const } } : {}),
     reason: readString(terminal.data, "reason") ?? readString(terminal.data, "failure_reason"),
   };
 }
@@ -328,6 +370,30 @@ function buildStartedOnlyRunStatusBody(
   };
 }
 
+function buildUnknownRunStatusBody(
+  runId: string,
+  started: RunStatusLifecycleEvent | null,
+  active: RunStatusActiveRun | null,
+  recordOutcomes: RunStatusRecordOutcomes
+): RunStatusBody {
+  return {
+    completed_at: null,
+    // Only from what is confirmed for this run: its attributed start, or the controller's own
+    // record of it. Never from the terminal event the route declined to borrow.
+    connector_id: readConnectorId(started) ?? active?.connector_id ?? null,
+    connector_instance_id: null,
+    failure: null,
+    links: timelineLink(runId),
+    object: "run_status",
+    record_outcomes: recordOutcomes,
+    run_id: runId,
+    started_at: started?.occurred_at ?? null,
+    status: "unknown",
+    terminal_reason: null,
+    trace_id: started?.trace_id ?? null,
+  };
+}
+
 function buildBrowserSurfaceRunStatusBody(runId: string, event: RunStatusLifecycleEvent): RunStatusBody | null {
   if (!event.event_type.startsWith("run.browser_surface_")) {
     return null;
@@ -373,34 +439,67 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
   app.get("/_ref/runs/:runId", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const runId = decodeURIComponent(req.params.runId as string);
+      const scope = ctx.ownerPersonScope(req);
+
+      // A run is its id plus its owning connection. Pick that pair once, from the run's
+      // own lifecycle records and the controller's flight state, before any lifecycle or
+      // outcome read, so every part of the answer is about the same run. More than one
+      // connection under the bare id is ambiguous and is reported, never guessed.
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+      const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
+      const connections = new Set(await ctx.listRunConnectionIds(runId, scope));
+      if (active?.connector_instance_id) {
+        connections.add(active.connector_instance_id);
+      }
+      if (connections.size > 1) {
+        return ctx.pdppError(
+          res,
+          409,
+          "run_ambiguous",
+          `Run id ${runId} belongs to more than one connection; it cannot be resolved by id alone`,
+          "run_id"
+        );
+      }
+      // With no connection on record (older runs), lifecycle reads are by id and
+      // the batch outcomes are unknown rather than a guess.
+      const connectionId = [...connections][0] ?? null;
 
       // Durable truth first: once a terminal event exists it wins over any
       // not-yet-finalized in-memory flight state.
-      const terminal = await ctx.getRunTerminalEvent(runId);
+      const terminal = await ctx.getRunTerminalEvent(runId, connectionId);
       if (terminal) {
         const browserSurfaceStatus = buildBrowserSurfaceRunStatusBody(runId, terminal);
         if (browserSurfaceStatus) {
           return res.json(browserSurfaceStatus);
         }
-        const started = await ctx.getRunStartedEvent(runId);
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), terminal);
+        const started = await ctx.getRunStartedEvent(runId, connectionId);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, terminal);
         return res.json(buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes));
       }
 
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
+      // A terminal event exists for this run id that the pair cannot claim: it names no
+      // connection and has no unique trace link to this connection's start (older runs).
+      // The run is neither finished nor known to be running, so say that. Never borrow it.
+      if (connectionId) {
+        if (await ctx.getRunTerminalEvent(runId, null)) {
+          const started = await ctx.getRunStartedEvent(runId, connectionId);
+          const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
+          return res.json(buildUnknownRunStatusBody(runId, started, active, recordOutcomes));
+        }
+      }
+
       if (active) {
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), null);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
         return res.json(buildActiveRunStatusBody(active, recordOutcomes));
       }
 
-      const started = await ctx.getRunStartedEvent(runId);
+      const started = await ctx.getRunStartedEvent(runId, connectionId);
       if (started) {
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), null);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
         return res.json(buildStartedOnlyRunStatusBody(runId, started, recordOutcomes));
       }
 
-      const latest = (await ctx.getLatestRunEvent?.(runId)) ?? null;
+      const latest = (await ctx.getLatestRunEvent?.(runId, connectionId, scope)) ?? null;
       const browserSurfaceStatus = latest ? buildBrowserSurfaceRunStatusBody(runId, latest) : null;
       if (browserSurfaceStatus) {
         return res.json(browserSurfaceStatus);

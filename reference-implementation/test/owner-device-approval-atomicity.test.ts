@@ -17,6 +17,7 @@ import {
   initiateOwnerDeviceAuthorization,
   introspect,
   type OwnerDeviceApprovalFaultHook,
+  recordOwnerDeviceWrongCode,
   registerDynamicClient,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
@@ -28,9 +29,10 @@ import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CLIENT_ID = "owner_device_atomicity_client";
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const FORCED_AFTER_TOKEN_INSERT_RE = /forced after_token_insert/;
 const FORCED_BEFORE_TOKEN_INSERT_RE = /forced before_token_insert/;
 const FORCED_DENIAL_EVENT_RE = /forced denial event rollback/;
@@ -370,6 +372,31 @@ test("owner-device approval rejects expired rows before owner token issuance", a
 
   assert.deepEqual(ownerDeviceRow(started.device_code), { status: "expired", subject_id: null, token_id: null });
   assert.equal(countOwnerTokensForClient(), 0, "expired approval does not mint");
+});
+
+// Risk: expiry was judged by SQLite's own clock, so a server whose clock is not the machine's (the scene runner moves
+// it) refused every approval as expired, and a first sync never started. Oracle: with the process clock far from the
+// machine's, a request made and approved a moment apart is approved, and a wrong code still counts against it.
+test("owner-device approval and wrong-code counting follow the server clock on SQLite", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2020-01-01T00:00:00Z") });
+  await setupSqliteAuth();
+  const started = await startOwnerDeviceAuth();
+  const approvalId = (getDb()
+    .prepare("SELECT approval_id FROM owner_device_auth WHERE device_code = ?")
+    .get(started.device_code) as { approval_id: string }).approval_id;
+
+  assert.deepEqual(await recordOwnerDeviceWrongCode(approvalId), { closed: false });
+  t.mock.timers.tick(60_000);
+  await approveOwnerDeviceAuthorization(started.user_code, "owner_local");
+  assert.equal(ownerDeviceRow(started.device_code).status, "approved");
+
+  t.mock.timers.tick(10 * 60_000);
+  const late = await startOwnerDeviceAuth();
+  t.mock.timers.tick(6 * 60_000);
+  await assert.rejects(
+    approveOwnerDeviceAuthorization(late.user_code, "owner_local"),
+    (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found"
+  );
 });
 
 test("owner-device denial persists one rejection event and is terminal", async () => {

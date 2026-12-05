@@ -18,7 +18,7 @@
 //   - `total_records` is NOT rendered as authoritative unless
 //     `total_records_state` reads `"known"`/`"known_zero"`
 //     (`operations/ref-connectors-list/index.ts:88`). A `"stale"` count is a
-//     hint and is labeled `(unverified)`; `"unobserved"`/`"unknown"` render
+//     hint and is labeled `(being recounted)`; `"unobserved"`/`"unknown"` render
 //     the unit as unavailable. Formatting routes through the shared
 //     `formatTotalRecordsLabel` rather than re-deriving the branching here.
 //   - These per-source bytes are LOGICAL. They are NEVER summed with, aliased
@@ -81,7 +81,7 @@ export interface SourceStorageRow {
   readonly connectionId: string;
   /** Operator-facing source name. */
   readonly label: string;
-  /** State-aware record count, e.g. `1,204 records` / `12 records (unverified)`. */
+  /** State-aware record count, e.g. `1,204 records` / `12 records (being recounted)`. */
   readonly recordsLabel: string;
   /** True when `total_records_state` proves the count exact. */
   readonly recordsMeasured: boolean;

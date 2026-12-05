@@ -21,6 +21,8 @@ import {
   projectSourceVerdict,
   TERMINAL_SETUP_DISPOSITION_COPY,
 } from "@pdpp/display";
+import { resolveSyncCause, RETRY_AFTER_FAILURE_LABEL } from "./sync-cause.ts";
+import { connectionDisplayName } from "./connection-display-name.ts";
 import { deriveFailureSummary, type FailureSummary } from "./connection-evidence.ts";
 import type { FormattedNextAction } from "./next-action.ts";
 import type {
@@ -128,7 +130,7 @@ export const EMPTY_SOURCE_WORK_GROUPS: SourceWorkGroups = {
 export const SOURCE_WORK_GROUP_COPY: Record<SourceWorkGroupId, { label: string; note: string }> = {
   needsOwner: {
     label: "Needs you",
-    note: "Requires your input before collection can continue.",
+    note: "Needs your input before syncing can continue.",
   },
   notMeasured: {
     label: "Not measured",
@@ -170,8 +172,6 @@ export function sourceAttentionHeadline(groups: SourceWorkGroups): SourceAttenti
   return { needsYou: groups.needsOwner.length };
 }
 
-const UNDERSCORE_RE = /_/g;
-
 const UI_GROUP_BY_SERVER_GROUP: Readonly<Record<RefSourceWorkGroup, SourceWorkGroupId | null>> = {
   needs_owner: "needsOwner",
   not_measured: "notMeasured",
@@ -196,20 +196,12 @@ const SERVER_GROUP_STATUS_LABEL: Readonly<Record<Exclude<RefSourceWorkGroup, "no
   working: "is working",
 };
 
-function readableConnectorId(connectorId: string): string {
-  return connectorId.replace(UNDERSCORE_RE, " ").trim() || connectorId;
-}
-
 function connectionRouteId(connector: RefConnectorSummary): string {
   return connector.connector_instance_id ?? connector.connection_id;
 }
 
 function connectorLabel(connector: RefConnectorSummary): string {
-  return (
-    connector.display_name.trim() ||
-    connector.connector_display_name?.trim() ||
-    readableConnectorId(connector.connector_id)
-  );
+  return connectionDisplayName(connector.display_name, connector.connector_display_name, connector.connector_id);
 }
 
 /**
@@ -481,7 +473,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
     return itemFromConnector(connector, "review", {
       actionLabel: RESUME_PAUSED_CTA_LABEL,
       statusLabel: "is paused",
-      what: "Collection is paused. Your existing records, schedule, and sign-in are kept — resume to start collecting again.",
+      what: "Syncing is paused. Your records and schedule are kept. Resume to sync again.",
     });
   }
 
@@ -505,6 +497,16 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
       actionLabel: SETUP_IN_PROGRESS_CTA_LABEL,
       statusLabel: "needs you",
       what: "Finish connecting this source to start its first sync.",
+    });
+  }
+
+  const run = connector.last_run;
+  if (run?.status === "failed" && (connector.source_work === "needs_owner" || connector.source_work === "system_issue")) {
+    const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, connectorLabel(connector));
+    if (!cause.known) return itemFromConnector(connector, connector.source_work === "needs_owner" ? "needsOwner" : "systemIssue", {
+      actionLabel: RETRY_AFTER_FAILURE_LABEL,
+      statusLabel: connector.source_work === "needs_owner" ? "needs you" : "has a sync issue",
+      what: cause.sentence,
     });
   }
 

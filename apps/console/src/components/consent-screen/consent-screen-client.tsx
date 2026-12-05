@@ -7,7 +7,7 @@
  * The consent screen — the page an owner uses to decide what an app may read.
  *
  * Built from the REAL `@pdpp/brand-react` components (IcButton, IcInput,
- * ConnectorIcon, Endorse) so there is zero drift by construction: this renders
+ * Endorse) so there is zero drift by construction: this renders
  * the actual component modules the console's `/sources` and `/explore` pages
  * render, not a transcription of their output. `consent-screen.module.css`
  * supplies ONLY the structural rules those components have no equivalent for
@@ -21,65 +21,61 @@
  * is true — what the client said its purpose was, whether it made a retention
  * promise — the statement itself arrives in the model and is rendered as-is.
  *
- * Connector icons come from each source's own manifest declaration, passed
- * straight to `ConnectorIcon`, which falls back to its Monogram for a
- * connector that declares none. There is no connector-id -> icon map here or
- * anywhere else.
+ * Connector marks use the resolved connector identity and optional icon from
+ * the server. Source IDs and opaque grant-selection values remain separate.
+ * Older servers without display identity retain their explicit-icon fallback.
  *
- * Preserves the owner feedback items from rounds 1-4 of the design task
- * (/home/tnunamak/code/pdpp/local/CONSENT-OWNER-FEEDBACK-0902.md): arbitrary
- * grant expiry with quick-fill chips, three trust tiers, keyboard-navigable
- * search, inline field disclosure, a sticky decision rail with duration folded
- * in, real platform icons, and two distinct date axes (grant validity vs
- * per-stream data range).
+ * Per owner feedback rounds 1-4 (2026-09-02): arbitrary grant expiry with
+ * quick-fill chips, three trust tiers, keyboard-navigable search, inline field
+ * disclosure, a sticky decision rail with duration folded in, real platform
+ * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
+import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
-  ConnectorIcon,
-  Endorse,
-  IcButton,
-  IcInput,
-  IcPopover,
-  IcPopoverClose,
-  IcPopoverPopup,
-  IcPopoverTrigger,
-  IcTooltip,
-  IcTooltipContent,
-  IcTooltipTrigger,
-} from "@pdpp/brand-react";
-import { useEffect, useMemo, useState } from "react";
-import { PdppLogo } from "@/components/pdpp-logo.tsx";
-import { ThemeToggle } from "@/components/theme/theme-toggle.tsx";
+  approvalAllowed,
+  approvalRefused,
+  approvalCopies,
+  connectionAccountLabels,
+  approvalPurpose,
+  approvalDuration,
+  approvalEndSentence,
+  HOSTED_SINGLE_USE_TTL_MS,
+  approvalHeadline,
+  approvalLabels,
+  approvalPickerNeedsSource,
+  approvalBarPinned,
+  approvalDurationChoiceLength,
+  approvalDurationChoiceLabels,
+  approvalPickerNote,
+  approvalReturnTo,
+  approvalReviewNote,
+  approvalSummaryLine,
+  recordIdentifierDisclosure,
+  unverifiedAppWarning,
+} from "@pdpp/display";
+import { IcInput, Monogram } from "@pdpp/brand-react";
+import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { StateMark } from "@/app/(console)/components/state-mark.tsx";
+import { Check } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
+import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
+import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
 import type {
+  ConsentActionResult,
   ConsentDecision,
+  ConsentReviewFacts,
   ConsentScreenModel,
   ConsentSourceModel,
   ConsentStreamModel,
-  ConsentTrustTier,
 } from "./consent-screen-model.ts";
-import { clientPublishedLinks, sourceAccountLabel } from "./consent-screen-model.ts";
-
-// Endorse's status vocabulary is written for GRANT state (active/expiring/
-// revoked/...), not identity trust — reusing it here borrows its VISUAL chip
-// pattern via the real `label` override, not its semantic meaning. The
-// ordinal mapping (unknown -> continuous -> active) reads as ascending
-// confidence without claiming a grant-lifecycle status that doesn't apply.
-// A locally-scoped literal union, not an import of Endorse's own type, per
-// the pattern every other console page already uses (e.g.
-// (console)/event-subscriptions's subscriptionEndorseStatus()).
-type TrustEndorseStatus = "active" | "continuous" | "unknown";
-const TRUST_ENDORSE_STATUS: Record<ConsentTrustTier, TrustEndorseStatus> = {
-  domain: "continuous",
-  unverified: "unknown",
-  verified: "active",
-};
-const TRUST_LABEL: Record<ConsentTrustTier, string> = {
-  domain: "Domain verified",
-  unverified: "Unverified",
-  verified: "Verified",
-};
-const TRUST_HINT_ID = "consent-trust-explanation";
+import { jumpToSourceList } from "./consent-jump.ts";
+import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
+import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
+import { PendingButton } from "../../app/(console)/components/pending-button.tsx";
 
 interface SelectionState {
   [sourceId: string]: {
@@ -131,29 +127,53 @@ function todayPlusDays(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const HUMAN_DATE_FMT = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+const HUMAN_DATE_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  year: "numeric",
+});
 
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
 // never disagrees with the picker's own browser-native display next to it.
 // The <input type="date"> element's `value` stays ISO — that's the HTML
 // date-input contract, not a rendering choice.
 function humanDate(iso: string): string {
-  if (!iso) return "";
+  if (!iso) {
+    return "";
+  }
   const [year, month, day] = iso.split("-").map(Number);
-  if (!year || !month || !day) return iso;
+  if (!(year && month && day)) {
+    return iso;
+  }
   return HUMAN_DATE_FMT.format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-function fieldSummary(stream: ConsentStreamModel, selectedFields: number | null): string {
-  if (stream.fieldsTotal === 0) {
-    return "All fields";
-  }
-  return selectedFields === null || selectedFields === stream.fieldsTotal
-    ? `All ${stream.fieldsTotal} fields`
-    : `${selectedFields} of ${stream.fieldsTotal} fields`;
+function exactCutoffSentence(end: string | number, timeZone?: string): string {
+  const sentence = approvalEndSentence(end, { includeTime: true, timeZone: timeZone || "UTC" });
+  if (!sentence) return "";
+  const suffix = timeZone && timeZone !== "UTC" ? "" : " UTC";
+  return `${sentence.slice(0, -1)}${suffix}.`;
 }
 
-// DATA TIME RANGE (StreamGrant.time_constraint) — never grant validity.
+function prospectiveCutoffSentence(end: string | number, clock: { now: number; timeZone: string }): string {
+  const sentence = approvalEndSentence(end, clock);
+  if (!sentence) return "";
+  return `If you allow now, access ends ${sentence.slice("Until ".length).replace(/\.$/u, "")}.`;
+}
+
+
+function humanFieldName(name: string): string {
+  return name
+    .replace(/[_-]+/gu, " ")
+    .replace(/\bid\b/giu, "identifier")
+    .replace(/\b\w/gu, (letter) => letter.toLocaleUpperCase());
+}
+
+function fieldDisplayLabel(field: ConsentStreamModel["fields"][number]): string {
+  return plainCopy(field.label || humanFieldName(field.name));
+}
+
 function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; until: string }): string {
   if (!stream.timePhrase) {
     return "";
@@ -170,85 +190,50 @@ function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; un
   return "All dates";
 }
 
-function computeCounts(sources: readonly ConsentSourceModel[], selection: SelectionState) {
-  let selectedStreamCount = 0;
-  let totalStreamCount = 0;
-  let selectedSourceCount = 0;
-  for (const source of sources) {
-    let sourceHasSelection = false;
-    for (const stream of source.streams) {
-      totalStreamCount += 1;
-      if (selection[source.id]?.[stream.name]) {
-        selectedStreamCount += 1;
-        sourceHasSelection = true;
-      }
-    }
-    if (sourceHasSelection) selectedSourceCount += 1;
+function limitSummary(stream: ConsentStreamModel, fields: Record<string, boolean>, range?: { since: string; until: string }): string {
+  const parts: string[] = [];
+  const selected = stream.fields.filter(field => fields[field.name]).length;
+  if (stream.fields.length && selected < stream.fields.length) parts.push(`${selected} of ${stream.fields.length} fields`);
+  if (range?.since) {
+    parts.push(`from ${humanDate(range.since)}`);
   }
-  return { selectedSourceCount, selectedStreamCount, totalStreamCount };
+  if (range?.until) {
+    parts.push(`through ${humanDate(range.until)}`);
+  }
+  return parts.join(" · ");
 }
 
-function ConsentHeader({ client }: { client: ConsentScreenModel["client"] }) {
-  const publishedLinks = clientPublishedLinks(client.policyLinks);
-  const trustExplanation =
-    client.trust === "domain"
-      ? `Verified automatically against the identity document published at ${client.domain}. No manual review.`
-      : client.trust === "unverified"
-        ? "Name and logo are self-reported. Nothing was verified."
-        : "Confirmed by the operator of this server.";
+/** The app's mark: its approved logo, or a monogram tile. */
+function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
+  // A logo shows only when the AS approved it; otherwise the monogram tile, never a broken image for an
+  // unverified client or a logo fetch the AS could not approve.
+  return client.logo ? (
+    <img alt="" className={styles.clientLogo} src={client.logo} />
+  ) : (
+    <Monogram name={client.name} tinted />
+  );
+}
+
+/** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
+function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
+  const verified = client.trust === "domain" || client.trust === "verified";
+  const trustLabel = client.trust === "verified" ? "Verified by this server" : client.trust === "domain" ? "Verified domain" : null;
+  // An unverified app already has the orange sentence below, so its grey line never says "not verified" a
+  // second time: only its website (so a name that does not match it stands out) and when it registered.
+  const standing = [
+    client.trust !== "verified" && client.domain ? <bdi key="domain">{client.domain}</bdi> : null,
+    trustLabel ? `${trustLabel}${note ? ` · ${note}` : ""}` : note ? note.replace(/^./u, letter => letter.toUpperCase()) : null,
+  ].filter(Boolean);
   return (
-    <header className={styles.consentHeader}>
-      {/* `client.logo` is an AS-cached, same-origin URL — never the client's
-          declared remote URI. The monogram remains the safe fallback for an
-          unverified client or a logo fetch the AS could not approve. */}
-      {client.logo ? (
-        <img alt="" className={styles.clientLogo} src={client.logo} />
-      ) : (
-        <span className={`pdpp-monogram ${styles.clientMonogram}`} data-initials={client.monogram} />
-      )}
-      <div className={styles.consentHeaderContent}>
-        <div className={styles.consentHeaderTitle}>
-          <h1 className={`pdpp-display ${styles.headline}`}>{client.name} wants to read your data</h1>
-          <span className={styles.trustHintDesktop}>
-            <IcTooltip>
-              <IcTooltipTrigger aria-describedby={TRUST_HINT_ID} aria-label={`${TRUST_LABEL[client.trust]}: ${trustExplanation}`} className={styles.trustHintTrigger}>
-                <Endorse label={TRUST_LABEL[client.trust]} status={TRUST_ENDORSE_STATUS[client.trust]} />
-              </IcTooltipTrigger>
-              <IcTooltipContent id={TRUST_HINT_ID}>{trustExplanation}</IcTooltipContent>
-            </IcTooltip>
-          </span>
-          <span className={styles.trustHintTouch}>
-            <IcPopover>
-              <IcPopoverTrigger aria-describedby={TRUST_HINT_ID} aria-label={`About ${TRUST_LABEL[client.trust]}`} className={styles.trustHintTrigger}>
-                <Endorse label={TRUST_LABEL[client.trust]} status={TRUST_ENDORSE_STATUS[client.trust]} />
-              </IcPopoverTrigger>
-              <IcPopoverPopup id={TRUST_HINT_ID} aria-label={`${TRUST_LABEL[client.trust]} explanation`}>
-                <p className="pdpp-caption">{trustExplanation}</p>
-                <IcPopoverClose aria-label="Dismiss trust explanation" className={styles.trustHintDismiss}>
-                  Dismiss
-                </IcPopoverClose>
-              </IcPopoverPopup>
-            </IcPopover>
-          </span>
-        </div>
-        <p className={`pdpp-caption ${styles.clientPublishedLinks}`}>
-          {client.domain && <span>{client.domain} · </span>}
-          {publishedLinks.length > 0
-            ? publishedLinks.map((link, index) => (
-                <span key={link.href}>
-                  {index > 0 && " · "}
-                  <a href={link.href} rel="noopener noreferrer nofollow" target="_blank">
-                    {link.label}
-                  </a>
-                </span>
-              ))
-            : "No privacy policy or terms published."}
-        </p>
-        <p className="pdpp-body" style={{ color: "var(--muted-foreground)" }}>
-          Choose what it can read. Anything you leave unchecked stays private.
-        </p>
+    <RowGroup label={approvalLabels.identity}>
+      <div className={styles.identity}>
+        <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
+        {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
+        {standing.length ? <p className="rr-g-second">{standing.flatMap((part, index) => (index ? [" · ", part] : [part]))}</p> : null}
+        {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
+        {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
-    </header>
+    </RowGroup>
   );
 }
 
@@ -257,140 +242,238 @@ function StreamRow({
   stream,
   selected,
   selectedFields,
+  searchQuery,
   onToggleField,
+  onRemoveLimits,
   onSelectAll,
   onSelectNone,
   onToggle,
   ranges,
   setRange,
-  applyRangeToAllSelected,
 }: {
-  applyRangeToAllSelected: (since: string, until: string) => void;
+  onRemoveLimits: () => void;
   onToggle: () => void;
   onToggleField: (fieldName: string, checked: boolean) => void;
   onSelectAll: () => void;
   onSelectNone: () => void;
   ranges: Record<string, { since: string; until: string }>;
+  searchQuery: string;
   selected: boolean;
   selectedFields: Record<string, boolean>;
   setRange: (sourceId: string, streamName: string, key: "since" | "until", value: string) => void;
   source: ConsentSourceModel;
   stream: ConsentStreamModel;
 }) {
+  const [limiting, setLimiting] = useState(false);
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const [descriptionClamped, setDescriptionClamped] = useState(false);
+  const descriptionRef = useRef<HTMLElement>(null);
+  const kindSummaryRef = useRef<HTMLDivElement>(null);
+  const tickRef = useRef<HTMLInputElement>(null);
+  const descriptionButtonRef = useRef<HTMLButtonElement>(null);
   const rangeKey = stream.id;
+  const tickId = `consent-${stream.id}-tick`;
+  const labelId = `consent-${stream.id}-label`;
+  const descriptionId = `consent-${stream.id}-description`;
+  const sinceInputId = `consent-${stream.id}-since`;
+  const untilInputId = `consent-${stream.id}-until`;
   const range = ranges[rangeKey] ?? { since: "", until: "" };
+  const limits = limitSummary(stream, selectedFields, range);
+  const hasFieldMatch = Boolean(searchQuery) && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
+  const showNarrowing = hasFieldMatch || (limiting && (selected || Boolean(limits)));
+
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    const summary = kindSummaryRef.current;
+    if (!description || !summary) return;
+    let active = true;
+    const measure = () => {
+      if (active && summary.clientWidth > 0) {
+        // Use the full row so the More button cannot create its own overflow.
+        const previousWhiteSpace = description.style.whiteSpace;
+        description.style.whiteSpace = "nowrap";
+        const clamped = description.scrollWidth > summary.clientWidth;
+        description.style.whiteSpace = previousWhiteSpace;
+        if (!descriptionExpanded && !clamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+        setDescriptionClamped(clamped);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(summary);
+    const fonts = document.fonts;
+    fonts?.ready.then(measure);
+    fonts?.addEventListener("loadingdone", measure);
+    return () => { active = false; observer.disconnect(); fonts?.removeEventListener("loadingdone", measure); };
+  }, [descriptionExpanded, stream.sentence]);
 
   return (
     <div className={styles.streamRow}>
-      <input aria-label={`Share ${stream.label} from ${source.name}`} checked={selected} onChange={onToggle} type="checkbox" />
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.1875rem", minWidth: 0 }}>
-        <span className="pdpp-body">{stream.label}</span>
-        <span className="pdpp-caption">{stream.sentence}</span>
-        {selected && (
-          <details className={styles.narrow}>
-            <summary className={styles.narrowSummary}>
-              {fieldSummary(
-                stream,
-                stream.fields.length > 0 ? stream.fields.filter((field) => selectedFields[field.name]).length : null
-              )}{" "}
-              {stream.fields.length > 0 && <span className={styles.narrowChange}>Change</span>}
-            </summary>
+      <input
+        id={tickId}
+        aria-labelledby={labelId}
+        aria-describedby={descriptionId}
+        checked={selected}
+        onChange={onToggle}
+        ref={tickRef}
+        type="checkbox"
+      />
+      <div className={styles.streamContent}>
+        <div className={styles.kindSummary} ref={kindSummaryRef}>
+          <label className={styles.kindLabel} htmlFor={tickId}>
+            <span id={labelId}><bdi>{stream.label}</bdi></span>
+            <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi>
+          </label>
+          {descriptionClamped || descriptionExpanded ? <button
+            aria-controls={descriptionId}
+            aria-expanded={descriptionExpanded}
+            className={styles.description}
+            onClick={() => {
+              // Closing a fitting description removes this button before layout effects run.
+              if (descriptionExpanded && !descriptionClamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+              setDescriptionExpanded(expanded => !expanded);
+            }}
+            ref={descriptionButtonRef}
+            type="button"
+          >{descriptionExpanded ? "Less" : "More"}</button> : null}
+        </div>
+        {limits ? <p className={styles.limitSummary}>{limits}</p> : null}
+        {selected || limits ? (
+          <div className={styles.limitActions}>
+          <Button tone="link"
+            aria-expanded={limiting || hasFieldMatch}
+            disabled={hasFieldMatch}
+            onClick={() => setLimiting((value) => !value)}
+            type="button"
+          >
+            {limits ? "Change limits" : "Limit fields or dates"}
+          </Button>
+          {limits ? <><span aria-hidden="true">·</span><Button tone="link" onClick={onRemoveLimits}>Remove limits</Button></> : null}
+          </div>
+        ) : null}
+        {showNarrowing && (
+          <div className={styles.narrow}>
             <div className={styles.narrowBody}>
+              {stream.timePhrase ? (
+                <div className={styles.streamRange}>
+                  {stream.timeMeaning ? <p className={styles.timeMeaning}>Dates use: <bdi>{stream.timeMeaning}</bdi></p> : null}
+                  {range.since || range.until ? (
+                    <span className="pdpp-caption">{dataRangeSummary(stream, range)}</span>
+                  ) : null}
+
+                  <div><label className="pdpp-caption" htmlFor={sinceInputId}>
+                    From
+                  </label>
+                  <CalendarDateInput
+                    aria-label={`${stream.timePhrase} since`}
+                    className={styles.dateInput}
+                    id={sinceInputId}
+                    onChange={(e) => setRange(source.id, stream.name, "since", e.target.value)}
+                    max={range.until || undefined}
+                    value={range.since}
+                  />
+                  </div><div><label className="pdpp-caption" htmlFor={untilInputId}>
+                    To
+                  </label>
+                  <CalendarDateInput
+                    aria-label={`${stream.timePhrase} until`}
+                    className={styles.dateInput}
+                    id={untilInputId}
+                    onChange={(e) => setRange(source.id, stream.name, "until", e.target.value)}
+                    min={range.since || undefined}
+                    value={range.until}
+                  /></div>
+                </div>
+              ) : (
+                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this kind of data.</p>
+              )}
+              {range.since && range.until && range.until < range.since ? <p role="alert">To must be on or after From.</p> : null}
               {stream.fields.length > 0 ? (
                 <fieldset className={styles.fieldList}>
                   <legend className={`pdpp-caption ${styles.fieldPanelLegend}`}>
-                    <span>Choose fields to share</span>
+                    <span>Fields</span>
                     <span className={styles.fieldBulkActions}>
-                      <button className={styles.fieldBulkAction} onClick={onSelectAll} type="button">Select all</button>
+                      <button className={styles.fieldBulkAction} onClick={onSelectAll} type="button">
+                        Select all
+                      </button>
                       <span aria-hidden="true">·</span>
-                      <button className={styles.fieldBulkAction} onClick={onSelectNone} type="button">Select none</button>
+                      <button className={styles.fieldBulkAction} onClick={onSelectNone} type="button">
+                        Select none
+                      </button>
                     </span>
                   </legend>
-                  {stream.fields.map((field) => (
-                    <label className={styles.fieldOption} key={field.name}>
-                      <input
-                        checked={Boolean(selectedFields[field.name])}
-                        disabled={field.required}
-                        onChange={(event) => onToggleField(field.name, event.target.checked)}
-                        type="checkbox"
-                      />
-                      <span>
-                        <span className="pdpp-caption">{field.label || field.name}</span>
-                        {field.label && <span className={styles.fieldRaw}>{field.name}</span>}
-                        {field.required && <span className={styles.fieldRequired}>Required</span>}
-                        {field.description && <span className="pdpp-caption">{field.description}</span>}
-                      </span>
-                    </label>
-                  ))}
+                  <p className="rr-g-second">{recordIdentifierDisclosure}</p>
+                  {stream.fields
+                    .map((field) => (
+                      <label className={styles.fieldOption} key={field.name}>
+                        <input
+                          checked={Boolean(selectedFields[field.name])}
+                          disabled={field.required}
+                          onChange={(event) => onToggleField(field.name, event.target.checked)}
+                          type="checkbox"
+                        />
+                        <span>
+                          <span className="pdpp-caption"><bdi>{searchQuery && fieldDisplayLabel(field).toLowerCase().includes(searchQuery) ? <mark>{fieldDisplayLabel(field)}</mark> : fieldDisplayLabel(field)}</bdi></span>
+                          {field.required && <span className={styles.fieldRequired}>Always included</span>}
+                          {field.description && <span className="pdpp-caption"><bdi>{plainCopy(field.description)}</bdi></span>}
+                        </span>
+                      </label>
+                    ))}
                 </fieldset>
               ) : (
                 <p className="pdpp-caption">
                   {stream.fieldsTotal > 0
-                    ? `This grant covers all ${stream.fieldsTotal} fields in ${stream.label.toLowerCase()}.`
-                    : `This grant covers every field in ${stream.label.toLowerCase()}.`}
+                    ? `This request includes all ${stream.fieldsTotal} fields in ${stream.label.toLowerCase()}.`
+                    : `This request includes every field in ${stream.label.toLowerCase()}.`}
                 </p>
               )}
-              {stream.timePhrase ? (
-                <div className={styles.streamRange}>
-                  <span className="pdpp-caption">{dataRangeSummary(stream, range) || "All dates"}</span>
-                  <label className="pdpp-caption">
-                    from{" "}
-                    <IcInput
-                      aria-label={`${stream.timePhrase} since`}
-                      onChange={(e) => setRange(source.id, stream.name, "since", e.target.value)}
-                      style={{ width: "auto" }}
-                      type="date"
-                      value={range.since}
-                    />
-                  </label>
-                  <label className="pdpp-caption">
-                    to{" "}
-                    <IcInput
-                      aria-label={`${stream.timePhrase} until`}
-                      onChange={(e) => setRange(source.id, stream.name, "until", e.target.value)}
-                      style={{ width: "auto" }}
-                      type="date"
-                      value={range.until}
-                    />
-                  </label>
-                  <button
-                    className={styles.rangeApplyAll}
-                    onClick={() => applyRangeToAllSelected(range.since, range.until)}
-                    type="button"
-                  >
-                    Apply to all selected streams
-                  </button>
-                </div>
-              ) : (
-                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this data type.</p>
-              )}
+
             </div>
-          </details>
+          </div>
         )}
       </div>
     </div>
   );
 }
 
+function displayedAccounts(sources: readonly ConsentSourceModel[]): Map<string, string> {
+  const labels = connectionAccountLabels(sources.filter(source => source.accountLabel === undefined).map(source => ({
+    id: source.connectionId || source.id,
+    displayName: source.account,
+    service: source.connectorId || source.name,
+    serviceName: source.name,
+  })));
+  for (const source of sources) {
+    if (source.accountLabel !== undefined) labels.set(source.connectionId || source.id, source.accountLabel);
+  }
+  return labels;
+}
+
 function SourceRow({
   source,
+  grouped = false,
+  shownAccount,
+  searchQuery,
   selection,
   fieldSelection,
   ranges,
   hidden,
   active,
-  searching,
+  initiallyOpen = false,
   onToggleStream,
   onToggleField,
+  onRemoveLimits,
   onToggleSource,
   onSelectAll,
   onSelectNone,
   setRange,
-  applyRangeToAllSelected,
 }: {
+  grouped?: boolean;
+  shownAccount: string;
+  searchQuery: string;
   active: boolean;
-  applyRangeToAllSelected: (since: string, until: string) => void;
   hidden: boolean;
+  onRemoveLimits: (streamId: string) => void;
   onToggleSource: (checked: boolean) => void;
   onToggleStream: (streamName: string) => void;
   onToggleField: (streamId: string, fieldName: string, checked: boolean) => void;
@@ -398,76 +481,77 @@ function SourceRow({
   onSelectNone: (streamId: string) => void;
   fieldSelection: FieldSelectionState;
   ranges: Record<string, { since: string; until: string }>;
-  searching: boolean;
+  initiallyOpen?: boolean;
   selection: SelectionState;
   setRange: (sourceId: string, streamName: string, key: "since" | "until", value: string) => void;
   source: ConsentSourceModel;
 }) {
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
+  const limited = source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id]));
   const allSelected = selected.length === total && total > 0;
-  const accountLabel = sourceAccountLabel(source.name, source.account);
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
   // <details> disclosure idiom as the per-stream narrowing one level down.
   // While a search is active, force every visible match open — a collapsed
   // row would hide the very stream text that matched the query.
-  const initiallyOpen = source.streams.some((s) => s.selected);
-  const [isOpen, setIsOpen] = useState(initiallyOpen);
+  const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
+  const expanded = isOpen || Boolean(searchQuery);
+  const rowLabel = grouped ? shownAccount || "Account" : source.name;
 
   return (
-    <details
-      className={styles.sourceRow}
-      data-active={active}
-      data-hidden={hidden}
-      hidden={hidden}
-      key={searching ? "search" : "browse"}
-      onToggle={(event) => {
-        if (searching) {
-          event.currentTarget.open = true;
-          return;
-        }
-        setIsOpen(event.currentTarget.open);
-      }}
-      open={searching || isOpen}
-    >
-      <summary className={styles.sourceHead}>
-        <span className={styles.sourceIcon}>
-          <ConnectorIcon icon={source.icon ?? null} name={source.name} />
-        </span>
+    <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
+      <div className={styles.sourceHead} data-account-head>
+        {!grouped ? <span className={styles.sourceIcon}>
+          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+        </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
               if every flex ancestor is allowed to shrink below its content,
               which needs min-width:0 on this label too. */}
-          <label className={styles.sourceLabel} onClick={(e) => e.stopPropagation()}>
+          <label
+            className={styles.sourceLabel}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === " " || event.key === "Enter") {
+                event.stopPropagation();
+              }
+            }}
+          >
             <input
-              aria-label={`Share data from ${source.name}`}
+              aria-label={rowLabel}
               checked={allSelected}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
-                if (el) el.indeterminate = selected.length > 0 && !allSelected;
+                if (el) {
+                  el.indeterminate = selected.length > 0 && !allSelected;
+                }
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}>{source.name}</span>
-            {accountLabel && <span className={`pdpp-caption ${styles.sourceAccount}`}>{accountLabel}</span>}
+            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
+            <span className={styles.sourceCount}>{selected.length} of {total} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
-        <span className={styles.sourceCount}>
-          {selected.length > 0 ? `${selected.length} of ${total}` : total} data types
-        </span>
-      </summary>
-      <div className={styles.streamList}>
+        <Button tone="quiet" className={styles.expandButton}
+          aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${grouped ? shownAccount || source.name : source.name}`}
+          disabled={Boolean(searchQuery)}
+          aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
+          <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
+        </Button>
+      </div>
+      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
         {source.streams.map((stream) => (
           <StreamRow
-            applyRangeToAllSelected={applyRangeToAllSelected}
             key={stream.name}
-            onToggle={() => onToggleStream(stream.name)}
-            onToggleField={(fieldName, checked) => onToggleField(stream.id, fieldName, checked)}
+            onRemoveLimits={() => onRemoveLimits(stream.id)}
             onSelectAll={() => onSelectAll(stream.id)}
             onSelectNone={() => onSelectNone(stream.id)}
+            onToggle={() => onToggleStream(stream.name)}
+            onToggleField={(fieldName, checked) => onToggleField(stream.id, fieldName, checked)}
             ranges={ranges}
+            searchQuery={searchQuery}
             selected={Boolean(selection[source.id]?.[stream.name])}
             selectedFields={fieldSelection[stream.id] ?? {}}
             setRange={setRange}
@@ -476,61 +560,258 @@ function SourceRow({
           />
         ))}
       </div>
-    </details>
+    </section>
+  );
+}
+
+/**
+ * One data source as a review shows it: the same row as the picker's, with its choices fixed. The
+ * kinds are the ones the request names, each with its exact limits; nothing can be ticked or changed.
+ */
+function ReviewSourceRow({
+  collapsible,
+  grouped,
+  hidden,
+  limits,
+  searchQuery,
+  shownAccount,
+  source,
+}: {
+  collapsible: boolean;
+  grouped: boolean;
+  hidden: boolean;
+  limits: ConsentReviewFacts["limits"];
+  searchQuery: string;
+  shownAccount: string;
+  source: ConsentSourceModel;
+}) {
+  const [isOpen, setIsOpen] = useState(!collapsible);
+  const expanded = isOpen || Boolean(searchQuery);
+  const limited = source.streams.some(stream => limits[stream.id]);
+  const label = grouped ? shownAccount || "Account" : source.name;
+  // One kind needs no count: the ticked kind below it is the whole list.
+  const count = source.streams.length === 1 ? "" : `${source.streams.length} kinds${limited ? " · some limited" : ""}`;
+  return (
+    <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
+      <div className={styles.sourceHead} data-account-head>
+        {!grouped ? <span className={styles.sourceIcon}>
+          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+        </span> : null}
+        <span className={styles.sourceText}>
+          <span className={styles.sourceLabel}>
+            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
+            {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            {count ? <span className={styles.sourceCount}>{count}</span> : null}
+          </span>
+        </span>
+        {collapsible ? (
+          <Button tone="quiet" className={styles.expandButton}
+            aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${label}`}
+            disabled={Boolean(searchQuery)}
+            aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={() => setIsOpen(open => !open)}>
+            <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
+          </Button>
+        ) : null}
+      </div>
+      <div className={styles.streamList} id={`kinds-${source.id}`} hidden={!expanded}>
+        {source.streams.map(stream => (
+          <div className={styles.streamRow} key={stream.id}>
+            <Check aria-hidden="true" className={styles.reviewCheck} />
+            <div className={styles.streamContent}>
+              <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
+              {limits[stream.id] ? <p className={styles.limitSummary}><bdi>{limits[stream.id]}</bdi></p> : null}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
 export type ConsentSubmitState = "idle" | "submitting" | "failed";
 
-export function ConsentScreen({
-  acceptAction,
-  model,
-  rejectAction,
+export function ConsentUnavailable({
+  kind,
+  onRetry,
+  expiredReview,
 }: {
-  /**
-   * Records the approval and resolves to the client redirect the browser must
-   * follow. Named `*Action` because these cross the client/server boundary as
-   * Server Actions — Next.js enforces the suffix on a "use client" component's
-   * non-serializable props.
-   */
-  acceptAction: (decision: ConsentDecision) => Promise<string>;
-  model: ConsentScreenModel;
-  rejectAction: () => Promise<string>;
+  kind: "expired" | "error" | "answered";
+  onRetry?: () => void;
+  expiredReview?: { appName: string };
 }) {
+  const retry = onRetry ?? (() => window.location.reload());
+  return (
+    <main className={styles.page} data-state={kind}>
+      <DataConnectMark />
+      <TaskPage
+        intro={expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span> : kind === "expired" ? "Go back to the app and connect again." : undefined}
+        submit={
+          expiredReview ? <BackToApps /> : kind === "answered" ? (
+            <a className={buttonClass({ tone: "outlined" })} href="/apps">See your apps</a>
+          ) : kind === "error" ? (
+            <Button tone="outlined" onClick={retry} type="button">
+              Try again
+            </Button>
+          ) : undefined
+        }
+        title={
+          kind === "expired"
+            ? "This request has run out."
+            : kind === "answered"
+              ? "You already answered this request."
+              : "This request couldn’t be loaded."
+        }
+      />
+    </main>
+  );
+}
+
+/** A pending request shown as a review: its choices are fixed, and the two decisions are the request's own form actions. */
+export interface ConsentReviewProps {
+  readonly approveAction: (formData: FormData) => void | Promise<void>;
+  readonly denyAction: (formData: FormData) => void | Promise<void>;
+  readonly facts: ConsentReviewFacts;
+  /** A sentence when the last attempt to record the decision failed. */
+  readonly failed?: string;
+  /** The technical details page for the exact reviewed request. */
+  readonly technicalHref?: string;
+  readonly technical?: ReactNode;
+}
+
+type ConsentScreenProps = {
+  dataConnectHost?: string;
+  demoOnly?: boolean;
+  model: ConsentScreenModel;
+  openKinds?: boolean;
+} & (
+  | {
+      /**
+       * Records the approval and resolves to the client redirect the browser must
+       * follow. Named `*Action` because these cross the client/server boundary as
+       * Server Actions — Next.js enforces the suffix on a "use client" component's
+       * non-serializable props.
+       */
+      acceptAction: (decision: ConsentDecision) => Promise<ConsentActionResult>;
+      rejectAction: () => Promise<ConsentActionResult>;
+      review?: undefined;
+    }
+  | { acceptAction?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
+);
+
+/**
+ * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
+ * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
+ */
+function purposeLine(model: ConsentScreenModel): string | undefined {
+  const { purpose } = model;
+  if (!purpose.declared) {
+    return undefined;
+  }
+  return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
+}
+
+/** With nothing ticked, the hint beside Allow is the way to the list (`consent-jump.ts`). */
+const SOURCE_LIST_ID = "consent-sources";
+function jumpToSources(event: { preventDefault(): void }) {
+  jumpToSourceList(event, SOURCE_LIST_ID);
+}
+
+export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
+  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose.
+  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
+    ...source, streams: source.streams.filter(stream => isOwnerRecordKind(stream.name, source.connectorId ?? "")),
+  })).filter(source => source.streams.length > 0) }, [inputModel, review]);
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
+  const [showHeldData, setShowHeldData] = useState(false);
   const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  // Whether the decision bar is pinned to the window: only while it takes at most a third of the window's height.
+  // The bar measures the same pinned or not, so this never flips itself back.
+  const [barPinned, setBarPinned] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [expiry, setExpiry] = useState(() => {
     const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
     return preset?.days ? todayPlusDays(preset.days) : "";
   });
-  const [noEndDate, setNoEndDate] = useState(false);
-  const [activeChipDays, setActiveChipDays] = useState<number | null>(() => {
-    const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
-    return preset?.days ?? null;
-  });
+  const [durationChoice, setDurationChoice] = useState(model.grantExpiry.defaultId);
+  const noEndDate = durationChoice === "never";
+  const accessMode = durationChoice === "once" ? "single_use" : "continuous";
+  const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < grantExpiryDateBounds().min || expiry > grantExpiryDateBounds().max);
+  const submitting = useRef(false);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
+  const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  // Effects run only after hydration, so this marks the moment the inputs
-  // below have live React handlers. A toggle before that point changes only
-  // the DOM `checked` flag, and hydration keeps it without an onChange.
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  // Read the browser's clock after hydration. Before then the page shows the known length.
+  const [clock, setClock] = useState<{ now: number; timeZone: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const refreshClock = () => {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      setClock({ now: Date.now(), timeZone: timeZone || "" });
+    };
+    queueMicrotask(() => {
+      if (!cancelled) refreshClock();
+    });
+    const interval = window.setInterval(refreshClock, 60_000);
+    window.addEventListener("focus", refreshClock);
+    document.addEventListener("visibilitychange", refreshClock);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshClock);
+      document.removeEventListener("visibilitychange", refreshClock);
+    };
+  }, []);
 
-  const counts = useMemo(() => computeCounts(model.sources, selection), [model.sources, selection]);
+  // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
+  useEffect(() => {
+    const bar = pageRef.current?.querySelector<HTMLElement>(".rr-g-page__submit[data-bar]");
+    if (!bar) return;
+    const measure = () => setBarPinned(approvalBarPinned(bar.getBoundingClientRect().height, window.innerHeight));
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [completed]);
+  // A failed approval is said in the page, so bring it into view rather than into the bar.
+  useEffect(() => {
+    failureRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [submitError, review?.failed]);
+
+  const accountLabels = useMemo(() => displayedAccounts(inputModel.sources), [inputModel.sources]);
+  const chosenSources = model.sources.flatMap(source => {
+    const streams = source.streams.filter(stream => selection[source.id]?.[stream.name]);
+    return streams.length ? [{ source, streams }] : [];
+  });
 
   const query = search.trim().toLowerCase();
   const visibleSources = useMemo(() => {
-    if (!query) return model.sources;
+    if (!query) {
+      return model.sources;
+    }
     return model.sources.filter((source) => {
-      const text = [source.name, source.account, ...source.streams.map((s) => `${s.label} ${s.name}`)]
+      const text = [source.name, accountLabels.get(source.connectionId || source.id), ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
         .toLowerCase();
       return text.includes(query);
     });
-  }, [model.sources, query]);
+  }, [accountLabels, model.sources, query]);
+
+  const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
+  const activeSource = visibleSources[activeIndex];
+  function clearSearch() {
+    setSearch("");
+    setActiveIndex(-1);
+    searchRef.current?.focus();
+  }
 
   function toggleStream(sourceId: string, streamName: string) {
     setSelection((prev) => ({
@@ -541,11 +822,19 @@ export function ConsentScreen({
 
   function toggleSource(sourceId: string, checked: boolean) {
     const source = model.sources.find((s) => s.id === sourceId);
-    if (!source) return;
+    if (!source) {
+      return;
+    }
     setSelection((prev) => ({
       ...prev,
       [sourceId]: Object.fromEntries(source.streams.map((s) => [s.name, checked])),
     }));
+  }
+
+  function selectShown(checked: boolean) {
+    setSelection(previous => ({ ...previous, ...Object.fromEntries(visibleSources.map(source => [
+      source.id, Object.fromEntries(source.streams.map(stream => [stream.name, checked])),
+    ])) }));
   }
 
   function toggleField(streamId: string, fieldName: string, checked: boolean) {
@@ -557,7 +846,9 @@ export function ConsentScreen({
 
   function selectFields(streamId: string, selectAll: boolean) {
     const stream = model.sources.flatMap((source) => source.streams).find((candidate) => candidate.id === streamId);
-    if (!stream) return;
+    if (!stream) {
+      return;
+    }
     setFieldSelection((prev) => ({
       ...prev,
       [streamId]: Object.fromEntries(stream.fields.map((field) => [field.name, selectAll || field.required])),
@@ -572,19 +863,17 @@ export function ConsentScreen({
     }));
   }
 
-  function applyRangeToAllSelected(since: string, until: string) {
-    setRanges((prev) => {
-      const next = { ...prev };
-      for (const source of model.sources) {
-        for (const stream of source.streams) {
-          if (selection[source.id]?.[stream.name] && stream.timePhrase) {
-            next[stream.id] = { since, until };
-          }
-        }
-      }
-      return next;
-    });
+  function removeLimits(streams: readonly ConsentStreamModel[]) {
+    const ids = new Set(streams.map(stream => stream.id));
+    const fields = Object.fromEntries(streams.map(stream => [stream.id, Object.fromEntries(stream.fields.map(field => [field.name, true]))]));
+    setFieldSelection(previous => ({ ...previous, ...fields }));
+    setRanges(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
   }
+  const limitedAccounts = model.sources.filter(source => source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id])));
+  const invalidRange = model.sources.some(source => source.streams.some(stream => {
+    const range = ranges[stream.id];
+    return selection[source.id]?.[stream.name] && range?.since && range.until && range.until < range.since;
+  }));
 
   function onSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown") {
@@ -604,10 +893,6 @@ export function ConsentScreen({
     }
   }
 
-  function endsText() {
-    return noEndDate ? "No end date" : `Access ends ${humanDate(expiry)}`;
-  }
-
   /**
    * The decision, in the shape the challenge API accepts. Only sources with at
    * least one chosen stream are included: a source checked but fully narrowed
@@ -615,16 +900,11 @@ export function ConsentScreen({
    * the whole approval for an empty stream set.
    */
   function buildDecision(): ConsentDecision {
-    const sources = model.sources
-      .map((source) => {
-        const chosen = source.streams.filter((stream) => selection[source.id]?.[stream.name]);
-        return {
-          sourceId: source.id,
-          streamIds: chosen.map((stream) => stream.id),
-          streamNames: chosen.map((stream) => stream.name),
-        };
-      })
-      .filter((source) => source.streamNames.length > 0);
+    const sources = chosenSources.map(({ source, streams }) => ({
+      sourceId: source.id,
+      streamIds: streams.map(stream => stream.id),
+      streamNames: streams.map(stream => stream.name),
+    }));
 
     // Only ranges belonging to a stream the owner actually kept, and only
     // where a bound was set. A leftover date on a stream that was later
@@ -667,8 +947,8 @@ export function ConsentScreen({
     }
 
     return {
-      accessMode: model.accessMode.value,
-      grantExpiry: noEndDate ? "never" : expiry,
+      accessMode,
+      grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,
       reviewDigest: model.reviewDigest,
       sources,
       streamFields,
@@ -677,253 +957,377 @@ export function ConsentScreen({
   }
 
   async function submit(action: "accept" | "reject") {
+    if (action === "accept" && (invalidRange || invalidExpiry)) return;
+    if (demoOnly || !acceptAction || !rejectAction) {
+      return;
+    }
+    if (submitting.current) return;
+    submitting.current = true;
     setSubmitState("submitting");
     setSubmitError(null);
     try {
-      const redirectUrl = action === "accept" ? await acceptAction(buildDecision()) : await rejectAction();
+      const result = action === "accept" ? await acceptAction(buildDecision()) : await rejectAction();
+      if (!result.ok) {
+        submitting.current = false;
+        setSubmitState("failed");
+        setSubmitError(result.message);
+        return;
+      }
       // The OAuth flow ends at the CLIENT's origin, so this is a full document
       // navigation off the console, not a router push. `replace` keeps the
       // consumed challenge out of history — going Back must not re-present a
       // decision the owner has already made.
-      window.location.replace(redirectUrl);
-    } catch (err) {
+      setCompleted(action);
+      if (result.redirectUrl) {
+        window.location.replace(result.redirectUrl);
+      }
+    } catch {
+      submitting.current = false;
       setSubmitState("failed");
-      setSubmitError(err instanceof Error ? err.message : "Something went wrong. Nothing was shared.");
+      setSubmitError(`This request could not be completed. Go back to ${model.client.name} and try again.`);
     }
   }
 
-  const nothingChosen = counts.selectedStreamCount === 0;
+  const nothingChosen = chosenSources.length === 0;
   const busy = submitState === "submitting";
+  const policyLinks = clientPublishedLinks(model.client.policyLinks);
+  const reviewing = review !== undefined;
+  const failure = review?.failed ?? submitError;
+  // Fixed windows start when the server issues the grant, so the deadline is
+  // explicitly prospective and refreshed while the page stays open.
+  const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
+    : durationChoice === "custom" ? undefined
+      : approvalDurationChoiceLength[durationChoice as keyof typeof approvalDurationChoiceLength];
+  const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now) : null;
+  const customEnd = customExpiry && "expiresAt" in customExpiry ? customExpiry.expiresAt : undefined;
+  const fixedExpiry = durationChoice === "once" || durationChoice === "custom"
+    ? null
+    : resolveGrantExpiry(durationChoice, "continuous", clock?.now);
+  const fixedEnd = durationChoice === "once"
+    ? clock ? clock.now + HOSTED_SINGLE_USE_TTL_MS : null
+    : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
+  const durationSentence = review
+    ? review.facts.expiresAt
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, clock) : exactCutoffSentence(review.facts.expiresAt)
+      : approvalDuration(review.facts.accessMode, null)
+    : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
+      : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
+        : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
+  const searchFrom = reviewing ? 12 : 8;
+  let summary = "";
+  if (model.sources.length) {
+    const count = chosenSources.length;
+    if (nothingChosen) {
+      summary = approvalPickerNeedsSource;
+    } else if (invalidExpiry) {
+      summary = "Choose an end date first.";
+    } else if (invalidRange) {
+      summary = "Check the dates you limited.";
+    } else {
+      summary = approvalSummaryLine(count, durationSentence);
+    }
+  }
+
+  if (completed) {
+    return <ConsentFinished allowed={completed === "accept"} appName={model.client.name} />;
+  }
+
+  // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
+  const allow = (
+    <PendingButton
+      aria-label={review ? `Allow ${model.client.name}` : undefined}
+      disabled={busy || nothingChosen || invalidRange || invalidExpiry}
+      onClick={review ? undefined : () => submit("accept")}
+      pendingLabel="Working…"
+      size="large"
+      tone="filled"
+      type={review ? "submit" : "button"}
+    >
+      {busy ? "Working…" : approvalLabels.allow}
+    </PendingButton>
+  );
+  const decision = (
+    <aside aria-label="Your choice" className={styles.decision}>
+      {summary ? <p>{nothingChosen && model.sources.length && !review ? <a className="underline underline-offset-4" href={`#${SOURCE_LIST_ID}`} onClick={jumpToSources}>{summary}</a> : summary}</p> : null}
+      <div className="rr-g-buttons">
+        {review ? (
+          <form action={review.approveAction}>
+            <input name="approval_confirmation" type="hidden" value="approve" />
+            <input name="approval_id" type="hidden" value={review.facts.approvalId} />
+            <input name="kind" type="hidden" value="consent" />
+            <input name="request_uri" type="hidden" value={review.facts.requestUri} />
+            <input name="approval_review_revision" type="hidden" value={model.reviewDigest} />
+            {allow}
+          </form>
+        ) : model.sources.length > 0 ? allow : null}
+        {review ? (
+          <form action={review.denyAction}>
+            <input name="approval_id" type="hidden" value={review.facts.approvalId} />
+            <input name="kind" type="hidden" value="consent" />
+            <input name="deny_confirmation" type="hidden" value="yes" />
+            <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+          </form>
+        ) : (
+          <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+            {approvalLabels.deny}
+          </Button>
+        )}
+      </div>
+    </aside>
+  );
+  const duration = (
+    <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
+      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />}
+      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min)} to {humanDate(grantExpiryDateBounds().max)}.</p> : null}
+      <p>{durationSentence}</p>
+    </section>
+  );
+  const afterYouAllow = model.sources.length ? (
+    <RowGroup label={approvalLabels.after}>
+      <p>{approvalCopies(model.client.name)}</p>
+      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, model.client.name)}</bdi></p> : null}
+      {model.afterGrant ? <div className={styles.endNotes}>
+        {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
+        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
+        <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
+      </div> : null}
+    </RowGroup>
+  ) : null;
+  const services = Array.from(Map.groupBy(model.sources, source => source.connectorId || source.name));
+  const search_ = model.sources.length > searchFrom ? (
+    <>
+      <div className={styles.searchRow}>
+        <IcInput
+          aria-label="Find a data source"
+          ref={searchRef}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setActiveIndex(-1);
+          }}
+          onKeyDown={onSearchKeyDown}
+          placeholder="Find a data source"
+          type="search"
+          value={search}
+        />
+        {search && (
+          <button
+            aria-label="Clear search"
+            className={styles.searchClear}
+            onClick={clearSearch}
+            type="button"
+          >
+            ×
+          </button>
+        )}
+      </div>
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+      </span>
+      {query ? <div className={styles.searchCount}>
+        {visibleSources.length} of {model.sources.length} data sources match
+      </div> : null}
+    </>
+  ) : null;
+  // One service with several data sources already says its count beside its name; a second line would repeat it.
+  const singleService = services.length === 1 && services[0]![1].length > 1;
+  const dataSourceCount = singleService ? null : `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
+  const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{accounts.length} data sources</span></div>
+  );
+  const noMatch = visibleSources.length === 0 ? (
+    <div className={styles.searchEmpty}>
+      No data sources match &ldquo;{search}&rdquo;. Clear the search to see everything.
+    </div>
+  ) : null;
 
   return (
-    <div className={styles.page} data-hydrated={hydrated ? "true" : "false"}>
-      <ConsentHeader client={model.client} />
-      <div className={styles.grid}>
-        <div className={styles.body}>
-          <div className="pdpp-sheet" style={{ padding: "1.25rem" }}>
-            <h2 className="pdpp-title">Terms</h2>
-            <p className="pdpp-body">{model.purpose.description}</p>
-            {/* Italic muted caption marks this server's OWN statement about the
-                client, distinct from anything the client authored — the same
-                convention this design system uses elsewhere for
-                system-generated text. */}
-            <p className="pdpp-caption" style={{ fontStyle: "italic", marginTop: "0.5rem" }}>
-              {model.retention}
-            </p>
-          </div>
-
-          <div className={styles.mobileExpiry}>
-            <GrantExpiryControls
-              activeChipDays={activeChipDays}
-              expiry={expiry}
-              options={model.grantExpiry.options}
-              noEndDate={noEndDate}
-              setActiveChipDays={setActiveChipDays}
-              setExpiry={setExpiry}
-              setNoEndDate={setNoEndDate}
-            />
-          </div>
-
-          <div>
-            <div style={{ alignItems: "baseline", display: "flex", justifyContent: "space-between" }}>
-              <h2 className="pdpp-title">What it can read</h2>
-              <span className="pdpp-caption">{model.sources.length} sources</span>
-            </div>
+    <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
+      {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
+      <TaskPage
+        mark={<ClientMark client={model.client} />}
+        stickySubmit
+        submitPinned={barPinned}
+        submit={decision}
+        technical={review?.technicalHref}
+        technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
+        title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+      >
+        {failure ? (
+          <p role="alert" ref={failureRef}>
+            <StateMark tone="attention">{failure}</StateMark>
+          </p>
+        ) : null}
+        <WhoIsAsking
+          client={model.client}
+          note={review?.facts.askingNote}
+          purpose={purposeLine(model)}
+        />
+        <fieldset disabled={busy} className={styles.controls}>
+        {model.sources.length ? duration : null}
+        {afterYouAllow}
+        <RowGroup
+          label={model.sources.length ? approvalLabels.read : undefined}
+          note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
+        >
+          <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
             {model.sources.length === 0 ? (
               <div className={styles.searchEmpty}>
-                You have no connected sources yet, so there is nothing to share. Connect a source first, then start this
-                request again.
+                <p>You have no data sources yet, so there is nothing to share.</p>
+                <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
+                  Add a data source
+                </a>
               </div>
+            ) : review ? (
+              <>
+                {search_}
+                {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
+                {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
+                {noMatch}
+                {services.map(([service, accounts]) => (
+                  <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
+                    {accounts.length > 1 ? serviceHead(accounts) : null}
+                    {accounts.map(source => (
+                      <ReviewSourceRow
+                        collapsible={model.sources.length > 12}
+                        grouped={accounts.length > 1}
+                        hidden={!visibleSources.includes(source)}
+                        key={source.id}
+                        limits={review.facts.limits}
+                        searchQuery={query}
+                        shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
+                        source={source}
+                      />
+                    ))}
+                  </section>
+                ))}
+              </>
             ) : (
               <>
-                <div className={styles.searchRow}>
-                  <IcInput
-                    aria-label="Search sources"
-                    onChange={(e) => {
-                      setSearch(e.target.value);
-                      setActiveIndex(-1);
-                    }}
-                    onKeyDown={onSearchKeyDown}
-                    placeholder="Search sources"
-                    type="search"
-                    value={search}
-                  />
-                  {search && (
-                    <button
-                      className={styles.searchClear}
-                      onClick={() => {
-                        setSearch("");
-                        setActiveIndex(-1);
-                      }}
-                      type="button"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-                <div className={styles.searchCount}>
-                  {query
-                    ? `${visibleSources.length} of ${model.sources.length} sources match`
-                    : `${visibleSources.length} sources`}
-                </div>
-                {visibleSources.length === 0 && (
-                  <div className={styles.searchEmpty}>
-                    No sources match &ldquo;{search}&rdquo;. Clear the search to see everything.
+                {search_}
+                <div className={styles.listHeading}>
+                  {dataSourceCount ? <span>{dataSourceCount}</span> : null}
+                    <div className={styles.fieldBulkActions}>
+                    <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
+                    <span aria-hidden="true">·</span>
+                    <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
                   </div>
-                )}
-                {model.sources.map((source) => {
+                </div>
+                {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{limitedAccounts.length} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
+                {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
+                  <span>{hiddenTickedCount} more ticked, not shown.</span>
+                  <button type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</button>
+                </div> : null}
+                {noMatch}
+                {services.map(([service, accounts]) => <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
+                  {accounts.length > 1 ? serviceHead(accounts) : null}
+                  {accounts.map((source) => {
                   const isHidden = !visibleSources.includes(source);
                   const visibleIndex = visibleSources.indexOf(source);
                   return (
                     <SourceRow
+                      grouped={accounts.length > 1}
+                      shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
                       active={visibleIndex >= 0 && visibleIndex === activeIndex}
-                      applyRangeToAllSelected={applyRangeToAllSelected}
                       fieldSelection={fieldSelection}
                       hidden={isHidden}
+                      initiallyOpen={openKinds}
                       key={source.id}
-                      onToggleSource={(checked) => toggleSource(source.id, checked)}
-                      onToggleField={toggleField}
+                      onRemoveLimits={(streamId) => removeLimits(source.streams.filter(stream => stream.id === streamId))}
                       onSelectAll={(streamId) => selectFields(streamId, true)}
                       onSelectNone={(streamId) => selectFields(streamId, false)}
+                      onToggleField={toggleField}
+                      onToggleSource={(checked) => toggleSource(source.id, checked)}
                       onToggleStream={(streamName) => toggleStream(source.id, streamName)}
                       ranges={ranges}
-                      searching={Boolean(query)}
+                      searchQuery={query}
                       selection={selection}
                       setRange={setRange}
                       source={source}
                     />
                   );
-                })}
+                })}</section>)}
               </>
             )}
+          </section>
+        </RowGroup>
+        </fieldset>
+        {policyLinks.length > 0 ? (
+          <div className={`rr-g-links ${styles.endNotes}`}>
+            {policyLinks.map((link) => (
+              <a href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
+                <bdi>{model.client.name}</bdi>'s {plainCopy(link.label).toLowerCase()}
+              </a>
+            ))}
           </div>
-        </div>
-
-        <aside aria-label="What you're allowing" className={styles.rail}>
-          <div className={styles.railSummary}>
-            <strong>{counts.selectedSourceCount}</strong> sources · <strong>{counts.selectedStreamCount}</strong> of{" "}
-            {counts.totalStreamCount} streams selected
-          </div>
-          <p className={styles.railMobileSummary}>
-            {endsText()} · {counts.selectedStreamCount} {counts.selectedStreamCount === 1 ? "stream" : "streams"}
-          </p>
-          <GrantExpiryControls
-            activeChipDays={activeChipDays}
-            expiry={expiry}
-            options={model.grantExpiry.options}
-            noEndDate={noEndDate}
-            setActiveChipDays={setActiveChipDays}
-            setExpiry={setExpiry}
-            setNoEndDate={setNoEndDate}
-          />
-          {/* Where the browser actually goes, which is a different fact from
-              the identity the client proved — so it names the redirect host,
-              not the app. */}
-          {model.client.returnTo && <p className={styles.railReturnTo}>You'll return to {model.client.returnTo}</p>}
-          {submitError && (
-            <p className={styles.railEnds} role="alert">
-              {submitError}
-            </p>
-          )}
-          <div className={styles.railActions}>
-            <IcButton
-              disabled={busy || nothingChosen}
-              onClick={() => submit("accept")}
-              type="button"
-              variant="human"
-            >
-              {busy ? "Working…" : "Allow access"}
-            </IcButton>
-            <IcButton disabled={busy} onClick={() => submit("reject")} type="button" variant="ghost">
-              Cancel
-            </IcButton>
-          </div>
-          {nothingChosen && <p className="pdpp-caption">Choose at least one data type to allow access.</p>}
-          <div className={styles.railFooterRow}>
-            <a className={styles.railFooter} href="https://pdpp.dev">
-              <PdppLogo size={14} />
-              <span className="pdpp-caption">Secured by PDPP</span>
-            </a>
-            <ThemeToggle />
-          </div>
-        </aside>
-      </div>
+        ) : null}
+      </TaskPage>
     </div>
   );
 }
 
 // One composed control, not a picker plus a redundant echo: the summary line
-// only appears when it says something the picker itself can't — "No end date"
+// only appears when it says something the picker itself can't — "Until I remove it"
 // disables and greys the date input, so that state needs a plain-text
 // confirmation the picker alone doesn't give.
-function GrantExpiryControls({
-  expiry,
-  setExpiry,
-  noEndDate,
-  setNoEndDate,
-  activeChipDays,
-  setActiveChipDays,
-  options,
-}: {
-  activeChipDays: number | null;
+function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: {
+  choice: string;
+  setChoice: (value: string) => void;
   expiry: string;
-  noEndDate: boolean;
+  setExpiry: (value: string) => void;
   options: ConsentScreenModel["grantExpiry"]["options"];
-  setActiveChipDays: (v: number | null) => void;
-  setExpiry: (v: string) => void;
-  setNoEndDate: (v: boolean) => void;
 }) {
   // Quick-fill chips come from the server's own bounded option set, so the
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
-  const chips = options.filter((option): option is typeof option & { days: number } => option.days !== null);
-  const allowsNever = options.some((option) => option.days === null);
+  return <div className={styles.grantExpiryRow}>
+    {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
+      <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
+        onClick={() => {
+          setChoice(option.id);
+          if (option.days !== null) setExpiry(todayPlusDays(option.days));
+          if (option.id === "custom" && !expiry) setExpiry(todayPlusDays(90));
+        }}>
+        {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry) : option.label}
+      </Button>)}
+    {choice === "custom" ? <label className={styles.dateControl}>
+      <span>End date (UTC)</span>
+      <CalendarDateInput aria-label="End date (UTC)" className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} />
+    </label> : null}
+  </div>;
+}
 
+function BackToApps() {
+  return <a className={buttonClass({ tone: "outlined" })} href="/apps">Apps</a>;
+}
+
+export function ConsentFinished({ appName, allowed, reopened }: {
+  appName: string;
+  allowed: boolean;
+  reopened?: { refusedByOwner: boolean };
+}) {
+  const title = allowed
+    ? reopened ? approvalAllowed(appName) : `Done. ${appName} can now read what you chose.`
+    : approvalRefused(appName, reopened?.refusedByOwner === true);
   return (
-    <div className={styles.grantExpiry}>
-      <span className="pdpp-eyebrow">Access duration</span>
-      <div className={styles.grantExpiryRow}>
-        <IcInput
-          aria-label="Access ends"
-          disabled={noEndDate}
-          onChange={(e) => {
-            setExpiry(e.target.value);
-            setActiveChipDays(null);
-          }}
-          style={{ width: "auto" }}
-          type="date"
-          value={expiry}
-        />
-        {chips.map((option) => (
-          <button
-            aria-pressed={activeChipDays === option.days}
-            className={styles.chip}
-            key={option.id}
-            onClick={() => {
-              setNoEndDate(false);
-              setActiveChipDays(option.days);
-              setExpiry(todayPlusDays(option.days));
-            }}
-            type="button"
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-      {allowsNever && (
-        <label className={styles.noEndDate}>
-          <input
-            checked={noEndDate}
-            onChange={(e) => {
-              setNoEndDate(e.target.checked);
-              setActiveChipDays(null);
-            }}
-            type="checkbox"
-          />
-          No end date
-        </label>
-      )}
-      {noEndDate && <p className={styles.railEnds}>Access never expires.</p>}
-    </div>
+    <main className={styles.page}>
+      <DataConnectMark />
+      <TaskPage
+        intro={reopened ? undefined : allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
+        submit={reopened ? <BackToApps /> : undefined}
+        title={title}
+      />
+    </main>
+  );
+}
+
+function DataConnectMark({ host }: { host?: string }) {
+  return (
+    <header className={styles.railFooter}>
+      <a className={styles.railFooter} href="/">
+        <img alt="" height={20} src="/icon" width={20} />
+        <span>DataConnect</span>
+      </a>
+      {host ? <span className="pdpp-caption">{host}</span> : null}
+    </header>
   );
 }

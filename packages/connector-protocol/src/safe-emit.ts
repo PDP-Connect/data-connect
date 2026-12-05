@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Writable } from "node:stream";
+import { EventEmitter, on } from "node:events";
+import type { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 
 /**
  * Shared safe emit/parse helpers for the PDPP connector JSONL protocol.
@@ -126,4 +128,65 @@ export function emitToStdout(msg: unknown, sink: Writable = process.stdout): Pro
  */
 export function parseJsonlLine(line: string): unknown {
   return JSON.parse(line);
+}
+
+/**
+ * Reader half of the JSONL rule: split a child pipe on ASCII `\n` only, and
+ * strip one trailing `\r`. `readline` also splits on U+2028 / U+2029 (and a
+ * lone `\r`), which cuts a valid JSON line in two; this splitter never does,
+ * whatever the writer escaped.
+ *
+ * It keeps the parts of `readline.Interface` the connector protocol readers
+ * use: `line` events, one `close` after the input ends (a final unterminated
+ * line is delivered first), `error` forwarded from the input, and `for await`.
+ * Multi-byte UTF-8 split across chunks is decoded at line boundaries.
+ */
+export class JsonlLineReader extends EventEmitter implements AsyncIterable<string> {
+  #pending = "";
+  readonly #decoder = new StringDecoder("utf8");
+
+  constructor(input: Readable) {
+    super();
+    input.on("data", (chunk: Buffer | string) => {
+      this.#pending += typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
+      this.#drain();
+    });
+    input.on("end", () => this.#finish());
+    input.on("error", (error) => this.emit("error", error));
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<string> {
+    const events = on(this, "line", { close: ["close"] });
+    return {
+      next: async () => {
+        const result = await events.next();
+        return result.done ? { done: true, value: undefined } : { done: false, value: result.value[0] as string };
+      },
+      return: async () => {
+        await events.return?.();
+        return { done: true, value: undefined };
+      },
+    };
+  }
+
+  #drain(): void {
+    let end = this.#pending.indexOf("\n");
+    while (end !== -1) {
+      const line = this.#pending.slice(0, end);
+      this.#pending = this.#pending.slice(end + 1);
+      this.emit("line", line.endsWith("\r") ? line.slice(0, -1) : line);
+      end = this.#pending.indexOf("\n");
+    }
+  }
+
+  #finish(): void {
+    this.#pending += this.#decoder.end();
+    this.#drain();
+    if (this.#pending.length > 0) {
+      const rest = this.#pending;
+      this.#pending = "";
+      this.emit("line", rest.endsWith("\r") ? rest.slice(0, -1) : rest);
+    }
+    this.emit("close");
+  }
 }

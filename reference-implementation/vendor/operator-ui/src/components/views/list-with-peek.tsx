@@ -3,9 +3,9 @@
 
 /**
  * Shared list-with-peek view used by:
- *   - /grants and /sandbox/grants
+ *   - /apps and /sandbox/grants
  *   - /syncs and /sandbox/runs
- *   - /audit and /sandbox/traces
+ *   - /activity and /sandbox/traces
  *
  * The page passes:
  *   - the list response from the data source
@@ -19,11 +19,12 @@
  * Pager, peek pane, and pivot links inside the peek.
  */
 
+import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import Link from "next/link";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome 2.5.5 cannot resolve this pnpm package export; tsc and pnpm Node resolution validate it.
 import { Fragment, type ReactNode } from "react";
 import type { ListResponse, TimelineEnvelope } from "../../lib/ref-client.ts";
-import { Button } from "../../ui/button.tsx";
+import { buttonVariants } from "../../ui/button.tsx";
 import { Input } from "../../ui/input.tsx";
 import { Select } from "../../ui/select.tsx";
 import { EmptyState } from "../empty-state.tsx";
@@ -174,7 +175,7 @@ function ListFilterForm({ filters, active }: { filters: FilterFormConfig; active
           <label className="flex min-w-0 flex-col gap-1" htmlFor={`${active}-query`}>
             <span className="pdpp-eyebrow">Query</span>
             <Input
-              className="w-64 font-mono"
+              className="w-64"
               defaultValue={filters.query.defaultValue ?? ""}
               id={`${active}-query`}
               name={filters.query.name}
@@ -187,7 +188,7 @@ function ListFilterForm({ filters, active }: { filters: FilterFormConfig; active
           <label className="flex min-w-0 flex-col gap-1" htmlFor={`${active}-connector`}>
             <span className="pdpp-eyebrow">Connector</span>
             <Input
-              className="w-48 font-mono"
+              className="w-48"
               defaultValue={filters.connector.defaultValue ?? ""}
               id={`${active}-connector`}
               name={filters.connector.name}
@@ -209,9 +210,9 @@ function ListFilterForm({ filters, active }: { filters: FilterFormConfig; active
             </Select>
           </label>
         ) : null}
-        <Button className="mt-5" size="sm" type="submit">
+        <PendingSubmit className={buttonVariants({size:"sm",variant:"outline",className:"mt-5"})} pendingLabel="Working…">
           Filter
-        </Button>
+        </PendingSubmit>
       </Toolbar>
     </form>
   );

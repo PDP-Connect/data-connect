@@ -7,7 +7,7 @@
  * Used by both `proxy.ts` and the owner DAL (e.g. `owner-token.ts`) to
  * normalize a user-supplied `return_to` value before redirecting back into the
  * console after owner-session login. The console owner routes are clean
- * top-level nouns (`/`, `/sources`, `/syncs`, `/audit`, `/explore`, `/grants`,
+ * top-level nouns (`/`, `/sources`, `/syncs`, `/activity`, `/explore`, `/apps`,
  * `/connect`, `/notifications`, `/schedules`, and the clean deployment/admin
  * nouns). Any value that is not a safe same-origin owner path collapses to `/`
  * (the overview).
@@ -22,20 +22,33 @@ const DEL = 0x7f;
  * `/owner/login`-style loops or arbitrary same-origin paths through login.
  */
 const OWNER_ROUTE_PREFIXES = [
-  "/sources",
-  "/syncs",
-  "/audit",
+  "/data-sources",
+  "/sync-history",
+  "/activity",
   "/explore",
-  "/grants",
-  "/connect",
+  "/chat",
+  "/apps",
+  "/connect-an-app",
   "/consent",
   "/notifications",
   "/schedules",
-  "/deployment",
+  "/server-checks",
   "/device-exporters",
-  "/event-subscriptions",
+  "/webhooks",
   "/search",
   "/stream-playground",
+  "/settings/data-source-updates",
+  "/settings/password-and-sign-in",
+  "/settings/for-developers",
+  // Return targets issued before the address move resolve through Next redirects.
+  "/sources",
+  "/syncs",
+  "/connect",
+  "/deployment",
+  "/event-subscriptions",
+  "/settings/packages",
+  "/settings/sign-in",
+  "/settings/developers",
 ] as const;
 
 // Character-code scan instead of a regex literal. A regex form with

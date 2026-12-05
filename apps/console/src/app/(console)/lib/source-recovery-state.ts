@@ -126,7 +126,6 @@ export interface RecoveryPanelViewModel {
    * repair, connector/system issue, or unmeasured coverage. `null` when work is
    * actively running or nothing blocks it.
    */
-  readonly blocker: string | null;
   /** Bounded, non-secret evidence lines (last attempt floor, resume time, etc.). */
   readonly evidence: readonly string[];
   /** The next eligible attempt time (ISO-8601 from the backlog retry floor). */
@@ -338,10 +337,10 @@ function countPhrase(count: RecoveryProgressCount, noun: string): string {
 function progressEvidence(progress: RecoveryProgress): string[] {
   const lines: string[] = [];
   if (progress.recovered !== null && progress.recovered > 0) {
-    lines.push(`${progress.recovered.toLocaleString()} recovered`);
+    lines.push(`${progress.recovered.toLocaleString()} caught up`);
   }
   if (progress.pending) {
-    lines.push(`${countPhrase(progress.pending, "item")} still queued`);
+    lines.push(`${countPhrase(progress.pending, "item")} still waiting`);
   }
   if (progress.pendingOther) {
     lines.push(`${countPhrase(progress.pendingOther, "other item")} deferred`);
@@ -355,12 +354,12 @@ function progressEvidence(progress: RecoveryProgress): string[] {
 const PRIMARY_SENTENCE: Record<RecoveryStep, string> = {
   active: "Syncing details now.",
   cooling: "Waiting until it is safe to retry details.",
-  eligible: "Recoverable details are ready for another run.",
+  eligible: "Details that were missed are ready for another sync.",
   none: "No recovery work is queued.",
-  owner_required: "Waiting on you before recovery can continue.",
+  owner_required: "Waiting on you before catching up can continue.",
   queued: "Catching up details when it is safe to retry.",
-  stalled: "Recovery has stopped making progress and needs a look.",
-  system_issue: "This connector needs a fix before it can recover this.",
+  stalled: "Catching up has stopped making progress and needs a look.",
+  system_issue: "This connector needs a fix before it can catch up on this.",
 };
 
 /**
@@ -379,35 +378,12 @@ export function buildRecoveryPanelViewModel(
   const nextEligibleAt = backlog?.next_attempt_at ?? health?.next_attempt_at ?? null;
 
   const evidence = progressEvidence(progress);
-  if (nextEligibleAt && (step === "cooling" || step === "queued")) {
-    evidence.push(`Next eligible retry ${nextEligibleAt}`);
-  }
 
   return {
-    blocker: blockerFor(step, nextEligibleAt),
     evidence,
     nextEligibleAt: step === "active" ? null : nextEligibleAt,
-    primarySentence: PRIMARY_SENTENCE[step],
+    primarySentence: !backlog && step === "none" ? "Couldn't check for waiting work. Reload to try again." : PRIMARY_SENTENCE[step],
     progress,
     step,
   };
-}
-
-function blockerFor(step: RecoveryStep, nextEligibleAt: string | null): string | null {
-  switch (step) {
-    case "cooling":
-      return nextEligibleAt
-        ? `Provider cooldown — next eligible retry ${nextEligibleAt}.`
-        : "Provider cooldown is active.";
-    case "owner_required":
-      return "Owner action is required before recovery can continue.";
-    case "system_issue":
-      return "A connector or system issue is blocking recovery.";
-    case "stalled":
-      return "Eligible recovery work has received no attempt within the expected window.";
-    case "queued":
-      return "Waiting for the next recovery attempt on cadence.";
-    default:
-      return null;
-  }
 }

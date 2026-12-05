@@ -180,7 +180,8 @@ async function maybeActivateDraftAfterIngest(
 async function maybeMarkAcquisitionBatchCommitted(
   ctx: MountRsMutationContext,
   storageNamespace: ConnectorNamespaceLike | null,
-  counts: { recordsAccepted: number; recordsRejected: number }
+  counts: { recordsAccepted: number; recordsRejected: number },
+  runId: string | null
 ): Promise<void> {
   if (!ctx.markAcquisitionBatchCommitted) {
     return;
@@ -189,10 +190,14 @@ async function maybeMarkAcquisitionBatchCommitted(
   if (typeof resolvedInstanceId !== "string") {
     return;
   }
-  await ctx.markAcquisitionBatchCommitted(resolvedInstanceId, {
-    acceptedCount: counts.recordsAccepted,
-    failedCount: counts.recordsRejected,
-  });
+  await ctx.markAcquisitionBatchCommitted(
+    resolvedInstanceId,
+    {
+      acceptedCount: counts.recordsAccepted,
+      failedCount: counts.recordsRejected,
+    },
+    runId
+  );
 }
 
 function recordKeyFromIngestRecord(record: unknown): string | null {
@@ -420,8 +425,9 @@ export interface MountRsMutationContext {
   // Event-subscription capabilities
   readonly getDefaultClientEventSubscriptionStore: () => unknown;
   readonly getDefaultDeliveryWorker: () => { tick: () => Promise<void> };
-  readonly getLatestAcquisitionBatchForConnection?: (
-    connectorInstanceId: string
+  readonly getAcquisitionBatchForIngest?: (
+    connectorInstanceId: string,
+    runId: string | null
   ) => Promise<AcquisitionBatchLike | null> | AcquisitionBatchLike | null;
   readonly getOwnerTokenSubjectId?: (req: RouteRequest) => string;
   readonly getSyncState: (target: StorageTargetLike, args: unknown) => Promise<unknown>;
@@ -475,7 +481,8 @@ export interface MountRsMutationContext {
   }) => Promise<unknown> | unknown;
   readonly markAcquisitionBatchCommitted?: (
     connectorInstanceId: string,
-    counts: { acceptedCount?: number; failedCount?: number; updatedAt?: string }
+    counts: { acceptedCount?: number; failedCount?: number; updatedAt?: string },
+    runId: string | null
   ) => Promise<unknown> | unknown;
   readonly pdppError: PdppErrorFn;
 
@@ -709,7 +716,7 @@ function buildBearerActorFromTokenInfo(req: RouteRequest): BearerActor | null {
   const ti = (req.tokenInfo || {}) as TokenInfo;
   const grant = (ti.grant || {}) as GrantLike;
   if (ti.pdpp_token_kind === "client") {
-    if (!(ti.client_id && ti.grant_id)) {
+    if (!(ti.client_id && ti.grant_id && ti.subject_id)) {
       return null;
     }
     return {
@@ -717,7 +724,7 @@ function buildBearerActorFromTokenInfo(req: RouteRequest): BearerActor | null {
       clientId: ti.client_id,
       grantId: ti.grant_id,
       grantScope: buildGrantScope(grant, ti.grant_storage_binding),
-      subjectId: ti.subject_id ?? "",
+      subjectId: ti.subject_id,
     };
   }
   if (ti.pdpp_token_kind === "owner") {
@@ -1207,9 +1214,9 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ingestRecord: async (cid: string, _cin: string | null, record: Record<string, unknown>) => {
           const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, _cin));
           const result = await ingestRecordClassified(ctx, namespace, record, runId);
-          if (ctx.getLatestAcquisitionBatchForConnection && namespace.connectorInstanceId) {
+          if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
             acquisitionBatchPromise ??= Promise.resolve(
-              ctx.getLatestAcquisitionBatchForConnection(namespace.connectorInstanceId)
+              ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
             );
             await maybeRecordAcquisitionProvenance(
               ctx,
@@ -1259,18 +1266,18 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                 const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, cin));
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: Express route params are nullable at runtime even though the local adapter type narrows them.
                 const streamName = req.params.stream ?? "";
-                const getLatestAcquisitionBatch = ctx.getLatestAcquisitionBatchForConnection;
+                const getAcquisitionBatch = ctx.getAcquisitionBatchForIngest;
                 const connectorInstanceIdForBatch = namespace.connectorInstanceId;
                 const afterRecord = async function afterRecord(record: unknown, outcome: unknown): Promise<void> {
                   const outcomeError = batchOutcomeError(outcome);
                   if (outcomeError) {
                     return;
                   }
-                  if (!(getLatestAcquisitionBatch && connectorInstanceIdForBatch)) {
+                  if (!(getAcquisitionBatch && connectorInstanceIdForBatch)) {
                     return;
                   }
                   acquisitionBatchPromise ??= Promise.resolve(
-                    getLatestAcquisitionBatch(connectorInstanceIdForBatch) ?? null
+                    getAcquisitionBatch(connectorInstanceIdForBatch, runId) ?? null
                   );
                   await maybeRecordAcquisitionProvenance(
                     ctx,
@@ -1340,10 +1347,15 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         throw opErr;
       }
       await maybeActivateDraftAfterIngest(ctx, storageNamespace, output.envelope.records_accepted);
-      await maybeMarkAcquisitionBatchCommitted(ctx, storageNamespace, {
-        recordsAccepted: output.envelope.records_accepted,
-        recordsRejected: output.envelope.records_rejected,
-      });
+      await maybeMarkAcquisitionBatchCommitted(
+        ctx,
+        storageNamespace,
+        {
+          recordsAccepted: output.envelope.records_accepted,
+          recordsRejected: output.envelope.records_rejected,
+        },
+        runId
+      );
       await ctx.emitMutationEvent(req, mutationContext, "mutation.completed", "succeeded", {
         error_count: output.envelope.records_rejected,
         records_accepted: output.envelope.records_accepted,

@@ -23,7 +23,7 @@
  * screen but two clearly separate facts.
  */
 
-import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
+import { canonicalConnectorKey, type ProofProvenance } from "pdpp-reference-implementation/connection-setup-plan";
 import { buildConnectorCatalog, type CatalogManifestLike } from "./connection-catalog.ts";
 import { type AddAccountSupport, addAccountSupport, sourceSetupAction } from "./source-setup-presentation.ts";
 
@@ -53,11 +53,11 @@ const SUPPORT_LABELS: Record<AddAccountSupport, string> = {
 };
 
 const SUPPORT_TONES: Record<AddAccountSupport, string> = {
-  deployment_prerequisite: "border-amber-500/30 bg-amber-500/10 text-amber-700",
-  experimental_opt_in: "border-amber-500/30 bg-amber-500/10 text-amber-700",
+  deployment_prerequisite: "border-warning/30 bg-warning-tint text-warning",
+  experimental_opt_in: "border-warning/30 bg-warning-tint text-warning",
   not_self_service: "border-border bg-muted/30 text-muted-foreground",
-  packaged_path_pending: "border-amber-500/30 bg-amber-500/10 text-amber-700",
-  self_service: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700",
+  packaged_path_pending: "border-warning/30 bg-warning-tint text-warning",
+  self_service: "border-success/30 bg-success-tint text-success",
 };
 
 /**
@@ -86,9 +86,16 @@ function addAnotherAccountAction(entry: ReturnType<typeof buildConnectorCatalog>
  * directly. Connectors with no manifest entry simply have no map entry, and the
  * Sources page falls back to showing no add-account affordance for them rather
  * than inventing one.
+ *
+ * `proofProvenance` says where `manifests` came from. It defaults to null, so a
+ * manifest that only describes itself never makes a source self-service; pass
+ * "registered_catalog" only for manifests the server read from its registry.
  */
-export function buildSourceAddSupport(manifests: readonly CatalogManifestLike[]): Map<string, SourceAddSupport> {
-  const catalog = buildConnectorCatalog(manifests);
+export function buildSourceAddSupport(
+  manifests: readonly CatalogManifestLike[],
+  proofProvenance: ProofProvenance | null = null
+): Map<string, SourceAddSupport> {
+  const catalog = buildConnectorCatalog(manifests, [], undefined, proofProvenance);
   const map = new Map<string, SourceAddSupport>();
   for (const entry of catalog) {
     const support = addAccountSupport(entry);

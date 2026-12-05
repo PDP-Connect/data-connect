@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { normalizeConnectorManifestForStorage, registerConnector } from "../server/auth.ts";
 import {
   assertConnectorManifestStreamRevisionSync,
@@ -35,7 +34,9 @@ import {
   semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
 import { countDirtySearchIndexScopes, listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const connectorId = "manifest-revision-fence";
 const connectorInstanceId = "cin_manifest_revision_fence";
@@ -46,7 +47,7 @@ const MANIFEST_CLEANUP_CHANGED = /revision changed|reintroduced/;
 const ACTIVE_ACTIVATION_STREAM_SHAPE = /stream shape while its installed activation is active/i;
 
 function manifest(field: "subject" | "title") {
-  return {
+  return withFixtureSourceDeclaration({
     capabilities: { human_interaction: [] },
     connector_id: connectorId,
     display_name: "Manifest revision fence",
@@ -67,11 +68,14 @@ function manifest(field: "subject" | "title") {
       },
     ],
     version: field === "subject" ? "1.0.0" : "2.0.0",
-  };
+  });
 }
 
 function pinnedManifest(field: "subject" | "title") {
-  return { ...manifest(field), storage_binding: { connector_instance_id: connectorInstanceId } };
+  return withFixtureSourceDeclaration({
+    ...manifest(field),
+    storage_binding: { connector_instance_id: connectorInstanceId },
+  });
 }
 
 function deferred() {
@@ -87,13 +91,13 @@ function deferred() {
 
 function retrievalManifest(field: "subject" | "title") {
   const base = manifest(field);
-  return {
+  return withFixtureSourceDeclaration({
     ...base,
     streams: base.streams.map((entry) => ({
       ...entry,
       query: { search: { lexical_fields: [field], semantic_fields: [field] } },
     })),
-  };
+  });
 }
 
 async function assertStaleLexicalPageRejected(pauseAt = "before-instance-fence"): Promise<void> {
@@ -190,16 +194,15 @@ test("SQLite: a stale lexical page cannot overwrite the index after manifest B p
 });
 
 test("PostgreSQL: a stale lexical page cannot overwrite the index after manifest B publishes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -224,16 +227,15 @@ test("SQLite: a stale lexical pass cannot overwrite manifest B published between
 });
 
 test("PostgreSQL: a stale lexical pass cannot overwrite manifest B published between pages", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_between_pages_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -258,16 +260,15 @@ test("SQLite: a stale lexical pass cannot republish metadata after manifest B", 
 });
 
 test("PostgreSQL: a stale lexical pass cannot republish metadata after manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_meta_publish_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -296,7 +297,7 @@ async function assertStaleSemanticPageRejected(): Promise<void> {
       return stub.embedDocument(value);
     },
   });
-  const semanticManifest = (field: "subject" | "title") => ({
+  const semanticManifest = (field: "subject" | "title") => withFixtureSourceDeclaration({
     ...manifest(field),
     streams: manifest(field).streams.map((entry) => ({
       ...entry,
@@ -353,16 +354,15 @@ test("SQLite: a stale semantic page cannot overwrite the index after manifest B 
 });
 
 test("PostgreSQL: a stale semantic page cannot overwrite the index after manifest B publishes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_semantic_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -379,7 +379,7 @@ test("PostgreSQL: a stale semantic page cannot overwrite the index after manifes
 
 function recordRepairManifest(field: "subject" | "title") {
   const current = manifest(field);
-  return {
+  return withFixtureSourceDeclaration({
     ...current,
     streams: current.streams.map((entry) => ({
       ...entry,
@@ -394,7 +394,7 @@ function recordRepairManifest(field: "subject" | "title") {
         },
       },
     })),
-  };
+  });
 }
 
 async function seedRecordRepairA(): Promise<{
@@ -434,16 +434,15 @@ test("SQLite: stale record-column repair cannot overwrite manifest B", async () 
 });
 
 test("PostgreSQL: stale record-column repair cannot overwrite manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_record_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -493,16 +492,15 @@ test("SQLite: a stale derived write cannot commit after manifest B publishes", a
 });
 
 test("PostgreSQL: a stale derived write cannot commit after manifest B publishes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_derived_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -645,16 +643,15 @@ test("SQLite: delayed live lexical and semantic maintenance cannot publish after
 });
 
 test("PostgreSQL: delayed live lexical and semantic maintenance cannot publish after manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_live_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -790,16 +787,15 @@ test("SQLite: active installed connectors allow refresh-policy updates but rejec
 });
 
 test("PostgreSQL: active installed connectors allow refresh-policy updates but reject stream-shape changes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_shape_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -831,12 +827,12 @@ async function assertLexicalCleanupCannotRemoveReintroducedStream(removed: boole
       { deferIndexes: true }
     );
     await lexicalIndexBackfillForManifest({ manifest: pinnedManifest("subject") });
-    const inactive = {
+    const inactive = withFixtureSourceDeclaration({
       ...manifest("subject"),
       streams: removed
         ? manifest("subject").streams.map((entry) => ({ ...entry, name: "other" }))
         : manifest("subject").streams.map((entry) => ({ ...entry, query: {} })),
-    };
+    });
     await registerConnector(inactive, { backfillRetrievalIndexes: false });
     __setLexicalBackfillPhaseHookForTest(async (point) => {
       if (point === "before-stream-cleanup" && !held) {
@@ -893,16 +889,15 @@ for (const removed of [false, true]) {
     }
   });
   test(`PostgreSQL: stale ${kind} lexical cleanup preserves a reintroduced stream`, {
-    skip: !process.env.PDPP_TEST_POSTGRES_URL,
+    skip: !configuredPostgresTestUrl,
   }, async () => {
-    const url = process.env.PDPP_TEST_POSTGRES_URL;
+    const url = configuredPostgresTestUrl;
     assert.ok(url);
     await withTemporaryPostgresDatabase(
       {
         closeConnections: closePostgresStorage,
         connectionString: url,
         databaseName: `pdpp_test_cleanup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-        templateName: null,
       },
       async (databaseUrl) => {
         initDb(":memory:");
@@ -992,20 +987,19 @@ test("SQLite: lexical-only delayed live A cannot overwrite reconciled clean mani
 });
 
 test("PostgreSQL: lexical-only delayed live A cannot overwrite reconciled clean manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await withFencePostgres(assertLexicalOnlyLivePublicationFenced);
 });
 
 async function withFencePostgres(run: () => Promise<void>): Promise<void> {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_live_fence_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -1020,8 +1014,9 @@ async function withFencePostgres(run: () => Promise<void>): Promise<void> {
   );
 }
 
+// Exception: this real PostgreSQL lock-order test keeps a deadlock guard; it observes pg_stat_activity.
 test("PostgreSQL: live publication overlaps lexical repair without a tuple/publication deadlock", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
   timeout: 30_000,
 }, async () => {
   await withFencePostgres(async () => {
@@ -1049,7 +1044,7 @@ test("PostgreSQL: live publication overlaps lexical repair without a tuple/publi
         }
       });
       repair = lexicalIndexBackfillForManifest({
-        manifest: { ...retrievalManifest("subject"), storage_binding: { connector_instance_id: connectorInstanceId } },
+        manifest: withFixtureSourceDeclaration({ ...retrievalManifest("subject"), storage_binding: { connector_instance_id: connectorInstanceId } }),
         verifyContent: true,
       });
       const repairOutcome = repair.then(
@@ -1066,16 +1061,12 @@ test("PostgreSQL: live publication overlaps lexical repair without a tuple/publi
       // advisory locks. Old live code holds a lexical tuple while waiting on
       // publication; fixed live code waits on instance before touching tuples.
       let waitingQuery: string | undefined;
-      const deadline = Date.now() + 5000;
-      while (!waitingQuery && Date.now() < deadline) {
+      for (let attempt = 0; attempt < 500 && !waitingQuery; attempt += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: observe the ordered lock handoff before releasing repair.
         const waiting = await postgresQuery<{ query: string }>(`SELECT query FROM pg_stat_activity
           WHERE datname=current_database() AND pid<>pg_backend_pid()
             AND wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock%'`);
         waitingQuery = waiting.rows[0]?.query;
-        if (!waitingQuery) {
-          await delay(10);
-        }
       }
       assert.ok(waitingQuery, "live publication must overlap repair at an advisory lock");
       resume.release();

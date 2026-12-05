@@ -1,8 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
-import { SchedulesView } from "@pdpp/operator-ui/components/views/schedules-view";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
   ConnectorSummaryPageError,
@@ -10,11 +8,15 @@ import {
   loadConnectorSummaryPage,
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
-import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { listConnectorSummaries } from "../lib/ref-client.ts";
+import Link from "next/link";
+import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
+import { SupportCopy } from "../components/support-copy.tsx";
+import { ListPage } from "../components/page-kinds.tsx";
+import { EmptyRows, RowGroup } from "../components/row.tsx";
 import { ScheduleRow } from "./schedule-row.tsx";
+import { buildSchedulePractice, scheduleSummaryLine } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
 
 const SCHEDULES_PATH = "/schedules";
@@ -25,12 +27,13 @@ function fetchSchedulesPage(pageState: ReturnType<typeof parseConnectorSummaryPa
   return loadConnectorSummaryPage(pageState, (opts) => listConnectorSummaries(opts));
 }
 
-export default async function SchedulesPage({ searchParams }: { searchParams?: Promise<{ page_cursor?: string }> }) {
+export default async function SchedulesPage({ searchParams }: { searchParams?: Promise<{ page_cursor?: string; demo?: string }> }) {
   const params = searchParams ? await searchParams : {};
   const pageState = parseConnectorSummaryPageState(params);
 
   let page: Awaited<ReturnType<typeof fetchSchedulesPage>>;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
+  const practice = process.env.NODE_ENV !== "production" && params.demo ? buildSchedulePractice(params.demo) : null;
+  const connectorManifests = practice ? [] : await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -38,29 +41,42 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     ])
   );
   try {
-    page = await fetchSchedulesPage(pageState);
+    page = practice ? { kind: "ok", runtime: undefined, items: practice, hasMore: false, nextCursor: undefined } : await fetchSchedulesPage(pageState);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Schedules" />
-          <ServerUnreachable />
+          <ListPage title="Schedules">
+            <p>
+              Couldn’t load schedules. <Link className="text-primary underline" href="/schedules">Reload</Link>
+            </p>
+            <SupportCopy kind="load_failed" />
+          </ListPage>
         </RecordroomShellWithPalette>
       );
     }
     throw err;
   }
 
-  if (page.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (page.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
-        <PageHeader title="Schedules" />
-        <ConnectorSummaryPageError basePath={SCHEDULES_PATH} currentParams={params} message={page.message} />
+        <ListPage title="Schedules">
+          {isPagedRequest(pageState) ? (
+            <ConnectorSummaryPageError basePath={SCHEDULES_PATH} currentParams={params} subject="schedules" />
+          ) : (
+            <p>Couldn’t load schedules. <Link className="text-primary underline" href={SCHEDULES_PATH}>Reload</Link></p>
+          )}
+          <SupportCopy kind="load_failed" />
+        </ListPage>
       </RecordroomShellWithPalette>
     );
   }
 
   const summaries = page.items;
+  const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
+  const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));
   const hasActiveRun = summaries.some(
     (s) => typeof s.schedule?.active_run_id === "string" && s.schedule.active_run_id.length > 0
   );
@@ -68,27 +84,35 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   return (
     <RecordroomShellWithPalette>
       <SchedulesPoller enabled={hasActiveRun} />
-      <SchedulesView
-        description="Set automatic refresh cadences for your connectors. Keep high-friction ones (banks, browser-based) manual or infrequent."
-        renderRow={(summary) => (
-          <ScheduleRow
-            connectorIcon={connectorIcons[summary.connector_id]}
-            key={summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id}
-            runsHref="/syncs"
-            summary={summary}
-          />
+      <ListPage summary={summaries.length > 0 ? scheduleSummaryLine(summaries.length, summaries.filter((s) => s.source_kind !== "local_device" && s.schedule?.enabled).length, page.hasMore) : undefined} title="Schedules">
+        {summaries.length > 0 ? (
+          <ul className="rr-g-group__body">
+            {summaries.map((summary) => (
+              <ScheduleRow
+                connectorIcon={connectorIcons[summary.connector_id]}
+                key={summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id}
+                deviceName={practice ? "Work computer" : deviceNames.get(summary.connection_id)}
+                presentation="plain"
+                practice={practice !== null}
+                runsHref="/sync-history"
+                summary={summary}
+              />
+            ))}
+          </ul>
+        ) : (
+          <RowGroup>
+            <EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="No data sources yet." />
+          </RowGroup>
         )}
-        scheduledEmptyHint="Use the buttons below to add a schedule to any connector."
-        summaries={[...summaries]}
-        unscheduledDescription="These connectors run only when you ask. Use 'Set schedule' to add a cadence, or sync manually from the Records page."
-      />
-      <ConnectorSummaryPager
-        basePath={SCHEDULES_PATH}
-        currentParams={params}
-        hasMore={page.hasMore}
-        isPaged={isPagedRequest(pageState)}
-        nextCursor={page.nextCursor}
-      />
+        <ConnectorSummaryPager
+          basePath={SCHEDULES_PATH}
+          currentParams={params}
+          hasMore={page.hasMore}
+          isPaged={isPagedRequest(pageState)}
+          nextCursor={page.nextCursor}
+        />
+      </ListPage>
     </RecordroomShellWithPalette>
   );
 }
+

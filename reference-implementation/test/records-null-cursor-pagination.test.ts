@@ -30,7 +30,9 @@ import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Json = Record<string, unknown>;
 interface ListPage {
@@ -46,43 +48,46 @@ const DATED = "dated";
 const RANKED = "ranked";
 
 function manifestFor(connectorId: string) {
-  return {
-    capabilities: { human_interaction: [] },
-    connector_id: connectorId,
-    display_name: "Null cursor pagination",
-    manifest_uri: `https://sources.example/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        cursor_field: "updated_at",
-        name: DATED,
-        primary_key: ["id"],
-        schema: {
-          properties: {
-            id: { type: "string" },
-            updated_at: { format: "date-time", type: ["string", "null"] },
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: "Null cursor pagination",
+      manifest_uri: `https://sources.example/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          cursor_field: "updated_at",
+          name: DATED,
+          primary_key: ["id"],
+          schema: {
+            properties: {
+              id: { type: "string" },
+              updated_at: { format: "date-time", type: ["string", "null"] },
+            },
+            required: ["id"],
+            type: "object",
           },
-          required: ["id"],
-          type: "object",
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-      {
-        cursor_field: "rank",
-        name: RANKED,
-        primary_key: ["id"],
-        schema: {
-          properties: { id: { type: "string" }, rank: { type: ["integer", "null"] } },
-          required: ["id"],
-          type: "object",
+        {
+          cursor_field: "rank",
+          name: RANKED,
+          primary_key: ["id"],
+          schema: {
+            properties: { id: { type: "string" }, rank: { type: ["integer", "null"] } },
+            required: ["id"],
+            type: "object",
+          },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-    ],
-    version: "1.0.0",
-  };
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://sources.example/${connectorId}` }
+  );
 }
 
 const FIELDS: Record<string, string[]> = { [DATED]: ["id", "updated_at"], [RANKED]: ["id", "rank"] };
@@ -164,20 +169,13 @@ const RANKED_ROWS: Json[] = [
 const RANKED_PRESENT_ASC = ["r01", "r02", "r03"];
 const RANKED_MISSING_ASC = ["r04", "r05", "r06", "r07"];
 
-// `order` reverses (cursor_field, primary_key) inside each group. In asc the
-// null group follows the present values (Core §8). In desc both backends
-// serve the null group first; Core §8 puts it last, and moving it is a
-// separate change, so desc pins only that the group stays whole at one end.
+// `order` reverses (cursor_field, primary_key) inside each group. The null
+// group follows the present values in both directions (Core §8).
 function acceptedOrders(present: string[], missing: string[], order: Order): string[][] {
   if (order === "asc") {
     return [[...present, ...missing]];
   }
-  const presentDesc = [...present].reverse();
-  const missingDesc = [...missing].reverse();
-  return [
-    [...missingDesc, ...presentDesc],
-    [...presentDesc, ...missingDesc],
-  ];
+  return [[...[...present].reverse(), ...[...missing].reverse()]];
 }
 
 const LIMITS = [1, 2, 3, 4];
@@ -236,11 +234,9 @@ CASES.push([
     for (const order of ["asc", "desc"] as const) {
       const unpaged = await pageIds(read, order, 100);
       assertExactlyOnce(unpaged, MIXED_IDS, `${order} unpaged`);
-      if (order === "asc") {
-        const lastNonEmpty = Math.max(...unpaged.flatMap((id, i) => (MIXED_NON_EMPTY.has(id) ? [i] : [])));
-        const firstNullOrAbsent = Math.min(...unpaged.flatMap((id, i) => (MIXED_NULL_OR_ABSENT.has(id) ? [i] : [])));
-        assert.ok(lastNonEmpty < firstNullOrAbsent, `asc: null/absent values follow present values: ${unpaged}`);
-      }
+      const lastNonEmpty = Math.max(...unpaged.flatMap((id, i) => (MIXED_NON_EMPTY.has(id) ? [i] : [])));
+      const firstNullOrAbsent = Math.min(...unpaged.flatMap((id, i) => (MIXED_NULL_OR_ABSENT.has(id) ? [i] : [])));
+      assert.ok(lastNonEmpty < firstNullOrAbsent, `${order}: null/absent values follow present values: ${unpaged}`);
       for (const limit of LIMITS) {
         const paged = await pageIds(read, order, limit);
         assert.deepEqual(paged, unpaged, `${order} limit=${limit} equals the unpaged order`);
@@ -273,7 +269,7 @@ test("single-connection list pages through the null-cursor group on SQLite (memo
   }
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 if (POSTGRES_URL) {
   test("single-connection list pages through the null-cursor group on PostgreSQL", async (t) => {
     await withTemporaryPostgresDatabase(

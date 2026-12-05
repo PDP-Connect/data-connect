@@ -1,0 +1,191 @@
+/* biome-ignore-all lint/style/noNonNullAssertion: These fixed practice fixtures have the asserted rows and controls. */
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { after, afterEach, mock, test } from "node:test";
+import { JSDOM } from "jsdom";
+
+const THREE_REQUESTS_RE = /3 requests/;
+const NOT_READ_LATELY_RE = /apps that have not read lately/;
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+  url: "http://localhost/apps",
+  pretendToBeVisual: true,
+});
+for (const name of [
+  "window",
+  "self",
+  "document",
+  "navigator",
+  "HTMLElement",
+  "Element",
+  "Node",
+  "Text",
+  "Event",
+  "KeyboardEvent",
+  "MouseEvent",
+  "CustomEvent",
+  "MutationObserver",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+]) {
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    writable: true,
+    value: name === "window" || name === "self" ? dom.window : dom.window[name],
+  });
+}
+const React = await import("react");
+Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
+// biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
+const { render, fireEvent, cleanup } = await import("@testing-library/react");
+mock.module("next/navigation", {
+  namedExports: {
+    useRouter: () => ({
+      refresh() {
+        return 0;
+      },
+    }),
+    usePathname: () => "/apps",
+  },
+});
+let calls: unknown[] = [];
+let response: {ok:boolean;message:string|null;failedGrantIds?:string[]}={ok:true,message:null};
+mock.module("./remove-app-action.ts", {
+  namedExports: {
+    removeAppAction: (input: unknown) => {
+      calls.push(input);
+      return Promise.resolve(response);
+    },
+  },
+});
+const { AppsGroups } = await import("./apps-groups.tsx");
+const { PendingApprovalRow } = await import("./pending-approval-row.tsx");
+const { buildAppPractice } = await import("./app-practice.ts");
+afterEach(() => {
+  cleanup();
+  calls = [];
+  response={ok:true,message:null};
+});
+after(() => dom.window.close());
+
+test("one search filters unused, stopped and waiting apps", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const stopped = { ...apps[0]!, name: "Stopped practice", hrefId: "stopped", state: "stopped" as const };
+  const view = render(
+    React.createElement(AppsGroups, {
+      now: Date.now(),
+      apps: [...apps, stopped],
+      waiting: [
+        { name: "Waiting practice", place: "waiting.example", node: React.createElement("p", {}, "Waiting practice") },
+      ],
+    })
+  );
+  fireEvent.change(view.getByRole("searchbox", { name: "Find an app" }), { target: { value: "Stopped practice" } });
+  assert.ok(view.getByText("Stopped practice"));
+  assert.equal(view.queryByText("Waiting practice"), null);
+  assert.equal(view.queryByText("ChatGPT"), null);
+});
+test("bulk removal starts empty and names exactly the chosen apps", async () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
+  fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
+  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  const ticks = view.getAllByRole("checkbox");
+  assert.ok(ticks.every(tick => !(tick as HTMLInputElement).checked));
+  assert.equal((view.getByRole("button", { name: "Remove access for 0 apps" }) as HTMLButtonElement).disabled, true);
+  fireEvent.click(ticks[0]!);
+  fireEvent.click(ticks[2]!);
+  fireEvent.click(view.getByRole("button", { name: "Remove access for 2 apps" }));
+  const question = view.getByRole("alertdialog");
+  const chosen = [ticks[0]!,ticks[2]!].map(tick=>apps.find(app=>app.hrefId===(tick as HTMLInputElement).value)!);
+  for (const app of chosen) { assert.ok(question.textContent?.includes(app.name)); }
+  assert.equal(question.querySelectorAll("li").length,2);
+  assert.equal(calls.length,0);
+  await React.act(async()=>fireEvent.click(question.querySelector("button")!));
+  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds)}]);
+});
+test("merged waiting requests put Cancel and every request in the same question", () => {
+  const { approvals } = buildAppPractice("waiting-three");
+  const view = render(
+    React.createElement(PendingApprovalRow, {
+      approval: approvals[0]!,
+      requests: approvals,
+      appName: "ChatGPT",
+      denyAction: () => Promise.resolve(),
+    })
+  );
+  assert.ok(view.getByText(THREE_REQUESTS_RE));
+  assert.ok(view.getByRole("link",{name:"2 more requests"}));
+  assert.equal(view.queryByRole("link",{name:"Review request 2"}),null);
+  fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+  const question = view.getByRole("alertdialog");
+  assert.ok(question.contains(view.getByRole("button", { name: "Cancel" })));
+  assert.equal(JSON.parse(question.querySelector<HTMLInputElement>('input[name="requests"]')!.value).length, 3);
+});
+
+test("partial failure names remaining access and retry always reopens the named question",async()=>{
+  const {apps}=buildAppPractice("forty-eight");
+  const view=render(React.createElement(AppsGroups,{ now: Date.now(), apps}));
+  fireEvent.click(view.getByRole("button",{name:NOT_READ_LATELY_RE}));
+  fireEvent.click(view.getByRole("button",{name:"Choose apps to remove"}));
+  const ticks=view.getAllByRole("checkbox");
+  fireEvent.click(ticks[0]!);fireEvent.click(ticks[1]!);
+  const failed=apps.find(app=>app.hrefId===(ticks[0] as HTMLInputElement).value)!;
+  response={ok:false,message:"Some access could not be removed.",failedGrantIds:failed.grantIds};
+  fireEvent.click(view.getByRole("button",{name:"Remove access for 2 apps"}));
+  await React.act(async()=>fireEvent.click(view.getByRole("alertdialog").querySelector("button")!));
+  assert.ok(view.getByRole("alert").textContent?.includes(failed.name));
+  const question=view.getByRole("alertdialog");
+  const cancel=[...question.querySelectorAll("button")].find(button=>button.textContent==="Cancel")!;
+  fireEvent.click(cancel);
+  assert.equal(view.queryByRole("alertdialog"),null);
+  await React.act(async()=>fireEvent.click(view.getByRole("button",{name:"Try again"})));
+  assert.equal(calls.length,1);
+  assert.ok(view.getByRole("alertdialog"));
+});
+
+test("one filter box sits above Full access and searches it as well as the apps", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const fullAccess = { id: "full-access", heading: "Full access", rows: [{ id: "key", title: "Backup script", second: "Can read everything · Made 30 Nov", href: "/server-checks/access-for-scripts-and-tools" }] };
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps, fullAccess }));
+  const box = view.getByRole("searchbox", { name: "Find an app" });
+  const heading = view.getByText("Full access");
+  assert.ok(box.compareDocumentPosition(heading) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.change(box, { target: { value: "no such thing" } });
+  assert.equal(view.queryByText("Backup script"), null);
+  fireEvent.change(box, { target: { value: "backup" } });
+  assert.ok(view.getByText("Backup script"));
+});
+
+test("the list never carries one warning over every app: only rows with nothing verifiable say it", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const mixed = apps.slice(0, 8).map((app, index) => index < 6
+    ? { ...app, verified: false, verifiedHost: null }
+    : { ...app, verified: true, verifiedHost: "chatgpt.com" });
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: mixed }));
+  const text = view.container.textContent ?? "";
+  assert.equal(text.match(/not confirmed/g)?.length, 6);
+  assert.doesNotMatch(text, /couldn.t confirm who runs these apps/);
+  assert.equal(text.match(/Connected through chatgpt\.com/g)?.length, 2);
+  assert.doesNotMatch(text, /not verified/i);
+});
+
+test("the Apps count is the number of apps, not their approvals", () => {
+  const { apps } = buildAppPractice("one");
+  const six = Array.from({ length: 6 }, (_, index) => ({ ...apps[0]!, hrefId: `app-${index}`, name: `App ${index}`, clientIds: [`a${index}`, `b${index}`, `c${index}`] }));
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: six }));
+  assert.ok(view.getByText("Can read your data · 6"));
+});
+
+test("No longer have access is folded by default and shows at most three when opened", () => {
+  const { apps } = buildAppPractice("one");
+  const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
+  assert.equal(view.queryByText("Gone 4"), null);
+  fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
+  assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
+  assert.ok(view.getByText("Gone 4"));
+  assert.equal(view.queryByText("Gone 0"), null);
+});

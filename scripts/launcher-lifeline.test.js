@@ -18,12 +18,14 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { writeLauncher } from "./ensure-console-stack.js"
 import { writeLaunchScript } from "./ensure-reference-stack.js"
 
 const SERVER_SOURCE = `
 require("node:fs").writeFileSync(process.env.TEST_PID_FILE, String(process.pid))
+require("node:fs").writeFileSync(process.env.TEST_PID_FILE + ".launcher", process.env.PDPP_LAUNCHER_PID ?? "")
 setInterval(() => {}, 1000)
 `
 
@@ -131,6 +133,19 @@ describe("launch.mjs and the parent lifeline", () => {
         }
       ), 30_000)
 
+    // A lease names the launcher's pid. On Linux the launcher execs into the
+    // server, so the server is not the launcher's child and cannot assume it.
+    it(`tells the ${name} server the pid its lease names`, () =>
+      withRunningServer(
+        stage,
+        { PDPP_PARENT_LIFELINE: "stdin" },
+        async ({ launcher, serverPid }) => {
+          const recorded = readFileSync(join(launcher.spawnargs[1], "..", "server.pid.launcher"), "utf8")
+          expect(recorded).toBe(String(launcher.pid))
+          if (process.platform === "linux") expect(serverPid).toBe(launcher.pid)
+        }
+      ), 30_000)
+
     it(`leaves the ${name} server running on a closed stdin when the flag is absent`, () =>
       withRunningServer(
         stage,
@@ -142,4 +157,64 @@ describe("launch.mjs and the parent lifeline", () => {
         }
       ), 30_000)
   }
+})
+
+// A sidecar stand-in loaded with the lifeline preload. It can pretend to be on
+// Windows, where Node's process.kill(pid, "SIGTERM") ends the process at once
+// and never runs SIGTERM listeners.
+const LIFELINE = fileURLToPath(new URL("./parent-lifeline.mjs", import.meta.url))
+const SIDECAR_SOURCE = `
+import { writeFileSync } from "node:fs"
+const [marker, platform] = process.argv.slice(2)
+if (platform === "win32") {
+  Object.defineProperty(process, "platform", { value: "win32" })
+  process.kill = () => process.exit(137)
+}
+process.once("SIGTERM", () => {
+  writeFileSync(marker, "clean")
+  process.exit(0)
+})
+setInterval(() => {}, 1000)
+process.stdout.write("READY\\n")
+`
+
+async function closeLifelineStdin(platform) {
+  const dir = mkdtempSync(join(tmpdir(), "parent-lifeline-"))
+  const sidecar = join(dir, "sidecar.mjs")
+  const marker = join(dir, "marker")
+  writeFileSync(sidecar, SIDECAR_SOURCE)
+  const child = spawn(process.execPath, ["--import", LIFELINE, sidecar, marker, platform], {
+    env: { ...process.env, PDPP_PARENT_LIFELINE: "stdin" },
+    stdio: ["pipe", "pipe", "ignore"],
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      child.stdout.on("data", (chunk) => {
+        if (String(chunk).includes("READY")) resolve()
+      })
+      child.once("exit", () => reject(new Error("sidecar exited before READY")))
+    })
+    const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)))
+    child.stdin.end()
+    const code = await Promise.race([
+      exited,
+      sleep(8000).then(() => {
+        throw new Error("sidecar did not exit")
+      }),
+    ])
+    return { code, marker: existsSync(marker) ? readFileSync(marker, "utf8") : "missing" }
+  } finally {
+    child.kill("SIGKILL")
+    rmSync(dir, { force: true, recursive: true })
+  }
+}
+
+describe("parent lifeline shutdown", () => {
+  it("runs the sidecar's SIGTERM handler when the parent closes stdin", async () => {
+    expect(await closeLifelineStdin(process.platform)).toEqual({ code: 0, marker: "clean" })
+  })
+
+  it("runs the SIGTERM handler on Windows, where process.kill skips listeners", async () => {
+    expect(await closeLifelineStdin("win32")).toEqual({ code: 0, marker: "clean" })
+  })
 })

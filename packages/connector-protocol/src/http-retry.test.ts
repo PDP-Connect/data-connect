@@ -479,3 +479,11 @@ test("describeThrownTransportError: a redacted-to-empty link is dropped rather t
   assert.doesNotMatch(described, /::/u, "no empty segments left behind by redaction");
   assert.match(described, /ECONNRESET/u);
 });
+
+test("redactTransportDetail: a Digest header's quoted parameters cannot survive", () => {
+  const redacted = redactTransportDetail(
+    'proxy said Authorization: Digest username="u", response="fake-digest-0000", nonce="fake-nonce-0000" ECONNRESET'
+  );
+  assert.doesNotMatch(redacted, /fake-digest-0000|fake-nonce-0000/u);
+  assert.match(redacted, /ECONNRESET/u);
+});

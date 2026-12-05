@@ -77,6 +77,12 @@ export function isRunHistoryRelevantEventType(eventType: string | null | undefin
 }
 
 export interface RunHistorySpineEvent {
+  /**
+   * The event's actor_type. A terminal event's value is stored as the run's
+   * provenance (`run_history.actor_type`), e.g. `local_device` for a run a
+   * device terminal commit recorded.
+   */
+  readonly actorType: string;
   readonly connectorId: string | null;
   readonly connectorInstanceId: string | null;
   readonly data: Record<string, unknown>;
@@ -125,6 +131,15 @@ function toTerminalStatus(eventType: string, status: string): string {
 // `readRunTerminalEventData` spine read on GET (G1).
 const FACTS_JSON_KEYS = [
   "collection_facts",
+  // The per-connection collection revision a local terminal run committed at
+  // (server/stores/collection-revision-store.ts). The coverage projection
+  // binds the run's proof to it.
+  "collection_revision",
+  // The run's place in run order: the sequence issued at its start and the
+  // storage epoch it was recorded in. A proof is eligible only while it is
+  // the connection's run-order marker in the current epoch.
+  "run_sequence",
+  "storage_epoch",
   "needs_input",
   // Preserve presence separately from the schema's records_emitted DEFAULT 0.
   // A missing runtime field is not evidence of zero yield.
@@ -135,6 +150,9 @@ const FACTS_JSON_KEYS = [
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
+  // What started the run (manual, scheduled, retry, webhook), so a reader can
+  // tell a sync the person pressed from one the schedule ran.
+  "trigger_kind",
   "browser_surface_lease_id",
   "browser_surface_profile_key",
   "browser_surface_status",
@@ -188,7 +206,14 @@ function runtimeFailureConnectorErrorJson(data: Record<string, unknown>): string
   });
 }
 
-function connectorErrorJsonFromTerminalData(data: Record<string, unknown>): string | null {
+function failureReasonFromTerminalData(data: Record<string, unknown>): string | null {
+  return typeof data.failure_message === "string" && data.failure_message ? data.failure_message : null;
+}
+
+function connectorErrorJsonFromTerminalData(
+  data: Record<string, unknown>,
+  { runtimeFallback }: { runtimeFallback: boolean }
+): string | null {
   // The executor flattens connector-error fields onto the terminal event's
   // data (buildTerminalConnectorFields, runtime/index.ts) rather than
   // nesting a `connectorError` object — reassemble the subset this writer
@@ -212,7 +237,7 @@ function connectorErrorJsonFromTerminalData(data: Record<string, unknown>): stri
     // event (buildTerminalErrorFields, runtime/index.ts); carry it through so
     // the stored error is never blank. `failure_origin` distinguishes it from
     // a connector-authored message.
-    return runtimeFailureConnectorErrorJson(data);
+    return runtimeFallback ? runtimeFailureConnectorErrorJson(data) : null;
   }
   return JSON.stringify({
     code: connector_error_code ?? null,
@@ -252,6 +277,15 @@ function batchFactsMergeJson(data: Record<string, unknown>): string | null {
   return typeof data.records_emitted === "number" && Number.isFinite(data.records_emitted)
     ? JSON.stringify({ records_emitted: data.records_emitted })
     : null;
+}
+
+// A terminal event with no usable count says nothing about yield: null here
+// means "keep the count the committed batches already recorded", never zero.
+// A NaN or Infinity count is not a count, with the same finiteness guard the
+// batch merge uses. The count is only absent-as-zero when no row exists yet
+// (the insert fallback below).
+function terminalRecordsEmitted(data: Record<string, unknown>): number | null {
+  return typeof data.records_emitted === "number" && Number.isFinite(data.records_emitted) ? data.records_emitted : null;
 }
 
 type SqliteRunHistoryExecute = (
@@ -322,18 +356,19 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
   }
 
   const terminalStatus = toTerminalStatus(event.eventType, event.status);
-  const connectorErrorJson = connectorErrorJsonFromTerminalData(event.data);
-  // Slice A scope: the general executor's terminal `data.reason`
-  // (e.g. "connector_reported_failed", "owner_cancelled") maps to
-  // `terminal_reason` only. `failure_reason` is a narrower scheduler-only
-  // classification (see runtime/scheduler/run-executor.ts) this writer
-  // does not reproduce for general-executor runs — left null rather than
-  // fabricated, since no Slice A reader depends on it for non-scheduled
-  // runs.
+  // failure_message / failure_origin are failure semantics: a succeeded run
+  // never stores a runtime-authored failure reason or fallback error, even if
+  // the payload carries one. Explicit connector_error_* fields stay authoritative.
+  const isSucceeded = terminalStatus === "succeeded";
+  const connectorErrorJson = connectorErrorJsonFromTerminalData(event.data, { runtimeFallback: !isSucceeded });
+  // `terminal_reason` is the executor's `data.reason` (e.g.
+  // "connector_reported_failed", "owner_cancelled"). `failure_reason` is the
+  // runtime-authored terminal explanation, `data.failure_message`, the same
+  // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason: string | null = null;
+  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data);
   const factsJson = factsJsonFromTerminalData(event.data);
-  const recordsEmitted = typeof event.data.records_emitted === "number" ? event.data.records_emitted : 0;
+  const recordsEmitted = terminalRecordsEmitted(event.data);
 
   const finalizeResult = execute(referenceQueries.controllerFinalizeRunHistory, [
     terminalStatus,
@@ -343,6 +378,8 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
     failureReason,
     terminalReason,
     factsJson,
+    event.actorType,
+    event.actorType,
     event.runId,
     event.connectorInstanceId,
   ]);
@@ -359,11 +396,12 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
     terminalStatus,
     event.occurredAt,
     event.occurredAt,
-    recordsEmitted,
+    recordsEmitted ?? 0,
     connectorErrorJson,
     failureReason,
     terminalReason,
     factsJson,
+    event.actorType,
   ]);
 }
 
@@ -413,8 +451,8 @@ export async function writePostgresRunHistoryForSpineEvent(
     await client.query(
       `INSERT INTO run_history(
          run_id, connector_instance_id, connector_id, trigger_kind, source_json,
-         status, known_gaps_json, started_at, attempt
-       ) VALUES($1, $2, $3, $4, $5::jsonb, 'running', '[]'::jsonb, $6, 1)
+         status, known_gaps_json, started_at, attempt, scheduler_managed
+       ) VALUES($1, $2, $3, $4, $5::jsonb, 'running', '[]'::jsonb, $6, 1, false)
        ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO NOTHING`,
       [
         event.runId,
@@ -429,30 +467,33 @@ export async function writePostgresRunHistoryForSpineEvent(
   }
 
   const terminalStatus = toTerminalStatus(event.eventType, event.status);
-  const connectorErrorJson = connectorErrorJsonFromTerminalData(event.data);
-  // Slice A scope: the general executor's terminal `data.reason`
-  // (e.g. "connector_reported_failed", "owner_cancelled") maps to
-  // `terminal_reason` only. `failure_reason` is a narrower scheduler-only
-  // classification (see runtime/scheduler/run-executor.ts) this writer
-  // does not reproduce for general-executor runs — left null rather than
-  // fabricated, since no Slice A reader depends on it for non-scheduled
-  // runs.
+  // failure_message / failure_origin are failure semantics: a succeeded run
+  // never stores a runtime-authored failure reason or fallback error, even if
+  // the payload carries one. Explicit connector_error_* fields stay authoritative.
+  const isSucceeded = terminalStatus === "succeeded";
+  const connectorErrorJson = connectorErrorJsonFromTerminalData(event.data, { runtimeFallback: !isSucceeded });
+  // `terminal_reason` is the executor's `data.reason` (e.g.
+  // "connector_reported_failed", "owner_cancelled"). `failure_reason` is the
+  // runtime-authored terminal explanation, `data.failure_message`, the same
+  // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason: string | null = null;
+  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data);
   const factsJson = factsJsonFromTerminalData(event.data);
-  const recordsEmitted = typeof event.data.records_emitted === "number" ? event.data.records_emitted : 0;
+  const recordsEmitted = terminalRecordsEmitted(event.data);
 
   const finalizeResult = await client.query(
     `UPDATE run_history
      SET status = $1,
          completed_at = $2,
-         records_emitted = $3,
+         records_emitted = COALESCE($3::integer, records_emitted),
          connector_error_json = $4::jsonb,
          failure_reason = $5,
          terminal_reason = $6,
-         facts_json = $7::jsonb
-     WHERE run_id = $8
-       AND connector_instance_id = $9
+         facts_json = $7::jsonb,
+         actor_type = $8,
+         scheduler_managed = CASE WHEN $8 = 'local_device' THEN false ELSE scheduler_managed END
+     WHERE run_id = $9
+       AND connector_instance_id = $10
        AND status = 'running'`,
     [
       terminalStatus,
@@ -462,6 +503,7 @@ export async function writePostgresRunHistoryForSpineEvent(
       failureReason,
       terminalReason,
       factsJson,
+      event.actorType,
       event.runId,
       event.connectorInstanceId,
     ]
@@ -474,8 +516,8 @@ export async function writePostgresRunHistoryForSpineEvent(
     `INSERT INTO run_history(
        run_id, connector_instance_id, connector_id, trigger_kind, source_json,
        status, known_gaps_json, started_at, completed_at, records_emitted,
-       connector_error_json, failure_reason, terminal_reason, facts_json, attempt
-     ) VALUES($1, $2, $3, $4, $5::jsonb, $6, '[]'::jsonb, $7, $8, $9, $10::jsonb, $11, $12, $13::jsonb, 1)
+       connector_error_json, failure_reason, terminal_reason, facts_json, actor_type, attempt, scheduler_managed
+     ) VALUES($1, $2, $3, $4, $5::jsonb, $6, '[]'::jsonb, $7, $8, $9, $10::jsonb, $11, $12, $13::jsonb, $14, 1, false)
      ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO NOTHING`,
     [
       event.runId,
@@ -486,11 +528,12 @@ export async function writePostgresRunHistoryForSpineEvent(
       terminalStatus,
       event.occurredAt,
       event.occurredAt,
-      recordsEmitted,
+      recordsEmitted ?? 0,
       connectorErrorJson,
       failureReason,
       terminalReason,
       factsJson,
+      event.actorType,
     ]
   );
 }

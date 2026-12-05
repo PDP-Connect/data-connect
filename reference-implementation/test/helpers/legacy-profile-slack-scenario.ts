@@ -169,22 +169,19 @@ function writeEvidence(report: Record<string, unknown>) {
 	}
 }
 
-/** The base-archive resume fact the run committed; the connector writes it just after the run is terminal. */
-async function waitForResumeFact(
+/** The base-archive resume fact committed by the run before the controller's terminal promise resolves. */
+async function readResumeFact(
 	urls: LegacyUrls,
 ): Promise<{ archive: string; at: string }> {
-	for (let attempt = 0; attempt < 50; attempt += 1) {
-		const messages = ((await readState(urls)).state as Record<string, Row>)
-			.messages as Row;
-		const [entry] = Object.entries(
-			(messages.base_archive_resumed_at as Row | undefined) ?? {},
-		);
-		if (entry) {
-			return { archive: entry[0], at: String(entry[1]) };
-		}
-		await new Promise((resolve) => setTimeout(resolve, 100));
+	const messages = ((await readState(urls)).state as Record<string, Row>)
+		.messages as Row;
+	const [entry] = Object.entries(
+		(messages.base_archive_resumed_at as Row | undefined) ?? {},
+	);
+	if (entry) {
+		return { archive: entry[0], at: String(entry[1]) };
 	}
-	throw new Error("no base_archive_resumed_at fact appeared after the run");
+	throw new Error("completed Slack run has no base_archive_resumed_at fact");
 }
 
 /** State as an instance last synced 8 days ago would have it: slackdump is due again. */
@@ -219,6 +216,13 @@ const withoutClock = (state: Row | undefined) => {
 };
 
 const sorted = (values: Iterable<string>) => [...values].sort();
+const registerSlackWithRetainedSource = (manifest: Row) => {
+	const source = manifest.source as Row;
+	return registerConnector({
+		...manifest,
+		source: { ...source, id: "https://registry.pdpp.dev/connectors/slack" },
+	} as never);
+};
 
 /**
  * 0.6.0 registration + 0.6.0 emitter -> register 0.7.1 + 0.7.1 emitter, both compiled, both run
@@ -230,7 +234,7 @@ export async function assertCompiledSlackUpgrade(
 ): Promise<void> {
 	const dir = scratchDir();
 	mkdirSync(dir, { recursive: true });
-	const harness = createSlackRunHarness(dir, registerConnector as never);
+	const harness = createSlackRunHarness(dir, registerSlackWithRetainedSource as never);
 	const report: Record<string, unknown> = {};
 	try {
 		await withLegacyServer(
@@ -240,7 +244,7 @@ export async function assertCompiledSlackUpgrade(
 				serverOptions: harness.serverOptions,
 				service: harness.service,
 			},
-			async (urls) => {
+			async (urls, server) => {
 				// ---- legacy registration, instance and grants issued BEFORE 0.7.1 ----
 				await seedLegacySlackRegistration(
 					backend,
@@ -262,7 +266,7 @@ export async function assertCompiledSlackUpgrade(
 					urls,
 					materializeSlackSource(join(dir, "legacy-src"), "legacy"),
 				);
-				const legacyRun = await runSlackSync(urls);
+				const legacyRun = await runSlackSync(urls, server);
 				assert.equal(
 					legacyRun.timeline.terminal_status,
 					"completed",
@@ -304,17 +308,18 @@ export async function assertCompiledSlackUpgrade(
 				);
 
 				// ---- step 1: register the 0.7.1 manifest. No 0.7.1 code has run yet. ----
+				const updatedManifest = JSON.parse(readFileSync(
+					join(SLACK_PROFILE_FIXTURES, "..", "..", "legacy-upgrade", "slack-0.7.1.json"),
+					"utf8",
+				)) as Row;
+				// This path proves data preservation after the identity is adopted. The verified package
+				// move from the server projection is covered by connector-source-identity-move.test.ts.
+				updatedManifest.source = {
+					...(updatedManifest.source as Row),
+					id: "https://registry.pdpp.dev/connectors/slack",
+				};
 				const registered = await fetchJson(`${urls.asUrl}/connectors`, {
-					body: readFileSync(
-						join(
-							SLACK_PROFILE_FIXTURES,
-							"..",
-							"..",
-							"legacy-upgrade",
-							"slack-0.7.1.json",
-						),
-						"utf8",
-					),
+					body: JSON.stringify(updatedManifest),
 					headers: { "Content-Type": "application/json" },
 					method: "POST",
 				});
@@ -353,7 +358,7 @@ export async function assertCompiledSlackUpgrade(
 				);
 				const stubMark1 = harness.stubLog().length;
 				const run1Started = Date.now();
-				const run1 = await runSlackSync(urls);
+				const run1 = await runSlackSync(urls, server);
 				assert.equal(
 					run1.timeline.terminal_status,
 					"completed",
@@ -373,7 +378,7 @@ export async function assertCompiledSlackUpgrade(
 					),
 					"the run reports the throttle decision",
 				);
-				const seeded = await waitForResumeFact(urls);
+				const seeded = await readResumeFact(urls);
 				assert.equal(seeded.archive, messagesBefore.archive_dir);
 				assert.ok(
 					Date.parse(seeded.at) >= run1Started - 1000,
@@ -453,7 +458,7 @@ export async function assertCompiledSlackUpgrade(
 				// ---- step 3: slackdump is due again (last resume 8 days ago): resume sees new traffic ----
 				await ageLastResume(urls);
 				const stubMark2 = harness.stubLog().length;
-				const run2 = await runSlackSync(urls);
+				const run2 = await runSlackSync(urls, server);
 				assert.equal(
 					run2.timeline.terminal_status,
 					"completed",
@@ -574,6 +579,10 @@ export async function assertCompiledSlackUpgrade(
 				const mw = "channel_memberships grant WITHOUT fetched_at";
 				const w = "workspace grant WITH fetched_at";
 				const ww = "workspace grant WITHOUT fetched_at";
+				const expectedReadableFields = {
+					[m]: "id, channel_id, user_id",
+					[w]: "id, name",
+				} as const;
 				const NO = "no fields param";
 				const EXPLICIT = "fields=id,fetched_at";
 				const rowsOf = (read: GrantRead | undefined) =>
@@ -621,7 +630,7 @@ export async function assertCompiledSlackUpgrade(
 							`${stage} ${label}`,
 						);
 					}
-					for (const label of [m, w]) {
+					for (const label of [m, w] as const) {
 						if (isRegistered) {
 							assert.equal(
 								reads[label]?.[EXPLICIT]?.status,
@@ -630,7 +639,7 @@ export async function assertCompiledSlackUpgrade(
 							);
 							assert.deepEqual(reads[label]?.[EXPLICIT]?.body, {
 								code: "unknown_field",
-								message: "Unknown field: fetched_at",
+								message: `Unknown field: fetched_at. This stream's readable fields: ${expectedReadableFields[label]}. Use only these names, spelled exactly as printed after "fields=" in the schema result; parameter names such as sort, expand or limit are not fields.`,
 							});
 						} else {
 							assert.equal(
@@ -707,7 +716,7 @@ export async function assertCompiledSlackOffline(
 				serverOptions: harness.serverOptions,
 				service: harness.service,
 			},
-			async (urls) => {
+			async (urls, server) => {
 				await seedLegacySlackRegistration(
 					backend,
 					JSON.stringify(legacyStoredManifest("slack")),
@@ -716,7 +725,7 @@ export async function assertCompiledSlackOffline(
 					urls,
 					materializeSlackSource(join(dir, "v071-src"), "v071"),
 				);
-				const run = await runSlackSync(urls);
+				const run = await runSlackSync(urls, server);
 				const facts = runFacts(run.timeline);
 				const byStream = perStream(await storedRecords(backend));
 				report.deny = { facts, byStream, shim: harness.shimLog() };

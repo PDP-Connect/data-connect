@@ -95,6 +95,12 @@ export type VerdictLabel =
   | "Archived"
   | "Can't collect"
   | "Checking"
+  // A local connector reported every store collected and nothing in the run's
+  // delivery contradicts it, but the runtime holds no evidence about the source
+  // itself. Neutral: it is not "Healthy" (nothing independent verified it) and
+  // it is not trouble (nothing disagrees with it). Derived from the
+  // `coverage_reported_collected` reason, never from a tone.
+  | "Collected, not independently checked"
   | "Healthy"
   | "Import complete"
   | "Missing data"
@@ -269,6 +275,13 @@ export interface VerdictStreamRow {
   readonly considered: number | null;
   readonly coverage: CoverageAxis;
   readonly disposition: ForwardDisposition;
+  /**
+   * Why a resumable stream is missing data: the reason code recorded on its
+   * latest pending gap, only for a reason DataConnect retries by itself.
+   * Absent otherwise, so its presence is the flag. The owner's words for it
+   * are the console's, not the wire's.
+   */
+  readonly gap_reason?: string;
   /** Owner-facing per-stream sentence; never claims resumed collection if terminal. */
   readonly statement: string;
   readonly stream_id: string;
@@ -390,6 +403,8 @@ export interface StreamRollup {
   readonly collected: number | null;
   readonly considered: number | null;
   readonly coverage: CoverageAxis;
+  /** Reason code of the stream's latest pending retryable gap, when one is stored. */
+  readonly gap_reason?: string | null;
   /** Whether the stream's outstanding gap is recoverable by an ordinary future run. */
   readonly gap_retryable: boolean;
   /** Manifest stream priority. `required` streams weight the worst-wins rollup. */
@@ -404,6 +419,13 @@ export interface StreamRollup {
    * `retry_by_runtime`.
    */
   readonly recovery_action?: string | null;
+  /**
+   * Whether this stream's `unknown` coverage is the connector's own positive
+   * report, cross-checked against delivery accounting but not against the
+   * source. Read only to say whose claim it is; it never raises the stream's
+   * coverage above `unknown`. Optional; absent reads `false`.
+   */
+  readonly reported_collected?: boolean;
   readonly stream_id: string;
   /**
    * Whether this stream's ENTIRE terminal shortfall carries durable per-item
@@ -806,6 +828,9 @@ function labelForPill(
   if (tone === "green" && snapshot.axes.outbox === "active") {
     return "Syncing";
   }
+  if (tone === "grey" && coverageIsReportedOnly(snapshot)) {
+    return "Collected, not independently checked";
+  }
   // A one-time import that reached green did so BECAUSE freshness is
   // not_applicable, not because it proved current. "Healthy" implies an
   // ongoing collection loop this source will never run again; "Import
@@ -894,6 +919,37 @@ export function freshnessNotApplicable(snapshot: ConnectionHealthSnapshot): bool
       condition.type === "Fresh" &&
       condition.status === "not_applicable" &&
       condition.reason === CONNECTION_CONDITION_REASONS.FRESHNESS_NOT_APPLICABLE_COMPLETE
+  );
+}
+
+/**
+ * Whether the connection's coverage is the connector's own report and nothing
+ * more: the connector reported every store collected, nothing in the run's
+ * delivery contradicts it, and the runtime holds no evidence about the source
+ * itself. Read from the `SourceCoverageComplete` condition's reason, the one
+ * place that decision is made.
+ */
+export function coverageIsReportedOnly(snapshot: ConnectionHealthSnapshot): boolean {
+  return snapshot.conditions.some(
+    (condition) =>
+      condition.type === "SourceCoverageComplete" &&
+      condition.reason === CONNECTION_CONDITION_REASONS.COVERAGE_REPORTED_COLLECTED
+  );
+}
+
+/**
+ * Whether the headline `unknown` is only the neutral reported-collected state:
+ * the one `unknown` the runtime names and does not treat as missing evidence.
+ * Every consumer that asks "is there unknown evidence here?" must use this
+ * instead of reading `state` or `unknown_reasons` itself, so the fleet verdict,
+ * the console summary and the pill cannot disagree about it.
+ */
+export function unknownIsOnlyReportedCollected(snapshot: ConnectionHealthSnapshot): boolean {
+  return (
+    snapshot.state === "unknown" &&
+    snapshot.unknown_reasons.length > 0 &&
+    snapshot.unknown_reasons.every((reason) => reason === CONNECTION_CONDITION_REASONS.COVERAGE_REPORTED_COLLECTED) &&
+    coverageIsReportedOnly(snapshot)
   );
 }
 
@@ -1200,6 +1256,7 @@ function streamDisposition(
     gapRetryable: stream.gap_retryable,
     refresh,
     schedule,
+    reportedCollected: stream.reported_collected === true,
     unfillableAccounted: stream.unfillable_accounted === true,
   });
 }
@@ -1289,7 +1346,7 @@ const TERMINAL_COVERAGE_CTA = "Missing data needs review";
  * `source-actionability.ts` sets the row's `what` from
  * `verdict.forward_statement` and its `actionLabel` from this `cta`. The hard
  * branch used to return the forward statement's own sentence verbatim, so
- * `HEB - gezalsatx@yahoo.com` rendered "Some data from this source can't be
+ * `HEB - jane.doe@example.com` rendered "Some data from this source can't be
  * collected." above "Some data from this source can't be collected" — one
  * fact, printed twice, in the slot reserved for what happens next.
  *
@@ -1581,7 +1638,7 @@ function localCollectorRecoverPreviewCommand(): ActionRemediationCommand {
   return {
     command_template: LOCAL_COLLECTOR_RECOVER_COMMAND,
     kind: "local_collector_recover_preview",
-    label: "Preview recovery",
+    label: "Preview what catching up would do",
   };
 }
 
@@ -1589,7 +1646,7 @@ function localCollectorRecoverApplyCommand(): ActionRemediationCommand {
   return {
     command_template: LOCAL_COLLECTOR_RECOVER_APPLY_COMMAND,
     kind: "local_collector_recover_apply",
-    label: "Recover and run the collector",
+    label: "Catch up and run DataConnect on that computer",
   };
 }
 
@@ -1597,7 +1654,7 @@ function localCollectorDoctorCommand(): ActionRemediationCommand {
   return {
     command_template: LOCAL_COLLECTOR_DOCTOR_COMMAND,
     kind: "local_collector_doctor",
-    label: "Check local collector health",
+    label: "Check DataConnect on that computer",
   };
 }
 
@@ -1609,7 +1666,7 @@ function localCollectorDoctorCommand(): ActionRemediationCommand {
  * never the warning.
  */
 const DEAD_LETTER_SUMMARY_UNCOUNTED =
-  "The local collector has records on its host that failed to upload and will not retry on their own. Recovering them is a manual step.";
+  "Some records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step.";
 
 /**
  * Bound the dead-letter backlog the system already counted. Returns `null`
@@ -1650,7 +1707,7 @@ function deadLetterSummary(snapshot: ConnectionHealthSnapshot): string {
   const magnitude = deadLetterMagnitude(snapshot.local_device_outbox_counts);
   return magnitude === null
     ? DEAD_LETTER_SUMMARY_UNCOUNTED
-    : `${magnitude} on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.`;
+    : `${magnitude} on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step.`;
 }
 
 function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediationCause {
@@ -1706,9 +1763,9 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRecoverApplyCommand()],
         kind: "local_collector_recovery",
-        label: "Run the local collector again",
+        label: "Run DataConnect on that computer again",
         summary:
-          "The server cannot read the collector's last state from that host. Run the local collector again there.",
+          "The server cannot read what DataConnect on that computer last saved. Run DataConnect there again.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "dead_letter_backlog":
@@ -1743,7 +1800,7 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         kind: "local_collector_recovery",
         label: "Wait for upload retry",
         summary:
-          "The local collector hit temporary server or network errors while uploading. It will retry without owner action.",
+          "DataConnect on that computer hit temporary server or network errors while uploading. It tries again on its own.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "stale_pending":
@@ -1751,8 +1808,8 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRecoverApplyCommand()],
         kind: "local_collector_recovery",
-        label: "Run the local collector again",
-        summary: "The local collector has queued work that stopped moving. Run it again on that host.",
+        label: "Run DataConnect on that computer again",
+        summary: "DataConnect on that computer has saved records that stopped uploading. Run it there again.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "stale_heartbeat":
@@ -1760,9 +1817,9 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRecoverApplyCommand()],
         kind: "local_collector_recovery",
-        label: "Run the local collector again",
+        label: "Run DataConnect on that computer again",
         summary:
-          "The local collector reported starting or retrying but stopped checking in. Run it again on that host.",
+          "DataConnect on that computer said it was starting or trying again, but stopped checking in. Run it there again.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     default:
@@ -1770,8 +1827,8 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorDoctorCommand()],
         kind: "local_collector_recovery",
-        label: "Check the local collector",
-        summary: "The local collector is not making progress. Check it on the host that holds the data.",
+        label: "Check DataConnect on that computer",
+        summary: "DataConnect on that computer is not making progress. Check it on the computer that holds this data.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
   }
@@ -1949,7 +2006,7 @@ function buildRequiredActions(
     actions.push({
       affects: [],
       audience: "owner",
-      cta: "Refresh now",
+      cta: "Sync now",
       kind: "refresh_now",
       satisfied_when: { kind: "confirming_run_succeeded" },
       surface: { kind: "runtime_retry" },
@@ -2346,28 +2403,10 @@ function terminalForwardStatement(
  * same honest distinction `buildForwardStatement`'s `default` branch already
  * draws for the connection-level statement.
  *
- * A local-device connection whose collector build predates the
- * `coverage_diagnostics` evidence the server now requires (`SourceCoverageComplete`
- * condition, reason `coverage_unknown_stale_collector` —
- * `sourceCoverageCondition`, `connection-health.ts`) is a DIFFERENT claim from
- * "not measured yet": the generic copy implies the next scheduled run will
- * resolve it, but a stale collector binary will re-run and land in the exact
- * same unmeasured state forever. `design-notes/source-state-truth-2026-08-18.md`
- * named this exact gap — the specific, owner-actionable message the condition
- * already carries ("Update the local collector") was computed and then
- * discarded behind this generic sentence.
  */
 function unmeasuredCoverageForwardStatement(snapshot: ConnectionHealthSnapshot): string {
   if (freshnessNotApplicable(snapshot)) {
     return "Coverage can't be measured — this one-time import ended before it finished a full pass, and it will not run again.";
-  }
-  const staleCollector = snapshot.conditions.find(
-    (item) =>
-      item.type === "SourceCoverageComplete" &&
-      item.reason === CONNECTION_CONDITION_REASONS.COVERAGE_UNKNOWN_STALE_COLLECTOR
-  );
-  if (staleCollector) {
-    return "This local collector build predates coverage evidence the server now requires. Update the collector.";
   }
   return "Coverage has not been measured yet.";
 }
@@ -2400,12 +2439,12 @@ function buildForwardStatement(
   if (primary && primary.audience === "owner") {
     switch (primary.kind) {
       case "reauth":
-        return "Reconnect this account and collection resumes.";
+        return "Reconnect this account to sync again.";
       case "add_info":
         if (primary.remediation?.kind === "local_collector_recovery") {
           return primary.remediation.summary;
         }
-        return "Complete the requested action and collection resumes.";
+        return "Finish this step to sync again.";
       case "refresh_now":
         return "Run a refresh to bring this up to date.";
       case "retry_gap":
@@ -2451,7 +2490,7 @@ function buildForwardStatement(
  */
 function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, streams: readonly StreamRollup[]): string {
   if (snapshot.axes.outbox === "active") {
-    return "The local collector is uploading saved records.";
+    return "DataConnect on that computer is uploading saved records.";
   }
   if (freshnessNotApplicable(snapshot)) {
     return "This one-time import finished. There is nothing left to run.";
@@ -2492,6 +2531,11 @@ function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, stream
   // would deny the loss the pill just named.
   if (streams.some((stream) => isOptionalTerminalLoss(stream))) {
     return "Collecting normally, apart from optional data this source can no longer provide.";
+  }
+  // The runtime holds no evidence about the source itself, so it cannot say the
+  // source is covered. It can say what the connector reported.
+  if (coverageIsReportedOnly(snapshot)) {
+    return "The connector reports it collected everything. PDP Connect has not independently checked that.";
   }
   return "Current and collecting normally.";
 }
@@ -2622,13 +2666,18 @@ function buildStreamRows(
       stream.collected !== null && stream.considered !== null
         ? Math.min(stream.collected, stream.considered)
         : stream.collected;
+    const gapReason = disposition === "resumable" ? stream.gap_reason : null;
     return {
       action_ref: actionRefFor(stream, disposition, actions),
       collected,
       considered: stream.considered,
       coverage: stream.coverage,
       disposition,
-      statement: streamStatement(disposition, snapshot.badges.syncing, freshnessNotApplicable(snapshot)),
+      ...(gapReason ? { gap_reason: gapReason } : {}),
+      statement:
+        stream.reported_collected === true && disposition === "complete"
+          ? "The connector reports it collected this."
+          : streamStatement(disposition, snapshot.badges.syncing, freshnessNotApplicable(snapshot)),
       stream_id: stream.stream_id,
     };
   });
@@ -2919,7 +2968,7 @@ function copyClaim(text: string): string {
  * or as inert status text (maintainer). A `cta` that merely repeats the
  * sentence next to it spends that slot saying nothing.
  *
- * THE LIVE DEFECT (2026-08-25). `HEB - gezalsatx@yahoo.com` rendered:
+ * THE LIVE DEFECT (2026-08-25). `HEB - jane.doe@example.com` rendered:
  *
  *     pill:              "Can't collect"
  *     forward_statement: "Some data from this source can't be collected."

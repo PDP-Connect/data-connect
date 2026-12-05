@@ -8,11 +8,12 @@
  * navigation and quick actions; `mock-owner` (sandbox) returns navigation only.
  * `basePath` prefixes every href so the sandbox mirror stays under `/sandbox`.
  *
- * `segments` names the three route segments whose owner-facing route diverged
+ * `segments` names the four route segments whose owner-facing route diverged
  * from their legacy physical folder when the console adopted clean top-level
  * routes (`redesign-owner-console-product-experience` §10.B): the live console
- * serves Sources/Syncs/Audit at `/sources`, `/syncs`, `/audit`, while the
- * `/sandbox` mirror keeps its legacy `records`/`runs`/`traces` folders. The
+ * serves Apps/Sources/Syncs/Activity at `/apps`, `/sources`, `/syncs`,
+ * `/activity`, while the `/sandbox` mirror keeps its legacy
+ * `grants`/`records`/`runs`/`traces` folders. The
  * DEFAULT is the clean owner console (empty `basePath` -> `/` overview, clean
  * `CONSOLE_SEGMENTS`). Sandbox callers must pass `basePath: "/sandbox"` AND
  * `segments: LEGACY_SEGMENTS` explicitly to keep their historical
@@ -23,19 +24,23 @@
  * working after the palette was unified.
  */
 
+import { CONSOLE_SEGMENTS, dashboardRoutes } from "./views/routes.ts";
+
 export type DashboardMode = "live" | "mock-owner";
 
 /**
- * Owner-route segment names for the three sections whose clean route differs
+ * Owner-route segment names for the four sections whose clean route differs
  * from the legacy physical folder. The registry defaults to the clean console
  * segments; the sandbox passes `LEGACY_SEGMENTS` explicitly.
  */
 export interface DashboardSegments {
+  /** Apps section — clean `apps`, legacy `grants`. */
+  grants: string;
   /** Sources section — clean `sources`, legacy `records`. */
   records: string;
   /** Syncs section — clean `syncs`, legacy `runs`. */
   runs: string;
-  /** Audit section — clean `audit`, legacy `traces`. */
+  /** Activity section — clean `activity`, legacy `traces`. */
   traces: string;
 }
 
@@ -43,10 +48,7 @@ export interface DashboardSegments {
  * Legacy folder segments — the `/sandbox` mirror keeps these (its physical
  * routes stay `records`/`runs`/`traces`). Sandbox callers pass this explicitly.
  */
-export const LEGACY_SEGMENTS: DashboardSegments = { records: "records", runs: "runs", traces: "traces" };
-
-/** Clean owner-console segments (Sources/Syncs/Audit) for the live console. */
-const CONSOLE_SEGMENTS: DashboardSegments = { records: "sources", runs: "syncs", traces: "audit" };
+export const LEGACY_SEGMENTS: DashboardSegments = { grants: "grants", records: "records", runs: "runs", traces: "traces" };
 
 /**
  * Resolve the overview href. An empty `basePath` (the clean console root) maps
@@ -70,16 +72,16 @@ export interface DashboardCommand {
 function buildNavigationCommands(basePath: string, segments: DashboardSegments): DashboardCommand[] {
   return [
     {
-      description: "Open the operator overview and current attention queue.",
+      description: "What you have, how current it is, and what needs you.",
       href: overviewHref(basePath),
       id: "nav-overview",
       keywords: ["home", "overview", "dashboard"],
       kind: "jump",
       section: "Navigate",
-      title: "Overview",
+      title: "Home",
     },
     {
-      description: "Query, recent, and time-range views across every visible connection.",
+      description: "Search and browse your records across every data source.",
       href: `${basePath}/explore`,
       id: "nav-explore",
       keywords: ["explore", "records", "search", "timeline", "activity"],
@@ -88,52 +90,52 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
       title: "Explore",
     },
     {
-      description: "Jump to a trace, grant, or run by id.",
+      description: "Find a sync, app access or activity entry by its ID.",
       href: `${basePath}/search`,
       id: "nav-search",
       keywords: ["jump", "trace", "grant", "run", "id"],
       kind: "jump",
       section: "Navigate",
-      title: "Jump",
+      title: "Search",
     },
     {
-      description: "Inspect the audit trail: who read what, under which grant, and recent failures.",
+      description: "Who read what, when, and anything that failed.",
       href: `${basePath}/${segments.traces}`,
       id: "nav-traces",
-      keywords: ["audit", "trace", "traces", "timeline", "failure", "read", "disclosure"],
+      keywords: ["activity", "audit", "trace", "traces", "timeline", "failure", "read", "disclosure"],
       kind: "jump",
       section: "Navigate",
-      title: "Audit",
+      title: "Activity",
     },
     {
-      description: "Review pending approvals and grant lifecycle decisions.",
-      href: `${basePath}/grants`,
+      description: "Apps and assistants that can read your data, and requests waiting for you.",
+      href: `${basePath}/${segments.grants}`,
       id: "nav-grants",
-      keywords: ["grant", "grants", "approval", "consent"],
+      keywords: ["apps", "access", "grant", "grants", "approval", "consent"],
       kind: "jump",
       section: "Navigate",
-      title: "Grants",
+      title: "Apps",
     },
     {
-      description: "Inspect recent collection attempts and schedule health.",
+      description: "Recent syncs and how they went.",
       href: `${basePath}/${segments.runs}`,
       id: "nav-runs",
-      keywords: ["sync", "syncs", "run", "runs", "schedule", "connector"],
+      keywords: ["sync", "syncs", "history", "run", "runs", "schedule", "connector"],
       kind: "jump",
       section: "Navigate",
-      title: "Syncs",
+      title: "Sync history",
     },
     {
-      description: "Drill into connected data sources, their streams, and retained records.",
+      description: "Your connected data sources and their records.",
       href: `${basePath}/${segments.records}`,
       id: "nav-records",
       keywords: ["sources", "connections", "records", "stream", "connector", "data"],
       kind: "jump",
       section: "Navigate",
-      title: "Sources",
+      title: "Data sources",
     },
     {
-      description: "View and manage connector sync schedules.",
+      description: "When each data source syncs on its own.",
       href: `${basePath}/schedules`,
       id: "nav-schedules",
       keywords: ["schedules", "schedule", "cron", "sync"],
@@ -142,13 +144,13 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
       title: "Schedules",
     },
     {
-      description: "Deployment overview, owner tokens, and operator settings.",
-      href: `${basePath}/deployment`,
+      description: "How this DataConnect is running, and its access tokens.",
+      href: basePath ? `${basePath}/deployment` : dashboardRoutes.section.deployment,
       id: "nav-deployment",
-      keywords: ["deployment", "deploy", "tokens", "owner", "settings"],
+      keywords: ["server", "deployment", "deploy", "tokens", "owner"],
       kind: "jump",
       section: "Navigate",
-      title: "Deployment",
+      title: "Server checks",
     },
   ];
 }
@@ -156,7 +158,16 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
 function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
   return [
     {
-      description: "Enable this browser or installed app for owner-action alerts.",
+      description: "Settings for this DataConnect.",
+      href: `${basePath}/settings`,
+      id: "nav-settings",
+      keywords: ["settings", "preferences", "remote access", "developer"],
+      kind: "jump",
+      section: "Navigate",
+      title: "Settings",
+    },
+    {
+      description: "Get an alert on this device when a data source needs you.",
       href: `${basePath}/notifications`,
       id: "nav-notifications",
       keywords: ["notification", "notifications", "push", "pwa", "browser", "device", "alerts"],
@@ -166,31 +177,31 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
     },
     {
       description:
-        "Give apps and local clients grant-scoped read access to data already in this instance. To add data sources, use Sources.",
-      href: `${basePath}/connect`,
+        "Let an app or assistant read the data you choose. To add data, use Data sources.",
+      href: basePath ? `${basePath}/connect` : dashboardRoutes.section.connect,
       id: "nav-connect",
       keywords: ["connect", "ai apps", "read access", "mcp", "claude", "codex", "chatgpt", "agent", "client", "setup"],
       kind: "jump",
       section: "Navigate",
-      title: "Connect apps",
+      title: "Connect an app",
     },
     {
-      description: "Manage device-bound exporters for this PDPP instance.",
+      description: "Experimental. Programs on your own devices that send data here.",
       href: `${basePath}/device-exporters`,
       id: "nav-device-exporters",
-      keywords: ["device", "exporter", "exporters", "device exporter"],
+      keywords: ["device", "collector", "collectors", "exporter", "exporters", "device exporter"],
       kind: "jump",
       section: "Navigate",
-      title: "Device exporters",
+      title: "Collectors on your devices",
     },
     {
-      description: "Configure and inspect event subscription webhooks.",
-      href: `${basePath}/event-subscriptions`,
+      description: "Experimental. Event notices sent to apps.",
+      href: basePath ? `${basePath}/event-subscriptions` : dashboardRoutes.section.eventSubscriptions,
       id: "nav-event-subscriptions",
       keywords: ["event", "subscription", "subscriptions", "webhook"],
       kind: "jump",
       section: "Navigate",
-      title: "Event subscriptions",
+      title: "Webhooks",
     },
   ];
 }
@@ -198,67 +209,49 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
 function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments): DashboardCommand[] {
   return [
     {
-      description: "Jump to the live approval queue.",
-      href: `${basePath}/grants#pending-approvals`,
+      description: "Apps asking to read your data.",
+      href: `${basePath}/${segments.grants}#pending-approvals`,
       id: "quick-pending-approvals",
       keywords: ["approval", "approve", "consent", "pending", "grant"],
       kind: "action",
       section: "Quick action",
-      title: "Pending approvals",
+      title: "Requests waiting for you",
     },
     {
-      description: "Mint an owner self-export bearer for your CLI; inspect the device-flow transcript.",
-      href: `${basePath}/deployment/tokens`,
+      description: "Make a token so a program of yours can read your data.",
+      href: basePath ? `${basePath}/deployment/tokens` : dashboardRoutes.section.deploymentTokens,
       id: "quick-owner-token",
-      keywords: ["owner token", "device flow", "bootstrap", "token", "login", "personal access token"],
+      keywords: ["access token", "owner token", "device flow", "bootstrap", "token", "login", "personal access token"],
       kind: "action",
       section: "Quick action",
-      title: "Issue owner token",
+      title: "Create an access token",
     },
     {
-      description: "Register a client and stage a consent request through PAR.",
-      href: `${basePath}/grants/request`,
+      description: "For developers: register a test app and send an access request.",
+      href: `${basePath}/${segments.grants}/request`,
       id: "quick-grant-request",
       keywords: ["grant request", "par", "register client", "consent", "dcr"],
       kind: "action",
       section: "Quick action",
-      title: "Grant request workspace",
+      title: "Test an access request",
     },
     {
-      description: "Open the audit-trail failure queue.",
+      description: "Activity entries that failed.",
       href: `${basePath}/${segments.traces}?status=failed`,
       id: "quick-failed-traces",
       keywords: ["audit", "trace", "failure", "failed", "debug"],
       kind: "action",
       section: "Quick action",
-      title: "Failed audit events",
+      title: "Failed activity",
     },
     {
-      description: "Open the collection failure queue.",
+      description: "Syncs that did not finish.",
       href: `${basePath}/${segments.runs}?status=failed`,
       id: "quick-failed-runs",
       keywords: ["sync", "syncs", "run", "failure", "failed", "connector"],
       kind: "action",
       section: "Quick action",
       title: "Failed syncs",
-    },
-    {
-      description: "Inspect recent record activity by date window in Explore.",
-      href: `${basePath}/explore`,
-      id: "quick-records-timeline",
-      keywords: ["records", "timeline", "activity", "history", "explore"],
-      kind: "action",
-      section: "Quick action",
-      title: "Record activity",
-    },
-    {
-      description: "Open the connector and stream workbench.",
-      href: `${basePath}/${segments.records}`,
-      id: "quick-connector-inventory",
-      keywords: ["source", "sources", "connector", "inventory", "streams", "records"],
-      kind: "action",
-      section: "Quick action",
-      title: "Source inventory",
     },
   ];
 }

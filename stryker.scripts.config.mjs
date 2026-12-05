@@ -73,16 +73,18 @@ export default {
   // documents -- those directories hold local tooling whose entries can be
   // symlinks to directories, and they do not exist on CI.
   //
-  // The reference implementation is excluded except for the two paths that
-  // `scripts/mutation-falsification/reference-runner-config.test.ts` reads: that
-  // cohort's Stryker configuration, which it imports, and its `test/` tree,
-  // which it scans for reads of ignored directories. A revision that touches
-  // that test selects it here, and with the directory excluded whole its import
-  // failed and rejected the baseline on PR #141. The `/**` form matters: Stryker
-  // re-includes a negated path's parent directories, and only a rule that also
-  // matches the children keeps the rest of the tree out.
+  // The reference implementation is excluded except for files the scripts tests
+  // read directly: its root package manifest, this cohort's Stryker configuration,
+  // and its `test/` tree. `resolve-connectors.test.mjs` reads the package manifest
+  // to compare the pinned connector dependency across workspaces; the Stryker dry
+  // run executes that test when the scripts cohort selects no narrower test set.
+  // `reference-runner-config.test.ts` imports the Stryker configuration and scans
+  // the test tree for reads of ignored directories. Excluding the whole directory
+  // made its import fail and rejected the baseline on PR #141. The `/**` form
+  // matters: Stryker re-includes a negated path's parent directories, and only a
+  // rule that also matches the children keeps the rest of the tree out.
   //
-  // The two connector-dependency-loader files are the third read.
+  // The two connector-dependency-loader files are the next exception.
   // `scripts/ensure-reference-stack.test.js` copies both into its fixture root
   // (`fixtureRoot()`), and `scripts/ensure-reference-stack.js` lists them as
   // required staged paths. A revision whose scripts selection is empty runs the
@@ -90,12 +92,13 @@ export default {
   // failed with ENOENT on `lstat` of the loader in the sandbox, which rejected
   // the baseline of PR #494 and made every mutant in the batch inconclusive.
   //
-  // The vendored package manifests are the fourth. The release scripts read
+  // The vendored package manifests are another exception. The release scripts read
   // the `package.json` of every lockstep package `.releaserc.yaml` publishes,
   // and some of those roots are under `reference-implementation/vendor/`.
   ignorePatterns: [
     "reference-implementation/**",
     "!reference-implementation/stryker.config.mjs",
+    "!reference-implementation/package.json",
     "!reference-implementation/test/**",
     "!reference-implementation/connector-dependency-loader.mjs",
     "!reference-implementation/connector-dependency-loader-bootstrap.mjs",

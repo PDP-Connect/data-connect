@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-
-import { loadSyncState, runConnector } from "../runtime/index.ts";
+import { loadSyncState } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -15,13 +16,14 @@ import { __setAdmissionPreCheckPhaseHookForTest } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const OWNER_SUBJECT_ID = "owner_alice";
 const OWNER_PASSWORD = "runtime-record-rejection-password";
 const CSRF_RE = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const SIMULATED_RESPONSE_LOSS_RE = /simulated response loss/;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function capturedLogger() {
   const entries: unknown[][] = [];
@@ -50,7 +52,6 @@ interface ClosableServer {
   abortStartupBackfill?: (reason: string) => void;
   asPort: number;
   asServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
-  controller?: { drainActiveRuns?: (timeoutMs: number) => Promise<unknown> };
   rsPort: number;
   rsServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
   schedulerManager?: { stop?: () => void };
@@ -61,19 +62,8 @@ async function closeServer(server: ClosableServer): Promise<void> {
   server.abortStartupBackfill?.("test shutdown");
   server.asServer.closeAllConnections?.();
   server.rsServer.closeAllConnections?.();
-  const closeOne = (srv: { close: (cb: () => void) => void }) =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 2000);
-      srv.close(() => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  await Promise.allSettled([
-    closeOne(server.asServer),
-    closeOne(server.rsServer),
-    server.controller?.drainActiveRuns?.(1000).catch(() => undefined),
-  ]);
+  const closeOne = (srv: { close: (cb: () => void) => void }) => new Promise<void>((resolve) => srv.close(resolve));
+  await Promise.all([closeOne(server.asServer), closeOne(server.rsServer)]);
   closeDb();
 }
 
@@ -139,23 +129,26 @@ function streamSchema() {
 }
 
 function manifest(connectorId: string) {
-  return {
-    connector_id: connectorId,
-    connector_key: connectorId,
-    display_name: "Runtime Record Rejection Journey Test Connector",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "items",
-        primary_key: ["id"],
-        schema: streamSchema(),
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-      },
-    ],
-    version: "1.0.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      connector_id: connectorId,
+      connector_key: connectorId,
+      display_name: "Runtime Record Rejection Journey Test Connector",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "items",
+          primary_key: ["id"],
+          schema: streamSchema(),
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+        },
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` }
+  );
 }
 
 function runtimeManifest(connectorId: string): Parameters<typeof runConnector>[0]["manifest"] {
@@ -192,12 +185,12 @@ function createIdlingTestConnector(messages: readonly Record<string, unknown>[])
 import { createInterface } from 'readline';
 
 const rl = createInterface({ input: process.stdin, terminal: false });
+process.once('SIGTERM', () => process.exit(0));
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type === 'START') {
     const messages = ${JSON.stringify(messages)};
     for (const m of messages) process.stdout.write(JSON.stringify(m) + '\\n');
-    setInterval(() => {}, 1000);
   }
 });
 `;
@@ -1211,7 +1204,10 @@ test("runtime/server SQLite response loss replays the same durable rejection rec
   }
 });
 
-test("runtime cancellation after a committed rejection response preserves the receipt but not the cursor", async () => {
+test("runtime cancellation after a committed rejection response preserves the receipt but not the cursor", {
+  timeout: 10_000,
+}, async (t) => {
+  // Exception: this deadline only bounds a leaked real connector child; escalation remains on fake time.
   const dir = mkdtempSync(join(tmpdir(), "pdpp-runtime-record-rejection-cancellation-"));
   const dbPath = join(dir, "store.sqlite");
   const connectorId = "runtime-record-rejection-cancellation";
@@ -1240,6 +1236,7 @@ test("runtime cancellation after a committed rejection response preserves the re
     signalResponseCommitted = resolve;
   });
   let server: ClosableServer | null = null;
+  let fakeTimersEnabled = false;
 
   try {
     server = await startServer({
@@ -1340,6 +1337,10 @@ test("runtime cancellation after a committed rejection response preserves the re
       assert.equal(receiptBeforeCancellation.receipt_id, responseBody.rejections[0]?.receipt_id);
       assert.equal(receiptBeforeCancellation.payload.toString("utf8"), rejectedPayloadLine);
 
+      // The child is a real OS process; fake the parent's SIGKILL escalation
+      // timer so CI load cannot relabel a promptly handled SIGTERM as forced.
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      fakeTimersEnabled = true;
       cancellation.abort();
       releaseResponse();
       const result = await runPromise;
@@ -1392,6 +1393,11 @@ test("runtime cancellation after a committed rejection response preserves the re
       globalThis.fetch = nativeFetch;
       cancellation.abort();
       releaseResponse();
+      if (fakeTimersEnabled) {
+        t.mock.timers.tick(250);
+        t.mock.timers.reset();
+        fakeTimersEnabled = false;
+      }
       cleanup();
     }
   } finally {

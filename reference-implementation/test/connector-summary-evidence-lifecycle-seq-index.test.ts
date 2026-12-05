@@ -127,11 +127,14 @@ import {
   postgresQuery,
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-18T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/lifecycle-seq-index";
 const INDEX_NAME = "idx_pg_spine_events_instance_seq";
+const FILLER_SCENARIO_ID = "lifecycle-seq-index-filler";
+const FILLER_EVENT_COUNT = 4_000;
 
 function withPostgres(fn: () => Promise<void>) {
   return async () => {
@@ -184,6 +187,21 @@ async function seedHealthyConnection(id: string): Promise<void> {
     run_id: `run_${id}`,
     status: "started",
   });
+}
+
+async function seedUnrelatedSpineEvents(): Promise<void> {
+  await postgresQuery(
+    `INSERT INTO spine_events(
+       event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+       object_type, object_id, status, data_json, version, connector_instance_id
+     )
+     SELECT 'evt_lifecycle_seq_fill_' || i, 'run.progress_reported', $1, $1, $2, 'trc_lifecycle_seq_fill_' || i,
+       'runtime', $3, 'run', 'run_lifecycle_seq_fill_' || i, 'in_progress', '{}'::jsonb, 'v1',
+       'cin_lifecycle_seq_index_filler_' || (i % 50)
+     FROM generate_series(1, $4::int) AS filler(i)`,
+    [NOW, FILLER_SCENARIO_ID, CONNECTOR_ID, FILLER_EVENT_COUNT]
+  );
+  await postgresQuery("ANALYZE spine_events", []);
 }
 
 async function cleanup(id: string): Promise<void> {
@@ -290,6 +308,8 @@ test(
       );
       assert.equal(indexRows.rowCount, 1, `${INDEX_NAME} must exist after migration`);
 
+      await seedUnrelatedSpineEvents();
+
       // The query plan for the EXACT shape readPostgresDiscoveryContext
       // issues must not be a full scan of spine_events any more.
       const explainRows = await postgresQuery(
@@ -322,30 +342,6 @@ test(
       // that the query genuinely executes fast enough, under a realistic
       // row count, to fit inside the SAME tight deadline the FAIL-BEFORE
       // test used contention to simulate exceeding.
-      const insertValues: string[] = [];
-      const insertParams: unknown[] = [];
-      for (let i = 0; i < 4000; i += 1) {
-        const base = insertParams.length;
-        insertValues.push(
-          `($${base + 1}, 'run.progress_reported', $${base + 2}, $${base + 2}, 'default', $${base + 3}, 'runtime', $${CONNECTOR_ID ? base + 4 : base + 4}, 'run', $${base + 5}, 'in_progress', '{}'::jsonb, 'v1', $${base + 6})`
-        );
-        insertParams.push(
-          `evt_fill_${i}`,
-          NOW,
-          `trc_fill_${i}`,
-          CONNECTOR_ID,
-          `run_fill_${i}`,
-          `cin_lifecycle_seq_index_filler_${i % 50}`
-        );
-      }
-      await postgresQuery(
-        `INSERT INTO spine_events(
-           event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
-           object_type, object_id, status, data_json, version, connector_instance_id
-         ) VALUES ${insertValues.join(", ")}`,
-        insertParams
-      );
-
       const startedAt = Date.now();
       const result = await reconcileDirtyConnectorSummaryEvidence([id], { maxDurationMs: 200 });
       const elapsedMs = Date.now() - startedAt;
@@ -353,14 +349,14 @@ test(
       assert.deepEqual(
         [...result.attemptedIds],
         [id],
-        `discovery selected and attempted the dirty row within a 200ms budget against ${insertParams.length / 6} unrelated spine_events rows (elapsed ${elapsedMs}ms) -- the indexed lifecycle-seq read no longer needs a full spine_events scan`
+        `discovery selected and attempted the dirty row within a 200ms budget against ${FILLER_EVENT_COUNT} unrelated spine_events rows (elapsed ${elapsedMs}ms) -- the indexed lifecycle-seq read no longer needs a full spine_events scan`
       );
 
       const repaired = await getConnectorSummaryEvidence(id);
       assert.ok(repaired);
       assert.equal(repaired.dirty, false, "the previously-stuck dirty row actually clears once discovery can select it");
     } finally {
-      await postgresQuery("DELETE FROM spine_events WHERE event_id LIKE 'evt_fill_%'", []);
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [FILLER_SCENARIO_ID]);
       await cleanup(id);
     }
   })
@@ -400,6 +396,9 @@ test(
       const before = await getConnectorSummaryEvidence(id);
       assert.equal(before, null, "no evidence row exists yet -- exactly the Signal production shape");
 
+      // Keep the target empty within a populated table so PostgreSQL must
+      // choose how to find an absent connection among unrelated events.
+      await seedUnrelatedSpineEvents();
       const zeroRows = await postgresQuery("SELECT 1 FROM spine_events WHERE connector_instance_id = $1", [id]);
       assert.equal(zeroRows.rowCount, 0, "the connection genuinely has no spine_events rows");
 
@@ -453,6 +452,8 @@ test(
         `repairCandidatePostgres's zero-match lifecycle read must not plan a full Seq Scan once the general index exists: ${plan}`
       );
 
+      assert.ok(plan.includes(INDEX_NAME), `the zero-match lifecycle read must use ${INDEX_NAME}: ${plan}`);
+
       const result = await reconcileDirtyConnectorSummaryEvidence([id], { maxDurationMs: 200 });
       assert.deepEqual(
         [...result.attemptedIds],
@@ -464,6 +465,7 @@ test(
       assert.ok(created, "repair created the evidence row -- this is what a page's onPageConverged publish step needs to stop throwing 'Cannot publish connector list summary without canonical evidence'");
       assert.equal(created.dirty, false);
     } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [FILLER_SCENARIO_ID]);
       await cleanup(id);
     }
   })

@@ -21,7 +21,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 
 type RunResult =
-  | { ok: false; reason: "connector_not_installed"; connector_id: string; message: string }
+  | { ok: false; reason: "connector_not_installed" | "connector_install_invalid"; connector_id: string; message: string }
   | { ok: false; reason: "error"; phase: "after_server"; reached_server: true; message: string };
 
 let runResult: RunResult = {
@@ -50,7 +50,7 @@ const harness = (async () => {
   mock.module("next/navigation", {
     namedExports: {
       redirect: () => {},
-      usePathname: () => "/sources/cin_chase",
+      usePathname: () => "/data-sources/cin_chase",
       useRouter: () => ({ refresh: () => refreshCalls++ }),
     },
   });
@@ -113,9 +113,9 @@ test("a connector_not_installed refusal reads as plain copy with an Install acti
     await act(async () => button(container, "Refresh now").click());
     const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
     assert.ok(prompt, "the inline install prompt renders after the refusal");
-    assert.match(prompt.textContent ?? "", /Chase isn't installed on this server yet, so it can't sync\./);
+    assert.match(prompt.textContent ?? "", /Chase needs to be installed again before it can sync\./);
     assert.doesNotMatch(container.textContent ?? "", /reference server rejected|reference fixture|verified install/);
-    button(container, "Install Chase");
+    button(container, "Reinstall");
     assert.equal(installCalls.length, 0, "nothing installs until the owner presses Install");
   });
 });
@@ -127,16 +127,15 @@ test("Install calls the owner install action with the connector key and shows a 
     await act(async () => button(container, "Refresh now").click());
 
     installResult = { message: "no verified update target for chase.", ok: false };
-    await act(async () => button(container, "Install Chase").click());
+    await act(async () => button(container, "Reinstall").click());
     assert.deepEqual(installCalls, [{ connectorKey: "chase", routeId: "cin_chase" }]);
-    assert.equal(
-      container.querySelector('[role="alert"]')?.textContent,
-      "Couldn't install Chase: no verified update target for chase."
-    );
+    const feedback = container.querySelector('[data-testid="connector-install-feedback"]');
+    assert.equal(feedback?.querySelector("p")?.textContent, "This could not be done. Try again.");
+    assert.equal(feedback?.querySelector("details code")?.textContent, "no verified update target for chase.");
     assert.equal(refreshCalls, 0, "a failed install does not pretend the state changed");
 
     installResult = { ok: true };
-    await act(async () => button(container, "Install Chase").click());
+    await act(async () => button(container, "Reinstall").click());
     assert.equal(installCalls.length, 2);
     assert.equal(refreshCalls, 1, "a successful install re-reads the page state");
     assert.equal(
@@ -156,7 +155,7 @@ test("when the page already shows the install notice, a refusal restates the rea
       0
     );
     const toast = container.querySelector('[role="status"]');
-    assert.equal(toast?.textContent?.trim(), "Chase isn't installed on this server yet, so it can't sync.");
+    assert.equal(toast?.textContent?.trim(), "Chase needs to be installed again before it can sync.");
   });
 });
 
@@ -170,8 +169,10 @@ test("a run-start error flows below the button and wraps instead of floating ove
   };
   await mounted({}, async (container) => {
     await act(async () => button(container, "Refresh now").click());
-    const toast = container.querySelector('[role="status"]');
+    const toast = container.querySelector('[role="alert"]');
     assert.ok(toast, "the error renders");
+    assert.equal(toast.querySelector("details code")?.textContent, "x".repeat(400));
+    assert.match(toast.textContent ?? "", /^This could not be done\. Try again\./);
     const classes = toast.className.split(/\s+/);
     // The old caption was `absolute top-full right-0 w-max`: it reserved no
     // space and grew leftward past the viewport edge on narrow screens.
@@ -182,5 +183,21 @@ test("a run-start error flows below the button and wraps instead of floating ove
     const wrapper = toast.parentElement;
     assert.ok(wrapper?.className.includes("flex-col"), "the message stacks under the button in normal flow");
     assert.ok(wrapper?.className.includes("max-w-full"), "the wrapper never exceeds its container");
+  });
+});
+
+test("the sync refusal shows a verification reason beside Reinstall", async () => {
+  runResult = {
+    connector_id: "chase",
+    message: "Internal diagnostic",
+    ok: false,
+    reason: "connector_install_invalid",
+  };
+  await mounted({}, async (container) => {
+    await act(async () => button(container, "Refresh now").click());
+    const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
+    assert.match(prompt?.textContent ?? "", /DataConnect couldn't verify the installed files for Chase\./);
+    assert.doesNotMatch(prompt?.textContent ?? "", /Internal diagnostic/);
+    button(container, "Reinstall");
   });
 });

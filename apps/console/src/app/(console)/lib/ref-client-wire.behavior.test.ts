@@ -168,6 +168,24 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
   });
 });
 
+test("an owner-device approval posts the code the owner typed, and sends nothing without one", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+
+  for (const userCode of [undefined, null, "", "   "]) {
+    await assert.rejects(approvals.approvePendingApproval({ approvalId: "approval-dev", kind: "owner_device", userCode }), /code/i);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0, "no request is made without a code");
+
+  await approvals.approvePendingApproval({ approvalId: "approval-dev", kind: "owner_device", userCode: " WDJB-MJHT " });
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [input, init] = fetchMock.mock.calls[0]?.arguments ?? [];
+  assert.equal(new URL(input instanceof Request ? input.url : String(input)).pathname, "/device/approve");
+  const sent = new URLSearchParams(String(init?.body));
+  assert.equal(sent.get("approval_id"), "approval-dev");
+  assert.equal(sent.get("user_code"), "WDJB-MJHT");
+});
+
 test("approveConsentRequest reviews staged consent and approves only its revision and URI", async (t) => {
   const approvals = await loadOperatorApprovals();
   const review = {
@@ -197,4 +215,59 @@ test("approveConsentRequest reviews staged consent and approves only its revisio
     approval_review_revision: "revision-staged",
     request_uri: "urn:request:staged",
   });
+});
+
+test("listConnectorSummaries serializes scalar and large repeated connector scopes without a count cap", async (t) => {
+  const client = await loadRefClient();
+  const requests: URL[] = [];
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
+    requests.push(new URL(input instanceof Request ? input.url : input));
+    return Promise.resolve(Response.json({ data: [], has_more: false }));
+  });
+  const ids = Array.from({ length: 1001 }, (_, index) => index.toString(36));
+  await client.listConnectorSummaries({ connectorId: "goodreads", profile: "retained_count_summary" });
+  await client.listConnectorSummaries({ connectorId: ids, limit: 1, profile: "retained_count_summary" });
+  assert.deepEqual(requests[0]?.searchParams.getAll("connector_id"), ["goodreads"]);
+  assert.deepEqual(requests[1]?.searchParams.getAll("connector_id"), ids);
+  assert.equal(requests[1]?.searchParams.get("limit"), "1");
+  assert.equal(requests[1]?.searchParams.get("profile"), "retained_count_summary");
+});
+
+test("owner client inventory rejects unexpected pagination and malformed envelopes", async (t) => {
+  const client = await loadRefClient();
+  let body: unknown = { object: "list", data: [], has_more: true, next_cursor: "ignored-by-owner-route" };
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  body = { object: "list", data: null };
+  await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  for (const invalid of [null, { data: [], has_more: false }, { object: "other", data: [], has_more: false }, { object: "list", data: [] }, { object: "list", data: [], has_more: "false" }]) {
+    body = invalid;
+    await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  }
+  body = { object: "list", has_more: false, data: [{ client_id: "active", active_token_count: 1 }] };
+  assert.deepEqual((await client.listOwnerIssuedClients()).data, [{ client_id: "active", active_token_count: 1 }]);
+});
+
+test("getRunStatus keeps an unknown status; it is not read as a run still in progress", async (t) => {
+  const client = await loadRefClient();
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      completed_at: null,
+      connector_id: null,
+      connector_instance_id: null,
+      failure: null,
+      links: { timeline: "/_ref/runs/run_old/timeline" },
+      object: "run_status",
+      record_outcomes: { permanently_rejected: null, unaccounted_by_stream: {} },
+      run_id: "run_old",
+      started_at: "2026-06-10T19:05:40.000Z",
+      status: "unknown",
+      terminal_reason: null,
+      trace_id: null,
+    })
+  );
+
+  const status = await client.getRunStatus("run_old");
+
+  assert.equal(status?.status, "unknown");
 });

@@ -11,7 +11,14 @@
 // Extracted from runtime/index.js: pure Error->reason mapping with no runtime
 // state, secret handling, or grant/scope enforcement.
 
-type FailureReason = "interaction_handler_invalid_response" | "connector_protocol_violation" | "runtime_error";
+/** Every reason this classifier can return. The code list is the source of truth: the sync-cause words test reads it. */
+export const RUNTIME_FAILURE_REASONS = [
+  "interaction_handler_invalid_response",
+  "connector_protocol_violation",
+  "runtime_error",
+] as const;
+
+type FailureReason = (typeof RUNTIME_FAILURE_REASONS)[number];
 
 interface RuntimeError extends Error {
   failure_reason?: string;
@@ -31,7 +38,8 @@ export function classifyRuntimeFailure(err: unknown): FailureReason {
   }
   if (
     message === "Connector emitted INTERACTION while already waiting" ||
-    message === "Connector emitted INTERACTION but START.bindings omitted interactive" ||
+    message === "Connector emitted INTERACTION but no interaction handler is configured" ||
+    message.startsWith("Connector emitted INTERACTION.kind not declared in capabilities.human_interaction:") ||
     message.includes(" while waiting for INTERACTION_RESPONSE") ||
     message.startsWith("Connector emitted invalid INTERACTION.") ||
     message.startsWith("Connector emitted invalid STATE.") ||

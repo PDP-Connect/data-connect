@@ -6,15 +6,21 @@
 import { revalidatePath } from "next/cache";
 import {
   addConnectorLocalSource,
-  installConnector,
-  listConnectorInstallCatalog,
+  ConnectorAddReleaseChangedError,
+  ConnectorDownloadError,
+  ConnectorUpdateSourceCollisionError,
+  ConnectorUpdateSourceIdentityError,
+  installConnectorForAdd,
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
   selectConnectorLocalSource,
   updateConnector,
   uninstallConnector,
 } from "../../lib/connector-install-client.ts";
+import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
+import { installFailureCopy } from "./connect-copy.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
 
@@ -25,8 +31,8 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
+  await requireDashboardAccess("/data-sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
   if (!(normalizedConnectorId && normalizedDigest)) {
@@ -36,68 +42,58 @@ export async function installConnectorAction(
     };
   }
   try {
-    // The rendered digest can be older than the catalog by the time the owner
-    // clicks. The server accepts any verified catalog digest, so refuse one
-    // that is no longer the latest rather than install a superseded package.
-    //
-    // This is a check-then-act: the catalog can change between this read and
-    // the install request below, and the install route does not accept an
-    // expected-latest condition. A window of one round trip remains in which a
-    // superseded digest can still be installed; closing it needs the install
-    // route to take that condition, which is outside this change.
-    const latest = (await listConnectorInstallCatalog()).find(
-      (entry) => entry.connector_id === normalizedConnectorId && entry.latest
-    );
-    if (!latest) {
-      revalidatePath("/sources/add");
-      return {
-        message: "This package is no longer listed in the catalog. Reload the catalog and try again.",
-        ok: false,
-      };
-    }
-    if (latest.digest !== normalizedDigest) {
-      revalidatePath("/sources/add");
-      return {
-        message: "A newer package version is available. Reload the catalog and try again.",
-        ok: false,
-      };
-    }
-    await installConnector({
+    await installConnectorForAdd({
       connectorId: normalizedConnectorId,
       digest: normalizedDigest,
     });
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    if (err instanceof ConnectorAddReleaseChangedError) {
+      return { message: installFailureCopy.releaseChanged, ok: false, releaseChanged: true };
+    }
+    if (/ENOSPC|no space left on device/i.test(actionMessage(err))) {
+      return { diskSpace: true, message: installFailureCopy.diskSpace, ok: false };
+    }
+    if (err instanceof ConnectorDownloadError) {
+      return { downloadFailed: true, message: installFailureCopy.download, ok: false };
+    }
+    return { message: "", ok: false };
   }
 }
 
-export async function updateConnectorAction(connectorId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
+  await requireDashboardAccess("/settings/data-source-updates");
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
     return {
       message: "The connector package target is incomplete. Reload the catalog and try again.",
       ok: false,
+      reason: "no_target",
     };
   }
   try {
-    await updateConnector(normalizedConnectorId);
-    revalidatePath("/sources/add");
-    return { ok: true };
+    const installed = await updateConnector(normalizedConnectorId);
+    revalidatePath("/data-sources/add");
+    return { ok: true, version: installed.version };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    if (err instanceof ConnectorUpdateSourceIdentityError) {
+      return { message: actionMessage(err), ok: false, reason: "source_identity" };
+    }
+    if (err instanceof ConnectorUpdateSourceCollisionError) {
+      return { message: actionMessage(err), ok: false, reason: "source_collision" };
+    }
+    return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }
 }
 
 export async function uninstallConnectorAction(connectorKey: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   const normalizedKey = connectorKey.trim();
   if (!normalizedKey) return { message: "The connector package target is incomplete.", ok: false };
   try {
     await uninstallConnector(normalizedKey);
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -105,13 +101,13 @@ export async function uninstallConnectorAction(connectorKey: string): Promise<Co
 }
 
 export async function addConnectorLocalSourceAction(sourcePath: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   if (!sourcePath.trim()) {
     return { message: "Enter the absolute path to a built Collection Profile.", ok: false };
   }
   try {
     await addConnectorLocalSource(sourcePath.trim());
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -119,10 +115,10 @@ export async function addConnectorLocalSourceAction(sourcePath: string): Promise
 }
 
 export async function reloadConnectorLocalSourceAction(sourceId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     await reloadConnectorLocalSource(sourceId.trim());
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -130,10 +126,10 @@ export async function reloadConnectorLocalSourceAction(sourceId: string): Promis
 }
 
 export async function removeConnectorLocalSourceAction(sourceId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     await removeConnectorLocalSource(sourceId.trim());
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -144,10 +140,10 @@ export async function selectConnectorLocalSourceAction(
   connectorKey: string,
   sourceId: string | null
 ): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     await selectConnectorLocalSource({ connectorKey: connectorKey.trim(), sourceId });
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };

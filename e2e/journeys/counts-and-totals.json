@@ -1,0 +1,13 @@
+{
+  "id": "counts-and-totals",
+  "name": "Owner overview counts",
+  "seed": ["spotify"],
+  "steps": [
+    {
+      "id": "route",
+      "open": "/",
+      "readyText": "1 data source",
+      "assertText": "1 data source"
+    }
+  ]
+}

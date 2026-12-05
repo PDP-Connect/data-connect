@@ -71,6 +71,7 @@ export interface RefClientsListDependencies {
 }
 
 export interface RefClientsListEnvelope {
+  readonly has_more: false;
   readonly data: RefClientsListClient[];
   readonly object: "list";
 }
@@ -102,6 +103,7 @@ export async function executeRefClientsList(
   const clients = await dependencies.listOwnerIssuedClients();
   return {
     data: [...clients],
+    has_more: false,
     object: "list",
   };
 }

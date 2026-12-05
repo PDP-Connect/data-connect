@@ -1,0 +1,96 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { test, mock } from "node:test";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { sourceStatusWords } from "../../lib/source-status-words.ts";
+import { buildDemoInputs, demoAppsReads } from "./standing-demo-data.ts";
+import { buildHomeViewModel } from "./standing-view-model.ts";
+Object.assign(globalThis, { React });
+mock.module("./skip-setup.tsx", { namedExports: { SkipSetup: () => null } });
+const homeHrefs = {
+  addSource: "/sources/add",
+  connect: "/connect",
+  deployment: "/deployment",
+  deploymentTokens: "/deployment/tokens",
+  grant: (id: string) => `/apps/${id}`,
+  approval: (id: string) => `/apps/approvals/${id}`, grants: "/apps",
+  source: (id: string) => `/sources/${id}`,
+  sources: "/sources",
+};
+
+test("first-answer: empty first-run keeps Add a data source current", async () => {
+  const { HomeSetup } = await import("./home-setup.tsx");
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+  inputs.summary = null;
+  inputs.summaryFailed = false;
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
+  inputs.approvals = [];
+  const data = buildHomeViewModel(inputs);
+  assert.equal(data.firstRun, true);
+  assert.equal(data.noSources, false);
+  const html = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
+  assert.match(html, /data-state="current" aria-current="step"[^>]*>[\s\S]*?Add a data source/);
+  assert.match(html, /keeps a copy of your own data/);
+  assert.doesNotMatch(html, /href="\/connect\?app=/);
+  assert.doesNotMatch(html, /It reads only what you allow/);
+});
+
+test("skipping setup with no sources keeps the add-source action and hides the records section", async () => {
+  const { StandingOverview } = await import("./standing-overview.tsx");
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+  inputs.summary = null;
+  const data = buildHomeViewModel(inputs);
+  for (const todayChoicesUnavailable of [false, true]) {
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data, todayChoicesUnavailable }));
+    const { document } = new JSDOM(html).window;
+    assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
+    assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
+    assert.equal(document.body.textContent?.includes("Couldn't load your Today choices."), todayChoicesUnavailable);
+  }
+});
+
+function homeData() {
+  return buildHomeViewModel(buildDemoInputs("calm", homeHrefs));
+}
+for (const [count, state, expected] of [
+  [1204, "known", "1,204 records"], [1, "known", "1 record"],
+  [0, "known_zero", "0 records"], [0, "unknown", null],
+] as const) {
+  test(`source rows show units or omit unknown counts: ${count}/${state}`, async () => {
+    const { StandingOverview } = await import("./standing-overview.tsx");
+    const data = homeData();
+    data.needingSources = [];
+    data.setupSourceCount = 1;
+    data.apps = [];
+    data.dataSources = data.dataSources.slice(0, 1).map(row => ({ ...row, source: {
+      ...row.source, total_records: count, total_records_state: state, stream_records: [],
+    } }));
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    if (expected) assert.ok(html.includes(expected));
+    else assert.doesNotMatch(html, /Unknown|rr-g-row__time/);
+  });
+}
+
+test("the setup page is only for a person with no data source: add a source now, assistant and first question later", async () => {
+  const { HomeSetup } = await import("./home-setup.tsx");
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+  const html = renderToStaticMarkup(React.createElement(HomeSetup, { data: buildHomeViewModel(inputs) }));
+  const { document } = new JSDOM(html).window;
+  const steps = [...document.querySelectorAll("ol > li")];
+  assert.deepEqual(steps.map(step => step.getAttribute("data-state")), ["current", "later", "later"]);
+  assert.doesNotMatch(html, /href="\/connect\?app=/);
+});
+
+test("Home hides catalog package suffixes in source rows", () => {
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  const original = inputs.sourcePage.sources[0]!;
+  inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example (Live Session)", display_name: "example" }];
+  const result = buildHomeViewModel(inputs);
+  assert.ok(result.dataSources.some(row => row.name === "Example"));
+});

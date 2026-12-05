@@ -15,17 +15,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
+import { formatStreamCollectionFacts } from "./collection-report.ts";
 import {
   deriveAutoPausedBanner,
-  deriveConnectionNextStep,
-  deriveConnectionStatusDisplay,
   deriveFailureSummary,
   derivePrimaryRowAction,
   deriveStreakDots,
   formatCollectionRateReadout,
   formatDominantCondition,
   formatForwardDisposition,
-  formatLastDurableProgress,
   formatProjectionFreshness,
   formatSourceHeartbeat,
   formatSourceOutboxState,
@@ -33,7 +31,6 @@ import {
   outboxAxisIsApplicable,
   resolveRecordCountDisplay,
   summarizeAxisChips,
-  summarizeOutboxForRow,
   summarizeOutboxStallRemediation,
   summarizeSchedule,
   summarizeStreakDots,
@@ -49,6 +46,19 @@ import type {
 } from "./ref-client.ts";
 import type { ConnectorOverview } from "./rs-client.ts";
 
+function backlog(overrides: Partial<RefDetailGapBacklog> = {}): RefDetailGapBacklog {
+  return {
+    max_attempt_count: 0,
+    next_attempt_at: null,
+    pending: 0,
+    pending_is_floor: false,
+    pending_other: 0,
+    pending_other_is_floor: false,
+    recovered: null,
+    ...overrides,
+  };
+}
+
 test("formatForwardDisposition renders checking coverage as neutral, not resumable", () => {
   const out = formatForwardDisposition("checking");
   assert.equal(out?.label, "checking coverage");
@@ -62,21 +72,8 @@ test("formatForwardDisposition renders unmeasured coverage as resting missing ev
   assert.equal(out?.label, "not measured");
   assert.equal(out?.tone, "neutral");
   assert.equal(out?.ownerActionNeeded, false);
-  assert.match(out?.title, /not an active checking state/i);
+  assert.match(out?.title, /cannot tell yet/i);
 });
-
-function backlog(overrides: Partial<RefDetailGapBacklog> = {}): RefDetailGapBacklog {
-  return {
-    max_attempt_count: 0,
-    next_attempt_at: null,
-    pending: 0,
-    pending_is_floor: false,
-    pending_other: 0,
-    pending_other_is_floor: false,
-    recovered: null,
-    ...overrides,
-  };
-}
 
 function snapshot(overrides: Partial<RefConnectionHealthSnapshot> = {}): RefConnectionHealthSnapshot {
   return {
@@ -130,7 +127,7 @@ test("coverage axis covers the full reference-server vocabulary", () => {
 
 const TERMINAL_GAP_JARGON_RE = /terminal gap/i;
 const RECORDS_SAFE_RE = /stay valid|not current data loss/i;
-const RECOVERY_POINTER_RE = /run|stream|recovery/i;
+const RECOVERY_POINTER_RE = /latest sync|types of data/i;
 const RETRYABLE_REASSURANCE_RE = /later run|no owner action|stay valid/i;
 
 test("terminal_gap copy reassures records are safe and points at a recovery step (report 3)", () => {
@@ -153,7 +150,7 @@ test("retryable_gap copy reassures no owner action is needed yet (report 3)", ()
 });
 
 const FORWARD_LOOKING_COLLECTION_COPY = /will collect|coming soon|not yet|owed later|\byet\b/i;
-const SETTLED_ACCEPTED_ABSENCE_COPY = /settled|accepted|declares|out of scope/i;
+const SETTLED_ACCEPTED_ABSENCE_COPY = /by design|not part of what it copies|does not affect health|nothing is missing|is expected/i;
 const CONNECTOR_OR_STREAM_NAME_COPY = /\bgmail\b|\bchatgpt\b|\bslack\b|\bchase\b|\bamazon\b|\busaa\b/i;
 
 test("accepted-absence coverage copy reads as settled, not queued (connector-neutral)", () => {
@@ -254,7 +251,7 @@ test("axis chips: a novel outbox value still degrades to neutral 'unknown' for a
   // degrades through formatOutboxAxis to the neutral unknown fallback chip; the
   // "evidence unavailable" sharpening only applies to a literal `unknown` axis.
   assert.equal(out.length, 3);
-  assert.equal(out[2]?.label, "Outbox · not measured");
+  assert.equal(out[2]?.label, "Saved uploads · not measured");
   assert.equal(out[2]?.tone, "neutral");
 });
 
@@ -286,7 +283,7 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
     outbox_state: "dead_letter",
   });
   assert.equal(failedUploadOutbox.tone, "danger");
-  assert.equal(failedUploadOutbox.label, "Outbox · failed uploads");
+  assert.equal(failedUploadOutbox.label, "Saved uploads · failed");
   assert.equal(failedUploadOutbox.value, "failed uploads");
   assert.doesNotMatch(failedUploadOutbox.title, /dead-letter/i);
   assert.equal(
@@ -299,7 +296,7 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
   );
   assert.equal(
     formatSourceOutboxState({ outbox_diagnostics: { pending: 1 }, outbox_state: "pending" }).label,
-    "Outbox · pending"
+    "Saved uploads · waiting"
   );
   assert.equal(
     formatSourceOutboxState({ outbox_diagnostics: { backlog_open: 1 }, outbox_state: "backlog" }).tone,
@@ -310,6 +307,17 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
     "success"
   );
   assert.equal(formatSourceOutboxState({ outbox_diagnostics: null, outbox_state: undefined }).tone, "neutral");
+});
+
+test("saved upload details distinguish an explicit zero from unreported counts", () => {
+  const outbox = formatSourceOutboxState({
+    outbox_diagnostics: { pending: 0, dead_letter: 2 },
+    outbox_state: "dead_letter",
+  });
+  assert.equal(
+    outbox.title,
+    "waiting 0 · trying again not reported · not finished not reported · failed 2 · details to copy not reported"
+  );
 });
 
 test("summarizeAxisChips omits attention when none and always includes coverage/freshness/outbox", () => {
@@ -324,7 +332,7 @@ test("summarizeAxisChips omits attention when none and always includes coverage/
   const labels = out.map((c) => c.label);
   assert.ok(labels.some((l) => l.startsWith("Coverage")));
   assert.ok(labels.some((l) => l.startsWith("Freshness")));
-  assert.ok(labels.some((l) => l.startsWith("Outbox")));
+  assert.ok(labels.some((l) => l.startsWith("Saved uploads")));
 });
 
 test("summarizeAxisChips surfaces attention when open", () => {
@@ -340,7 +348,7 @@ test("summarizeAxisChips returns empty when axes are missing (no false success)"
   assert.deepEqual(summarizeAxisChips(undefined), []);
 });
 
-const OUTBOX_NOT_DATA_LOSS_RE = /not a current data-loss signal/i;
+const OUTBOX_NOT_DATA_LOSS_RE = /does not mean data was lost/i;
 
 // ─── outbox applicability gate (report 1) ─────────────────────────────────
 //
@@ -373,7 +381,7 @@ test("summarizeAxisChips omits the outbox chip for a non-local connection with u
   );
   assert.equal(out.length, 2);
   assert.equal(
-    out.some((c) => c.dimension === "Outbox"),
+    out.some((c) => c.dimension === "Saved uploads"),
     false
   );
 });
@@ -384,9 +392,9 @@ test("summarizeAxisChips keeps the outbox chip for a local-backed connection wit
     { isLocalDeviceBacked: true }
   );
   assert.equal(out.length, 3);
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.ok(outbox);
-  assert.equal(outbox?.label, "Outbox · evidence unavailable");
+  assert.equal(outbox?.label, "Saved uploads · evidence unavailable");
   // Still neutral — an unreadable outbox is not a current data-loss signal.
   assert.equal(outbox?.tone, "neutral");
   assert.match(outbox?.title ?? "", OUTBOX_NOT_DATA_LOSS_RE);
@@ -399,7 +407,7 @@ test("summarizeAxisChips shows a stalled outbox even for a non-local connection 
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" } }).axes,
     { isLocalDeviceBacked: false }
   );
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.ok(outbox);
   assert.equal(outbox?.tone, "danger");
 });
@@ -409,7 +417,7 @@ test("summarizeAxisChips shows a colour-coded active outbox for a local-backed c
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "active" } }).axes,
     { isLocalDeviceBacked: true }
   );
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.equal(outbox?.value, "active");
   assert.equal(outbox?.tone, "success");
 });
@@ -421,7 +429,7 @@ test("summarizeAxisChips defaults to omitting an unknown outbox when no local-ba
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "unknown" } }).axes
   );
   assert.equal(
-    out.some((c) => c.dimension === "Outbox"),
+    out.some((c) => c.dimension === "Saved uploads"),
     false
   );
 });
@@ -477,157 +485,6 @@ test("formatDominantCondition surfaces only false dominant evidence", () => {
   assert.equal(out?.tone, "danger");
   assert.equal(out.label.includes("rejected"), true);
   assert.equal(out.title.includes("Reconnect"), true);
-});
-
-test("formatLastDurableProgress refuses to substitute 0 when evidence failed", () => {
-  const out = formatLastDurableProgress({
-    hasError: true,
-    lastRun: null,
-    lastSuccessfulRun: null,
-    totalRecords: 0,
-  });
-  assert.equal(out.unavailable, true);
-  assert.equal(out.label.toLowerCase().includes("unavailable"), true);
-  assert.equal(out.label.startsWith("0"), false);
-});
-
-test("formatLastDurableProgress reports last successful event count when present", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: null,
-    lastSuccessfulRun: {
-      event_count: 42,
-      failure_reason: null,
-      first_at: "x",
-      last_at: "y",
-      run_id: "r1",
-      status: "succeeded",
-    },
-    totalRecords: 50,
-  });
-  assert.equal(out.unavailable, false);
-  assert.equal(out.label.includes("42 events"), true);
-});
-
-test("formatLastDurableProgress reports last attempt when no success and no error", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: {
-      event_count: 0,
-      failure_reason: "boom",
-      first_at: "x",
-      last_at: "y",
-      run_id: "r2",
-      status: "failed",
-    },
-    lastSuccessfulRun: null,
-    totalRecords: 0,
-  });
-  assert.equal(out.unavailable, false);
-  assert.equal(out.label.includes("Last attempt"), true);
-  assert.equal(out.label.includes("failed"), true);
-});
-
-test("formatLastDurableProgress reports 'records present · no scheduler run yet' when records exist without runs", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: null,
-    lastSuccessfulRun: null,
-    totalRecords: 7,
-  });
-  assert.equal(out.label.includes("Records present"), true);
-  assert.equal(out.label.includes("no scheduler run"), true);
-});
-
-test("formatLastDurableProgress reports 'Never run' when there is no evidence at all", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: null,
-    lastSuccessfulRun: null,
-    totalRecords: 0,
-  });
-  assert.equal(out.label.includes("Never run"), true);
-  assert.equal(out.unavailable, false);
-});
-
-test("formatLastDurableProgress surfaces last ingest for push-mode local-device connectors with no scheduler run", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: null,
-    lastSuccessfulRun: null,
-    localDeviceProgress: {
-      last_heartbeat_at: "2026-05-22T16:30:00Z",
-      last_heartbeat_status: "healthy",
-      last_ingest_at: "2026-05-22T16:35:00Z",
-      records_pending: 0,
-      source_count: 1,
-    },
-    totalRecords: 12,
-  });
-  assert.equal(out.unavailable, false);
-  assert.equal(out.label.includes("Last ingest"), true);
-  // Must not fall back to the "no scheduler run yet" caveat once we have
-  // honest local-device evidence.
-  assert.equal(out.label.includes("no scheduler run"), false);
-});
-
-test("formatLastDurableProgress falls back to last checked when no ingest timestamp is present", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: null,
-    lastSuccessfulRun: null,
-    localDeviceProgress: {
-      last_heartbeat_at: "2026-05-22T16:30:00Z",
-      last_heartbeat_status: "healthy",
-      last_ingest_at: null,
-      records_pending: 0,
-      source_count: 1,
-    },
-    totalRecords: 0,
-  });
-  assert.equal(out.label.includes("Last checked"), true);
-});
-
-test("formatLastDurableProgress still prefers scheduler-run evidence over local-device heartbeat when both exist", () => {
-  const out = formatLastDurableProgress({
-    hasError: false,
-    lastRun: null,
-    lastSuccessfulRun: {
-      event_count: 3,
-      failure_reason: null,
-      first_at: "x",
-      known_gaps: [],
-      last_at: "y",
-      run_id: "r9",
-      status: "succeeded",
-    },
-    localDeviceProgress: {
-      last_heartbeat_at: "2026-05-22T16:30:00Z",
-      last_heartbeat_status: "healthy",
-      last_ingest_at: "2026-05-22T16:35:00Z",
-      records_pending: 0,
-      source_count: 1,
-    },
-    totalRecords: 12,
-  });
-  assert.equal(out.label.includes("Last success"), true);
-  assert.equal(out.label.includes("Last device"), false);
-});
-
-test("summarizeOutboxForRow returns null for idle and a label otherwise", () => {
-  assert.equal(summarizeOutboxForRow(snapshot()), null);
-  const stalled = summarizeOutboxForRow(
-    snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" } })
-  );
-  assert.equal(stalled?.tone, "danger");
-  const unknown = summarizeOutboxForRow(
-    snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "unknown" } })
-  );
-  assert.equal(unknown?.tone, "neutral");
-});
-
-test("summarizeOutboxForRow returns null when there is no snapshot at all", () => {
-  assert.equal(summarizeOutboxForRow(null), null);
 });
 
 function clearBacklogCondition(overrides: Partial<RefConnectionHealthCondition> = {}): RefConnectionHealthCondition {
@@ -722,7 +579,7 @@ test("summarizeOutboxStallRemediation: surfaces a count-backed scale from outbox
       source_count: 1,
     }
   );
-  assert.equal(remediation?.scale, "12 pending · 1 stale lease · 2 failed uploads");
+  assert.equal(remediation?.scale, "12 waiting · 1 upload started and not finished · 2 failed uploads");
 });
 
 test("summarizeOutboxStallRemediation: scale omits zero categories so it never reads as alarming noise", () => {
@@ -878,6 +735,7 @@ test("resolveRecordCountDisplay renders the count normally when reliable", () =>
   const out = resolveRecordCountDisplay(baseOverview({ totalRecords: 1234 }));
   assert.equal(out.label, "1,234");
   assert.equal(out.reliable, true);
+  assert.doesNotMatch(String(out.label), /being recounted/, "a fresh figure never carries the recount words");
 });
 
 test("resolveRecordCountDisplay handles 0 records as honest 0 when there is no error", () => {
@@ -894,7 +752,7 @@ test("resolveRecordCountDisplay handles 0 records as honest 0 when there is no e
 test("resolveRecordCountDisplay marks a stale prior-nonzero count unreliable and unverified, never a bare confident number", () => {
   const out = resolveRecordCountDisplay(baseOverview({ totalRecords: 1234, totalRecordsState: "stale" }));
   assert.equal(out.reliable, false);
-  assert.match(String(out.label), /1,234.*unverified/);
+  assert.match(String(out.label), /1,234.*being recounted/);
 });
 
 test("resolveRecordCountDisplay marks a stale prior-ZERO count unreliable and unverified, never an authoritative bare 0", () => {
@@ -905,7 +763,7 @@ test("resolveRecordCountDisplay marks a stale prior-ZERO count unreliable and un
     "0",
     "a stale carried-over zero must never render as an indistinguishable authoritative '0'"
   );
-  assert.match(String(out.label), /0.*unverified/);
+  assert.match(String(out.label), /0.*being recounted/);
 });
 
 test("resolveRecordCountDisplay marks unobserved/unknown states unreliable without fabricating a number", () => {
@@ -928,888 +786,44 @@ test("resolveRecordCountDisplay treats known/known_zero states as reliable, matc
   assert.equal(knownZero.label, "0");
 });
 
-// Phase-2 healthy-headline honesty: a stale healthy connection must not claim
-// its data is current. Regexes hoisted to module scope (lint: useTopLevelRegex).
-const CURRENT_AND_COMPLETE_RE = /current and complete/i;
-const FRESHNESS_DUE_RE = /freshness window|refresh is due/i;
-
-// ─── deriveConnectionStatusDisplay: vocabulary separation ────────────────
-//
-// The records row pill must read as a health/readiness/activity verdict,
-// never recomplecting the spine's evidence model. These tests pin the
-// vocabulary so the operator sees the three required cases correctly:
-//
-//   1. A healthy scheduled connection with recent durable progress reads
-//      as a strong health verdict (success tone), distinct from activity.
-//   2. A local collector with ingest evidence and an idle outbox does
-//      not read as "Idle" alongside the same word used for paused /
-//      never-run connections. It reads as "Ready"; the progress line
-//      owns the timing/activity details.
-//   3. Blocked, degraded, and needs_attention connections still surface a
-//      strong verdict that drives operators to the dominant condition's
-//      remediation, not to a vague "Idle".
-
-test("deriveConnectionStatusDisplay: healthy scheduled connection reads as a health verdict", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "idle" },
-      state: "healthy",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Healthy");
-  assert.equal(out.tone, "success");
-  assert.equal(out.title.toLowerCase().includes("coverage"), true);
+test("formatProjectionFreshness does not call a connector-reported collection missing evidence", () => {
+  const out = formatProjectionFreshness(
+    snapshot({ state: "unknown", unknown_reasons: ["coverage_reported_collected"] })
+  );
+  assert.equal(out.unreliable, false);
+  assert.equal(out.detail, "");
 });
 
-test("deriveConnectionStatusDisplay: stale-but-healthy connection does not claim its data is current (phase 2 lie fix)", () => {
-  // An assisted scheduled connector can project `healthy` while its freshness
-  // axis is `stale` (awaiting a scheduled refresh; see `stale_assisted_refresh`).
-  // The old copy hardcoded "Required coverage is current and complete", which
-  // lies — the data is NOT current. The headline must disclose the staleness.
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "stale", outbox: "idle" },
-      state: "healthy",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Healthy");
-  assert.equal(out.tone, "success");
-  // Still claims completeness (the healthy state earns it) but NOT currency.
-  assert.doesNotMatch(out.title, CURRENT_AND_COMPLETE_RE);
-  assert.match(out.title, FRESHNESS_DUE_RE);
+test("summarizeAxisChips attributes a reported-collected coverage chip to the connector", () => {
+  const axes = snapshot({
+    axes: { attention: "none", coverage: "unknown", freshness: "fresh", outbox: "idle" },
+  }).axes;
+  const [coverage] = summarizeAxisChips(axes, { coverageReportedCollected: true });
+  assert.equal(coverage?.label, "Coverage · reported collected");
+  assert.equal(coverage?.tone, "neutral");
+  assert.match(coverage?.title ?? "", /connector reports/i);
+  // Without the cause flag the same axis stays the plain unknown chip.
+  const [plain] = summarizeAxisChips(axes);
+  assert.notEqual(plain?.label, "Coverage · reported collected");
 });
 
-test("deriveConnectionStatusDisplay: fresh-and-healthy connection still reads current and complete", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "idle" },
-      state: "healthy",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.match(out.title, CURRENT_AND_COMPLETE_RE);
+test("formatForwardDisposition does not say coverage is established when it is only reported", () => {
+  const reported = formatForwardDisposition("complete", { coverageReportedCollected: true });
+  assert.equal(reported?.tone, "neutral");
+  assert.doesNotMatch(reported?.title ?? "", /Coverage is established/);
+  assert.match(reported?.title ?? "", /connector says it copied everything/i);
+  assert.match(formatForwardDisposition("complete")?.title ?? "", /Coverage is established/);
 });
-
-test("deriveConnectionStatusDisplay: healthy projection without durable progress reads as Ready, not Healthy", () => {
-  // The spine emits `healthy` when readiness checks pass even before the
-  // first record lands. The pill must distinguish that from a connection
-  // with retained records: "Ready" reads as a readiness statement.
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: false,
-    health: snapshot({ state: "healthy" }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Ready");
-  assert.equal(out.tone, "neutral");
-  assert.equal(out.title.toLowerCase().includes("no retained records"), true);
-});
-
-test("deriveConnectionStatusDisplay: local collector with ingest evidence and idle outbox reads as Ready, not Idle", () => {
-  // The dominant failure mode this change addresses: a local-device
-  // collector that has successfully pushed records (so the spine sees a
-  // recent `last_ingest_at`) but has no scheduler terminal verdict. The
-  // spine projects `idle` to mean "no verdict yet" — the row must not
-  // collapse that to a vague "Idle" pill that reads as a health label.
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "unknown", freshness: "unknown", outbox: "idle" },
-      state: "idle",
-    }),
-    localDeviceProgress: {
-      last_heartbeat_at: "2026-05-22T16:30:00Z",
-      last_heartbeat_status: "healthy",
-      last_ingest_at: "2026-05-22T16:35:00Z",
-      records_pending: 0,
-      source_count: 1,
-    },
-  });
-  assert.equal(out.label, "Ready");
-  assert.equal(out.tone, "neutral");
-  assert.equal(out.title.toLowerCase().includes("last ingest"), true);
-  assert.equal(out.label.toLowerCase() === "idle", false);
-});
-
-test("deriveConnectionStatusDisplay: idle projection with no durable progress reads as Awaiting first sync", () => {
-  // The spine's `idle` for a fresh connection should not read as a
-  // health verdict — there is no verdict yet. "Awaiting first sync"
-  // describes readiness/activity honestly.
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: false,
-    health: snapshot({ state: "idle" }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Awaiting first sync");
-  assert.equal(out.tone, "neutral");
-});
-
-test("deriveConnectionStatusDisplay: idle projection with durable progress reads as Ready", () => {
-  // A connection with durable progress that the spine still marks `idle`
-  // (no current terminal verdict, nothing actively wrong) should read as
-  // "Ready" — a readiness statement, not a health verdict.
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({ state: "idle" }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Ready");
-  assert.equal(out.tone, "neutral");
-});
-
-test("deriveConnectionStatusDisplay: outbox=active overrides idle as Syncing regardless of device progress", () => {
-  // Push-mode collectors with an actively-draining outbox should read as
-  // "Syncing" even when no device-progress snapshot has been recorded
-  // yet. The outbox axis alone carries that signal.
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "active" },
-      state: "idle",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Syncing");
-  assert.equal(out.tone, "running");
-});
-
-test("deriveConnectionStatusDisplay: blocked connection surfaces dominant condition title, never Idle", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: false,
-    health: snapshot({
-      conditions: [
-        {
-          expires_at: null,
-          id: "CredentialsValid:credential_rejected",
-          message: "The source rejected the configured credentials.",
-          observed_at: null,
-          origin: "readiness",
-          reason: "credential_rejected",
-          remediation: {
-            action: "refresh_credentials",
-            label: "Reconnect this account",
-            retryable: false,
-            target: "credentials",
-          },
-          sensitivity: "secret_redacted",
-          severity: "blocked",
-          status: "false",
-          type: "CredentialsValid",
-        },
-      ],
-      dominant_condition_id: "CredentialsValid:credential_rejected",
-      reason_code: "credential_rejected",
-      state: "blocked",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Blocked");
-  assert.equal(out.tone, "danger");
-  assert.equal(out.shape, "triangle");
-  assert.equal(out.title.includes("rejected"), true);
-  assert.equal(out.title.includes("Reconnect"), true);
-});
-
-test("deriveConnectionStatusDisplay: source-pressure cooling_off reads as catch-up, never a raw token", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({ reason_code: "source_pressure", state: "cooling_off" }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Cooling off");
-  assert.equal(out.tone, "warning");
-  assert.match(out.title, /source pressure/i);
-  assert.match(out.title, /retain/i);
-  // The internal snake_case token must never leak into operator-facing copy.
-  assert.doesNotMatch(out.title, /source_pressure/);
-  assert.doesNotMatch(out.title, /failure/i);
-});
-
-test("deriveConnectionStatusDisplay: failure-backoff cooling_off keeps the retry-wait copy", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({ reason_code: "scheduler_backoff_active", state: "cooling_off" }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Cooling off");
-  assert.match(out.title, /next retry/i);
-});
-
-test("deriveConnectionStatusDisplay: degraded with partial coverage reads as Partial", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "partial", freshness: "fresh", outbox: "idle" },
-      state: "degraded",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Partial");
-  assert.equal(out.tone, "warning");
-  assert.equal(out.shape, "diamond");
-});
-
-test("deriveConnectionStatusDisplay: degraded with retryable coverage reads as Resuming", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      axes: { attention: "none", coverage: "retryable_gap", freshness: "unknown", outbox: "unknown" },
-      state: "degraded",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Resuming");
-  assert.equal(out.tone, "warning");
-  assert.equal(out.shape, "diamond");
-  assert.match(out.title, /recoverable/i);
-  assert.match(out.title, /stay valid/i);
-  assert.doesNotMatch(out.title, /no owner action/i);
-});
-
-test("deriveConnectionStatusDisplay: needs_attention surfaces dominant condition rather than generic copy", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      conditions: [
-        {
-          expires_at: null,
-          id: "AttentionClear:otp_required",
-          message: "A one-time passcode is required to continue.",
-          observed_at: null,
-          origin: "operator",
-          reason: "otp_required",
-          remediation: {
-            action: "provide_value",
-            label: "Provide the OTP",
-            retryable: true,
-            target: "dashboard",
-          },
-          sensitivity: "owner",
-          severity: "warning",
-          status: "false",
-          type: "AttentionClear",
-        },
-      ],
-      dominant_condition_id: "AttentionClear:otp_required",
-      state: "needs_attention",
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Needs attention");
-  assert.equal(out.tone, "warning");
-  assert.equal(out.title.toLowerCase().includes("one-time passcode"), true);
-});
-
-test("deriveConnectionStatusDisplay: unknown projection lists unknown reasons in the tooltip", () => {
-  const out = deriveConnectionStatusDisplay({
-    hasDurableProgress: true,
-    health: snapshot({
-      state: "unknown",
-      unknown_reasons: ["schedule_unavailable", "freshness_unknown"],
-    }),
-    localDeviceProgress: null,
-  });
-  assert.equal(out.label, "Unknown");
-  assert.equal(out.title.includes("schedule_unavailable"), true);
-});
-
-// ─── deriveConnectionNextStep ─────────────────────────────────────────────
-//
-// The "what can I do next" guidance for states the structured next_action
-// doesn't already cover. It must never duplicate a structured CTA, never
-// invent a remote action the dashboard can't perform, and only suggest
-// "Sync now" when the connector supports an owner-triggered pull.
-
-const OPEN_CONNECTION_RE = /open the connection/i;
-const COOLING_OFF_NEXT_ATTEMPT_RE = /2026-05-19T13:00:00Z/;
-const COVERAGE_RE = /coverage/i;
-const SYNC_NOW_RE = /sync now/i;
-const COLLECTOR_RE = /collector/i;
-const HOST_RE = /host/i;
-const HOW_MUCH_IS_LEFT_RE = /how much is left/i;
-const RESUMES_AFTER_RE = /resumes after/;
-const AT_LEAST_100_RE = /at least 100 detail items/;
-const BACKLOG_NOT_BROKEN_RE = /broken|error|fail/i;
-
-test("next-step guidance is suppressed when a structured next_action already renders", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: true,
-    health: snapshot({
-      axes: { attention: "open", coverage: "complete", freshness: "stale", outbox: "idle" },
-      state: "needs_attention",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.equal(out, null);
-});
-
-test("next-step guidance is null for healthy / idle / unknown without staleness", () => {
-  for (const state of ["healthy", "idle", "unknown"] as const) {
-    const out = deriveConnectionNextStep({
-      hasDominantCondition: false,
-      hasStructuredNextAction: false,
-      health: snapshot({ state }),
-      supportsOwnerSync: true,
-    });
-    assert.equal(out, null, `expected null for ${state}`);
-  }
-});
-
-test("blocked guidance points the owner at the connection detail, danger tone", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({ state: "blocked" }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.tone, "danger");
-  assert.match(out?.label, OPEN_CONNECTION_RE);
-});
-
-test("blocked / needs_attention generic guidance is suppressed when a dominant condition already explains it", () => {
-  for (const state of ["blocked", "needs_attention"] as const) {
-    const out = deriveConnectionNextStep({
-      hasDominantCondition: true,
-      hasStructuredNextAction: false,
-      health: snapshot({ state }),
-      supportsOwnerSync: true,
-    });
-    assert.equal(out, null, `expected null for ${state} when a dominant condition is shown`);
-  }
-});
-
-test("action-bearing guidance still fires even when a dominant condition is present", () => {
-  // A stalled outbox carries a concrete host step the condition message does
-  // not, so it is NOT suppressed by a dominant-condition notice.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: true,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" },
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.label, HOST_RE);
-});
-
-test("cooling_off guidance names the next attempt time when known", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({ next_attempt_at: "2026-05-19T13:00:00Z", state: "cooling_off" }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.tone, "warning");
-  assert.match(out?.detail, COOLING_OFF_NEXT_ATTEMPT_RE);
-});
-
-test("cooling_off with no source-pressure reason still reads as failure backoff", () => {
-  // The default `reason_code` is null (a failure-backoff cooldown), so the copy
-  // must remain the failure-detail framing — not source pressure.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({ next_attempt_at: "2026-05-19T13:00:00Z", state: "cooling_off" }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.detail, /failure/i);
-  assert.doesNotMatch(out?.detail, /source/i);
-});
-
-test("source-pressure cooling_off reads as catching up, not a failure", () => {
-  // ChatGPT's large-history catch-up: the run succeeded but deferred the rest as
-  // resumable gaps under upstream throttling. The reference stamps
-  // `reason_code: "source_pressure"`. The guidance must NOT call this a failure
-  // or "scheduler backoff after recent failures," and must say progress is kept.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      next_attempt_at: "2026-05-19T13:00:00Z",
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.tone, "warning");
-  assert.match(out?.detail, COOLING_OFF_NEXT_ATTEMPT_RE);
-  assert.match(out?.detail, /throttl|source/i);
-  assert.match(out?.detail, /retain|catch/i);
-  assert.doesNotMatch(out?.detail, /failure/i);
-  assert.doesNotMatch(out?.label, /retry/i);
-});
-
-test("source-pressure cooling_off without a next attempt still reads as catching up", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({ next_attempt_at: null, reason_code: "source_pressure", state: "cooling_off" }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.detail, /throttl|source/i);
-  assert.doesNotMatch(out?.detail, /failure/i);
-});
-
-// ─── source-pressure detail-gap backlog cue ───────────────────────────────
-//
-// The reference's additive `detail_gap_backlog` rollup turns the old, unkeepable
-// "open the connection to see how much is left" into a concrete, honest cue on
-// the source-pressure paths (`cooling_off` under `source_pressure` and
-// `degraded` + `retryable_gap`). The cue MUST:
-//   - never invent a count (a `null`/absent rollup yields no `backlogScale`);
-//   - present a bounded read as a floor ("at least N"), never as exact;
-//   - read a drained backlog as caught-up, not broken;
-//   - show the backlog's own retry floor as a resume time, not a completion
-//     promise.
-
-test("source-pressure cooling_off attaches a backlog count plus the backlog's own resume floor", () => {
-  // The resume floor sourced into the cue is the *backlog's* `next_attempt_at`
-  // (its Retry-After / cooldown), not the connection-level scheduler dispatch —
-  // the contract keeps them separate so a manual connector can carry a backlog
-  // retry floor even when its scheduler `next_attempt_at` is null.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ next_attempt_at: "2026-05-19T13:30:00Z", pending: 42 }),
-      next_attempt_at: "2026-05-19T13:00:00Z",
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, "42 detail items to catch up · resumes after 2026-05-19T13:30:00Z");
-  // The unkeepable "see how much is left to catch up" promise is gone from the
-  // detail copy now that the count is carried by the cue.
-  assert.doesNotMatch(out?.detail, HOW_MUCH_IS_LEFT_RE);
-});
-
-test("the backlog resume floor is independent of the connection-level scheduler dispatch", () => {
-  // Manual connector: scheduler `next_attempt_at` is null, but the backlog still
-  // carries its own Retry-After floor. The cue must show the backlog floor.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ next_attempt_at: "2026-05-19T14:00:00Z", pending: 8 }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, "8 detail items to catch up · resumes after 2026-05-19T14:00:00Z");
-});
-
-test("source-pressure backlog with a bounded read reads as a floor, never exact", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 100, pending_is_floor: true }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.backlogScale ?? "", AT_LEAST_100_RE);
-  // No backlog-level retry floor → no "resumes after" overpromise.
-  assert.doesNotMatch(out?.backlogScale ?? "", RESUMES_AFTER_RE);
-});
-
-test("an unreadable backlog rollup never invents a count", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: null,
-      next_attempt_at: "2026-05-19T13:00:00Z",
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, null);
-});
-
-test("a drained backlog with recoveries reads as caught up, not broken", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 0, recovered: 17 }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, "caught up — 17 recovered");
-  assert.doesNotMatch(out?.backlogScale ?? "", BACKLOG_NOT_BROKEN_RE);
-});
-
-test("a drained backlog with no recovery aggregate still reads as caught up (real 0, not null)", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 0, recovered: null }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, "caught up");
-});
-
-test("a source-pressure-drained backlog does not say caught up when other detail gaps remain", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 0, pending_other: 1899, pending_other_is_floor: true }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, "at least 1,899 other detail items still pending");
-  assert.notEqual(out?.backlogScale, "caught up");
-});
-
-test("degraded+retryable_gap manual path carries the backlog count", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "retryable_gap", freshness: "unknown", outbox: "unknown" },
-      detail_gap_backlog: backlog({ pending: 3 }),
-      next_attempt_at: null,
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.label, "Continue the sync");
-  assert.equal(out?.backlogScale, "3 detail items to catch up");
-});
-
-test("a singular pending gap uses singular noun", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "retryable_gap", freshness: "unknown", outbox: "idle" },
-      detail_gap_backlog: backlog({ pending: 1 }),
-      next_attempt_at: null,
-      state: "degraded",
-    }),
-    supportsOwnerSync: false,
-  });
-  assert.ok(out);
-  assert.equal(out?.backlogScale, "1 detail item to catch up");
-});
-
-test("the device-outbox scale and the source-pressure backlog scale never collide on one row", () => {
-  // The cooling-off / retryable-gap source-pressure paths carry a backlog scale
-  // but no device-outbox scale; the stalled-outbox path carries the device scale
-  // but no backlog scale. They are distinct slots and must not cross-render.
-  const sourcePressure = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 5 }),
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(sourcePressure?.backlogScale);
-  assert.equal(sourcePressure?.scale, null);
-});
-
-test("degraded+partial coverage routes to a coverage review, not a sync", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "gaps", freshness: "fresh", outbox: "idle" },
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.label, COVERAGE_RE);
-  assert.doesNotMatch(out?.label, SYNC_NOW_RE);
-});
-
-test("degraded+retryable_gap with owner sync offers a non-alarming way to continue", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "retryable_gap", freshness: "unknown", outbox: "unknown" },
-      next_attempt_at: null,
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out, "owner-syncable retryable_gap must offer a next step, not null");
-  assert.equal(out?.label, "Continue the sync");
-  assert.match(out?.detail, /stay valid/i);
-  assert.doesNotMatch(out?.detail, /corrupt|failed/i);
-});
-
-test("degraded+retryable_gap without owner sync points at the collector host", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "retryable_gap", freshness: "unknown", outbox: "idle" },
-      next_attempt_at: null,
-      state: "degraded",
-    }),
-    supportsOwnerSync: false,
-  });
-  assert.ok(out, "push-mode retryable_gap must offer collector guidance, not null");
-  assert.equal(out?.label, "Check the collector");
-  assert.match(out?.detail, /host/i);
-  assert.match(out?.detail, /stay valid/i);
-});
-
-test("degraded+retryable_gap suppresses the CTA only when an automatic attempt is scheduled", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "retryable_gap", freshness: "unknown", outbox: "unknown" },
-      next_attempt_at: "2026-05-19T13:00:00Z",
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.equal(out, null);
-});
-
-test("stale freshness suggests Sync now only when owner sync is supported", () => {
-  const supported = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "stale", outbox: "idle" },
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: deriveConnectionNextStep returns NextStepGuidance | null; tsc rejects removing this guard.
-  assert.match(supported?.label ?? "", SYNC_NOW_RE);
-
-  const pushMode = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "stale", outbox: "idle" },
-      state: "degraded",
-    }),
-    supportsOwnerSync: false,
-  });
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: deriveConnectionNextStep returns NextStepGuidance | null; tsc rejects removing this guard.
-  assert.doesNotMatch(pushMode?.label ?? "", SYNC_NOW_RE);
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: deriveConnectionNextStep returns NextStepGuidance | null; tsc rejects removing this guard.
-  assert.match(pushMode?.label ?? "", COLLECTOR_RE);
-});
-
-test("a stalled outbox always routes to the host, never a remote button", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" },
-      state: "degraded",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.equal(out?.tone, "danger");
-  assert.match(out?.label, HOST_RE);
-});
-
-test("an otherwise-healthy but stale connection still gets a nudge", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      axes: { attention: "none", coverage: "complete", freshness: "stale", outbox: "idle" },
-      state: "healthy",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.label, SYNC_NOW_RE);
-});
-
-// ─── deriveConnectionNextStep: stalled-row count-backed scale ──────────────
-//
-// The records-list row surfaces a compact count cue ONLY on the stalled-outbox
-// next step, and only when the connection summary carries a non-null
-// `outbox_counts` rollup with at least one positive stuck-work category. Every
-// other guidance — and a stalled outbox with no counts — carries `scale: null`
-// so quiet/healthy/active/unknown rows never grow a numeric cue.
-
-function stalledHealth(): RefConnectionHealthSnapshot {
-  return snapshot({
-    axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" },
-    state: "degraded",
-  });
-}
-
-function localDeviceProgress(outboxCounts: Record<string, number | string | null> | null) {
-  return {
-    last_heartbeat_at: "2026-05-19T11:55:00Z",
-    last_heartbeat_status: "blocked",
-    last_ingest_at: null,
-    outbox_counts: outboxCounts,
-    records_pending: 12,
-    source_count: 1,
-  } as Parameters<typeof deriveConnectionNextStep>[0]["localDeviceProgress"];
-}
-
-test("stalled-row guidance carries a count-backed scale from outbox_counts", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: stalledHealth(),
-    localDeviceProgress: localDeviceProgress({ dead_letter: 2, pending: 12, stale_leases: 1, total: 15 }),
-    supportsOwnerSync: false,
-  });
-  assert.ok(out);
-  assert.equal(out?.tone, "danger");
-  assert.match(out?.label, HOST_RE);
-  assert.equal(out?.scale, "12 pending · 1 stale lease · 2 failed uploads");
-});
-
-test("stalled-row scale omits zero categories so a counted rollup never reads as alarming", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: stalledHealth(),
-    localDeviceProgress: localDeviceProgress({ dead_letter: 3, pending: 0, stale_leases: 0, total: 3 }),
-    supportsOwnerSync: false,
-  });
-  assert.equal(out?.scale, "3 failed uploads");
-});
-
-test("stalled-row scale is null when the summary carries no count rollup", () => {
-  // Stalled but no outbox_counts: the host guidance still renders, but the cue
-  // is suppressed so the row never shows a misleading "0".
-  const noCounts = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: stalledHealth(),
-    localDeviceProgress: localDeviceProgress(null),
-    supportsOwnerSync: false,
-  });
-  assert.ok(noCounts);
-  assert.equal(noCounts?.scale, null);
-
-  // Stalled with no local-device progress at all (scheduler-managed): same.
-  const noProgress = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: stalledHealth(),
-    supportsOwnerSync: true,
-  });
-  assert.ok(noProgress);
-  assert.equal(noProgress?.scale, null);
-});
-
-test("stalled-row scale is null when every stuck-work category is zero", () => {
-  // succeeded/total are present but no decision-relevant stuck work — the cue
-  // must not appear just because the rollup is non-null.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: stalledHealth(),
-    localDeviceProgress: localDeviceProgress({ dead_letter: 0, pending: 0, stale_leases: 0, succeeded: 40, total: 40 }),
-    supportsOwnerSync: false,
-  });
-  assert.equal(out?.scale, null);
-});
-
-test("non-stalled guidance never carries a count scale, even with a populated rollup", () => {
-  // A populated rollup on an idle/active/unknown outbox must not leak a cue into
-  // a non-stalled guidance row. These states either return null guidance or a
-  // guidance with scale=null.
-  for (const outbox of ["idle", "active", "unknown"] as const) {
-    const out = deriveConnectionNextStep({
-      hasDominantCondition: false,
-      hasStructuredNextAction: false,
-      health: snapshot({
-        axes: { attention: "none", coverage: "complete", freshness: "stale", outbox },
-        // freshness=stale forces a non-null guidance (Sync now / collector) so
-        // we can assert scale is still null on that non-stalled path.
-        state: "degraded",
-      }),
-      localDeviceProgress: localDeviceProgress({ dead_letter: 4, pending: 9, total: 13 }),
-      supportsOwnerSync: false,
-    });
-    assert.ok(out, `expected guidance for outbox=${outbox}`);
-    assert.equal(out?.scale, null, `expected scale=null for non-stalled outbox=${outbox}`);
-  }
-});
-
-test("a stalled outbox attaches the scale even when a dominant condition is present", () => {
-  // Action-bearing stalled guidance is not suppressed by a dominant-condition
-  // notice, and it keeps its count cue — the condition message has no count.
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: true,
-    hasStructuredNextAction: false,
-    health: stalledHealth(),
-    localDeviceProgress: localDeviceProgress({ pending: 5, total: 5 }),
-    supportsOwnerSync: false,
-  });
-  assert.ok(out);
-  assert.equal(out?.scale, "5 pending");
-});
-
-// ─── derivePrimaryRowAction: the row's modality-aware primary action ───────
-//
-// "Sync now" starts an owner-controlled connector run. Existing browser-bound
-// connections are owner-runnable and may surface manual browser assistance after
-// the run starts. Push-mode (local-device progress) connections still get a
-// "wait for the device" status instead of a dead remote-run button.
-
-const DEVICE_WAIT_DETAIL_RE = /local-collector device|local collector/i;
 
 test("derivePrimaryRowAction keeps Sync now for an owner-syncable connector", () => {
   const action = derivePrimaryRowAction({ connectorId: "gmail", hasLocalDeviceProgress: false });
   assert.equal(action.kind, "sync");
 });
 
+const DEVICE_WAIT_DETAIL_RE = /local-collector device|local collector/i;
+
 test("derivePrimaryRowAction never returns sync for a push-mode local-collector row", () => {
-  const action = derivePrimaryRowAction({ connectorId: "claude_code", hasLocalDeviceProgress: true });
+  const action = derivePrimaryRowAction({ connectorId: "claude-code", hasLocalDeviceProgress: true });
   assert.equal(action.kind, "device_wait");
   assert.notEqual(action.kind, "sync");
   if (action.kind === "device_wait") {
@@ -1993,46 +1007,6 @@ test("deriveFailureSummary uses the server wait verdict even when raw health say
   assert.match(result.prose, PROSE_THROTTLE_RE);
 });
 
-// §6.3 invariant: "done" (caught up) must be false when terminal > 0.
-// If the backlog reports terminal gaps, the honest copy is NOT "caught up" but
-// "recovered all still-available; N no longer retrievable." Emitting "caught up"
-// while terminal>0 is a silent-lie per the red-team correction in §10-A.
-const TERMINAL_CAVEAT_RE = /no longer retrievable|terminal|not retrievable/i;
-const CAUGHT_UP_RE = /^caught up/;
-
-test("§6.3 backlog with terminal>0 does NOT say 'caught up' — emits caveat about unretrievable items", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 0, recovered: 10, terminal: 3 }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.doesNotMatch(out?.backlogScale ?? "", CAUGHT_UP_RE, "must not claim caught up when terminal>0");
-  assert.match(out?.backlogScale ?? "", TERMINAL_CAVEAT_RE, "must surface a caveat about unretrievable items");
-});
-
-test("§6.3 backlog with terminal===0 still says 'caught up' (no false caveat)", () => {
-  const out = deriveConnectionNextStep({
-    hasDominantCondition: false,
-    hasStructuredNextAction: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({ pending: 0, recovered: 10, terminal: 0 }),
-      next_attempt_at: null,
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
-    supportsOwnerSync: true,
-  });
-  assert.ok(out);
-  assert.match(out?.backlogScale ?? "", CAUGHT_UP_RE, "zero terminal must still say caught up");
-});
-
 // ─── deriveStreakDots ─────────────────────────────────────────────────────────
 
 test("deriveStreakDots returns empty array for no runs", () => {
@@ -2121,8 +1095,22 @@ test("deriveAutoPausedBanner returns null when no schedule", () => {
   assert.equal(deriveAutoPausedBanner(undefined), null);
 });
 
+test("deriveAutoPausedBanner ignores retained backoff for manual or paused schedules", () => {
+  const backoff = {
+    backoff_applied: true,
+    consecutive_failures: 2,
+    next_run_at: "2026-05-15T15:36:00Z",
+    reason_class: "retry",
+    recommended_health_state: "cooling_off" as const,
+  };
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "manual", enabled: false, scheduler_backoff: backoff }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "paused", enabled: false, scheduler_backoff: backoff }), null);
+});
+
 test("deriveAutoPausedBanner returns null when backoff not applied", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: false,
       consecutive_failures: 0,
@@ -2135,11 +1123,13 @@ test("deriveAutoPausedBanner returns null when backoff not applied", () => {
 });
 
 test("deriveAutoPausedBanner returns null when scheduler_backoff is null", () => {
-  assert.equal(deriveAutoPausedBanner({ scheduler_backoff: null }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "automatic", enabled: true, scheduler_backoff: null }), null);
 });
 
 test("deriveAutoPausedBanner returns banner with consecutive failures and reason", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 5,
@@ -2158,6 +1148,8 @@ test("deriveAutoPausedBanner returns banner with consecutive failures and reason
 
 test("deriveAutoPausedBanner marks terminal when recommended_health_state is blocked", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 47,
@@ -2173,6 +1165,8 @@ test("deriveAutoPausedBanner marks terminal when recommended_health_state is blo
 
 test("deriveAutoPausedBanner handles null reason_class gracefully", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 3,
@@ -2203,7 +1197,23 @@ test("formatCollectionRateReadout surfaces current rate, ceiling, and last back-
   assert.match(readout.currentLabel, /120\/min/);
   assert.match(readout.currentLabel, /500ms/);
   assert.match(readout.ceilingLabel, /240\/min/);
-  assert.equal(readout.backoffLabel, "last backed off to 1,000ms (throttle)");
+  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Interval at slowdown: 1,000ms.");
+  assert.equal(readout.backoffCode, "throttle", "the source's reason is kept beside the sentence, never inside it");
+});
+
+test("formatCollectionRateReadout treats an empty or blank back-off reason as no code", () => {
+  for (const reason of ["", "   "]) {
+    const readout = formatCollectionRateReadout({
+      ceiling_interval_ms: 250,
+      ceiling_rate_per_min: 240,
+      current_interval_ms: 500,
+      effective_rate_per_min: 120,
+      last_backoff: { at: null, at_interval_ms: 1000, reason },
+    });
+    assert.ok(readout);
+    assert.ok(readout.backoffLabel, "the slowdown itself is still reported");
+    assert.equal(readout.backoffCode, null, `reason ${JSON.stringify(reason)} is absent, not a code`);
+  }
 });
 
 test("formatCollectionRateReadout omits the back-off line when none has fired", () => {
@@ -2325,8 +1335,8 @@ test("formatSourceHeartbeat never presents a stale status verbatim", () => {
 
   assert.equal(chip.value, "stale", "beyond the lease the presented health is stale");
   assert.doesNotMatch(chip.label, /starting/, "the dead process's last 'starting' must not be the label");
-  assert.match(chip.title, /Last reported "starting"/, "but it is retained as dated evidence");
-  assert.match(chip.title, /30-minute lease/, "and the declared lease is named");
+  assert.match(chip.title, /last said “Starting”/, "but it is retained as dated evidence");
+  assert.match(chip.title, /more than 30 minutes ago/, "and the declared lease is named");
 });
 
 test("formatSourceHeartbeat passes a within-lease status through", () => {
@@ -2337,7 +1347,27 @@ test("formatSourceHeartbeat passes a within-lease status through", () => {
   });
 
   assert.equal(chip.value, "starting", "a fresh 'starting' really is starting");
-  assert.equal(chip.label, "Heartbeat · starting");
+  assert.equal(chip.label, "Check-in · Starting");
+});
+
+test("formatSourceHeartbeat keeps a value it has no name for out of its sentences", () => {
+  const stale = formatSourceHeartbeat({
+    heartbeat_health: "stale",
+    heartbeat_lease_ms: 30 * 60 * 1000,
+    last_heartbeat_status: "warming_up_v9",
+  });
+  assert.doesNotMatch(`${stale.label} ${stale.title}`, /warming_up_v9/);
+  assert.match(stale.title, /last said something, but that was more than 30 minutes ago/);
+  const fresh = formatSourceHeartbeat({
+    // A value a newer server sends that this console has no name for.
+    heartbeat_health: "novel_state" as never,
+    heartbeat_lease_ms: 30 * 60 * 1000,
+    last_heartbeat_status: "novel_state",
+  });
+  assert.doesNotMatch(`${fresh.label} ${fresh.title}`, /novel_state/);
+  assert.equal(fresh.label, "Check-in · Reported");
+  assert.equal(fresh.tone, "warning", "a health with no name could be a bad one: it must not read as calm");
+  assert.equal(fresh.value, "novel_state", "the code stays on the chip's value, where the page shows it as a labelled code");
 });
 
 test("formatSourceHeartbeat reports unknown when the server derived no health", () => {
@@ -2347,4 +1377,66 @@ test("formatSourceHeartbeat reports unknown when the server derived no health", 
 
   assert.equal(chip.value, "unknown");
   assert.doesNotMatch(chip.label, /starting/, "an underived status is not evidence of life");
+});
+
+// Local coverage is a fact about one run, never a present-tense claim: the
+// owner sees "complete as of <time>", and the chip names the run, release and
+// revision it describes.
+const COVERAGE_AS_OF = {
+  artifact_digest: `sha256:${"a".repeat(64)}`,
+  collection_revision: 7,
+  committed_at: "2026-10-22T10:00:00.000Z",
+  evidence: "terminal_run",
+  run_id: "run-a",
+  run_sequence: 3,
+} as const;
+
+test("coverage chip reads 'complete as of <time>' when the reference names the run it describes", () => {
+  const axes = {
+    attention: null,
+    coverage: "complete",
+    freshness: "fresh",
+    outbox: "idle",
+  } as const;
+  const [coverage] = summarizeAxisChips(axes as never, {
+    coverageAsOf: COVERAGE_AS_OF,
+    isLocalDeviceBacked: true,
+  });
+  assert.equal(coverage?.label, "Coverage · complete as of 2026-10-22 10:00:00Z");
+  assert.equal(coverage?.value, "complete as of 2026-10-22 10:00:00Z");
+  assert.match(coverage?.title ?? "", /sync run-a/);
+  assert.match(coverage?.title ?? "", /sha256:a{12}/);
+  assert.match(coverage?.title ?? "", /revision 7/);
+});
+
+test("coverage chip adds no as-of to unknown coverage or when the reference sends none", () => {
+  const unknown = {
+    attention: null,
+    coverage: "unknown",
+    freshness: "fresh",
+    outbox: "idle",
+  } as const;
+  const [unknownChip] = summarizeAxisChips(unknown as never, {
+    coverageAsOf: COVERAGE_AS_OF,
+    isLocalDeviceBacked: true,
+  });
+  assert.equal(unknownChip?.label, formatCoverageAxis("unknown").label);
+  const complete = {
+    attention: null,
+    coverage: "complete",
+    freshness: "fresh",
+    outbox: "idle",
+  } as const;
+  const [plain] = summarizeAxisChips(complete as never, {
+    coverageAsOf: null,
+    isLocalDeviceBacked: true,
+  });
+  assert.equal(plain?.label, formatCoverageAxis("complete").label);
+});
+
+test("per-stream coverage reads 'complete as of <time>' with the connection's as-of", () => {
+  const facts = formatStreamCollectionFacts({ coverage_condition: "complete", stream: "messages" } as never, {
+    coverageAsOf: COVERAGE_AS_OF,
+  });
+  assert.equal(facts.coverage.label, "Coverage · complete as of 2026-10-22 10:00:00Z");
 });

@@ -11,8 +11,9 @@ import {
 	postgresQuery,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 test("PostgreSQL live history pruning retains the anchor for a cold current record", {
 	skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
@@ -28,7 +29,6 @@ test("PostgreSQL live history pruning retains the anchor for a cold current reco
 				databaseName: `pdpp_test_record_anchor_prune_${Date.now().toString(36)}_${Math.random()
 					.toString(16)
 					.slice(2, 10)}`,
-				templateName: null,
 			},
 			async (databaseUrl) => {
 				initDb(":memory:");

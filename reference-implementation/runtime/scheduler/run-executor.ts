@@ -32,7 +32,7 @@ import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../.
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
-import { runConnector } from "../index.ts";
+import { type LaunchAuthority, runConnector } from "../index.ts";
 import {
   type AutomationRefreshPolicy,
   projectRunAutomationPolicy,
@@ -40,7 +40,10 @@ import {
   type RunTriggerKind,
 } from "../run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../run-logger.ts";
+import type { DispatchTicket } from "./admission.ts";
 import type {
+  AdmitSchedulerLaunch,
+  RefreshOwnerToken,
   ConnectorSchedule,
   GetStateHandler,
   InteractionHandler,
@@ -61,6 +64,7 @@ import { endsFailureStreak } from "../scheduler-backoff.ts";
 import {
   type RunConnectorError,
   runRequiresOwnerAuthRepair,
+  isRunTokenRefused,
   shouldRetryRunFailure,
 } from "../scheduler-retry-classifier.ts";
 
@@ -73,12 +77,23 @@ import {
 export interface RunExecutorRuntimeState {
   readonly announcedBackoffClass: Map<string, string>;
   readonly announcedBlockedClass: Map<string, string>;
-  readonly exhaustedGrants: Set<string>;
   readonly history: RunRecord[];
   running: boolean;
 }
 
 export interface RunExecutorDeps {
+  /** See `SchedulerOptions.admitLaunch`. */
+  admitLaunch?: AdmitSchedulerLaunch | null;
+  /** See `SchedulerOptions.refreshOwnerToken`. */
+  refreshOwnerToken?: RefreshOwnerToken | null;
+  /**
+   * The dispatch deadline (`SchedulerOptions.dispatchLivenessCeilingMs`, resolved). A token renewal runs before the
+   * attempt's lease and watchdog exist, so this bounds it: a renewal that has not settled by then counts as no token.
+   * Absent, 0 or infinite: unbounded, as for the pre-launch gate.
+   */
+  dispatchLivenessCeilingMs?: number;
+  /** Test-only clock seam for token-renewal deadlines; production keeps Node timers. */
+  dispatchLivenessTimers?: WatchdogTimers;
   admitRunConnection:
     | ((input: {
         connectorId: string;
@@ -89,10 +104,16 @@ export interface RunExecutorDeps {
   approvedEnvironmentBindings?: readonly ConnectorEnvironmentBinding[];
   approvedProxyConnectorIds?: readonly string[];
   blobUploadCredentialHooks?: import("../scheduler-domain-types.ts").SchedulerOptions["blobUploadCredentialHooks"];
+  /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
+  ingestRetrySleepForTest?: (ms: number) => Promise<void>;
   /** Optional launch seam for bounded executor tests; production uses the runtime. */
   runConnectorImpl?: typeof invokeRunConnector;
   getState: GetStateHandler;
-  handleGrantFailureDisable: (reason: string | null | undefined, connectorInstanceId: string) => void;
+  /**
+   * Admission of an automatic dispatch (see `admitAutomaticStart`). Absent: every
+   * ticket is valid, which suits a caller with no schedule table.
+   */
+  dispatchStillValid?: (ticket: DispatchTicket) => Promise<boolean>;
   isManagedConnector: IsManagedConnectorHandler;
   /**
    * Base structured logger to bind run identity onto (see
@@ -104,6 +125,14 @@ export interface RunExecutorDeps {
   markNeedsHuman: NeedsHumanHandler;
   maxRunWallClockMs: number;
   onInteraction: InteractionHandler;
+  /** Test-only completion signal for the durable local-only phase event. */
+  onLocalOnlyPhaseLatchedForTest?: () => void;
+  /** Test-only observer for the actual connector-child spawn event. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
+  /** Test-only clock seam for retry backoff; production keeps the configured delay. */
+  retryBackoffForTest?: (ms: number) => Promise<void>;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
   onRunComplete: RunCompleteHandler;
   persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
@@ -119,17 +148,37 @@ export interface RunExecutorDeps {
     | null
     | undefined;
   setState: SetStateHandler;
+  /**
+   * Timer functions the attempt watchdog arms. Optional: defaults to the
+   * global timers, so callers that do not care are unaffected. A test injects a
+   * manual implementation to fire the watchdog at a chosen point instead of
+   * racing a real wall-clock budget against process startup.
+   */
+  watchdogTimers?: WatchdogTimers;
 }
 
 // ─── Public interface ─────────────────────────────────────────────────────────
 
 export interface RunExecutor {
-  launchRun: (
-    schedule: ConnectorSchedule,
-    isManual: boolean,
-    automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options?: { recoveryOnly?: boolean }
-  ) => Promise<RunRecord>;
+  /**
+   * Without a `ticket` a launch always yields a run record. With one, an
+   * automatic launch whose scheduler stopped or whose schedule was disabled or
+   * stopped since the ticket was minted resolves `null`: dropped, no run.
+   */
+  launchRun: {
+    (
+      schedule: ConnectorSchedule,
+      isManual: boolean,
+      automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
+      options?: { recoveryOnly?: boolean }
+    ): Promise<RunRecord>;
+    (
+      schedule: ConnectorSchedule,
+      isManual: boolean,
+      automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
+      options: { recoveryOnly?: boolean; ticket: DispatchTicket }
+    ): Promise<RunRecord | null>;
+  };
 }
 
 // ─── Local helpers (pure — no runtime dep) ───────────────────────────────────
@@ -198,7 +247,11 @@ function isAdmissionDeniedMessage(message: string): boolean {
 
 function coerceRunError(err: unknown): RunConnectorError {
   if (err instanceof RunConfigBlockedError) {
-    return { connector_error: describeRunConfigFailure(err.reason), failure_reason: err.reason, message: err.message };
+    return {
+      failure_reason: err.reason,
+      message: err.message,
+      runtime_retryable: describeRunConfigFailure(err.reason)?.retryable ?? false,
+    };
   }
   if (err && typeof err === "object") {
     const candidate = err as RunConnectorError;
@@ -305,6 +358,7 @@ interface RunConnectorCall {
   connectorId: string;
   connectorInstanceId?: string;
   connectorPath: string;
+  ingestRetrySleep?: (ms: number) => Promise<void>;
   manifest: SchedulerManifest;
   onInteraction: InteractionHandler;
   // `runtime/index.ts` (still JS) always calls this with the connector's raw
@@ -315,9 +369,9 @@ interface RunConnectorCall {
   // which narrows before use.
   onProgress: (msg?: unknown) => void;
   onStarted?: (run: { run_id?: string | null; scenario_id?: string | null; trace_id?: string | null }) => void;
+  onConnectorSpawnedForTest?: (pid: number) => void;
   ownerSubjectId: string;
   ownerToken: string;
-  persistState: boolean;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   rsUrl: string;
@@ -326,6 +380,7 @@ interface RunConnectorCall {
   staticSecretEnv?: Record<string, string> | null;
   traceContext?: SpineTraceContext;
   triggerKind?: RunTriggerKind;
+  withLaunchAuthority?: LaunchAuthority;
 }
 
 interface StartedRunInfo {
@@ -358,11 +413,32 @@ async function invokeRunConnector(call: RunConnectorCall): Promise<RunConnectorR
   // `runConnector` is still JS; its parameter signature is refined through
   // `runtime/index.d.ts`. The return shape is validated by the callers
   // (retry classifier + record builders) — they only read documented fields.
+  // `withLaunchAuthority` is set per attempt from `admitLaunch`; the runtime
+  // refuses a call that arrives without it.
   const raw = await runConnector(call);
   return raw as RunConnectorResult;
 }
 
 // ─── Attempt watchdog ─────────────────────────────────────────────────────────
+
+/**
+ * The watchdog's only timer need: run `callback` after `ms`, and be able to
+ * cancel it. `setTimeout` returns the canceller, so the seam owns no handle
+ * type and an implementation is never forced to fabricate a Node timer.
+ */
+export interface WatchdogTimers {
+  setTimeout: (callback: () => void, ms: number) => () => void;
+}
+
+// The production default. `unref` keeps a pending watchdog from holding the
+// process open on its own.
+const GLOBAL_WATCHDOG_TIMERS: WatchdogTimers = {
+  setTimeout: (callback, ms) => {
+    const handle = setTimeout(callback, ms);
+    handle.unref();
+    return () => clearTimeout(handle);
+  },
+};
 
 interface AttemptWatchdog {
   cancel: () => void;
@@ -400,10 +476,13 @@ function clampTimerDelay(ms: number): number {
   return Math.min(ms, MAX_TIMER_DELAY_MS);
 }
 
-export function createAttemptWatchdog(maxRunWallClockMs: number): AttemptWatchdog {
+export function createAttemptWatchdog(
+  maxRunWallClockMs: number,
+  timers: WatchdogTimers = GLOBAL_WATCHDOG_TIMERS
+): AttemptWatchdog {
   const cancellation = new AbortController();
   let timedOut = false;
-  let timer: NodeJS.Timeout | null = null;
+  let cancelTimer: (() => void) | null = null;
   // Local-only work no longer has provider progress to reset the primary
   // watchdog. Keep the exemption bounded: four primary budgets is long enough
   // for the existing local materialization path while still guaranteeing that
@@ -427,14 +506,11 @@ export function createAttemptWatchdog(maxRunWallClockMs: number): AttemptWatchdo
     if (!isBoundedWallClock(maxRunWallClockMs) || timedOut || localOnlyPhase || cancellation.signal.aborted) {
       return;
     }
-    if (timer) {
-      clearTimeout(timer);
-    }
-    timer = setTimeout(() => {
+    cancelTimer?.();
+    cancelTimer = timers.setTimeout(() => {
       timedOut = true;
       cancellation.abort("run_timed_out");
     }, clampTimerDelay(maxRunWallClockMs));
-    timer.unref?.();
   };
 
   // Suppression is only real while a primary timer could still fire: with an
@@ -451,14 +527,11 @@ export function createAttemptWatchdog(maxRunWallClockMs: number): AttemptWatchdo
     ) {
       return;
     }
-    if (timer) {
-      clearTimeout(timer);
-    }
-    timer = setTimeout(() => {
+    cancelTimer?.();
+    cancelTimer = timers.setTimeout(() => {
       timedOut = true;
       cancellation.abort("run_timed_out");
     }, clampTimerDelay(localOnlyPhaseMaxRunWallClockMs));
-    timer.unref?.();
   };
 
   if (isBoundedWallClock(maxRunWallClockMs)) {
@@ -472,17 +545,13 @@ export function createAttemptWatchdog(maxRunWallClockMs: number): AttemptWatchdo
       }
     },
     clear() {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
+      cancelTimer?.();
+      cancelTimer = null;
     },
     markProgress(extra) {
       if (extra?.phase_boundary === "local_only_phase_started" && !localOnlyPhase && canSuppressPrimaryBudget()) {
         localOnlyPhase = true;
-        if (timer) {
-          clearTimeout(timer);
-        }
+        cancelTimer?.();
         armLocalOnlyPhaseCeiling();
         // TRUE only on the latching call — the caller emits the durable trace.
         return true;
@@ -510,7 +579,7 @@ function runTimedOutError(result: RunConnectorResult, maxRunWallClockMs: number)
     // known_gaps: [] / checkpoint_summary: null on every timed-out run
     // regardless of how much work it durably completed before being killed.
     checkpoint_summary: result.checkpoint_summary || null,
-    connector_error: result.connector_error || { message },
+    connector_error: result.connector_error || null,
     failure_reason: "run_timed_out",
     known_gaps: result.known_gaps || null,
     message,
@@ -771,22 +840,35 @@ function controllerRunNowDeferReason(err: unknown): string | null {
   return null;
 }
 
+/**
+ * `routeScheduledManagedRun` result for a dispatch that was invalidated before
+ * the controller started a run. Not `null`: that means "not a managed connector",
+ * and sends the dispatch to the direct route.
+ */
+const MANAGED_DISPATCH_DROPPED = Symbol("managed-dispatch-dropped");
+
 // ─── Factory ─────────────────────────────────────────────────────────────────
 
 export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   const {
+    admitLaunch,
+    refreshOwnerToken = null,
+    dispatchLivenessCeilingMs = Number.POSITIVE_INFINITY,
+    dispatchLivenessTimers,
     admitRunConnection,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
     blobUploadCredentialHooks,
+    ingestRetrySleepForTest,
     getState,
     runConnectorImpl = invokeRunConnector,
-    handleGrantFailureDisable,
+    dispatchStillValid,
     isManagedConnector,
     logger: baseLogger = NOOP_RUN_BASE_LOGGER,
     markNeedsHuman,
     maxRunWallClockMs,
     onInteraction,
+    onConnectorSpawnedForTest,
     onRunComplete,
     persistLastRunTime,
     recordAndNotify,
@@ -795,17 +877,21 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     registerRunCancellation,
     resolveStaticSecretRunEnv,
     rsUrl,
-    runtime,
     runManagedConnectorViaController,
+    runtime,
     schedulerStore,
     setState,
+    watchdogTimers,
   } = deps;
 
   async function appendRunHistoryBestEffort(record: RunRecord, connectorId: string): Promise<void> {
     if (!schedulerStore) {
       return;
     }
-    await Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
+    // A synchronous store (SQLite) throws instead of rejecting; both are best-effort.
+    try {
+      await schedulerStore.appendRunHistory(toStoredRunRecord(record));
+    } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[scheduler] failed to persist run history for ${connectorId}: ${message}`);
       createRunLogger(baseLogger, {
@@ -813,7 +899,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         connectorInstanceId: record.connectorInstanceId,
         runId: record.runId,
       }).error(`failed to persist run history: ${message}`, { phase: "run_history_persist" });
-    });
+    }
   }
 
   // Appends `record` to in-memory + durable history and stamps the
@@ -836,23 +922,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     await appendRunHistoryBestEffort(record, record.connectorId);
     onRunComplete(record);
     return record;
-  }
-
-  // Grant-lifecycle side effects of a terminal result: a succeeded
-  // single-use grant is exhausted (never runs again); any non-success
-  // status runs the existing terminal-reason-driven disable check.
-  function applyGrantOutcome(
-    result: RunConnectorResult,
-    record: RunRecord,
-    grantAccessMode: "continuous" | "single_use",
-    connectorInstanceId: string
-  ): void {
-    if (result.status === "succeeded" && grantAccessMode === "single_use") {
-      runtime.exhaustedGrants.add(connectorInstanceId);
-    }
-    if (result.status !== "succeeded") {
-      handleGrantFailureDisable(record.terminalReason, connectorInstanceId);
-    }
   }
 
   // Emits a one-shot `schedule.back_off.cleared` transition marker iff this
@@ -884,12 +953,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
   async function finalizeSuccessOrFailure(
     schedule: ConnectorSchedule,
-    call: RunConnectorCall,
     result: RunConnectorResult,
     startedAt: string,
     attempt: number
   ): Promise<RunRecord> {
-    const { connectorId, connectorInstanceId = connectorId, grantAccessMode = "continuous" } = schedule;
+    const { connectorId, connectorInstanceId = connectorId } = schedule;
     const record = buildSuccessOrFailureRecord({
       attempt,
       connectorId,
@@ -904,9 +972,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const wasAnnouncedBlocked = runtime.announcedBlockedClass.has(connectorInstanceId);
 
     await persistRunHistory(record, connectorId, connectorInstanceId);
-    applyGrantOutcome(result, record, grantAccessMode, connectorInstanceId);
 
-    if (result.status === "succeeded" && call.persistState && result.state !== undefined) {
+    if (result.status === "succeeded" && result.state !== undefined) {
       await setState(connectorId, result.state, connectorInstanceId);
     }
 
@@ -928,6 +995,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // out keeps `runWithRetries` a short state machine.
   type AttemptOutcome =
     | { kind: "done"; record: RunRecord }
+    // The dispatch was invalidated before the connector started: no attempt ran.
+    | { kind: "dropped" }
     | { kind: "give-up"; error: RunConnectorError | null }
     | { kind: "retry"; error: RunConnectorError };
 
@@ -942,11 +1011,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       : null;
   }
 
-  // Reserves the durable active-run row for this attempt. Returns true
-  // (admitted) whenever there is no active-run store to reserve against —
-  // admission is only ever refused by an explicit `false` upsert result,
-  // never by the reservation attempt itself failing (log-and-continue,
-  // fail-open).
+  // An explicit contention refusal is separate from failure to read or write
+  // the reservation store. Neither permits an untracked connector to start.
   async function reserveActiveRunRow(
     activeRunStore: RunExecutorDeps["schedulerStore"] | null,
     connectorId: string,
@@ -955,12 +1021,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     runId: string,
     startedAt: string,
     traceContext: SpineTraceContext
-  ): Promise<boolean> {
+  ): Promise<"admitted" | "contended" | "store_error"> {
     if (!activeRunStore) {
-      return true;
+      return "admitted";
     }
-    const upserted = await Promise.resolve(
-      activeRunStore.upsertActiveRun({
+    try {
+      const upserted = await activeRunStore.upsertActiveRun({
         connector_id: connectorId,
         connector_instance_id: connectorInstanceId,
         run_generation: attempt,
@@ -968,17 +1034,17 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         scenario_id: traceContext.scenario_id,
         started_at: startedAt,
         trace_id: traceContext.trace_id,
-      })
-    ).catch((err: unknown) => {
+      });
+      return upserted === false ? "contended" : "admitted";
+    } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[scheduler] failed to reserve active run for ${connectorId}: ${message}`);
       createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
         `failed to reserve active run: ${message}`,
         { phase: "active_run_reserve" }
       );
-      return false;
-    });
-    return upserted !== false;
+      return "store_error";
+    }
   }
 
   // Wraps the caller's onStarted so it also registers this attempt's
@@ -1026,8 +1092,16 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     runId: string,
     traceContext: SpineTraceContext,
-    startedAt: string
+    startedAt: string,
+    onAttemptSettled?: () => void
   ): void {
+    const notifyAttemptSettled = () => {
+      try {
+        onAttemptSettled?.();
+      } catch {
+        // The test observer must not affect the run's outcome.
+      }
+    };
     emitSpineEvent({
       actor_id: connectorId,
       actor_type: "runtime",
@@ -1045,14 +1119,18 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       source_id: connectorId,
       source_kind: "connector",
       trace_id: traceContext.trace_id,
-    }).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] failed to emit local_only_phase_started spine event for ${connectorId}: ${message}`);
-      createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
-        `failed to emit local_only_phase_started spine event: ${message}`,
-        { phase: "local_only_phase_started" }
-      );
-    });
+    }).then(
+      notifyAttemptSettled,
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[scheduler] failed to emit local_only_phase_started spine event for ${connectorId}: ${message}`);
+        createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
+          `failed to emit local_only_phase_started spine event: ${message}`,
+          { phase: "local_only_phase_started" }
+        );
+        notifyAttemptSettled();
+      }
+    );
   }
 
   // Per-attempt blob upload credential for runs this scheduler launches through
@@ -1102,14 +1180,14 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     startedAt: string
   ): Promise<{
     call: RunConnectorCall;
-    admitted: boolean;
+    reservation: "admitted" | "contended" | "store_error";
     watchdog: ReturnType<typeof createAttemptWatchdog>;
     clear: () => Promise<void>;
   }> {
     const { connectorId, connectorInstanceId = connectorId } = schedule;
     const originalOnProgress = call.onProgress;
     const activeRunStore = selectActiveRunStore();
-    const watchdog = createAttemptWatchdog(maxRunWallClockMs);
+    const watchdog = createAttemptWatchdog(maxRunWallClockMs, watchdogTimers);
     // A cryptographically strong UUID keeps this fallback globally
     // collision-resistant: run_id is the sole uniqueness key for the durable
     // STREAM_EVIDENCE claim registry, and a millisecond-granularity fallback
@@ -1118,7 +1196,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     // so this is a defensive fallback for direct callers of this function.
     const runId = call.runId || `run_${randomUUID()}`;
     const traceContext = call.traceContext ?? createTraceContext();
-    const admitted = await reserveActiveRunRow(
+    const reservation = await reserveActiveRunRow(
       activeRunStore,
       connectorId,
       connectorInstanceId,
@@ -1127,6 +1205,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       startedAt,
       traceContext
     );
+    const admitted = reservation === "admitted";
     const unregisterCancellationBox: { value: (() => void) | null } = { value: null };
 
     const leasedCall: RunConnectorCall = {
@@ -1136,9 +1215,21 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       onProgress: (msg) => {
         const suppressedWallClock = watchdog.markProgress(extractPhaseBoundary(msg));
         if (suppressedWallClock) {
-          emitLocalOnlyPhaseLatchedEvent(connectorId, connectorInstanceId, runId, traceContext, startedAt);
+          emitLocalOnlyPhaseLatchedEvent(
+            connectorId,
+            connectorInstanceId,
+            runId,
+            traceContext,
+            startedAt,
+            deps.onLocalOnlyPhaseLatchedForTest
+          );
         }
         originalOnProgress(msg);
+        try {
+          deps.onProgressForTest?.();
+        } catch {
+          // A test observer cannot change scheduler behavior.
+        }
         if (suppressedWallClock) {
           // The run just disarmed its own wall-clock watchdog. Record it through
           // the SAME progress channel the timeline already persists, so the
@@ -1185,13 +1276,56 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       }
     };
 
-    return { admitted, call: leasedCall, clear, watchdog };
+    return { reservation, call: leasedCall, clear, watchdog };
+  }
+
+  // A failure the scheduler retries. A refused run token is retried only when a
+  // new token can be had: the same one would be refused again.
+  function mayRetryRunFailure(err: RunConnectorError | null | undefined): boolean {
+    return shouldRetryRunFailure(err) && (!isRunTokenRefused(err) || refreshOwnerToken !== null);
+  }
+
+  // The token a scheduled run starts with: a live one for the owner. If none can be had the schedule's own
+  // token is sent, and a refusal of it is then handled like any refused run token.
+  async function ownerTokenForRun(ownerSubjectId: string, scheduled: string): Promise<string> {
+    return (await ownerTokenForRetry(ownerSubjectId, scheduled)) ?? scheduled;
+  }
+
+  // The token to send on the next attempt: a new one after the server refused the last. Null when none could be had,
+  // which ends the retries: the renewal failed, came back empty, came back as the token just refused, or did not
+  // settle within the dispatch deadline (it runs before the attempt's lease and watchdog, so nothing else bounds it).
+  async function ownerTokenForRetry(ownerSubjectId: string | undefined, current: string): Promise<string | null> {
+    if (!refreshOwnerToken || ownerSubjectId === undefined) {
+      return null;
+    }
+    let cancelTimer: (() => void) | undefined;
+    try {
+      const renewal = Promise.resolve(refreshOwnerToken(ownerSubjectId));
+      const next =
+        Number.isFinite(dispatchLivenessCeilingMs) && dispatchLivenessCeilingMs > 0
+          ? await Promise.race([
+              renewal,
+              new Promise<null>((resolve) => {
+                cancelTimer = (dispatchLivenessTimers ?? GLOBAL_WATCHDOG_TIMERS).setTimeout(
+                  () => resolve(null),
+                  dispatchLivenessCeilingMs
+                );
+              }),
+            ])
+          : await renewal;
+      return next && next !== current ? next : null;
+    } catch {
+      return null;
+    } finally {
+      cancelTimer?.();
+    }
   }
 
   async function runSingleAttempt(
     schedule: ConnectorSchedule,
     call: RunConnectorCall,
-    attempt: number
+    attempt: number,
+    stillAdmitted: () => Promise<boolean>
   ): Promise<AttemptOutcome> {
     const { maxRetries = 2 } = schedule;
     const startedAt = nowIso();
@@ -1199,13 +1333,36 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const { watchdog } = lease;
 
     try {
-      if (!lease.admitted) {
+      // Lease acquisition awaits the durable store, so the scheduler may have
+      // been stopped or the schedule disabled meanwhile. This is the last await
+      // before the connector starts; `finally` releases the lease on a drop.
+      if (!(await stillAdmitted())) {
+        return { kind: "dropped" };
+      }
+      if (lease.reservation === "store_error") {
+        return {
+          kind: "give-up",
+          error: {
+            failure_reason: "store_unreadable",
+            message: "Failed to reserve active run in scheduler storage.",
+          },
+        };
+      }
+      if (lease.reservation === "contended") {
         return {
           kind: "done",
           record: recordAndNotify(
             buildBrowserSurfaceUnavailableSkip(schedule.connectorId, "run_already_active", schedule.connectorInstanceId)
           ),
         };
+      }
+      if (admitLaunch) {
+        // Start what is installed now, under the lifecycle lock; the path and
+        // manifest captured when the schedule was built may be a replaced version.
+        const admission = await admitLaunch(schedule);
+        lease.call.connectorPath = admission.connectorPath;
+        lease.call.manifest = admission.manifest;
+        lease.call.withLaunchAuthority = admission.withLaunchAuthority(lease.call.cancelSignal ?? undefined);
       }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
       const result = await runConnectorImpl(lease.call);
@@ -1220,15 +1377,15 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         terminal_reason: result.terminal_reason || null,
       };
 
-      if (result.status !== "succeeded" && attempt <= maxRetries && shouldRetryRunFailure(candidateError)) {
+      if (result.status !== "succeeded" && attempt <= maxRetries && mayRetryRunFailure(candidateError)) {
         return { error: describeFailedRunResult(result), kind: "retry" };
       }
 
-      const record = await finalizeSuccessOrFailure(schedule, call, result, startedAt, attempt);
+      const record = await finalizeSuccessOrFailure(schedule, result, startedAt, attempt);
       return { kind: "done", record };
     } catch (err) {
       const error = coerceRunError(err);
-      if (attempt <= maxRetries && shouldRetryRunFailure(error)) {
+      if (attempt <= maxRetries && mayRetryRunFailure(error)) {
         return { error, kind: "retry" };
       }
       return { error, kind: "give-up" };
@@ -1273,39 +1430,67 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorInstanceId,
       lastError,
     });
+    // persistRunHistory stamps the last-run time, so a store_unreadable give-up is not retried at once.
     await persistRunHistory(failRecord, connectorId, connectorInstanceId);
-    if (lastError?.failure_reason === "store_unreadable") {
-      persistLastRunTime(connectorId, connectorInstanceId, Date.now());
-    }
-    handleGrantFailureDisable(failRecord.terminalReason ?? failRecord.failureReason, connectorInstanceId);
     onRunComplete(failRecord);
     return failRecord;
   }
 
-  async function runWithRetries(schedule: ConnectorSchedule, call: RunConnectorCall): Promise<RunRecord> {
+  // `admission` is the automatic-dispatch guard: it is consulted before every
+  // attempt (the first and each retry, after the back-off sleep) and again after
+  // the attempt's lease is acquired. A dispatch dropped before any attempt ran
+  // resolves `null` and records nothing; one dropped between retries records the
+  // failure of the attempt that did run.
+  async function runWithRetries(
+    schedule: ConnectorSchedule,
+    call: RunConnectorCall,
+    admission: { stillAdmitted: () => Promise<boolean>; ticket: DispatchTicket | undefined }
+  ): Promise<RunRecord | null> {
     const { maxRetries = 2 } = schedule;
     let attempt = 0;
     let lastError: RunConnectorError | null = null;
+    let attemptCall = call;
 
     while (attempt <= maxRetries) {
-      if (!runtime.running) {
+      // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+      if (!(runtime.running && (await admission.stillAdmitted()))) {
         break;
       }
       // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
       attempt++;
 
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-      const outcome = await runSingleAttempt(schedule, buildAttemptCall(schedule, call, attempt), attempt);
+      const outcome = await runSingleAttempt(
+        schedule,
+        buildAttemptCall(schedule, attemptCall, attempt),
+        attempt,
+        admission.stillAdmitted
+      );
       if (outcome.kind === "done") {
         return outcome.record;
+      }
+      if (outcome.kind === "dropped") {
+        attempt -= 1;
+        break;
       }
       lastError = outcome.error;
       if (outcome.kind === "give-up") {
         break;
       }
-      await sleep(backoffDelayMs(attempt));
+      if (isRunTokenRefused(lastError)) {
+        // biome-ignore lint/performance/noAwaitInLoops: The new token must be in hand before the next attempt starts.
+        const nextOwnerToken = await ownerTokenForRetry(schedule.ownerSubjectId, attemptCall.ownerToken);
+        if (nextOwnerToken === null) {
+          break;
+        }
+        attemptCall = { ...attemptCall, ownerToken: nextOwnerToken };
+      }
+      await (deps.retryBackoffForTest ?? sleep)(backoffDelayMs(attempt));
     }
 
+    if (attempt === 0 && admission.ticket) {
+      return null;
+    }
     return finalizeExhaustedFailure(schedule, lastError, attempt);
   }
 
@@ -1364,6 +1549,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorId,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       connectorInstanceId: connectorInstanceId ?? null,
+      ...(runNowResult.failure_message ? { error: runNowResult.failure_message } : {}),
       failureReason: runNowResult.failure_reason || null,
       knownGaps: runNowResult.known_gaps || [],
       recordsEmitted: 0,
@@ -1383,32 +1569,51 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     ownerToken: string,
     ownerSubjectId: string,
-    options: { maxRetries?: number; recoveryOnly?: boolean } = {}
-  ): Promise<RunRecord | null> {
+    options: {
+      maxRetries?: number;
+      recoveryOnly?: boolean;
+      stillAdmitted: () => Promise<boolean>;
+      ticket?: DispatchTicket;
+    }
+  ): Promise<RunRecord | typeof MANAGED_DISPATCH_DROPPED | null> {
     const maxRetries =
       options.maxRetries !== undefined && Number.isFinite(options.maxRetries)
         ? Math.max(0, Math.trunc(options.maxRetries))
         : 2;
     let attempt = 0;
+    let attemptOwnerToken = ownerToken;
 
     while (attempt <= maxRetries) {
       // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
       attempt++;
       const startedAt = nowIso();
       let runNowResult: Awaited<ReturnType<RunManagedConnectorViaController>>;
+      let runStarted = false;
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
         runNowResult = await via(connectorId, {
           connectorInstanceId,
+          onStarted: () => {
+            runStarted = true;
+          },
           ownerSubjectId,
-          ownerToken,
+          ownerToken: attemptOwnerToken,
           priorityClass: "background",
           recoveryOnly: options.recoveryOnly === true,
           referenceBaseUrl,
           rsUrl,
+          ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
           triggerKind: "scheduled",
         });
       } catch (err) {
+        // A rejection before the controller started a run is a no-start outcome of
+        // this dispatch, not the outcome of an attempt. The controller call was
+        // pending while the owner may have stopped the scheduler or disabled the
+        // schedule, so recording it (and advancing the cadence) needs the dispatch
+        // to be valid still. A run that did start is an attempt and is recorded.
+        if (!runStarted && !(await options.stillAdmitted())) {
+          return MANAGED_DISPATCH_DROPPED;
+        }
         const deferReason = controllerRunNowDeferReason(err);
         if (deferReason) {
           return recordAndNotify(buildBrowserSurfaceUnavailableSkip(connectorId, deferReason, connectorInstanceId));
@@ -1423,8 +1628,33 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       if (runNowResult === null) {
         return null;
       }
+      // The controller refused the run at its final admission: nothing started.
+      if (runNowResult.status === "not_started") {
+        return MANAGED_DISPATCH_DROPPED;
+      }
 
-      if (runNowResult.status && BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) {
+      // Startup failure is actionable; capacity waits below remain skips. Either
+      // way no run was started, so recording it needs the dispatch to be valid.
+      const surfaceFailed = runNowResult.status === "surface_failed";
+      if (
+        (surfaceFailed || BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) &&
+        !(await options.stillAdmitted())
+      ) {
+        return MANAGED_DISPATCH_DROPPED;
+      }
+      if (surfaceFailed) {
+        const failure = runNowResult.browser_surface_failure;
+        persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+        return recordAndNotifyDurably({
+          ...buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt),
+          error: failure
+            ? `browser_surface_failed: ${failure.code}: ${failure.message}`
+            : "browser_surface_failed: surface_failed",
+          failureReason: runNowResult.failure_reason ?? "surface_start_failed",
+        });
+      }
+
+      if (BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) {
         return recordAndNotify(
           buildBrowserSurfaceUnavailableSkip(connectorId, runNowResult.status, connectorInstanceId)
         );
@@ -1433,15 +1663,29 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       if (
         runNowResult.status !== "succeeded" &&
         attempt <= maxRetries &&
-        shouldRetryRunFailure({
+        mayRetryRunFailure({
           connector_error: runNowResult.connector_error || null,
           failure_reason: runNowResult.failure_reason || null,
           known_gaps: runNowResult.known_gaps || null,
+          runtime_retryable: runNowResult.runtime_retryable ?? null,
           terminal_reason: runNowResult.terminal_reason || null,
         })
       ) {
-        await sleep(backoffDelayMs(attempt));
-        continue;
+        // A refused token is replaced before the retry; with none to be had the
+        // attempt is recorded as it ended.
+        const nextOwnerToken = isRunTokenRefused(runNowResult)
+          ? await ownerTokenForRetry(ownerSubjectId, attemptOwnerToken)
+          : attemptOwnerToken;
+        // A stopped scheduler, or a schedule disabled or stopped meanwhile, must
+        // not start another run: record the attempt that already ran instead of
+        // retrying. The controller admits the retry again at its own start.
+        if (nextOwnerToken !== null) {
+          await (deps.retryBackoffForTest ?? sleep)(backoffDelayMs(attempt));
+          if (await options.stillAdmitted()) {
+            attemptOwnerToken = nextOwnerToken;
+            continue;
+          }
+        }
       }
 
       persistLastRunTime(connectorId, connectorInstanceId, Date.now());
@@ -1475,39 +1719,43 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // login credential exists; the connector can still reuse/repair the browser
   // session according to its automation policy.
   //
-  // Returns EITHER the resolved env OR a terminal RunRecord (`earlyReturn`) that
-  // launchRun must hand to recordAndNotify. Behavior-preserving extraction: the
-  // resolver call, persistLastRunTime, isManual/ownerRepairCode branching,
-  // markNeedsHuman, and both record builders are moved verbatim; recordAndNotify
-  // is still invoked exactly once by launchRun on the returned record.
+  // Returns EITHER the resolved env OR the resolver's failure. launchRun applies
+  // the failure (`recordCredentialFailure`) only after its final admission guard,
+  // and hands the resulting record to recordAndNotify exactly once.
   async function resolveLaunchCredentials(
     connectorId: string,
     connectorInstanceId: string,
-    ownerSubjectId: string,
-    isManual: boolean
-  ): Promise<{ env: Record<string, string> | null } | { earlyReturn: RunRecord }> {
+    ownerSubjectId: string
+  ): Promise<{ env: Record<string, string> | null } | { failure: unknown }> {
     if (!resolveStaticSecretRunEnv) {
       return { env: null };
     }
     try {
       return { env: await resolveStaticSecretRunEnv({ connectorId, connectorInstanceId, ownerSubjectId }) };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      persistLastRunTime(connectorId, connectorInstanceId, Date.now());
-      const ownerRepairCode = ownerRepairCredentialCode(err);
-      if (!isManual && ownerRepairCode) {
-        markNeedsHuman(connectorId, connectorInstanceId);
-        return {
-          earlyReturn: buildCredentialResolutionOwnerActionSkip(
-            connectorId,
-            ownerRepairCode,
-            message,
-            connectorInstanceId
-          ),
-        };
-      }
-      return { earlyReturn: buildCredentialResolutionFailure(connectorId, message, connectorInstanceId) };
+      // Pure: the lookup may have been abandoned by a stop or disable, so the
+      // caller applies the failure's side effects only after its final guard.
+      return { failure: err };
     }
+  }
+
+  // Applies the side effects of a credential failure (cadence stamp, needs-human
+  // flag) and builds its record. Synchronous, so no guard can drop the dispatch
+  // between the effects.
+  function recordCredentialFailure(
+    connectorId: string,
+    connectorInstanceId: string,
+    isManual: boolean,
+    err: unknown
+  ): RunRecord {
+    const message = err instanceof Error ? err.message : String(err);
+    persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+    const ownerRepairCode = ownerRepairCredentialCode(err);
+    if (!isManual && ownerRepairCode) {
+      markNeedsHuman(connectorId, connectorInstanceId);
+      return buildCredentialResolutionOwnerActionSkip(connectorId, ownerRepairCode, message, connectorInstanceId);
+    }
+    return buildCredentialResolutionFailure(connectorId, message, connectorInstanceId);
   }
 
   async function admitScheduledRunConnection(
@@ -1576,51 +1824,74 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean } = {}
-  ): Promise<RunRecord> {
+    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+  ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
     if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
-      return Promise.resolve(
-        recordAndNotify(
-          buildCredentialResolutionFailure(
-            connectorId,
-            "scheduler ownerSubjectId is required and must be nonblank",
-            connectorInstanceId
-          )
-        )
+      const failure = buildCredentialResolutionFailure(
+        connectorId,
+        "scheduler ownerSubjectId is required and must be nonblank",
+        connectorInstanceId
+      );
+      // A configuration fault, but still a record written by the dispatch: an
+      // automatic one writes it only while it is valid.
+      return scheduledLaunchAdmitted(isManual, options.ticket).then((admitted) =>
+        admitted ? recordAndNotify(failure) : null
       );
     }
     return launchRunWithValidatedOwner(schedule, isManual, automationPolicy, options);
+  }
+
+  // Admission of an AUTOMATIC launch, run immediately before the run is created
+  // or the controller is called: the ticket must still be valid (scheduler
+  // running, schedule enabled under the same generation). Manual runs are never
+  // gated: the owner asked for them now. A launch with no ticket was not
+  // dispatched by a scheduler tick and has no generation to compare.
+  function scheduledLaunchAdmitted(isManual: boolean, ticket: DispatchTicket | undefined): Promise<boolean> {
+    if (isManual || !ticket) {
+      return Promise.resolve(true);
+    }
+    return dispatchStillValid?.(ticket) ?? Promise.resolve(true);
   }
 
   async function launchRunWithValidatedOwner(
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean } = {}
-  ): Promise<RunRecord> {
+    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+  ): Promise<RunRecord | null> {
     const recoveryOnly = options.recoveryOnly === true;
+    const { ticket } = options;
+    // Each await below is a gap in which the scheduler may be stopped or
+    // replaced; an invalidated automatic dispatch is dropped with no run, no
+    // record and no retry.
+    const stillAdmitted = (): Promise<boolean> => scheduledLaunchAdmitted(isManual, ticket);
     const {
       connectorId,
       connectorInstanceId = connectorId,
       connectorPath,
       manifest,
-      ownerToken,
       ownerSubjectId,
-      grantAccessMode = "continuous",
     } = schedule;
-    const persistState = grantAccessMode !== "single_use";
 
     try {
       await admitScheduledRunConnection(connectorId, connectorInstanceId, ownerSubjectId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return recordAndNotify(buildRunAdmissionFailure(connectorId, message, connectorInstanceId));
+      return (await stillAdmitted())
+        ? recordAndNotify(buildRunAdmissionFailure(connectorId, message, connectorInstanceId))
+        : null;
+    }
+    if (!(await stillAdmitted())) {
+      return null;
     }
 
-    const credentials = await resolveLaunchCredentials(connectorId, connectorInstanceId, ownerSubjectId, isManual);
-    if ("earlyReturn" in credentials) {
-      return recordAndNotify(credentials.earlyReturn);
+    const credentials = await resolveLaunchCredentials(connectorId, connectorInstanceId, ownerSubjectId);
+    if (!(await stillAdmitted())) {
+      return null;
+    }
+    if ("failure" in credentials) {
+      return recordAndNotify(recordCredentialFailure(connectorId, connectorInstanceId, isManual, credentials.failure));
     }
     const staticSecretEnv = credentials.env;
 
@@ -1630,7 +1901,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       isManual,
       currentRunIdBox
     );
-
+    if (!(await stillAdmitted())) {
+      return null;
+    }
     // ── Restart-race guard: managed connector with no routing seam → DEFER ────
     //
     // A managed (browser-surface-leased) connector MUST run through
@@ -1653,6 +1926,15 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return recordAndNotify(
         buildBrowserSurfaceUnavailableSkip(connectorId, "surface_routing_unavailable", connectorInstanceId)
       );
+    }
+
+    // The schedule's own token was minted when the schedule was built and may have expired or been
+    // revoked since; each run asks for a live one, as a run started by the owner does. This comes after the
+    // deferral above, so a tick that will not run mints nothing, and the mint is one more await in which the
+    // scheduler may have been stopped or the schedule disabled.
+    const ownerToken = await ownerTokenForRun(ownerSubjectId, schedule.ownerToken);
+    if (!(await stillAdmitted())) {
+      return null;
     }
 
     // ── Managed-connector scheduled run: route through controller.runNow ──────
@@ -1683,7 +1965,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     // from within the scheduler. Both guards stay intact.
     if (runManagedConnectorViaController && !isManual) {
       // Null return means connector is not managed — fall through to runWithRetries.
-      const managedRunOptions: { maxRetries?: number; recoveryOnly?: boolean } = { recoveryOnly };
+      const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { recoveryOnly, stillAdmitted };
+      if (ticket) {
+        managedRunOptions.ticket = ticket;
+      }
       if (schedule.maxRetries !== undefined) {
         managedRunOptions.maxRetries = schedule.maxRetries;
       }
@@ -1695,6 +1980,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         ownerSubjectId,
         managedRunOptions
       );
+      if (managed === MANAGED_DISPATCH_DROPPED) {
+        return null;
+      }
       if (managed !== null) {
         return managed;
       }
@@ -1709,6 +1997,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorId,
       connectorInstanceId,
       connectorPath,
+      ...(ingestRetrySleepForTest ? { ingestRetrySleep: ingestRetrySleepForTest } : {}),
       manifest,
       onInteraction: wrappedInteraction,
       onProgress: () => {
@@ -1717,17 +2006,17 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       onStarted: (run) => {
         currentRunIdBox.value = typeof run?.run_id === "string" ? run.run_id : null;
       },
+      ...(onConnectorSpawnedForTest ? { onConnectorSpawnedForTest } : {}),
       ownerSubjectId,
       ownerToken,
-      persistState,
       recoveryOnly,
       referenceBaseUrl,
       rsUrl,
       state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,
-    });
+    }, { stillAdmitted, ticket });
   }
 
-  return { launchRun };
+  return { launchRun: launchRun as RunExecutor["launchRun"] };
 }

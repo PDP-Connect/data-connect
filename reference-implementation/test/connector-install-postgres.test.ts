@@ -20,7 +20,11 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { acquireDirectoryLock } from "../server/connector-install/directory-lock.ts";
 import { ConnectorInstallTimeoutError, createConnectorInstallStore } from "../server/connector-install/index.ts";
-import { connectorInstanceAdvisoryLockKey } from "../server/connector-instance-write-coordinator.ts";
+import {
+  __setConnectorInstanceWritePhaseHookForTest,
+  connectorInstanceAdvisoryLockKey,
+  connectorInstanceWriteCoordinatorStatsForTests,
+} from "../server/connector-instance-write-coordinator.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { postgresRepairRecordDerivedColumnsPage, recordDerivedColumnsStream } from "../server/postgres-records.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -41,11 +45,14 @@ import {
   GMAIL_INSTALL_VERSION,
   gmailInstallService,
   installedGmail,
+  previousGmail,
   seedMigratedGmail as seedGmail,
+  shippedGmail,
 } from "./helpers/connector-install-gmail-fixture.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const INSTANCES = ["cin_gmail_primary", "cin_gmail_work"] as const;
 const RECORDS_PER_STREAM = 40;
@@ -97,7 +104,6 @@ async function withPostgres(name: string, body: (databaseUrl: string) => Promise
       closeConnections: closePostgresStorage,
       connectionString: POSTGRES_URL,
       databaseName: `pdpp_test_install_${name}_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -171,6 +177,42 @@ function installFenceIsFree(dataDir: string): boolean {
     return false;
   }
 }
+
+test("PostgreSQL: repeating Add preserves the single registration and completed repair", { skip: POSTGRES_SKIP }, async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-install-pg-"));
+  try {
+    await withPostgres("add_repeat", async () => {
+      await seedGmail({ instances: INSTANCES, recordsPerStream: 0 });
+      let repair: Promise<unknown> | undefined;
+      const service = gmailInstallService(dataDir, { onRepair: (started) => { repair = started; } });
+      const installed = await service.install(CONNECTOR_ID, digest, "add");
+      assert.ok(repair);
+      await repair;
+
+      const registration = () => postgresQuery<{ version: string; registrations: string }>(
+        `SELECT manifest->>'version' AS version,
+            (SELECT count(*) FROM connector_accepted_declarations WHERE connector_id = $1 AND declaration_version = $2)::text AS registrations
+           FROM connectors WHERE connector_id = $1`,
+        [CONNECTOR_ID, GMAIL_INSTALL_VERSION]
+      ).then(({ rows }) => rows);
+      const repairs = () => postgresQuery(
+        `SELECT
+           (SELECT count(*) FROM record_derived_repair_pending WHERE connector_id = $1)::text AS pending,
+           (SELECT sum(revision) FROM search_index_dirty WHERE connector_id = $1)::text AS index_revision,
+           (SELECT sum(manifest_generation) FROM connector_instances WHERE connector_id = $1)::text AS generation`,
+        [CONNECTOR_ID]
+      ).then(({ rows }) => rows);
+      const repairState = await repairs();
+      assert.equal(repairState[0]?.pending, "0");
+
+      assert.deepEqual(await service.install(CONNECTOR_ID, digest, "add"), installed);
+      assert.deepEqual(await registration(), [{ registrations: "1", version: GMAIL_INSTALL_VERSION }]);
+      assert.deepEqual(await repairs(), repairState);
+    });
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
 
 /** Requests for the advisory lock `key` (a signed bigint) that wait for another session. */
 async function advisoryLockWaiters(key: string): Promise<number> {
@@ -399,12 +441,12 @@ test(
     try {
       await withSmallBulkStatementTimeout(() =>
         withPostgres("large", async () => {
-          // The registry is already at the version being installed, with no
-          // install record: what three failed chatgpt installs left on prod.
+          // The registry holds the manifest an older server left, so the install
+          // changes the fields the index derives from and queues the backfill.
           await seedGmail({
             instances: ["cin_gmail_large"],
             recordsPerStream: LARGE_RECORDS_PER_STREAM,
-            registered: installedGmail,
+            registered: previousGmail,
           });
           await slowSemanticInserts();
           const service = gmailInstallService(dataDir, {
@@ -809,6 +851,112 @@ test(
 );
 
 test(
+  "PostgreSQL: a repair stopped while it waits for write admission does no page work once admitted",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    await withPostgres("repairadmit", async () => {
+      const instance = "cin_gmail_admit";
+      await seedGmail({ instances: [instance], recordsPerStream: 3, registered: installedGmail });
+      await withPostgresTransaction((client) =>
+        markRecordDerivedRepairPendingPostgres(
+          client,
+          { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" },
+          new Date().toISOString()
+        )
+      );
+      const admitted = deferred();
+      const release = deferred();
+      const controller = new AbortController();
+      const pages: string[] = [];
+      // The cut: the repair holds the instance's write turn but has not yet run its page, which is where an
+      // abort that lands while a repair waits for its turn has to be seen.
+      __setConnectorInstanceWritePhaseHookForTest(async (stage, context) => {
+        if (stage === "after_acquire" && context.connectorInstanceId === instance) {
+          admitted.resolve();
+          await release.promise;
+        }
+      });
+      __setRecordDerivedRepairHookForTest((point, scope) => {
+        if (point === "before-page") pages.push(scope.stream);
+      });
+      try {
+        const round = runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, signal: controller.signal });
+        await within(admitted.promise, 10_000, "the repair's write admission");
+        // The install's bound passes while the repair waits: the next install may start now.
+        controller.abort(new Error("repair stopped at its bound"));
+        const result = await within(round, 30_000, "stopped column repair round");
+        assert.equal(result.completed, 0);
+        release.resolve();
+        // The abandoned callback now holds its turn: let it run to the end.
+        const settleBy = Date.now() + 10_000;
+        while (connectorInstanceWriteCoordinatorStatsForTests().activeWriters > 0) {
+          assert.ok(Date.now() < settleBy, "the admitted callback never finished");
+          await new Promise((settle) => setTimeout(settle, 10));
+        }
+        assert.deepEqual(pages, [], "no page was started after the stop");
+      } finally {
+        release.resolve();
+        __setConnectorInstanceWritePhaseHookForTest(null);
+        __setRecordDerivedRepairHookForTest(null);
+      }
+    });
+  }
+);
+
+test(
+  "PostgreSQL: a repair page stuck on a locked row ends at its statement bound and does not hold the repair for ever",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    await withPostgres("repairstuck", async () => {
+      const instance = "cin_gmail_stuck";
+      await seedGmail({ instances: [instance], recordsPerStream: 3, registered: installedGmail });
+      await withPostgresTransaction((client) =>
+        markRecordDerivedRepairPendingPostgres(
+          client,
+          { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" },
+          new Date().toISOString()
+        )
+      );
+      const lockHeld = deferred();
+      const release = deferred();
+      // Another session holds a row the page must update, as a long write would.
+      const holder = withPostgresTransaction(async (client) => {
+        await client.query(
+          "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = 'messages' FOR UPDATE",
+          [instance]
+        );
+        lockHeld.resolve();
+        await release.promise;
+      });
+      const previous = process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+      process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = "300";
+      try {
+        await lockHeld.promise;
+        const startedAt = Date.now();
+        const result = await within(
+          runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID }),
+          20_000,
+          "column repair round over a locked row"
+        );
+        assert.equal(result.failed, 1, "the stuck page is a failure the sweep retries, not a hang");
+        assert.ok(Date.now() - startedAt < 10_000, "it ended at the statement bound");
+        const row = await postgresQuery<{ attempts: number; last_error: string | null }>(
+          "SELECT attempts, last_error FROM record_derived_repair_pending WHERE connector_instance_id = $1",
+          [instance]
+        );
+        assert.equal(Number(row.rows[0]?.attempts), 1);
+        assert.ok(row.rows[0]?.last_error, "the stop is visible on the durable row");
+      } finally {
+        if (previous === undefined) delete process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+        else process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = previous;
+        release.resolve();
+        await holder.catch(() => undefined);
+      }
+    });
+  }
+);
+
+test(
   "PostgreSQL: a deadline while an install waits for the lifecycle lock releases the install fence",
   { skip: POSTGRES_SKIP },
   async () => {
@@ -918,7 +1066,7 @@ test("derived chunk and its progress cursor roll back together", {
   await withPostgres("gap_chunk_atomic", async () => {
     const instance = "cin_gap_chunk";
     const sibling = "cin_gap_chunk_sibling";
-    await seedGmail({ instances: [instance, sibling], recordsPerStream: 3 });
+    await seedGmail({ instances: [instance, sibling], recordsPerStream: 3, registered: shippedGmail });
     const scope = { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" };
     await postgresQuery("DELETE FROM record_derived_repair_pending WHERE connector_id = $1", [CONNECTOR_ID]);
     await withPostgresTransaction((client) =>

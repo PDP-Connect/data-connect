@@ -25,6 +25,9 @@ import {
   getOwnerDeviceAuthorizationByUserCode,
   getOwnerDeviceAuthRowByApprovalId,
   initiateOwnerDeviceAuthorization,
+  issueFirstPartyOwnerBearer,
+  recordOwnerDeviceWrongCode,
+  reserveOwnerDeviceCodeGuess,
 } from "../auth.ts";
 
 /**
@@ -37,7 +40,9 @@ import {
  *
  * @returns {OwnerDeviceAuthStore}
  */
-export function createOwnerDeviceAuthStore(): unknown {
+export function createOwnerDeviceAuthStore({
+  requireConsoleOwnerSessionBinding = false,
+}: { requireConsoleOwnerSessionBinding?: boolean } = {}): unknown {
   return {
     /**
      * Approve an owner device-authorization and mint an owner token.
@@ -53,9 +58,43 @@ export function createOwnerDeviceAuthStore(): unknown {
     async approve(
       userCode: string,
       subjectId?: string,
-      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
+      approvalId?: string
     ): Promise<unknown> {
       return approveOwnerDeviceAuthorization(userCode, subjectId, {
+        ...(approvalId === undefined ? {} : { approvalId }),
+        ...(authorizationFence === undefined ? {} : { authorizationFence }),
+      });
+    },
+
+    /**
+     * Take one place in the owner's code-guess window (a user code typed with no approval_id), in the
+     * database, before the code is looked up. `refund` gives it back when the code was right.
+     */
+    reserveCodeGuess(ownerSubjectId: string): Promise<{ admitted: boolean; refund: () => Promise<void> }> {
+      return reserveOwnerDeviceCodeGuess(ownerSubjectId);
+    },
+
+    /**
+     * Count one wrong user code against a request, closing it on the fifth. Null when the request is no
+     * longer open to codes; otherwise whether this code closed it.
+     */
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async recordWrongCode(approvalId: string): Promise<{ closed: boolean } | null> {
+      return recordOwnerDeviceWrongCode(approvalId);
+    },
+
+    /**
+     * Issue the subject's owner bearer to a first-party machine client in
+     * one step, with no pending device request in between.
+     */
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async issueFirstPartyBearer(
+      clientId: string,
+      subjectId?: string,
+      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+    ): Promise<unknown> {
+      return issueFirstPartyOwnerBearer(clientId, subjectId, {
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
     },
@@ -87,7 +126,7 @@ export function createOwnerDeviceAuthStore(): unknown {
      */
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async exchangeDeviceCode({ clientId, deviceCode }: { clientId: string; deviceCode: string }): Promise<unknown> {
-      return exchangeOwnerDeviceCode({ clientId, deviceCode });
+      return exchangeOwnerDeviceCode({ clientId, deviceCode, requireConsoleOwnerSessionBinding });
     },
 
     /**

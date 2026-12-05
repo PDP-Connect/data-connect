@@ -13,7 +13,7 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import Database from "./helpers/sqlite-driver.ts";
 import { emitSpineEvent, type SpineEventRecord } from "../lib/spine.ts";
 import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import {
   approveGrant,
   denyGrant,
@@ -30,6 +30,7 @@ import { startServer as startServerUntyped } from "../server/index.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 // Real ingest resolves the acting owner subject from the request's bearer
 // token (`getOwnerTokenSubjectId` in server/index.ts), independent of
@@ -76,7 +77,7 @@ function fakeEchoAdmitRunConnection(): (input: {
   };
 }
 
-const REGEXP_1 = /Access Denied/;
+const REGEXP_1 = /Nothing was shared/;
 const REGEXP_2 = /view and fields are mutually exclusive/;
 const REGEXP_3 = /Unknown field: not_a_real_field/;
 const REGEXP_4 = /Unknown connector: missing_spotify_connector/;
@@ -2096,7 +2097,6 @@ test("event spine", async (t) => {
       assert.deepEqual(startedEvent.data.bindings, {
         browser: {},
         filesystem: {},
-        interactive: {},
         network: {},
       });
       assert.deepEqual(startedEvent.data.scope, {
@@ -2190,8 +2190,11 @@ rl.on('line', (line) => {
     });
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const manifest = {
+    const manifest = withFixtureSourceDeclaration({
       connector_id: "event-spine-multi-stream-checkpoint-test",
+      connector_key: "event-spine-multi-stream-checkpoint-test",
+      display_name: "Event Spine Multi-Stream Checkpoint Test",
+      protocol_version: "0.1.0",
       streams: [
         {
           name: "items",
@@ -2204,6 +2207,8 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
         {
           name: "other_items",
@@ -2216,22 +2221,11 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
       ],
       version: "0.1.0",
-    };
-    Object.assign(manifest, {
-      source_declaration: {
-        declaration_version: "event-spine-multi-stream-checkpoint-test.v1",
-        display: { name: "Event Spine Multi-Stream Checkpoint Test" },
-        protocol_version: "0.1.0",
-        publisher: { id: "https://pdpp.dev/reference-implementation/tests" },
-        source: {
-          id: "https://registry.pdpp.dev/connectors/event-spine-multi-stream-checkpoint-test",
-          kind: "connector",
-        },
-        streams: manifest.streams,
-      },
     });
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-multi-stream-commit-"));
@@ -2333,8 +2327,10 @@ rl.on('line', (line) => {
       rsPort: 0,
     });
     const asUrl = `http://localhost:${server.asPort}`;
-    const manifest = {
-      connector_id: "https://registry.pdpp.dev/connectors/event-spine-partial-checkpoint-failure-test",
+    const manifest = withFixtureSourceDeclaration({
+      connector_id: "event-spine-partial-checkpoint-failure-test",
+      connector_key: "event-spine-partial-checkpoint-failure-test",
+      display_name: "Event Spine Partial Checkpoint Failure Test",
       protocol_version: "0.1.0",
       streams: [
         {
@@ -2348,6 +2344,8 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
         {
           name: "other_items",
@@ -2360,22 +2358,11 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
       ],
       version: "0.1.0",
-    };
-    Object.assign(manifest, {
-      source_declaration: {
-        declaration_version: "event-spine-partial-checkpoint-failure-test.v1",
-        display: { name: "Event Spine Partial Checkpoint Failure Test" },
-        protocol_version: "0.1.0",
-        publisher: { id: "https://pdpp.dev/reference-implementation/tests" },
-        source: {
-          id: manifest.connector_id,
-          kind: "connector",
-        },
-        streams: manifest.streams,
-      },
     });
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-partial-checkpoint-failure-"));
@@ -2434,7 +2421,7 @@ rl.on('line', (line) => {
         return;
       }
 
-      if (req.method === "PUT" && url.pathname === `/v1/state/${encodeURIComponent(manifest.connector_id)}`) {
+      if (req.method === "PUT" && url.pathname === `/v1/state/${encodeURIComponent(canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id)}`) {
         let body = "";
         for await (const chunk of req) {
           body += chunk;
@@ -2542,7 +2529,7 @@ rl.on('line', (line) => {
 
       for (const event of [...advancedEvents, failedEvent]) {
         assert.equal(event.data.source?.kind, "connector");
-        assert.equal(event.data.source?.id, manifest.connector_id);
+        assert.equal(event.data.source?.id, canonicalConnectorKey(manifest.connector_id));
         assert.ok(
           !("connector_id" in event.data),
           `${event.event_type} should use source descriptors instead of raw connector_id`
@@ -4103,6 +4090,79 @@ rl.on('line', (line) => {
     });
   });
 
+  await t.test("legacy interaction event carries the same bounded, redacted message as the assistance event", async () => {
+    await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-display-"));
+      const connectorPath = join(tmpDir, "connector.mjs");
+      const instruction = `${"Finish the check in the browser. ".repeat(100)}Use password: hunter2 and mail dummy.person@example.test or code 123456.`;
+      writeFileSync(
+        connectorPath,
+        `
+import { createInterface } from 'readline';
+const rl = createInterface({ input: process.stdin });
+let started = false;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'START' && !started) {
+    started = true;
+    process.stdout.write(JSON.stringify({
+      type: 'INTERACTION',
+      request_id: 'int_evt_display',
+      kind: 'credentials',
+      message: ${JSON.stringify(instruction)},
+      schema: { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] }
+    }) + '\\n');
+    return;
+  }
+  if (msg.type === 'INTERACTION_RESPONSE') {
+    process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+    rl.close();
+    process.exit(0);
+  }
+});
+`,
+        "utf8"
+      );
+      try {
+        let handlerSaw = "";
+        const result = await runConnector({
+          admitRunConnection: fakeAdmitRunConnection(),
+          collectionMode: "full_refresh",
+          connectorId: spotifyManifest.connector_id,
+          connectorPath,
+          manifest: spotifyManifest,
+          onInteraction: async (interaction: unknown) => {
+            handlerSaw = String((interaction as { message: string }).message);
+            return {
+              data: { token: "x" },
+              request_id: (interaction as { request_id: string }).request_id,
+              status: "success",
+              type: "INTERACTION_RESPONSE",
+            };
+          },
+          ownerToken,
+          rsUrl,
+          state: null,
+        });
+        const { body: runTimeline } = await fetchJson<TraceTimelineBody>(
+          `${asUrl}/_ref/runs/${encodeURIComponent(requirePathSegment(result.run_id, "result_run_id"))}/timeline`
+        );
+        const legacy = (runTimeline.data || []).find((event) => event.event_type === "run.interaction_required");
+        const structured = (runTimeline.data || []).find((event) => event.event_type === "run.assistance_requested");
+        assert.ok(legacy && structured, "expected both event shapes");
+        const legacyMessage = String(legacy.data.message);
+        assert.equal(legacyMessage, String(structured.data.message));
+        assert.ok(legacyMessage.length <= 2000, `kept ${legacyMessage.length} characters`);
+        assert.ok(!/hunter2|dummy\.person|123456/.test(legacyMessage), "sensitive markers removed");
+        assert.ok(handlerSaw.includes("hunter2"), "the handler still gets the full input");
+        assert.ok(legacy.data.schema, "legacy schema field is kept");
+      } finally {
+        rmSync(tmpDir, { force: true, recursive: true });
+      }
+    });
+  });
+
   await t.test("captures interaction timeout lifecycle events", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl, "u1");
@@ -4731,7 +4791,15 @@ rl.on('line', (line) => {
             collectionMode: "full_refresh",
             connectorId: spotifyManifest.connector_id,
             connectorPath,
-            manifest: spotifyManifest,
+            // The connector emits an otp INTERACTION. The seed declares only
+            // `credentials`, so this run's manifest also declares `otp`.
+            manifest: {
+              ...spotifyManifest,
+              capabilities: {
+                ...((spotifyManifest.capabilities as Record<string, unknown> | undefined) ?? {}),
+                human_interaction: ["credentials", "otp"],
+              },
+            },
             onInteraction: async () =>
               new Promise(() => {
                 /* intentionally waits for the page to advance */

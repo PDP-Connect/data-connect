@@ -40,6 +40,21 @@ export interface ExplorerFeedEntry {
    * so "absent" and "present but undefined" are already the same "no blob".
    */
   blobAffordance?: ExplorerBlobAffordance | undefined;
+  /** The account this record's connection is for, without the source's name in front; absent when there is none to show. */
+  accountLabel?: string | undefined;
+  /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
+  belongsToParent?: boolean | undefined;
+  /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */
+  connectionKnown?: boolean | undefined;
+  /**
+   * Whether the record itself says anything: a value in a declared title, secondary text, amount, blob or
+   * attachment field. Undefined when the stream declares none of these, or the entry is a search hit.
+   */
+  hasOwnContent?: boolean | undefined;
+  /** The fields that hold a value; used while presenting, then dropped. */
+  presentFields?: readonly string[] | undefined;
+  /** The source's own name ("ChatGPT"), never joined to an account. */
+  sourceName?: string | undefined;
   connectionDisplayName: string | null;
   connectionId: string | null;
   connectorId: string;
@@ -54,6 +69,8 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  /** The displayed event time when it is more precise than the timeline’s sort key. */
+  eventAt?: string | undefined;
   emittedAt: string;
   /**
    * Coarse presentation kind (message / money / event / titled / generic),
@@ -73,6 +90,11 @@ export interface ExplorerFeedEntry {
    * undefined" are already the same "no preview".
    */
   preview?: RecordPreview | undefined;
+  /** Whether the manifest declares human naming content or an amount, excluding identifier fields. */
+  hasNameOrAmountRole?: boolean;
+  /** Singular record noun supplied by a manifest summary for this exact stream. */
+  recordLabel?: string | undefined;
+  feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
   retrievalMode?: "lexical" | "semantic" | "hybrid";
@@ -145,6 +167,8 @@ export interface ExplorerFieldCapability {
   role?: string;
   /** Declared presentation TYPE (field_capabilities[].type) — gates formatting. */
   type?: string;
+  currency?: string;
+  currency_field?: string;
 }
 
 export interface ExplorerBlobAffordance {
@@ -193,6 +217,8 @@ export interface ExplorerWarning {
     // ("search coverage reduced") — owner-facing copy carries no engine vocabulary.
     | "search_coverage_reduced"
     | "peek_unreachable"
+    // A date window the page could not read to its end for some source: the list is a part of it, never "none".
+    | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
     | "search_cursor_unavailable";
@@ -247,6 +273,8 @@ export interface ExplorerStreamSeeAllLink {
  */
 export interface ExploreBucketRequest {
   connections: string[];
+  /** True when the chart uses its default rolling 30-day range. */
+  defaultRange: boolean;
   /** The active set-descriptor kind — carried so the client/action can re-assert the visibility gate. */
   descriptorKind: SetDescriptor["kind"];
   /**
@@ -261,6 +289,12 @@ export interface ExploreBucketRequest {
   fromSearch: boolean;
   since: string;
   streams: string[];
+  /**
+   * The IANA zone the bars are counted in: the viewer's own, so a bar's day is the day the
+   * feed files the same record under. The browser fills it in; the assembler on the server
+   * cannot know it. Part of the request key, so a changed zone loads a new series.
+   */
+  timeZone?: string;
   until: string;
 }
 
@@ -269,10 +303,9 @@ export interface RecordsExplorerData {
   activitySummary: ExplorerActivitySummary | null;
   /**
    * COMPUTED chart inputs for the DEFERRED (post-mount, client-side) over-time
-   * bucket load, or null when the chart is suppressed (search / relevance_bounded /
-   * no targets). See `ExploreBucketRequest`. The bucket aggregate counts the full
-   * corpus by month (a 3.6s scan that cannot be indexed away at all-scope), so the
-   * server component no longer awaits it on first paint — the feed renders
+   * bucket load, or null when the chart is suppressed (no source / search /
+   * relevance_bounded / no targets). See `ExploreBucketRequest`. The server
+   * component does not await the aggregate on first paint — the feed renders
    * immediately and the canvas fetches the band via the `loadExploreBuckets`
    * action when this is non-null. Null bucketRequest ⇒ no chart, no skeleton, no
    * request — exactly the prior search-suppression contract.

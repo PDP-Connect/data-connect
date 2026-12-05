@@ -12,7 +12,7 @@ from the repository root.
 | fast (heuristic) | `npm run test:fast` | Test files reachable from the changed code modules through static imports, literal `require` and `new URL(..., import.meta.url)`, ranked by import distance (default 1; `--depth N` widens). Any changed non-code file (JSON, SQL, fixtures), `package.json`, a lockfile, a `tsconfig`, the runner, hermetic guard or accounting code, or a deleted module falls back to the full suite. An added or edited test also runs the inventory tests. A static graph cannot see computed imports or paths, so this is a recall heuristic, never a merge oracle | Edit loop only | An edit to `operations/rs-records-detail/index.ts` runs 1 file (12 tests) in 1.5 s wall. `server/search.ts` selects 40 files and `server/records.ts` 139; an SQL edit falls back to all 1,190 discovered files (counts at integration cdc6b6fe2f) |
 | full, memory profile | `PDPP_TEST_PROFILE=memory-default npm test` | Every test file against the in-memory profile, inside `test-sandbox` | Before you push, and as the CI gate | Measured at 59a3fb480e (1,159 files then; 1,190 now): about 11,700 tests, 542.8 s wall, 2,769 CPU-s, 4.4 GB peak, on a 24-core host under 800% CPU (load about 26) |
 | PostgreSQL | `npm run test:postgres` | The same files against a disposable PostgreSQL 18 cluster, started for this run only, on `127.0.0.1:55447` inside the sandbox's own network namespace | Before you push a change to storage, migrations, search or records | Measured at 59a3fb480e (1,159 files): 12,072 pass, 19 skip, about 39 min at the old concurrency cap of 2. At cap 8, 80 sampled PostgreSQL files take 95 s instead of 256 s (see `docs/gate-concurrency.md`) |
-| CI | pull request and push to `main` | The memory profile is the required RI gate. The PostgreSQL lane runs nightly in `.github/workflows/reference-implementation-postgres.yml`. Mutation testing is advisory and diff-aware. `test-scratch-lifecycle` checks the scratch-directory code | Reference-impacting PRs, excluding PRs into `testeng/integration`; nightly for PostgreSQL | Memory gate: test step 1,159 s, job about 21.6 min p50 on success. Nightly PostgreSQL: 12,140 tests, 0 failures, 32.6 min |
+| CI | pull request and push to `main` | The memory profile is the required RI gate. The PostgreSQL lane runs nightly, on every PR into `integration` and on every push to `integration`, in `.github/workflows/reference-implementation-postgres.yml`. Mutation testing is advisory and diff-aware. `test-scratch-lifecycle` checks the scratch-directory code | Reference-impacting PRs, excluding PRs into `testeng/integration`; nightly for PostgreSQL | Memory gate: test step 1,159 s, job about 21.6 min p50 on success. Nightly PostgreSQL: 12,140 tests, 0 failures, 32.6 min |
 
 CI sets `TEST_SANDBOX_DISABLE=1`, because the hosted VM is the isolation boundary. The PostgreSQL lane
 installs pgvector 0.8.7 from PGDG and runs a 300 s idle watchdog. Pull requests into
@@ -33,11 +33,13 @@ server has none, unpack the package and name its root. This works on PostgreSQL 
 root access:
 
 ```
-(mkdir -p ~/.tmp/pgvector && cd ~/.tmp/pgvector &&
+export PGVECTOR_ROOT="$(mktemp -d)"
+(cd "$PGVECTOR_ROOT" &&
   apt-get download postgresql-18-pgvector &&
   dpkg-deb -x postgresql-18-pgvector_*.deb .)
-# then, from reference-implementation/:
-PDPP_TEST_PGVECTOR_ROOT=$HOME/.tmp/pgvector npm run test:postgres
+# from reference-implementation/:
+PDPP_TEST_PGVECTOR_ROOT="$PGVECTOR_ROOT" npm run test:postgres
+rm -rf "$PGVECTOR_ROOT"   # when done
 ```
 
 The path must be absolute. `scripts/test-postgres-private.sh` points the private cluster's
@@ -93,8 +95,11 @@ diagnostics tree:
   The inventory test (`test/postgres-template-eligibility-inventory.test.ts`) fails if it is not.
 - Run every test command through `test-sandbox` or `test-receipt` on a shared host. The `npm`
   scripts above already do.
-- Never point a test at a shared or production database. The PostgreSQL tests accept only a database
-  the runner made and stamped with the guard sentinel.
+- The PostgreSQL tests require the dedicated loopback listener, a test database name, and the
+  sentinel stamped by test provisioning. Import the admitted URLs from
+  `test/helpers/postgres-test-urls.ts` before writing to a configured database. This applies when
+  running a file directly too. The private CI cluster provisions its primary and restore databases
+  before starting the runner.
 - No automatic retries. A flaky test is a bug: find the cause and fix it.
 
 ## Regression tests for correctness gaps
@@ -120,7 +125,7 @@ Since `test-sandbox` c1ae39d, `/tmp` paths passed as arguments are visible insid
 may live in `/tmp`.
 - New PG test file: register it in `scripts/postgres-template-eligibility.ts` (eligible if it only uses
   Postgres as seeded data; cold-required if it observes bootstrap or migration), update the counts in
-  `PG-PROFILE-51-REPORT.md`, and run `test/postgres-template-eligibility-inventory.test.ts` before the PR.
+  [`docs/260906-pg-profile-51-report.md`](../docs/260906-pg-profile-51-report.md), and run `test/postgres-template-eligibility-inventory.test.ts` before the PR.
   Then run `npm run test:postgres` once: it is the check that the file works under the runner.
 
 What the pass found (real product bugs, each fixed with its test):

@@ -18,10 +18,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../server-checks/page.tsx`;
 
 const CONNECT_AGENT_CARD_RE = /ConnectAgentCard/;
-const TOKENS_LINK_RE = /href="\/deployment\/tokens"/;
 
 test("deployment page does not repeat the connect-an-AI-app card", async () => {
   // The card is just an MCP URL with a copy button, and /connect already
@@ -31,10 +30,28 @@ test("deployment page does not repeat the connect-an-AI-app card", async () => {
   assert.doesNotMatch(src, CONNECT_AGENT_CARD_RE);
 });
 
-test("deployment page links to the tokens issuance surface", async () => {
-  // The Tokens link in the page header is how an operator navigates from
-  // deployment diagnostics to the owner-token issuance flow (the path for
-  // trusted local agents).
+test("deployment page leaves the sibling links to For developers and goes back through it", async () => {
+  // The pages for someone who runs a server are listed once, on /settings/developers.
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, TOKENS_LINK_RE);
+  assert.doesNotMatch(src, /href="\/server-checks\/access-for-scripts-and-tools"/);
+  assert.match(src, /developersTrail\(\{ label: "Server checks" \}\)/);
+});
+
+test("server page leads with reachability and folds diagnostics under Details", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  // Brief settings-pages, decision 2: plain server status comes before the checks and technical details.
+  // Settings repair brief, decision 1: reachability comes from the browser-side address check.
+  assert.ok(src.includes('title="Server checks"'));
+  assert.doesNotMatch(src, /The server is reachable/);
+  assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
+  assert.doesNotMatch(src, /<details/);
+  // GRAMMAR.md 1: the page kind draws the Technical details foot.
+  assert.match(src, /technical="\/server-checks\/technical"/);
+});
+
+test("the Details fold opens when the rebuild action returns, so its result is seen", async () => {
+  // RAISE-RULES.md 6: a failed action shows its sentence; the rebuild notice and
+  // error render inside Details, so the fold must open on ?notice= / ?error=.
+  const src = await readFile(`${HERE}../server-checks/technical/page.tsx`, "utf8");
+  assert.match(src, /open=\{\s*Boolean\(params\.error\) \|\| params\.notice === "dataset_summary_rebuilt"\s*\}/);
 });

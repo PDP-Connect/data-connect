@@ -33,7 +33,8 @@ import { join } from "node:path";
 // because a recovered gap means the detail was obtained rather than missing.
 import test from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
-import { type RuntimeRunConnectorResult, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
@@ -41,6 +42,7 @@ import {
   admitOwnerRunConnection,
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 /**
  * `server/index.ts` now exposes the migrated server surface. This test keeps
@@ -221,33 +223,36 @@ async function issueOwnerToken(asUrl: string): Promise<string> {
   return body.access_token;
 }
 
-const MANIFEST = {
-  connector_id: "chatgpt-recovered-regression",
-  display_name: "ChatGPT Recovered-Gap Regression",
-  manifest_uri: "https://sources.example/chatgpt-recovered-regression",
-  protocol_version: "0.1.0",
-  streams: [
-    {
-      name: "conversations",
-      primary_key: ["id"],
-      schema: { properties: { id: { type: "string" }, title: { type: "string" } }, required: ["id"], type: "object" },
-      selection: { fields: true, resources: true },
-      semantics: "append_only",
-    },
-    {
-      name: "messages",
-      primary_key: ["id"],
-      schema: {
-        properties: { conversation_id: { type: "string" }, id: { type: "string" } },
-        required: ["id"],
-        type: "object",
+const MANIFEST = withFixtureSourceDeclaration(
+  {
+    connector_id: "chatgpt-recovered-regression",
+    display_name: "ChatGPT Recovered-Gap Regression",
+    manifest_uri: "https://sources.example/chatgpt-recovered-regression",
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        name: "conversations",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" }, title: { type: "string" } }, required: ["id"], type: "object" },
+        selection: { fields: true, resources: true },
+        semantics: "append_only",
       },
-      selection: { fields: true, resources: true },
-      semantics: "append_only",
-    },
-  ],
-  version: "1.0.0",
-};
+      {
+        name: "messages",
+        primary_key: ["id"],
+        schema: {
+          properties: { conversation_id: { type: "string" }, id: { type: "string" } },
+          required: ["id"],
+          type: "object",
+        },
+        selection: { fields: true, resources: true },
+        semantics: "append_only",
+      },
+    ],
+    version: "1.0.0",
+  },
+  { sourceId: "https://sources.example/chatgpt-recovered-regression" }
+);
 
 type RuntimeManifest = Parameters<typeof runConnector>[0]["manifest"];
 

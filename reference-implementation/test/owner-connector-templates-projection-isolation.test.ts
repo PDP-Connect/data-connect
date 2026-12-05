@@ -68,7 +68,7 @@ interface CapturedRoute {
   handler: (req: unknown, res: { json: (body: unknown) => unknown }) => unknown;
 }
 
-function mountAndCaptureHandler(manifests: Record<string, unknown>[]): CapturedRoute {
+function mountAndCaptureHandler(manifests: Record<string, unknown>[], failId?: string): CapturedRoute {
   const byId = new Map(manifests.map((manifest) => [String(manifest.connector_id), manifest]));
   let captured: CapturedRoute["handler"] | null = null;
   const app = {
@@ -87,8 +87,13 @@ function mountAndCaptureHandler(manifests: Record<string, unknown>[]): CapturedR
     },
     listRegisteredConnectorIds: async () => Array.from(byId.keys()),
     projectStorageDisplayName: (displayName) => displayName ?? null,
+    readinessResolver: { resolve: async () => assert.fail("unexpected readiness read"), resolveMany: async () => [] },
     requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
     requireToken: (...args: unknown[]) => (args[2] as () => void)(),
+    resolveDeploymentEnv: async (manifest) => {
+      if (manifest.connector_id === failId) throw new Error("private settings error");
+      return process.env;
+    },
     resolveResource: () => "http://localhost",
   });
   assert.ok(captured, "route handler must be captured");
@@ -126,4 +131,21 @@ test("all-valid manifests project without loss (pass-after baseline)", async () 
 
   const keys = data.map((item) => item.connector_key).sort((left, right) => left.localeCompare(right));
   assert.deepEqual(keys, ["valid-one", "valid-two"]);
+});
+
+
+test("a failed settings read affects only its own template", async () => {
+  const provider = { ...OTHER_VALID_MANIFEST, capabilities: { ...OTHER_VALID_MANIFEST.capabilities, auth: { kind: "oauth", deployment_config: ["TEST_PROVIDER_REQUIRED_SETTING"] } }, runtime_requirements: { bindings: { network: { required: true } } }, setup: {} };
+  const { handler } = mountAndCaptureHandler([VALID_MANIFEST, provider], "valid-one");
+  const body = await invoke(handler) as { data: Array<{ connector_key: string; setup_plan: { deployment_readiness: { state: string; reason?: string }; support_state: string } }> };
+  assert.equal(body.data.length, 2);
+  const failed = body.data.find((row) => row.connector_key === "valid-one");
+  const other = body.data.find((row) => row.connector_key === "valid-two");
+  assert.ok(failed);
+  assert.ok(other);
+  assert.equal(failed.setup_plan.deployment_readiness.state, "unchecked");
+  assert.equal(failed.setup_plan.deployment_readiness.reason, "settings_read_failed");
+  assert.equal(failed.setup_plan.support_state, "unchecked");
+  assert.equal(other.setup_plan.deployment_readiness.state, "needs_config");
+  assert.doesNotMatch(JSON.stringify(body), /private settings error/);
 });

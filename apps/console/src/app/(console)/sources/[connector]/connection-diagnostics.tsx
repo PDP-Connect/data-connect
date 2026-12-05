@@ -1,10 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { TechnicalDisclosure } from "../../components/page-kinds.tsx";
+import { UNKNOWN_GAP_SENTENCE } from "../../lib/gap-reason-sentence.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { CONNECTION_HEALTH_VOCABULARY, type StatusVocabulary } from "@pdpp/operator-ui/components/status-vocabularies";
+import { formatRelative } from "@pdpp/display";
 import Link from "next/link";
 import {
   pdppLocalCollectorDoctorCommand,
@@ -12,6 +15,7 @@ import {
   substituteCommandTemplate,
 } from "@/lib/pdpp-cli-command.ts";
 import {
+  coverageIsReportedCollected,
   formatCollectionRateReadout,
   formatDominantCondition,
   formatForwardDisposition,
@@ -24,10 +28,13 @@ import {
   summarizeSchedule,
 } from "../../lib/connection-evidence.ts";
 import { dispositionForInstallState } from "../../lib/connector-implementation.ts";
+import { UnknownValueCode } from "../../activity/enum-value.tsx";
+import { enumReading } from "../../lib/enum-labels.ts";
 import type {
   DeviceSourceInstance,
   RefActionRemediation,
   RefConnectionHealthSnapshot,
+  RefCoverageAsOf,
   RefLocalDeviceProgress,
   RefRenderedVerdict,
   RefSchedule,
@@ -71,6 +78,8 @@ export interface ConnectionDiagnosticsProps {
    * coverage-derived value, matching the per-stream lines.
    */
   connectorNotInstalled?: boolean;
+  /** The run the local coverage describes; the coverage chip reads "as of" its commit time. */
+  coverageAsOf?: RefCoverageAsOf | null;
   /**
    * Connection-summary local-device progress, including the count-backed
    * `outbox_counts` rollup. Used to show the scale of stuck work in the
@@ -98,6 +107,8 @@ export interface ConnectionDiagnosticsProps {
   sourceInstances: readonly DeviceSourceInstance[];
   /** Optional per-source-instance load failure, surfaced honestly. */
   sourceInstancesError: string | null;
+  /** Recovery summaries can live beside the status sentence while diagnostics stay folded. */
+  showRecoverySummary?: boolean;
 }
 
 export function ConnectionDiagnostics({
@@ -105,6 +116,7 @@ export function ConnectionDiagnostics({
   connectionId,
   connectorId,
   connectorNotInstalled = false,
+  coverageAsOf = null,
   localDeviceProgress,
   now,
   providerOrigin,
@@ -113,38 +125,24 @@ export function ConnectionDiagnostics({
   scheduleError,
   sourceInstances,
   sourceInstancesError,
+  showRecoverySummary = true,
 }: ConnectionDiagnosticsProps) {
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
-  const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
-    hasDeviceLocalRemediation,
-    localDeviceProgress,
-    sourceInstances,
-  });
-  // Progressive disclosure for detail-gap recovery: when durable recoverable
-  // work exists, show the typed recovery step, progress floor counts, next
-  // eligible attempt, and the blocker behind the source row (design D11). Pure
-  // view-model; no credentials, payloads, provider URLs, or selectors.
-  //
-  // The server-supplied `now` arms the stall watchdog (design D8): eligible
-  // recovery work whose latest attempt floor is older than the cadence window,
-  // with no active run, reads as a system condition instead of endless "catching
-  // up". A future floor is a live cooldown, never a stall, so a healthy queue is
-  // unaffected.
-  const recoveryPanel =
-    connectionHealth && hasRecoverableWork(connectionHealth.detail_gap_backlog)
-      ? buildRecoveryPanelViewModel(renderedVerdict, connectionHealth, {
-          cadenceWindowMs: RECOVERY_STALL_CADENCE_MS,
-          now,
-        })
-      : null;
   return (
     <Section
       description="Technical detail for troubleshooting. Anything nothing has measured yet reads &quot;not measured&quot;, never a guess."
       title="Diagnostics"
     >
       {renderedVerdict ? <RenderedVerdictSummary verdict={renderedVerdict} /> : null}
-      {recoveryPanel ? <RecoveryPanel model={recoveryPanel} /> : null}
-      {backgroundDrain ? <BackgroundLocalDeviceDrainPanel summary={backgroundDrain} /> : null}
+      {showRecoverySummary ? (
+        <ConnectionRecoverySummary
+          connectionHealth={connectionHealth}
+          localDeviceProgress={localDeviceProgress}
+          now={now}
+          renderedVerdict={renderedVerdict}
+          sourceInstances={sourceInstances}
+        />
+      ) : null}
       <details
         className="group border-border/70 border-y"
         data-testid="diagnostics-details"
@@ -163,6 +161,7 @@ export function ConnectionDiagnostics({
               connectionId={connectionId}
               connectorId={connectorId}
               connectorNotInstalled={connectorNotInstalled}
+              coverageAsOf={coverageAsOf}
               localDeviceProgress={localDeviceProgress}
               providerOrigin={providerOrigin}
               renderedVerdict={renderedVerdict}
@@ -187,6 +186,74 @@ export function ConnectionDiagnostics({
       </details>
     </Section>
   );
+}
+
+type ConnectionRecoverySummaryProps = Pick<
+  ConnectionDiagnosticsProps,
+  "connectionHealth" | "localDeviceProgress" | "now" | "renderedVerdict" | "sourceInstances"
+>;
+
+export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps) {
+  const { connectionHealth, localDeviceProgress, now, renderedVerdict, sourceInstances } = props;
+  const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
+  const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
+    hasDeviceLocalRemediation,
+    localDeviceProgress,
+    sourceInstances,
+  });
+  // Progressive disclosure for detail-gap recovery: when durable recoverable
+  // work exists, show the typed recovery step, progress floor counts, next
+  // eligible attempt, and the blocker behind the source row (design D11). Pure
+  // view-model; no credentials, payloads, provider URLs, or selectors.
+  //
+  // The server-supplied `now` arms the stall watchdog (design D8): eligible
+  // recovery work whose latest attempt floor is older than the cadence window,
+  // with no active run, reads as a system condition instead of endless "catching
+  // up". A future floor is a live cooldown, never a stall, so a healthy queue is
+  // unaffected.
+  const recoveryPanel =
+    connectionHealth && hasRecoverableWork(connectionHealth.detail_gap_backlog)
+      ? buildRecoveryPanelViewModel(renderedVerdict, connectionHealth, {
+          cadenceWindowMs: RECOVERY_STALL_CADENCE_MS,
+          now,
+        })
+      : null;
+  return (
+    <>
+      {recoveryPanel ? <RecoveryPanel model={recoveryPanel} /> : null}
+      {backgroundDrain ? <BackgroundLocalDeviceDrainPanel summary={backgroundDrain} /> : null}
+    </>
+  );
+}
+
+export function ConnectionDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">) {
+  const verdictRemediation = primaryOwnerActionRemediation(renderedVerdict);
+  const remediation = summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress) ?? (verdictRemediation?.commands.length ? { label: verdictRemediation.label, reason: null, scale: null } : null);
+  if (!remediation) return null;
+  return <OutboxStallRemediationPanel
+    connectionId={connectionId}
+    connectorId={connectorId}
+    hostLabels={boundHostLabels(sourceInstancesForRecovery(sourceInstances, connectionId))}
+    plain
+    providerOrigin={providerOrigin}
+    remediation={remediation}
+    sourceInstanceId={recoverySourceInstanceId(sourceInstances, connectionId)}
+    verdictRemediation={primaryOwnerActionRemediation(renderedVerdict)}
+  />;
+}
+
+export function hasDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">): boolean {
+  const remediation = primaryOwnerActionRemediation(renderedVerdict);
+  if (!remediation) return Boolean(summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress));
+  return remediation.commands.some((command) => substituteCommandTemplate(command.command_template, {
+    connectionId, connectorId, providerUrl: providerOrigin, sourceInstanceId: recoverySourceInstanceId(sourceInstances, connectionId),
+  }) !== null);
+}
+
+function recoveryTimeLabel(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : formatRelative(date, Date.now());
 }
 
 interface BackgroundLocalDeviceDrain {
@@ -231,39 +298,24 @@ function summarizeBackgroundLocalDeviceDrain({
 function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocalDeviceDrain }) {
   const hostPhrase =
     summary.hostLabels.length === 0
-      ? "the local host"
-      : `the local host${summary.hostLabels.length === 1 ? "" : "s"} (${summary.hostLabels.join(", ")})`;
+      ? "the computer that holds this data"
+      : `the computer${summary.hostLabels.length === 1 ? "" : "s"} that hold${summary.hostLabels.length === 1 ? "s" : ""} this data (${summary.hostLabels.join(", ")})`;
   return (
-    <div
-      className="mb-3 flex flex-col gap-1.5 border border-border/70 bg-muted/30 px-3 py-2"
-      data-testid="diagnostics-background-drain"
-    >
-      <p className="pdpp-caption font-medium text-foreground">Uploading from the local host</p>
+    <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-testid="diagnostics-background-drain">
+      <p className="pdpp-caption font-medium text-foreground">Saved uploads waiting to send</p>
       <p className="pdpp-caption text-muted-foreground">
-        The collector on {hostPhrase} is sending saved work in the background. No dashboard action is needed while this
-        count is going down.
+        DataConnect on {hostPhrase} has uploads waiting to send.
       </p>
       <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-background-drain-scale">
-        Queued uploads: {summary.pending.toLocaleString()}
-        {summary.total && summary.total > summary.pending ? ` of ${summary.total.toLocaleString()} local rows` : ""}
+        Waiting to send: {summary.pending.toLocaleString()}
+        {summary.total && summary.total > summary.pending ? ` of ${summary.total.toLocaleString()} total uploads` : ""}
       </p>
       <p
         className="pdpp-caption text-muted-foreground tabular-nums"
         data-testid="diagnostics-background-drain-progress"
       >
-        {summary.ingestAt ? (
-          <>
-            Last upload <IcTimestamp value={summary.ingestAt} />
-          </>
-        ) : (
-          "No upload timestamp yet"
-        )}
-        {summary.heartbeatAt ? (
-          <>
-            {" · collector checked in "}
-            <IcTimestamp value={summary.heartbeatAt} />
-          </>
-        ) : null}
+        {summary.ingestAt ? `Last upload ${recoveryTimeLabel(summary.ingestAt) ?? "time unavailable"}` : "No upload yet"}
+        {summary.heartbeatAt ? ` · DataConnect there last checked in ${recoveryTimeLabel(summary.heartbeatAt) ?? "time unavailable"}` : null}
       </p>
     </div>
   );
@@ -271,17 +323,13 @@ function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocal
 
 /**
  * Source-detail recovery panel. Renders the typed recovery step, one product
- * sentence, progress floor counts, the next eligible attempt, the blocker (why
- * work is not running now), and recent non-secret evidence. A `stalled` or
- * `system_issue` step reads as a system condition — never as a retry prompt.
+ * sentence, progress floor counts, the retry-eligibility time, the blocker (why
+ * work is not running now), and recent non-secret evidence. A stalled or
+ * system-issue step reads as a system condition, never as an automatic retry promise.
  */
 function RecoveryPanel({ model }: { model: RecoveryPanelViewModel }) {
-  const isSystemCondition = model.step === "stalled" || model.step === "system_issue";
-  const containerClass = isSystemCondition
-    ? "mb-3 flex flex-col gap-1.5 border border-destructive/40 bg-destructive/5 px-3 py-2"
-    : "mb-3 flex flex-col gap-1.5 border border-border/70 bg-muted/30 px-3 py-2";
   return (
-    <div className={containerClass} data-recovery-step={model.step} data-testid="diagnostics-recovery-panel">
+    <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-recovery-step={model.step} data-testid="diagnostics-recovery-panel">
       <p className="pdpp-caption font-medium text-foreground" data-testid="diagnostics-recovery-sentence">
         {model.primarySentence}
       </p>
@@ -290,14 +338,15 @@ function RecoveryPanel({ model }: { model: RecoveryPanelViewModel }) {
           {model.evidence.join(" · ")}
         </p>
       ) : null}
-      {model.blocker ? (
-        <p className="pdpp-caption text-muted-foreground" data-testid="diagnostics-recovery-blocker">
-          {model.blocker}
-        </p>
-      ) : null}
       {model.nextEligibleAt ? (
         <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-recovery-next-attempt">
-          Next eligible attempt <IcTimestamp value={model.nextEligibleAt} />
+          {recoveryTimeLabel(model.nextEligibleAt) ? (
+            <>
+              Retry allowed {recoveryTimeLabel(model.nextEligibleAt)} · <IcTimestamp mode="absolute" value={model.nextEligibleAt} />
+            </>
+          ) : (
+            "Retry timing is not known"
+          )}
         </p>
       ) : null}
     </div>
@@ -420,7 +469,7 @@ function RenderedVerdictSummary({ verdict }: { verdict: RefRenderedVerdict }) {
 function boundHostLabels(sourceInstances: readonly DeviceSourceInstance[]): string[] {
   const labels: string[] = [];
   for (const source of sourceInstances) {
-    const label = source.display_name ?? source.local_binding_name;
+    const label = source.device_display_name ?? source.local_binding_name;
     if (typeof label === "string" && label.length > 0 && !labels.includes(label)) {
       labels.push(label);
     }
@@ -455,6 +504,7 @@ function ProjectedStateDiagnostics({
   connectionId,
   connectorId,
   connectorNotInstalled,
+  coverageAsOf,
   localDeviceProgress,
   providerOrigin,
   renderedVerdict,
@@ -464,6 +514,7 @@ function ProjectedStateDiagnostics({
   connectionId: string | null;
   connectorId: string | null;
   connectorNotInstalled: boolean;
+  coverageAsOf: RefCoverageAsOf | null;
   localDeviceProgress: RefLocalDeviceProgress | null;
   providerOrigin: string | null;
   renderedVerdict: RefRenderedVerdict | null;
@@ -486,7 +537,10 @@ function ProjectedStateDiagnostics({
   // local/device-backed connections (or when it carries a concrete verdict).
   // The diagnostics block already receives the connection's local-device
   // progress, so reuse it as the local-backing signal.
+  const coverageReportedCollected = coverageIsReportedCollected(connectionHealth);
   const axisChips = summarizeAxisChips(connectionHealth.axes, {
+    coverageAsOf,
+    coverageReportedCollected,
     isLocalDeviceBacked: Boolean(localDeviceProgress),
   });
   const outboxRemediation = summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress);
@@ -498,7 +552,7 @@ function ProjectedStateDiagnostics({
   // that don't send `remediation` fall back to the legacy steps below.
   const verdictRemediation = primaryOwnerActionRemediation(renderedVerdict);
   const forwardDisposition = dispositionForInstallState(
-    formatForwardDisposition(connectionHealth.forward_disposition),
+    formatForwardDisposition(connectionHealth.forward_disposition, { coverageReportedCollected }),
     connectorNotInstalled
   );
   const dominantCondition = formatDominantCondition(connectionHealth);
@@ -543,7 +597,7 @@ function ProjectedStateDiagnostics({
         {connectionHealth.reason_code ? (
           <>
             {" · "}
-            <span className="text-muted-foreground">{connectionHealth.reason_code}</span>
+            <span className="text-muted-foreground">Code: <code>{connectionHealth.reason_code}</code></span>
           </>
         ) : null}
       </p>
@@ -571,10 +625,10 @@ function ProjectedStateDiagnostics({
         </p>
       ) : null}
       {axisChips.length > 0 ? (
-        <ul className="flex flex-wrap items-center gap-1.5" data-testid="diagnostics-axes">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1" data-testid="diagnostics-axes">
           {axisChips.map((c) => (
             <li
-              className={`pdpp-caption inline-flex items-center gap-1 px-2 py-0.5 ${diagnosticsAxisChipClass(c.tone)}`}
+              className={`pdpp-caption ${diagnosticsAxisTextClass(c.tone)}`}
               data-axis-tone={c.tone}
               key={c.label}
               title={c.title}
@@ -660,10 +714,11 @@ function CollectionRateDiagnostics({ connectionHealth }: { connectionHealth: Ref
       <p className="pdpp-caption text-muted-foreground tabular-nums">{readout.ceilingLabel}</p>
       {readout.backoffLabel ? (
         <p
-          className="pdpp-caption text-[color:var(--warning)] tabular-nums"
+          className="pdpp-caption text-attention tabular-nums"
           data-testid="diagnostics-collection-rate-backoff"
         >
           {readout.backoffLabel}
+          {readout.backoffCode ? <> Code: <code className="font-mono">{readout.backoffCode}</code></> : null}
         </p>
       ) : null}
     </div>
@@ -678,10 +733,10 @@ function CollectionRateDiagnostics({ connectionHealth }: { connectionHealth: Ref
  */
 function forwardDispositionTextClass(tone: "neutral" | "success" | "warning" | "danger"): string {
   if (tone === "success") {
-    return "text-emerald-700 dark:text-emerald-300";
+    return "text-muted-foreground";
   }
   if (tone === "warning") {
-    return "text-[color:var(--warning)]";
+    return "text-attention";
   }
   if (tone === "danger") {
     return "text-destructive";
@@ -689,17 +744,17 @@ function forwardDispositionTextClass(tone: "neutral" | "success" | "warning" | "
   return "text-foreground";
 }
 
-function diagnosticsAxisChipClass(tone: "neutral" | "success" | "warning" | "danger"): string {
+function diagnosticsAxisTextClass(tone: "neutral" | "success" | "warning" | "danger"): string {
   if (tone === "success") {
-    return "border border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300";
+    return "text-muted-foreground";
   }
   if (tone === "warning") {
-    return "border border-[color:var(--warning)]/40 bg-[color:var(--warning)]/5 text-[color:var(--warning)]";
+    return "text-attention";
   }
   if (tone === "danger") {
-    return "border border-destructive/40 bg-destructive/5 text-destructive";
+    return "text-destructive";
   }
-  return "border border-muted-foreground/30 bg-muted/40 text-muted-foreground";
+  return "text-muted-foreground";
 }
 
 function ScheduleDiagnostics({
@@ -727,12 +782,12 @@ function ScheduleDiagnostics({
       </li>
       {scheduleSummary.nextAttemptLabel ? <li>{scheduleSummary.nextAttemptLabel}</li> : null}
       {scheduleSummary.backoffLabel ? (
-        <li className="text-[color:var(--warning)]" data-testid="diagnostics-backoff">
+        <li className="text-attention" data-testid="diagnostics-backoff">
           {scheduleSummary.backoffLabel}
         </li>
       ) : null}
       {scheduleSummary.ineligibilityReason ? (
-        <li className="text-[color:var(--warning)]" data-testid="diagnostics-ineligibility">
+        <li className="text-attention" data-testid="diagnostics-ineligibility">
           Ineligible: {scheduleSummary.ineligibilityReason.replace(/[_-]+/g, " ")}
         </li>
       ) : null}
@@ -785,7 +840,7 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
     <li className="px-3 py-2">
       <div className="flex flex-col gap-0.5">
         <span className="pdpp-caption font-mono text-foreground">
-          {source.display_name ?? source.local_binding_name}
+          {source.device_display_name ?? source.local_binding_name}
         </span>
         <span className="pdpp-caption text-muted-foreground tabular-nums">
           Source {source.source_instance_id}
@@ -798,7 +853,7 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
               {" · "}
               <span
                 className={
-                  source.rejected_record_count && source.rejected_record_count > 0 ? "text-[color:var(--warning)]" : ""
+                  source.rejected_record_count && source.rejected_record_count > 0 ? "text-attention" : ""
                 }
               >
                 {rejected}
@@ -807,13 +862,13 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
           ) : null}
           {source.last_ingest_at ? (
             <>
-              {" · last ingest "}
+              {" · last upload "}
               <IcTimestamp value={source.last_ingest_at} />
             </>
           ) : (
             <>
               {" · "}
-              <span data-testid="diagnostics-source-no-ingest">never ingested</span>
+              <span data-testid="diagnostics-source-no-ingest">nothing uploaded yet</span>
             </>
           )}
         </span>
@@ -821,15 +876,7 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
         <span className="pdpp-caption text-muted-foreground tabular-nums">{recordsPending}</span>
         <SourceOutboxState source={source} />
         <LocalCollectorGapDiagnostics source={source} />
-        {source.last_error ? (
-          <span
-            className="pdpp-caption text-destructive"
-            data-testid="diagnostics-source-error"
-            title={JSON.stringify(source.last_error)}
-          >
-            Last error: {formatSourceLastError(source.last_error)}
-          </span>
-        ) : null}
+        {source.last_error ? <SourceLastError error={source.last_error} /> : null}
         {/*
           The link text names the destination, not the device. It used to render
           `source.device_id` verbatim, which is an opaque identifier: a reader
@@ -851,25 +898,69 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
   );
 }
 
-/**
- * Render a source instance's structured `last_error` as one short operator
- * line. The reference reports `last_error` as a free-form object; we surface
- * the most specific human field we can find (`message`, else `reason`, else
- * `code`/`type`) and cap its length so a stalled collector shows *what* failed
- * inline — not just "Last error reported" with the detail hidden in a title.
- * The full object stays in the `title` for deeper inspection.
- */
-function formatSourceLastError(error: Record<string, unknown>): string {
+function deadLetterErrorClasses(error: Record<string, unknown>): { count: number; errorClass: string }[] {
+  if (error.kind !== "dead_letter_backlog" || !Array.isArray(error.top_dead_letter_classes)) {
+    return [];
+  }
+  return error.top_dead_letter_classes.slice(0, 5).flatMap((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return [];
+    }
+    const record = value as Record<string, unknown>;
+    const count = record.count;
+    const errorClass = typeof record.error_class === "string" ? record.error_class.trim() : "";
+    if (!errorClass || typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) {
+      return [];
+    }
+    return [{ count, errorClass: errorClass.slice(0, 160) }];
+  });
+}
+
+function SourceLastError({ error }: { error: Record<string, unknown> }) {
   const pick = (key: string): string | null => {
     const value = error[key];
-    return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+    const text = typeof value === "string" ? value.trim() : "";
+    return text.length > 160 ? `${text.slice(0, 159)}…` : text || null;
   };
   const message = pick("message") ?? pick("reason") ?? pick("error") ?? pick("detail");
-  const code = pick("code") ?? pick("type");
-  const human = message ?? code ?? "reported (open the device for detail)";
-  const withCode = message && code ? `${human} (${code})` : human;
-  const MAX = 160;
-  return withCode.length > MAX ? `${withCode.slice(0, MAX - 1)}…` : withCode;
+  const kind = pick("kind");
+  const code = pick("code") ?? pick("type") ?? kind;
+  const deadLetterClasses = deadLetterErrorClasses(error);
+  const hasDeadLetterReport = error.kind === "dead_letter_backlog";
+  return (
+    <>
+      <span className="pdpp-caption text-destructive" data-testid="diagnostics-source-error">
+        {code ? enumReading(code).text : "This computer reported an error."}
+        {code ? <> Code: <code className="break-words font-mono">{code}</code></> : null}
+      </span>
+      {message || hasDeadLetterReport ? (
+        <TechnicalDisclosure label="Raw report">
+          {hasDeadLetterReport ? (
+            <>
+              <p className="rr-g-second" data-testid="diagnostics-source-error-kind">
+                <code>kind</code>: <code>dead_letter_backlog</code>
+              </p>
+              <p className="rr-g-second"><code>top_dead_letter_classes</code>:</p>
+              {deadLetterClasses.length > 0 ? (
+                <ul className="rr-g-second" data-testid="diagnostics-source-dead-letter-classes">
+                  {deadLetterClasses.map(({ count, errorClass }, index) => (
+                    <li key={index}>
+                      <code>{errorClass}</code> ({count})
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="rr-g-second">No error classes were reported.</p>
+              )}
+            </>
+          ) : null}
+          {message ? <p className="rr-g-second break-words">{message}</p> : null}
+        </TechnicalDisclosure>
+      ) : (
+        <p className="rr-g-second text-muted-foreground">The detailed report is not available on this page.</p>
+      )}
+    </>
+  );
 }
 
 function LocalCollectorGapDiagnostics({ source }: { source: DeviceSourceInstance }) {
@@ -877,7 +968,7 @@ function LocalCollectorGapDiagnostics({ source }: { source: DeviceSourceInstance
   if (!gaps) {
     return (
       <span className="pdpp-caption text-muted-foreground" data-testid="diagnostics-local-gaps-missing">
-        Local gap diagnostics unavailable.
+        Details about missing records on that computer are not available.
       </span>
     );
   }
@@ -905,30 +996,33 @@ function LocalCollectorGapDiagnostics({ source }: { source: DeviceSourceInstance
  * as bad as the codes they replace — a crash still reads as a crash.
  */
 const LOCAL_COLLECTOR_GAP_REASON_COPY: Readonly<Record<string, string>> = Object.freeze({
-  connector_child_failure: "the collector crashed while gathering this data",
-  policy_budget: "the collector stopped at its scan limit",
+  connector_child_failure: "DataConnect on that computer crashed while gathering this data",
+  policy_budget: "DataConnect on that computer stopped at its scan limit",
 });
 
 function localCollectorGapReasonLabel(reason: string): string {
-  return LOCAL_COLLECTOR_GAP_REASON_COPY[reason] ?? reason.replace(/[_-]+/g, " ");
+  const knownReason = Object.hasOwn(LOCAL_COLLECTOR_GAP_REASON_COPY, reason)
+    ? LOCAL_COLLECTOR_GAP_REASON_COPY[reason]
+    : null;
+  return knownReason ?? `${UNKNOWN_GAP_SENTENCE} Code: ${reason}`;
 }
 
 function formatLocalCollectorGaps(gaps: NonNullable<DeviceSourceInstance["local_collector_gaps"]>): string {
   if (gaps.unreliable) {
-    return "Local gap diagnostics unreliable.";
+    return "Details about missing records on that computer cannot be trusted right now.";
   }
   if (gaps.pending_count > 0) {
     const reason = gaps.reasons.length > 0 ? ` · ${gaps.reasons.map(localCollectorGapReasonLabel).join(", ")}` : "";
-    return `${gaps.pending_count.toLocaleString()} local detail gap${
+    return `${gaps.pending_count.toLocaleString()} detail${
       gaps.pending_count === 1 ? "" : "s"
-    } pending${reason}.`;
+    } still to catch up on that computer${reason}.`;
   }
-  return "No local detail gaps pending.";
+  return "No details waiting to catch up on that computer.";
 }
 
 function localCollectorGapToneClass(gaps: NonNullable<DeviceSourceInstance["local_collector_gaps"]>): string {
   if (gaps.unreliable || gaps.pending_count > 0) {
-    return "text-[color:var(--warning)]";
+    return "text-attention";
   }
   return "text-muted-foreground";
 }
@@ -943,7 +1037,7 @@ function localCollectorGapToneClass(gaps: NonNullable<DeviceSourceInstance["loca
  * hours. Past the lease the line says the check-in is stale and how old it is,
  * and keeps what the collector last said as clearly-labelled evidence.
  */
-function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
+export function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
   const heartbeat = formatSourceHeartbeat(source);
   const beyondLease = heartbeat.value === "stale";
   return (
@@ -953,6 +1047,7 @@ function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
       title={heartbeat.title}
     >
       {heartbeat.label}
+      {beyondLease ? null : <UnknownValueCode value={heartbeat.value} />}
       {source.last_heartbeat_at ? (
         <>
           {" · "}
@@ -961,8 +1056,22 @@ function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
       ) : (
         " · never seen"
       )}
-      {beyondLease && source.last_heartbeat_status ? ` · last reported "${source.last_heartbeat_status}"` : ""}
+      {beyondLease ? <LastReported status={source.last_heartbeat_status} /> : null}
     </span>
+  );
+}
+
+/** What the collector last said, once its check-in is stale: its name, or for a value with no name a neutral phrase and the labelled code. */
+function LastReported({ status }: { status: string | null | undefined }) {
+  if (!status) return null;
+  const { code, text } = enumReading(status);
+  return code ? (
+    <>
+      {" · last reported something DataConnect has no name for."}
+      <UnknownValueCode value={status} />
+    </>
+  ) : (
+    ` · last reported “${text}”`
   );
 }
 
@@ -984,57 +1093,55 @@ function sourceOutboxToneClass(tone: ReturnType<typeof formatSourceOutboxState>[
     case "danger":
       return "text-destructive";
     case "warning":
-      return "text-[color:var(--warning)]";
+      return "text-attention";
     default:
       return "text-muted-foreground";
   }
 }
 
 function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase: string, stepCount: number): string {
-  const commandPhrase = stepCount === 1 ? "the command below" : "the commands below, in order";
+  const commandAdvice = stepCount === 0
+    ? "The commands for this source aren't available on this page."
+    : stepCount === 1
+      ? `Run the command below on ${hostPhrase}.`
+      : `Run the commands below on ${hostPhrase}, in order.`;
   switch (cause) {
     case "dead_letter_backlog":
-      return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This dashboard cannot fix that host-local queue remotely; run ${commandPhrase} on ${hostPhrase}.`;
+      return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. ${commandAdvice}`;
     case "state_read_failed":
-      return `The server cannot read the collector's last saved state from ${hostPhrase}. Run ${commandPhrase} on ${hostPhrase}; no failed-upload retry is needed.`;
+      return `The server cannot read what DataConnect on ${hostPhrase} last saved. ${commandAdvice} You do not need to retry the failed uploads.`;
     case "stale_pending":
-      return `The local collector has queued work that stopped moving on ${hostPhrase}. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `DataConnect on ${hostPhrase} has saved records that stopped uploading. ${commandAdvice}`;
     // The server classified every failed upload as transient (see
     // `deadLetterStalledCause` / `isCompleteTransientDeadLetterSummary`,
     // runtime/connection-health.ts). Its own remediation is `action: "wait"`,
     // so telling the owner to go run recovery commands on another host would
     // overstate the problem — the retry is automatic.
     case "transient_upload_failure":
-      return `The local collector on ${hostPhrase} hit temporary server or network errors while uploading. It retries on its own; no action is needed yet.`;
+      return `DataConnect on ${hostPhrase} hit temporary server or network errors while uploading. It tries again on its own. You do not need to do anything yet.`;
     // Distinct from `stale_pending`: the QUEUE is not what stopped, the
     // collector itself stopped checking in after reporting a start or retry.
     case "stale_heartbeat":
-      return `The local collector on ${hostPhrase} reported it was starting or retrying, then stopped checking in. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `DataConnect on ${hostPhrase} said it was starting or trying again, then stopped checking in. ${commandAdvice}`;
     case "stalled_unknown":
-      return `The local collector is not making progress on ${hostPhrase}. Run ${commandPhrase} on ${hostPhrase} to check it.`;
+      return `DataConnect on ${hostPhrase} is not making progress. ${commandAdvice}`;
     default:
-      return `The local collector needs attention on ${hostPhrase}. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `DataConnect on ${hostPhrase} needs attention. ${commandAdvice}`;
   }
 }
 
-function remediationCommandCaption(command: RefActionRemediation["commands"][number]): string {
-  switch (command.kind) {
-    case "local_collector_recover_preview":
-      return "Dry run: shows what this recovery would do on that host. It changes nothing.";
-    case "local_collector_recover_apply":
-      return "Uses the enrolled local profile to recover saved work and drain queued uploads.";
-    case "local_collector_retry_dead_letters_preview":
-      return "Dry run: shows the saved records that would be retried. It changes nothing.";
-    case "local_collector_retry_dead_letters_apply":
-      return "Marks those saved records for another upload attempt after backing up the local database.";
-    case "local_collector_run":
-      return "Runs the collector on that host and uploads queued records to this server.";
-    case "local_collector_doctor":
-      return "Checks the local collector on that host and reports what is blocking it.";
-    default:
-      return "Run this on the host that holds the data.";
+function plainCommandCaption(kind: RefActionRemediation["commands"][number]["kind"]): string {
+  switch (kind) {
+    case "local_collector_recover_preview": return "Shows what recovering saved data would do and changes nothing.";
+    case "local_collector_recover_apply": return "Recovers saved data and sends waiting records to DataConnect.";
+    case "local_collector_retry_dead_letters_preview": return "Shows which saved records would be sent again and changes nothing.";
+    case "local_collector_retry_dead_letters_apply": return "Backs up the saved data and marks failed uploads to be sent again; it does not send them yet.";
+    case "local_collector_run": return "Copies data on the computer that holds this data and sends waiting records to DataConnect.";
+    case "local_collector_doctor": return "Checks what is blocking the computer that holds this data and changes nothing.";
+    default: return "Follow this step on the computer that holds the data.";
   }
 }
+
 
 /**
  * Visible operator remediation for a stalled local-device outbox.
@@ -1070,6 +1177,7 @@ function OutboxStallRemediationPanel({
   connectionId,
   connectorId,
   hostLabels,
+  plain = false,
   providerOrigin,
   remediation,
   sourceInstanceId,
@@ -1086,6 +1194,7 @@ function OutboxStallRemediationPanel({
    * the data" wording.
    */
   hostLabels: readonly string[];
+  plain?: boolean;
   remediation: NonNullable<ReturnType<typeof summarizeOutboxStallRemediation>>;
   /**
    * Server-owned CAUSE-SPECIFIC remediation from the rendered verdict. When
@@ -1113,7 +1222,7 @@ function OutboxStallRemediationPanel({
   // fully resolved by the safe CLI builders).
   const steps: { caption: string; command: string | null; label: string }[] = verdictRemediation
     ? verdictRemediation.commands.map((command) => ({
-        caption: remediationCommandCaption(command),
+        caption: plainCommandCaption(command.kind),
         command: substituteCommandTemplate(command.command_template, {
           connectionId,
           connectorId,
@@ -1124,60 +1233,61 @@ function OutboxStallRemediationPanel({
       }))
     : [
         {
-          caption: "See saved upload rows and local upload health.",
+          caption: "Checks saved uploads on the computer that holds this data and changes nothing.",
           command: pdppLocalCollectorDoctorCommand(scope),
           label: "1. Diagnose",
         },
         {
-          caption: "Dry run — shows what would be requeued, changes nothing.",
+          caption: "Shows which saved records would be sent again and changes nothing.",
           command: pdppLocalCollectorRetryDeadLettersCommand(scope),
-          label: "2. Preview the requeue",
+          label: "2. Preview the retry",
         },
         {
-          caption:
-            "Marks failed uploads for another attempt after backing up the local database first. The next collector run drains them — it does not ingest on its own.",
+          caption: "Backs up the saved data and marks failed uploads to be sent again; it does not send them yet.",
           command: pdppLocalCollectorRetryDeadLettersCommand({ ...scope, apply: true }),
-          label: "3. Requeue",
+          label: "3. Mark failed uploads for retry",
         },
       ];
   // Name the host when we know it; otherwise keep the honest generic phrasing.
   const hostPhrase =
     hostLabels.length === 0
-      ? "the host that holds the data"
-      : `the host${hostLabels.length === 1 ? "" : "s"} that hold${hostLabels.length === 1 ? "s" : ""} the data (${hostLabels.join(", ")})`;
+      ? "the computer that holds this data"
+      : `the computer${hostLabels.length === 1 ? "" : "s"} that hold${hostLabels.length === 1 ? "s" : ""} this data (${hostLabels.join(", ")})`;
+  const copyableSteps = steps.filter((step) => step.command !== null);
+  if (plain && copyableSteps.length === 0) return null;
   const explanation = verdictRemediation
-    ? outboxCauseExplanation(verdictRemediation.cause, hostPhrase, steps.length)
-    : `Retryable outbound work on the local collector is not draining. The dashboard cannot clear it remotely — run these on ${hostPhrase}, in order:`;
+    ? outboxCauseExplanation(verdictRemediation.cause, hostPhrase, copyableSteps.length)
+    : `Some saved uploads on ${hostPhrase} are not going through. This page cannot clear them from here. Run these on ${hostPhrase}, in order:`;
   return (
     <div
-      className="flex flex-col gap-1.5 border border-destructive/40 bg-destructive/5 px-3 py-2"
+      className={["flex w-full min-w-0 max-w-full flex-col gap-1.5 border-y border-border py-2", plain ? "rr-g-copy-body" : null].filter(Boolean).join(" ")}
       data-testid="diagnostics-outbox-remediation"
     >
       <p className="pdpp-caption font-medium text-foreground" data-testid="diagnostics-outbox-remediation-label">
         {/* biome-ignore lint/suspicious/noUnnecessaryConditions: verdictRemediation is RefActionRemediation | null; tsc rejects removing this guard. */}
-        {verdictRemediation?.label ?? remediation.label}
+        {plain ? "What to do on that computer" : verdictRemediation?.label ?? remediation.label}
       </p>
       {hostLabels.length > 0 ? (
         <p className="pdpp-caption text-muted-foreground" data-testid="diagnostics-outbox-remediation-host">
-          Bound device{hostLabels.length === 1 ? "" : "s"}:{" "}
+          Computer{hostLabels.length === 1 || plain ? "" : "s"}:{" "}
           <span className="font-medium text-foreground">{hostLabels.join(", ")}</span>
         </p>
       ) : null}
-      <p className="pdpp-caption text-muted-foreground" title={remediation.reason ?? undefined}>
-        {explanation}
+      <p className="pdpp-caption text-muted-foreground" title={plain ? undefined : remediation.reason ?? undefined}>
+        {plain ? "Open a terminal on that computer and follow these steps." : explanation}
       </p>
-      {remediation.scale ? (
+      {!plain && remediation.scale ? (
         <p
           className="pdpp-caption text-muted-foreground tabular-nums"
           data-testid="diagnostics-outbox-remediation-scale"
         >
-          Stuck on the device: {remediation.scale}.
+          Saved on that computer and not uploaded: {remediation.scale}.
         </p>
       ) : null}
-      <ol className="flex flex-col gap-2" data-testid="diagnostics-outbox-remediation-steps">
-        {steps.map((step) => (
-          <li className="flex flex-col gap-0.5" key={step.label}>
-            <span className="pdpp-caption font-medium text-foreground">{step.label}</span>
+      <ol className="flex min-w-0 max-w-full flex-col gap-2" data-testid="diagnostics-outbox-remediation-steps">
+        {(plain ? copyableSteps : steps).map((step, index) => (
+          <li className="flex min-w-0 max-w-full flex-col gap-0.5" key={step.label}>
+            <span className="pdpp-caption font-medium text-foreground">{plain ? `Step ${index + 1}` : step.label}</span>
             {step.caption ? <span className="pdpp-caption text-muted-foreground">{step.caption}</span> : null}
             {step.command === null ? (
               // Fail-closed: a placeholder could not be resolved. Never render a
@@ -1186,23 +1296,23 @@ function OutboxStallRemediationPanel({
                 className="pdpp-caption text-muted-foreground italic"
                 data-testid="diagnostics-outbox-remediation-command-unavailable"
               >
-                Command unavailable — open this source on the host that holds the data to recover it.
+                Command not available here. Open this source on the computer that holds this data to catch up.
               </p>
             ) : (
-              <div className="flex min-w-0 items-center gap-2 border border-border/70 bg-muted/30 px-3 py-2">
+              <div className="flex w-full min-w-0 max-w-full items-center gap-2 py-1">
                 <code
-                  className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground"
+                  className={plain ? "pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-foreground !break-normal" : "pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground"}
                   data-testid="diagnostics-outbox-remediation-command"
                 >
                   {step.command}
                 </code>
-                <CopyButton ariaLabel={`Copy command: ${step.label}`} value={step.command} />
+                <CopyButton ariaLabel={plain ? `Copy step ${index + 1}` : `Copy command: ${step.label}`} value={step.command} />
               </div>
             )}
           </li>
         ))}
       </ol>
-      {verdictRemediation ? null : (
+      {plain || verdictRemediation ? null : (
         // Legacy fallback only: when the reference does not send cause-specific
         // remediation, we can't tell failed-upload from state-read, so this note
         // covers both. With a verdict remediation present the steps are already
@@ -1210,10 +1320,10 @@ function OutboxStallRemediationPanel({
         // failed-upload/doctor language would REINTRODUCE the very confusion the
         // cause-specific commands fix — so it is omitted.
         <p className="pdpp-caption text-muted-foreground" data-testid="diagnostics-outbox-remediation-run-note">
-          Then run the collector again on {hostPhrase} (the same{" "}
-          <code className="font-mono">@pdpp/local-collector run</code> command used to enroll it) so the requeued work
-          actually drains. If <code className="font-mono">doctor</code> reports zero failed-upload rows, the stall is a
-          saved-state read problem, not a backlog — running the collector again re-reads state and clears it on its own.
+          Then run DataConnect again on {hostPhrase}, with the same{" "}
+          <code className="font-mono">@pdpp/local-collector run</code> command that set it up, so the saved uploads go
+          through. If the check (<code className="font-mono">doctor</code>) finds no failed uploads, the problem is
+          reading the saved state, not a backlog. Running it again reads the state again and clears it.
         </p>
       )}
     </div>

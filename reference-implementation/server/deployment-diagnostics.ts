@@ -22,8 +22,11 @@
  */
 
 import { statfs } from "node:fs/promises";
+import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
+import type { RelationKeyIndexReport } from "./postgres-relation-key-indexes.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
+import { SEARCH_FAILURE_REASONS, type SearchIndexHealth } from "./search-index-health.ts";
 
 // Shape of a connector manifest as far as diagnostics care. We do not depend
 // on the validator-strict types here — diagnostics must survive partially-
@@ -67,6 +70,33 @@ export interface DiagnosticsBackend {
 }
 
 export type SemanticIndexState = "built" | "building" | "stale";
+
+/**
+ * Owner-facing reading of the search index (see search-index-health.ts):
+ * connector ids are turned into names the owner knows. `behind_sources`
+ * lists every stuck source once: its manifest display name, else a name made
+ * from its connector id; never a stored connection id.
+ */
+export interface SemanticIndexHealthReport {
+  readonly behind_sources: readonly string[];
+  readonly cause: "no_backend" | "profile_mismatch" | null;
+  /** For a profile mismatch, what differs (model names shortened); else null. */
+  readonly cause_detail: string | null;
+  /** Groups of records that failed to index repeatedly. */
+  readonly failed_groups: number;
+  readonly kind: SearchIndexHealth["kind"];
+  /** Owner-safe reason for the latest failure across sources, one of a fixed set of sentences; null when none is stored. */
+  readonly last_reason: string | null;
+  /** When that failure was recorded (ISO); null with `last_reason`. */
+  readonly last_reason_at: string | null;
+  /** Groups the operator parked. */
+  readonly parked_groups: number;
+  readonly source_failures: readonly {
+    readonly connector_id: string;
+    readonly name: string;
+    readonly reason: string | null;
+  }[];
+}
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
 
@@ -204,10 +234,12 @@ export interface DeploymentDiagnosticsInput {
   // Pre-probed by the runtime adapter. Absent/null = unmeasured.
   readonly diskHeadroom?: DiskHeadroom | null;
   readonly env: DiagnosticsEnv;
+  readonly indexHealth?: SearchIndexHealth | null;
   readonly indexState: SemanticIndexState | null;
   readonly lexicalBackend?: LexicalBackendPosture | null;
   readonly lexicalBackfillProgress?: LexicalBackfillProgress | null;
   readonly manifests: readonly DiagnosticsManifestEntry[];
+  readonly mcpResource?: string | null;
   // Disk headroom for the Postgres data mount. Only relevant when the backend
   // is Postgres and the data volume is a different mount from the data dir.
   // Absent/null = unmeasured or not applicable (SQLite, same FS as data dir).
@@ -221,6 +253,9 @@ export interface DeploymentDiagnosticsInput {
   // both surface as unmeasured.
   readonly physicalFootprint?: PhysicalFootprint | null;
   readonly postgresDerivedIndexMaintenanceReceipt?: PostgresDerivedIndexMaintenanceReceipt | null;
+  // Declared relationship-key indexes on `records` that are missing, read from the catalog. Absent/null = not
+  // PostgreSQL, or the read failed.
+  readonly postgresRelationKeyIndexReport?: RelationKeyIndexReport | null;
   readonly runtimeCapabilities?: RuntimeCapabilityPosture | null;
 }
 
@@ -312,7 +347,8 @@ export type DiagnosticsWarningCode =
   | "vector_index_fallback"
   | "browser_connectors_need_collector"
   | "collector_protocol_outdated"
-  | "low_disk_headroom";
+  | "low_disk_headroom"
+  | "relation_key_indexes_missing";
 
 export interface DiagnosticsWarning {
   readonly code: DiagnosticsWarningCode;
@@ -359,8 +395,11 @@ export interface DeploymentDiagnosticsReport {
     readonly provenance: "native" | "polyfill-registered";
     readonly semantic_stream_count: number;
   }>;
+  readonly mcp_resource: string | null;
   // Null means this process has not completed a Postgres maintenance run.
   readonly postgres_derived_index_maintenance: PostgresDerivedIndexMaintenanceReceipt | null;
+  // Null means this deployment is not PostgreSQL, or the catalog read failed.
+  readonly postgres_relation_key_indexes: RelationKeyIndexReport | null;
   readonly runtime_capabilities: {
     readonly bindings: {
       readonly browser: boolean;
@@ -391,6 +430,7 @@ export interface DeploymentDiagnosticsReport {
     readonly index: {
       readonly kind: VectorIndexKind | null;
       readonly state: SemanticIndexState | null;
+      readonly health: SemanticIndexHealthReport | null;
       readonly backfill_progress: SemanticBackfillProgress | null;
     };
     readonly participation: ParticipationSummary;
@@ -434,6 +474,7 @@ const STATIC_ENV_ALLOWLIST: ReadonlyArray<{ readonly name: string; readonly secr
   { name: "PDPP_PROVIDER_CONNECT_VERSION" },
   { name: "PDPP_REFERENCE_MODE" },
   { name: "PDPP_REFERENCE_ORIGIN" },
+  { name: "CONSOLE_PUBLIC_URL" },
   { name: "PDPP_REFERENCE_OPERATIONAL_DEFAULTS" },
   { name: "PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION" },
   { name: "PDPP_RECONCILE_POLYFILL_MANIFESTS" },
@@ -668,6 +709,7 @@ function buildWarnings(
   warnings.push(...buildRuntimeCapabilityWarnings(input.runtimeCapabilities ?? null));
 
   warnings.push(...buildDiskHeadroomWarnings(input));
+  warnings.push(...buildRelationKeyIndexWarnings(input.postgresRelationKeyIndexReport ?? null));
 
   // Backend-specific cache/download warnings. Only surfaced when the
   // backend reports these fields — the stub backend does not.
@@ -689,6 +731,33 @@ function buildWarnings(
   }
 
   return warnings;
+}
+
+// Relationship-key indexes: the server builds them in the background. When some are still missing after that pass has
+// finished (it skipped one for disk space or open transactions, or failed), opening a record that expands related
+// records scans the whole child stream. Say why, and name the command that builds them now.
+const RELATION_KEY_INDEX_COMMAND = "npm run build:relation-key-indexes --workspace=reference-implementation";
+
+function buildRelationKeyIndexWarnings(report: RelationKeyIndexReport | null): readonly DiagnosticsWarning[] {
+  if (!report || report.missing.length === 0 || report.maintenance?.state === "building") {
+    return [];
+  }
+  const shown = report.missing.slice(0, 5).map((entry) => entry.field);
+  const more = report.missing.length > shown.length ? ` and ${report.missing.length - shown.length} more` : "";
+  const reason = report.maintenance?.skipped[0]?.reason ?? report.maintenance?.failed[0]?.error ?? null;
+  const retry = report.maintenance?.retry;
+  const retryNote =
+    retry?.state === "scheduled"
+      ? ` DataConnect tries again by itself${retry.next_attempt_at ? ` (next attempt ${retry.next_attempt_at})` : ""}.`
+      : retry?.state === "exhausted"
+        ? " DataConnect has used its quick retries and keeps checking about every 30 minutes."
+        : "";
+  return [
+    {
+      code: "relation_key_indexes_missing",
+      message: `Opening a record that expands related records can be slow: ${report.missing.length} relationship-key indexes are missing (${shown.join(", ")}${more}).${reason ? ` The background build did not finish them: ${reason}.` : ""}${retryNote} Run \`${RELATION_KEY_INDEX_COMMAND}\` to see them, and add \`-- --apply\` to build them now.`,
+    },
+  ];
 }
 
 // Disk headroom: warn when free space is low enough that a restart or
@@ -1039,9 +1108,11 @@ export async function probeDiskHeadroom(dataPath: string): Promise<DiskHeadroom>
 export interface CollectDeploymentDiagnosticsOptions {
   readonly dbPath: string;
   readonly env?: DiagnosticsEnv;
+  readonly mcpResource?: string | null;
 }
 
 export interface DeploymentDiagnosticsRuntimeDeps {
+  readonly computeIndexHealth?: () => SearchIndexHealth | Promise<SearchIndexHealth>;
   readonly computeIndexState: () => SemanticIndexState | Promise<SemanticIndexState>;
   readonly getBackend: () => DiagnosticsBackend | null;
   readonly getBackfillProgress?: () => SemanticBackfillProgress | null;
@@ -1070,6 +1141,7 @@ export interface DeploymentDiagnosticsRuntimeDeps {
     | PostgresDerivedIndexMaintenanceReceipt
     | Promise<PostgresDerivedIndexMaintenanceReceipt>
     | null;
+  readonly getPostgresRelationKeyIndexReport?: () => RelationKeyIndexReport | Promise<RelationKeyIndexReport> | null;
   readonly getRuntimeCapabilityPosture?: () => RuntimeCapabilityPosture | Promise<RuntimeCapabilityPosture> | null;
   readonly listRegisteredConnectorIds: () => Promise<readonly string[]>;
 }
@@ -1116,6 +1188,7 @@ export async function collectDeploymentDiagnostics(
 
   // Index state is only meaningful when a backend is configured.
   const indexState: SemanticIndexState | null = backend === null ? null : await deps.computeIndexState();
+  const indexHealth = deps.computeIndexHealth ? await deps.computeIndexHealth() : null;
 
   const runtimeCapabilities = deps.getRuntimeCapabilityPosture
     ? await Promise.resolve(deps.getRuntimeCapabilityPosture())
@@ -1128,6 +1201,7 @@ export async function collectDeploymentDiagnostics(
   const postgresDerivedIndexMaintenanceReceipt = await resolveOptionalDep(
     deps.getPostgresDerivedIndexMaintenanceReceipt
   );
+  const postgresRelationKeyIndexReport = await resolveOptionalDep(deps.getPostgresRelationKeyIndexReport);
   const diskHeadroom = await resolveOptionalDep(deps.getDiskHeadroom);
   const pgDiskHeadroom = await resolveOptionalDep(deps.getPgDiskHeadroom);
 
@@ -1138,15 +1212,48 @@ export async function collectDeploymentDiagnostics(
     dbPath: opts.dbPath,
     diskHeadroom,
     env,
+    indexHealth,
     indexState,
     lexicalBackend: deps.getLexicalBackendPosture ? deps.getLexicalBackendPosture() : null,
     lexicalBackfillProgress: deps.getLexicalBackfillProgress ? deps.getLexicalBackfillProgress() : null,
     manifests,
+    mcpResource: opts.mcpResource ?? null,
     pgDiskHeadroom,
     physicalFootprint,
     postgresDerivedIndexMaintenanceReceipt,
+    postgresRelationKeyIndexReport,
     runtimeCapabilities,
   });
+}
+
+function indexHealthReport(
+  health: SearchIndexHealth,
+  manifests: readonly DiagnosticsManifestEntry[]
+): SemanticIndexHealthReport {
+  const displayNames = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
+  const sourceFailures = health.kind === "behind" ? health.source_failures.map((source) => {
+    const reason = source.last_reason ? SEARCH_FAILURE_REASONS[source.last_reason.category] : null;
+    const paused = "Indexing is paused until resumed";
+    return {
+      connector_id: source.connector_id,
+      name: formatConnectorNameForDisplay({
+        connectorId: source.connector_id,
+        displayName: displayNames.get(source.connector_id) ?? null,
+      }),
+      reason: source.parked ? (reason ? `${reason}. ${paused}` : paused) : reason,
+    };
+  }) : [];
+  return {
+    behind_sources: [...new Set(sourceFailures.map((source) => source.name))],
+    cause: health.kind === "broken" ? health.cause : null,
+    cause_detail: health.kind === "broken" && health.cause === "profile_mismatch" ? health.detail : null,
+    failed_groups: health.kind === "behind" ? health.failed_groups : 0,
+    kind: health.kind,
+    last_reason: health.kind === "behind" && health.last_reason ? SEARCH_FAILURE_REASONS[health.last_reason.category] : null,
+    last_reason_at: health.kind === "behind" ? (health.last_reason?.at ?? null) : null,
+    parked_groups: health.kind === "behind" ? health.parked_groups : 0,
+    source_failures: sourceFailures,
+  };
 }
 
 export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): DeploymentDiagnosticsReport {
@@ -1175,7 +1282,9 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
       },
     },
     manifests: summarizeManifests(input.manifests),
+    mcp_resource: input.mcpResource ?? null,
     postgres_derived_index_maintenance: input.postgresDerivedIndexMaintenanceReceipt ?? null,
+    postgres_relation_key_indexes: input.postgresRelationKeyIndexReport ?? null,
     runtime_capabilities: buildRuntimeCapabilityReport(input.runtimeCapabilities ?? null),
     semantic: {
       backend: {
@@ -1194,6 +1303,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
       },
       index: {
         backfill_progress: input.backfillProgress ?? null,
+        health: input.indexHealth ? indexHealthReport(input.indexHealth, input.manifests) : null,
         kind: input.db ? input.db.vectorIndexKind : null,
         state: input.indexState,
       },

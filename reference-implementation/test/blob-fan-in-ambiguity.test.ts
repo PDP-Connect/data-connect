@@ -28,6 +28,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 
 const CONNECTOR_ID = "spotify";
 const SOURCE_ID = "https://registry.pdpp.dev/connectors/spotify";
@@ -41,6 +42,7 @@ const baseManifest = {
   connector_id: SOURCE_ID,
   display_name: "Blob Fan-in Test Connector",
   protocol_version: "0.1.0",
+  source: { id: SOURCE_ID, kind: "connector" },
   streams: [
     {
       consent_time_field: "received_at",
@@ -352,7 +354,7 @@ test("blob route per-stream binding resolution narrows by grant instance_ids", a
     const { bindings: photosBindings } = await resolveReadRequestBindings({
       grant: pinnedGrant,
       ownerRead: false,
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: {},
       storageBinding: { connector_id: CONNECTOR_ID },
       streamName: STREAM_A,
@@ -369,7 +371,7 @@ test("blob route per-stream binding resolution narrows by grant instance_ids", a
     const { bindings: videosBindings } = await resolveReadRequestBindings({
       grant: pinnedGrant,
       ownerRead: false,
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: {},
       storageBinding: { connector_id: CONNECTOR_ID },
       streamName: STREAM_B,

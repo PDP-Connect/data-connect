@@ -35,6 +35,7 @@ import {
   type BrowserSurfaceReadinessProbeResult,
   createMidWaitSurfaceLossDetector,
 } from "../browser-surface-readiness.ts";
+import type { HostStopBrowserSurfaceRequest } from "../host-browser-surface-allocator.ts";
 import type { ConnectorManifest, RunNowOptions, RunNowResult } from "../run-contracts.ts";
 import { readBrowserSurfaceProfileKey } from "./profile-key.ts";
 import { createReplacementLifecycleHooks } from "./replacement-lifecycle-hooks.ts";
@@ -603,13 +604,16 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     releaseHostRun: boolean,
     boundRunIds?: ReadonlySet<string>
   ): Promise<void> {
+    let hostRelease: "acknowledged" | "unacknowledged" | undefined;
     if (releaseHostRun) {
       const hostAllocator = browserSurfaceAllocator as
         | (BrowserSurfaceAllocator & { releaseRun?: (runId: string) => Promise<void> })
         | null;
       if (hostAllocator?.releaseRun) {
+        hostRelease = "unacknowledged";
         try {
           await hostAllocator.releaseRun(lease.run_id);
+          hostRelease = "acknowledged";
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           log.warn?.(`[controller] failed to release host browser surface for abandoned run ${lease.run_id}: ${message}`);
@@ -617,7 +621,14 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       }
     }
     if (connectorInstanceIdByRunId.has(lease.run_id) || boundRunIds?.has(lease.run_id)) {
-      await emitBrowserSurfaceLeaseEvent(eventType, lease.connector_id, lease.run_id, createTraceContext(), lease);
+      await emitBrowserSurfaceLeaseEvent(
+        eventType,
+        lease.connector_id,
+        lease.run_id,
+        createTraceContext(),
+        lease,
+        hostRelease === undefined ? undefined : { host_release: hostRelease }
+      );
     } else {
       log.warn?.(
         `[controller] skipped ${eventType} for ${lease.run_id}: no persisted connector_instance_id is available`
@@ -656,7 +667,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   async function persistBrowserSurfaceLeaseMutation(
     lease: BrowserSurfaceLease,
-    surface?: BrowserSurface
+    surface?: BrowserSurface,
+    scheduleGeneration?: string
   ): Promise<void> {
     if (!browserSurfaceLeaseStore) {
       return;
@@ -668,6 +680,11 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
           await store.upsertSurface(surface);
         }
         await store.upsertLease(lease);
+        // Same transaction as the lease row: a queued automatic run is never
+        // durable without the generation it was admitted under.
+        if (scheduleGeneration !== undefined) {
+          await store.setRunScheduleGeneration?.(lease.run_id, scheduleGeneration);
+        }
       })
     );
   }
@@ -697,12 +714,32 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   // ─── Allocator operations ─────────────────────────────────────────────────
 
-  async function stopFailedAllocatorSurface(surfaceId: string, failure: string): Promise<void> {
+  /**
+   * Who a stop is for: the host lease the caller read from `surface`, and the
+   * run that gave up on it, when it has one. An allocator that keys its state
+   * by lease and run (the host allocator) then stops only that lease and
+   * releases only that run, and leaves alone whatever the surface was handed
+   * to while the caller awaited. Other allocators ignore both.
+   */
+  function stopOwner(surface: BrowserSurface | undefined, runId?: string): Pick<HostStopBrowserSurfaceRequest, "expectedHostSurfaceId" | "runId"> {
+    const hostSurfaceId = surface?.allocator_metadata?.host_surface_id;
+    return {
+      ...(hostSurfaceId === undefined ? {} : { expectedHostSurfaceId: hostSurfaceId }),
+      ...(runId === undefined ? {} : { runId }),
+    };
+  }
+
+  async function stopFailedAllocatorSurface(
+    surfaceId: string,
+    failure: string,
+    owner: Pick<HostStopBrowserSurfaceRequest, "expectedHostSurfaceId" | "runId"> = {}
+  ): Promise<void> {
     if (!replacementAwareAllocator) {
       return;
     }
+    const stopRequest: HostStopBrowserSurfaceRequest = { reason: "surface_failed", surfaceId, ...owner };
     await runBestEffort(
-      () => replacementAwareAllocator.stopSurface({ reason: "surface_failed", surfaceId }),
+      () => replacementAwareAllocator.stopSurface(stopRequest),
       (message) =>
         log.warn?.(`[controller] allocator stopSurface(${surfaceId}) after ${failure} failed: ${message}`)
     );
@@ -727,7 +764,11 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (invalidated.surface) {
       await persistInvalidatedBrowserSurface(invalidated.surface);
     }
-    await stopFailedAllocatorSurface(surfaceId, `probe ${probeCode}`);
+    await stopFailedAllocatorSurface(
+      surfaceId,
+      `probe ${probeCode}`,
+      stopOwner(invalidated.surface, lease.run_id)
+    );
   }
 
   async function invalidateIdleSurfaceAfterProbeFailure(surface: BrowserSurface, probeCode: string): Promise<void> {
@@ -740,7 +781,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (invalidated.surface) {
       await persistInvalidatedBrowserSurface(invalidated.surface);
     }
-    await stopFailedAllocatorSurface(surface.surface_id, `probe ${probeCode}`);
+    await stopFailedAllocatorSurface(surface.surface_id, `probe ${probeCode}`, stopOwner(surface));
   }
 
   /**
@@ -909,10 +950,12 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
   /** One allocator stopSurface attempt. Returns the caught error message, or undefined on success. */
   async function attemptStopSurface(surface: BrowserSurface): Promise<string | undefined> {
     try {
-      await replacementAwareAllocator?.stopSurface({
+      const stopRequest: HostStopBrowserSurfaceRequest = {
         reason: "capacity_pressure",
         surfaceId: surface.surface_id,
-      });
+        ...stopOwner(surface),
+      };
+      await replacementAwareAllocator?.stopSurface(stopRequest);
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }
@@ -1020,6 +1063,12 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (!ownerSubjectId) {
       throw new Error(`browser-surface promotion has no owner for admitted connection ${connectorInstanceId}`);
     }
+    // An automatic run waited in the queue: it is admitted again at its start under
+    // the generation it was queued with (kept on the lease row across a restart).
+    const scheduleGeneration =
+      promotedOptions?.scheduleGeneration ??
+      (await browserSurfaceLeaseStore?.getRunScheduleGeneration?.(lease.run_id)) ??
+      undefined;
     scheduleRun(
       lease.connector_id,
       {
@@ -1028,6 +1077,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
         ownerSubjectId,
         priorityClass: lease.priority_class,
         runId: lease.run_id,
+        ...(scheduleGeneration === undefined ? {} : { scheduleGeneration, triggerKind: "scheduled" as const }),
       },
       async (err) => handleBrowserSurfacePromotionFailure(lease, reason, err)
     );
@@ -1351,7 +1401,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       if (readyResult.lease.surface_id) {
         await stopFailedAllocatorSurface(
           readyResult.lease.surface_id,
-          `start ${readyResult.lease.wait_reason ?? "failure"}`
+          `start ${readyResult.lease.wait_reason ?? "failure"}`,
+          stopOwner(undefined, runId)
         );
       }
       if (browserSurfaceFailure) {
@@ -1517,7 +1568,11 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(surfaceSubjectId ? { surfaceSubjectId } : {}),
       priorityClass,
     });
-    await persistBrowserSurfaceLeaseMutation(leaseResult.lease, leaseResult.surface);
+    await persistBrowserSurfaceLeaseMutation(
+      leaseResult.lease,
+      leaseResult.surface,
+      leaseResult.lease.run_id === runId ? ctx.options.scheduleGeneration : undefined
+    );
     if (leaseResult.duplicateOf && leaseResult.lease.run_id !== runId) {
       // ControllerError is imported from controller.ts; throw a plain Error
       // with the same code shape so callers can pattern-match on .code.
@@ -1574,6 +1629,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(options.ownerToken ? { ownerToken: options.ownerToken } : {}),
       ...(options.ownerSubjectId ? { ownerSubjectId: options.ownerSubjectId } : {}),
       ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
+      ...(options.scheduleGeneration === undefined ? {} : { scheduleGeneration: options.scheduleGeneration }),
     });
   }
 

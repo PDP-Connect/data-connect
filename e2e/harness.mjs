@@ -12,6 +12,8 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { once } from "node:events"
 import { setTimeout as delay } from "node:timers/promises"
+import { requireDiskFloor } from "../scripts/reachability/disk-floor.mjs"
+import { createOwnedConsoleBuild } from "../scripts/test-scratch/console-build-output.mjs"
 import {
   assertLoopbackOnly,
   MARKER,
@@ -49,8 +51,15 @@ export function cleanEnvironment(env = process.env) {
         "LC_ALL",
         "TEST_TMPDIR",
         "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_EXECUTABLE_PATH",
       ].includes(name)
     )
+  )
+}
+
+function diskWaiverEnvironment(env = process.env) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => name.startsWith("PDPP_LOCAL_DISK_"))
   )
 }
 
@@ -100,9 +109,9 @@ export async function stopProcess(child) {
 async function settleOrTimeout(work, timeoutMs) {
   let timeout
   try {
-    await Promise.race([
-      work,
-      new Promise(resolve => { timeout = setTimeout(resolve, timeoutMs) }),
+    return await Promise.race([
+      Promise.resolve(work).then(() => true),
+      new Promise(resolve => { timeout = setTimeout(() => resolve(false), timeoutMs) }),
     ])
   } finally {
     clearTimeout(timeout)
@@ -112,14 +121,21 @@ async function settleOrTimeout(work, timeoutMs) {
 /** Own all mutable state and process groups, including partial startup failures. */
 export async function runOwnedHarness(
   start,
-  { timeoutMs = 600_000, onState = () => {} } = {}
+  { timeoutMs = 600_000, onState = () => {}, stopProcessFn = stopProcess } = {}
 ) {
   const controller = new AbortController()
   const owned = []
+  const cleanups = []
+  let teardownStarted = false
   let root
   let failure
   let work
   let exitCode = 1
+  const reportUnreaped = (reason, recovery = {}) => {
+    console.error(
+      `Preserved Console build at ${recovery.path ?? "unknown path"}: ${reason}; ownership receipt: ${recovery.receiptPath ?? "unavailable"}`
+    )
+  }
   const interrupt = signal => controller.abort(interruption(signal))
   const sigint = () => interrupt("SIGINT")
   const sigterm = () => interrupt("SIGTERM")
@@ -136,6 +152,9 @@ export async function runOwnedHarness(
       { once: true }
     )
   )
+  // Teardown aborts too, so this rejects on every run. Only the race below
+  // observes it; a start that throws before the race must not leave it unhandled.
+  aborted.catch(() => {})
   try {
     root = await mkdtemp(
       join(process.env.TEST_TMPDIR || tmpdir(), "dataconnect-e2e-")
@@ -201,22 +220,46 @@ export async function runOwnedHarness(
       onState({ root, pid: child.pid })
       return child
     }
+    const ownCleanup = (cleanup, recovery) => {
+      if (teardownStarted) {
+        reportUnreaped("artifact registered after teardown began", recovery)
+        return
+      }
+      cleanups.push({ cleanup, recovery })
+    }
     onState({ root })
     work = Promise.resolve(
-      start({ root, launch, signal: controller.signal, env })
+      start({ root, launch, signal: controller.signal, env, ownCleanup })
     )
     exitCode = await Promise.race([work, aborted])
   } catch (error) {
     failure = error
   } finally {
+    teardownStarted = true
     controller.abort(new Error("E2E teardown"))
     clearTimeout(timeout)
-    const results = await Promise.allSettled(owned.reverse().map(stopProcess))
+    const results = await Promise.allSettled(owned.reverse().map(stopProcessFn))
     // Readiness observes abort; a test process completes once its group exits.
-    if (work) await settleOrTimeout(work.catch(() => {}), 1000)
+    const workSettled = work ? await settleOrTimeout(work.catch(() => {}), 1000) : true
     const cleanupErrors = results
       .filter(result => result.status === "rejected")
       .map(result => result.reason)
+    const failedStops = cleanupErrors.length > 0
+    if (failedStops || !workSettled) {
+      const reason = failedStops
+        ? "an owned process group did not stop cleanly"
+        : "startup or acquisition was still running after bounded teardown"
+      for (const item of cleanups) reportUnreaped(reason, item.recovery)
+    } else {
+      for (const item of cleanups.reverse()) {
+        try {
+          await item.cleanup()
+        } catch (error) {
+          cleanupErrors.push(error)
+          reportUnreaped(`cleanup failed: ${error.message}`, item.recovery)
+        }
+      }
+    }
     try {
       if (root)
         await rm(root, {
@@ -261,9 +304,20 @@ async function waitReady(url, child, signal) {
   }
 }
 
-async function startStack({ root, launch, signal }, args) {
+const reachabilityModes = new Map([
+  ["--reachability-setup", "setup"],
+  ["--reachability", "unknown"],
+])
+
+async function startStack({ root, launch, signal, ownCleanup }, args) {
+  const reachabilityMode = reachabilityModes.get(args.find(arg => reachabilityModes.has(arg)))
+  args = args.filter(arg => !reachabilityModes.has(arg))
+  // `--console-dev` serves `next dev` so the dev-only `?demo=` routes render;
+  // only look.spec.ts uses it, and only to photograph those routes.
+  const consoleDev = args.includes("--console-dev")
+  args = args.filter(arg => arg !== "--console-dev")
   const data = join(root, "data")
-  await mkdir(data)
+  await mkdir(data, { mode: 0o700 })
   const nonce = randomBytes(24).toString("hex")
   const password = randomBytes(32).toString("hex")
   await writeFile(join(data, MARKER), nonce, { mode: 0o600 })
@@ -286,9 +340,11 @@ async function startStack({ root, launch, signal }, args) {
     AS_PORT: String(asPort),
     RS_PORT: String(rsPort),
   }
-  const reference = launch(["--import", "tsx", "server/index.ts"], {
+  const reference = launch(["--import", "tsx", ...(reachabilityMode ? [join(repo, "scripts/reachability/reference-fixture.mjs"), reachabilityMode] : ["server/index.ts"])], {
     cwd: join(repo, "reference-implementation"),
-    extraEnv: shared,
+    // cleanEnvironment drops the local disk waiver; the fixture applies the same
+    // floor check, so hand it the waiver the harness already honoured.
+    extraEnv: { ...shared, ...diskWaiverEnvironment() },
   })
   console.log(
     `Reference startup: ${await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, reference, signal)}s`
@@ -300,23 +356,41 @@ async function startStack({ root, launch, signal }, args) {
   // stageConsoleStack is a follow-up. `next start` prints a warning because
   // next.config.ts sets `output: "standalone"`; it still serves the build.
   const next = join(repo, "node_modules/next/dist/bin/next")
+  const consoleBuild = consoleDev
+    ? null
+    : await createOwnedConsoleBuild(join(repo, "apps/console"))
+  if (consoleBuild) {
+    ownCleanup(consoleBuild.cleanup, {
+      path: consoleBuild.directory,
+      receiptPath: consoleBuild.receiptPath,
+    })
+  }
   const consoleOptions = {
     cwd: join(repo, "apps/console"),
-    extraEnv: { ...shared, NEXT_TELEMETRY_DISABLED: "1" },
+    extraEnv: {
+      ...shared,
+      ...(consoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: consoleBuild.distDir } : {}),
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
   }
-  const buildStarted = performance.now()
-  const build = launch([next, "build", "--webpack"], consoleOptions)
-  if ((await build.completion) !== 0)
-    throw new Error(`Console build failed\n${build.diagnostic()}`)
-  console.log(
-    `Console build: ${((performance.now() - buildStarted) / 1000).toFixed(2)}s`
-  )
+  if (reachabilityMode) {
+    await requireDiskFloor(process.env, repo, 110_000_000_000)
+  }
+  if (!consoleDev) {
+    const buildStarted = performance.now()
+    const build = launch([next, "build", "--webpack"], consoleOptions)
+    if ((await build.completion) !== 0)
+      throw new Error(`Console build failed\n${build.diagnostic()}`)
+    console.log(
+      `Console build: ${((performance.now() - buildStarted) / 1000).toFixed(2)}s`
+    )
+  }
   const web = launch(
-    [next, "start", "--hostname", "127.0.0.1", "--port", String(consolePort)],
+    [next, consoleDev ? "dev" : "start", ...(consoleDev ? ["--webpack"] : []), "--hostname", "127.0.0.1", "--port", String(consolePort)],
     consoleOptions
   )
   console.log(
-    `Console startup (next start): ${await waitReady(`${origin}/owner/login`, web, signal)}s`
+    `Console startup (next ${consoleDev ? "dev" : "start"}): ${await waitReady(`${origin}/owner/login`, web, signal)}s`
   )
   const browser = launch(
     [require.resolve("@playwright/test/cli"), "test", ...args],
@@ -329,6 +403,7 @@ async function startStack({ root, launch, signal }, args) {
         E2E_OWNER_PASSWORD: password,
         E2E_HARNESS_ROOT: root,
         E2E_HARNESS_NONCE: nonce,
+        E2E_CONSOLE_MODE: consoleDev ? "dev" : "production",
       },
     }
   )
@@ -368,14 +443,17 @@ export async function runInSandbox(args, wrapper = SANDBOX) {
     throw new Error(
       `${wrapper[0]} is missing, and the E2E harness supports no other isolation. No servers started.`
     )
+  const ownedRoot = wrapper === SANDBOX && args.some(arg => reachabilityModes.has(arg))
   const child = spawn(
     wrapper[0],
-    [...wrapper.slice(1), process.execPath, ...args],
+    ownedRoot
+      ? ["--isolate", "cgroup", "--", process.execPath, join(here, "owned-root-sandbox.mjs"), "--", process.execPath, ...args]
+      : [...wrapper.slice(1), process.execPath, ...args],
     {
       detached: true,
       stdio: ["ignore", "inherit", "inherit", "pipe"],
       // Fail before any launch if cgroup or bwrap enforcement is missing.
-      env: { ...process.env, TEST_SANDBOX_REQUIRE: "1" },
+      env: { ...process.env, TEST_SANDBOX_REQUIRE: "1", ...(ownedRoot ? { TEST_SANDBOX_NET: "host" } : {}) },
     }
   )
   const channel = child.stdio[3]
@@ -436,7 +514,10 @@ export async function main({
     assertLoopbackOnly(interfaces)
     const stopReceiving = reexeced ? receiveSignals() : () => {}
     try {
-      return await runOwnedHarness(state => startStack(state, args))
+      // `--harness-minutes=N` lifts the 10-minute ceiling for long photo runs.
+      const minutes = Number(args.find(arg => arg.startsWith("--harness-minutes="))?.split("=")[1])
+      args = args.filter(arg => !arg.startsWith("--harness-minutes="))
+      return await runOwnedHarness(state => startStack(state, args), Number.isFinite(minutes) && minutes > 0 ? { timeoutMs: minutes * 60_000 } : {})
     } finally {
       stopReceiving()
     }

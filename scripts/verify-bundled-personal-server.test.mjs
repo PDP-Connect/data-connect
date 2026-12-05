@@ -125,6 +125,37 @@ function writePackagedConsoleStack(consoleRoot, bundleOptions) {
 }
 
 describe("bundled personal-server verifier", () => {
+  it("hashes a nested manifest.json that the stager recorded; only the root manifest is excluded", () => {
+    const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
+    try {
+      const riRoot = join(root, "usr", "lib", "DataConnect", "reference-stack", "ri")
+      const consoleRoot = join(root, "usr", "lib", "DataConnect", "reference-stack", "console")
+      mkdirSync(join(riRoot, "node_modules", "pkg", "adapters"), { recursive: true })
+      mkdirSync(consoleRoot, { recursive: true })
+      const launch = "#!/usr/bin/env node\n"
+      const nested = '{"adapters":[]}'
+      writeFileSync(join(riRoot, "launch.mjs"), launch)
+      writeFileSync(join(riRoot, "node_modules", "pkg", "adapters", "manifest.json"), nested)
+      writeFileSync(
+        join(riRoot, "manifest.json"),
+        JSON.stringify({
+          files: [
+            { path: "launch.mjs", sha256: hashFile(launch, false), size: Buffer.byteLength(launch) },
+            {
+              path: "node_modules/pkg/adapters/manifest.json",
+              sha256: hashFile(nested, false),
+              size: Buffer.byteLength(nested),
+            },
+          ],
+        })
+      )
+      writePackagedConsoleStack(consoleRoot)
+      expect(() => assertPackagedReferenceStacks(root, "DataConnect.deb")).not.toThrow()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("requires both packaged reference stacks and verifies their manifests", () => {
     const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
     try {
@@ -1001,5 +1032,51 @@ describe("DMG mount root cleanup", () => {
     // A detach that failed leaves the mount root alone: it might still be
     // the mounted image, so cleanup must not attempt to remove it.
     expect(removals).toEqual([])
+  })
+})
+
+describe("packaged connector loader startup diagnostics", () => {
+  const loader = new URL("../pdpp-runtime/connector-loader.mjs", import.meta.url).href
+  const bootstrap = new URL("../pdpp-runtime/connector-loader-bootstrap.mjs", import.meta.url).href
+  const checkLoader = (env) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", "await import(process.argv[1])", loader], {
+      env,
+      encoding: "utf8",
+      timeout: 5_000,
+    })
+
+  it("identifies the missing configured runtime root", () => {
+    const result = checkLoader({})
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("DATACONNECT_PDPP_RUNTIME_ROOT is required")
+  })
+
+  it("identifies a staged Patchright package with no ESM entry", () => {
+    const root = mkdtempSync(join(tmpdir(), "pdpp-loader-invalid-package-"))
+    try {
+      const packageDir = join(root, "node_modules", "patchright")
+      mkdirSync(packageDir, { recursive: true })
+      writeFileSync(join(packageDir, "package.json"), JSON.stringify({
+        name: "patchright",
+        exports: { "./package.json": "./package.json", ".": { require: "./index.cjs" } },
+      }))
+      // The package is validated when a connector first imports it, not at
+      // startup, so non-browser connectors still start without it.
+      const result = spawnSync(
+        process.execPath,
+        ["--import", bootstrap, "--input-type=module", "-e", 'await import("patchright")'],
+        {
+          env: { DATACONNECT_PDPP_RUNTIME_ROOT: root },
+          encoding: "utf8",
+          timeout: 5_000,
+        }
+      )
+      expect(result.error).toBeUndefined()
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("Packaged patchright must declare an ESM import entry")
+    } finally {
+      rmSync(root, { force: true, recursive: true })
+    }
   })
 })

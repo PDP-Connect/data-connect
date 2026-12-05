@@ -19,14 +19,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { markSearchIndexDirtyPostgres } from "../server/stores/search-index-dirty-store.ts";
 import type { DirtySearchIndexScope } from "../server/stores/search-index-dirty-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function streamDef(name: string, semantic: boolean) {
   return {
@@ -49,7 +52,7 @@ function streamDef(name: string, semantic: boolean) {
 }
 
 function manifestFor(connectorId: string, semantic: boolean) {
-  return {
+  const manifest = {
     capabilities: { human_interaction: [] },
     connector_id: connectorId,
     display_name: connectorId,
@@ -58,6 +61,7 @@ function manifestFor(connectorId: string, semantic: boolean) {
     streams: [streamDef("alpha", semantic), streamDef("beta", semantic)],
     version: "0.1.0",
   };
+  return withFixtureSourceDeclaration(manifest, { sourceId: manifest.manifest_uri });
 }
 
 const target = (connectorId: string, connectorInstanceId: string) => ({
@@ -100,8 +104,8 @@ async function semanticState(instance: string, keyPrefix: string, stream: string
 }
 
 async function currentScope(connectorId: string, instance: string, stream: string): Promise<DirtySearchIndexScope> {
-  const { rows } = await postgresQuery<{ revision: string; marked_at: string }>(
-    "SELECT revision::text AS revision, marked_at FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
+  const { rows } = await postgresQuery<{ revision: string; marked_at: string; needs_full_check: number }>(
+    "SELECT revision::text AS revision, marked_at, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
     [instance, stream]
   );
   assert.ok(rows[0], `dirty row for ${instance}/${stream}`);
@@ -109,6 +113,7 @@ async function currentScope(connectorId: string, instance: string, stream: strin
     connectorId,
     connectorInstanceId: instance,
     markedAt: rows[0].marked_at,
+    needsFullCheck: Boolean(rows[0].needs_full_check),
     revision: Number(rows[0].revision),
     stream,
   };
@@ -216,11 +221,17 @@ if (POSTGRES_URL) {
 
     // Noop semantic: re-reconciling an already-converged scope writes no vector rows.
     const stable = await semanticState(one, "a", "alpha");
-    await postgresQuery(
-      "UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1 AND stream = 'alpha'",
-      [one]
+    await markSearchIndexDirtyPostgres(
+      getPostgresPool(),
+      { connectorId, connectorInstanceId: one, stream: "alpha" },
+      new Date().toISOString(),
+      true
     );
-    await reconcileSearchIndexDirtyScope(await currentScope(connectorId, one, "alpha"));
+    const markedScope = await currentScope(connectorId, one, "alpha");
+    assert.equal(markedScope.needsFullCheck, true, "the production dirty mark preserves full-check debt");
+    const noop = await reconcileSearchIndexDirtyScope(markedScope);
+    assert.equal(noop.outcome, "converged");
+    assert.equal((await currentScope(connectorId, one, "alpha")).needsFullCheck, false, "convergence clears full-check debt");
     assert.equal(await semanticState(one, "a", "alpha"), stable, "noop semantic reconcile: identical xmin/meta");
     configureSemanticBackend(null);
   });
@@ -244,7 +255,9 @@ if (POSTGRES_URL) {
     // Cleanup is authorized by the published full manifest, not an omitted
     // stream in a caller-supplied subset.
     await registerConnector(
-      { ...manifestFor(connectorId, false), streams: manifest.streams },
+      withFixtureSourceDeclaration({ ...manifestFor(connectorId, false), streams: manifest.streams }, {
+        sourceId: `https://sources.example/${connectorId}`,
+      }),
       { backfillRetrievalIndexes: false }
     );
     await lexicalIndexBackfillForManifest({ manifest } as never);

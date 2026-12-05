@@ -36,6 +36,7 @@ export interface OwnerPasswordWindowRequestState {
   grantId?: string
   grantConsumedRequestId?: number
   purpose?: "initial_setup" | "change"
+  origin?: "connect"
   revokeSessions?: boolean
   revokeReason?: "password_change" | "recovery"
 }
@@ -275,6 +276,7 @@ export async function requestOwnerPasswordWindow(
         grantForRequestId?: number
         grantId?: string
         purpose?: "initial_setup" | "change"
+        origin?: "connect"
       }
     | number = {}
 ): Promise<{ requestId: number }> {
@@ -291,6 +293,9 @@ export async function requestOwnerPasswordWindow(
     if (typeof normalized.grantForRequestId === "number")
       state.grantForRequestId = normalized.grantForRequestId
     if (normalized.grantId) state.grantId = normalized.grantId
+    if (normalized.origin === "connect") {
+      state.origin = "connect"
+    }
     state.purpose =
       normalized.purpose ?? (normalized.grantId ? "change" : "initial_setup")
     await writeRequestState(
@@ -391,6 +396,11 @@ async function savedRemoteAccessPostureIsOff(dataDir: string): Promise<boolean> 
  * phone may be signed in with the generated password, so the restart
  * revokes every owner session and bearer. With remote access off, no remote
  * device can be signed in and nothing is revoked.
+ *
+ * The request never says whether a password existed before: this is always
+ * the first one, and the desktop (`restart_notice_for` in
+ * `src-tauri/src/owner_credential.rs`) reads a request without that field as
+ * a first password.
  */
 export async function requestOwnerPasswordStackRestart(
   dataDir: string

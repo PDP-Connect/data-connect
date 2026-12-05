@@ -1752,7 +1752,8 @@ fn interaction_sink_for_run(
                 .lock()
                 .map_err(|_| "PDPP interaction registry is unavailable")?
                 .insert(key, responder);
-            let message = redact_secrets(&interaction.message, &secrets);
+            let message =
+                interaction_display_message(&redact_secrets(&interaction.message, &secrets));
             emit_running_status(&app, &run_id, "Waiting for owner interaction...");
             let _ = app.emit(
                 "pdpp-interaction",
@@ -1888,8 +1889,7 @@ fn build_export_data(
     };
     let requested_scopes = projected_scopes.keys().cloned().collect::<Vec<_>>();
     let mut export = projected_scopes;
-    // This is not a serving scope (see METADATA_KEYS in
-    // personalServerIngest.ts). It is the lossless *current* PDPP snapshot.
+    // This metadata is the lossless current PDPP snapshot, outside the serving scopes.
     // A successful full refresh may authoritatively remove a record, so the
     // serving input cannot be the append-only history below.
     export.insert(
@@ -2452,7 +2452,10 @@ fn sanitize_retained_events(
                 messages.push(SanitizedConnectorMessage {
                     message_type: "INTERACTION".into(),
                     stream: None,
-                    message: Some(redact_secrets(&interaction.message, secrets)),
+                    message: Some(interaction_display_message(&redact_secrets(
+                        &interaction.message,
+                        secrets,
+                    ))),
                 });
             }
             PdppEvent::Record(_)
@@ -2463,6 +2466,51 @@ fn sanitize_retained_events(
         }
     }
     messages
+}
+
+// Keep the whitespace set and transformation order in sync with assistance-message.ts.
+fn interaction_display_message(value: &str) -> String {
+    use regex::Regex;
+    use std::sync::OnceLock;
+    const WS: &str = r"\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
+    static EMAIL: OnceLock<Regex> = OnceLock::new();
+    static SECRET: OnceLock<Regex> = OnceLock::new();
+    static OTP: OnceLock<Regex> = OnceLock::new();
+    static URL: OnceLock<Regex> = OnceLock::new();
+    static KEY: OnceLock<Regex> = OnceLock::new();
+    static ENDPOINT: OnceLock<Regex> = OnceLock::new();
+    let email = EMAIL
+        .get_or_init(|| Regex::new(r"(?i-u:[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+)").unwrap());
+    let secret = SECRET.get_or_init(|| Regex::new(&format!(r#"(?i-u:\b(bearer|token|password|passwd|cookie|secret|otp)\b)[{WS}]*[:=][{WS}]*["']?[^"',{WS}}}]+"#)).unwrap());
+    let otp = OTP.get_or_init(|| Regex::new(r"(?-u:\b)[0-9]{6}(?-u:\b)").unwrap());
+    let url = URL.get_or_init(|| {
+        Regex::new(&format!(r#"(?i-u:\b(?:https?|wss?)://)[^{WS}<>"')]+"#)).unwrap()
+    });
+    let key = KEY.get_or_init(|| Regex::new(&format!(r#"(?i-u:\b((?:qr[_-]?)?(?:secret|token|password|passwd|cookie|otp|bearer))\b)[{WS}]*[:=][{WS}]*["']?[^"',{WS}}}]+"#)).unwrap());
+    let endpoint = ENDPOINT.get_or_init(|| Regex::new(&format!(r#"(?i-u:\b((?:cdp|playwright|webrtc|neko)[_-]?(?:url|uri|endpoint|token|secret))\b)[{WS}]*[:=][{WS}]*["']?[^"',{WS}}}]+"#)).unwrap());
+    let masked = email.replace_all(value, "[REDACTED_EMAIL]");
+    let trimmed = masked.trim_matches(assistance_whitespace);
+    if trimmed.is_empty() {
+        return "Owner assistance requested.".to_owned();
+    }
+    let redacted = secret.replace_all(trimmed, "${1}=[REDACTED]");
+    let redacted = otp.replace_all(&redacted, "[REDACTED_OTP]");
+    let bounded = bound_assistance_text(&redacted);
+    let redacted = url.replace_all(&bounded, "[REDACTED_URL]");
+    let redacted = key.replace_all(&redacted, "${1}=[REDACTED]");
+    let redacted = endpoint.replace_all(&redacted, "${1}=[REDACTED]");
+    bound_assistance_text(&redacted)
+}
+
+fn assistance_whitespace(c: char) -> bool {
+    matches!(c, '\u{0009}'..='\u{000D}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
+}
+
+fn bound_assistance_text(value: &str) -> String {
+    if value.chars().count() <= 2000 {
+        return value.to_owned();
+    }
+    format!("{}…", value.chars().take(1999).collect::<String>())
 }
 
 fn redact_secrets(value: &str, secrets: &[String]) -> String {
@@ -2482,6 +2530,16 @@ mod tests {
     use tempfile::TempDir;
 
     const CHATGPT_CONNECTOR_INSTALL_ID: &str = "chatgpt-pdpp";
+
+    #[test]
+    fn interaction_instructions_redact_private_values() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../../reference-implementation/test/fixtures/assistance-message-cases.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let input = case["input"].as_str().unwrap();
+            let expected = case["expected"].as_str().unwrap();
+            assert_eq!(interaction_display_message(&redact_secrets(input, &[])), expected, "input: {input}");
+        }
+    }
 
     #[test]
     fn registry_identity_is_bound_to_the_install_record_not_package_name_or_domain() {

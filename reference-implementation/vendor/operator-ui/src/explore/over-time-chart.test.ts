@@ -76,7 +76,7 @@ test("bucketKeyForDisplayAt week snaps to Monday (UTC)", () => {
 
 test("bucketKeyForDisplayAt month/hour keys", () => {
   assert.equal(bucketKeyForDisplayAt("2026-05-03T10:00:00Z", "month"), "2026-05-01");
-  assert.equal(bucketKeyForDisplayAt("2026-05-03T10:45:00Z", "hour"), "2026-05-03T10:00");
+  assert.equal(bucketKeyForDisplayAt("2026-05-03T10:45:00Z", "hour"), "2026-05-03T10:00:00+00:00");
 });
 
 // ── bucket-count honesty (design §9: true totals, NOT loaded-only) ──────────
@@ -157,12 +157,83 @@ test("deriveBucketSeries drops the null bucket from the axis (no axis position) 
   assert.equal(series.total, 1);
 });
 
+// ── hour buckets use the server's offset-bearing keys ───────────────────────
+
+function hourSource(groups: Array<{ key: string | null; count: number }>): AggregateSource {
+  return { granularity: "hour", groups, ok: true };
+}
+
+test("deriveBucketSeries keeps both America/New_York fall-back hours and zero-fills hour gaps", () => {
+  const series = deriveBucketSeries(
+    [
+      hourSource([
+        { count: 2, key: "2024-11-03T00:00:00-04:00" },
+        { count: 3, key: "2024-11-03T01:00:00-04:00" },
+        { count: 4, key: "2024-11-03T01:00:00-05:00" },
+        { count: 1, key: "2024-11-03T04:00:00-05:00" },
+      ]),
+    ],
+    "hour"
+  );
+  assert.deepEqual(
+    series.buckets.map((b) => [new Date(b.startMs).toISOString(), b.count]),
+    [
+      ["2024-11-03T04:00:00.000Z", 2],
+      ["2024-11-03T05:00:00.000Z", 3],
+      ["2024-11-03T06:00:00.000Z", 4],
+      ["2024-11-03T07:00:00.000Z", 0],
+      ["2024-11-03T08:00:00.000Z", 0],
+      ["2024-11-03T09:00:00.000Z", 1],
+    ]
+  );
+  const byKey = new Map(series.buckets.map((b) => [b.key, b.count]));
+  assert.equal(byKey.get("2024-11-03T01:00:00-04:00"), 3);
+  assert.equal(byKey.get("2024-11-03T01:00:00-05:00"), 4);
+  for (const b of series.buckets) {
+    assert.equal(Date.parse(b.key), b.startMs, `key ${b.key} names its start instant`);
+    assert.equal(b.endMs - b.startMs, 3_600_000);
+  }
+  assert.equal(series.total, 10);
+});
+
+test("deriveBucketSeries unions hour counts by instant, not by key string", () => {
+  const series = deriveBucketSeries(
+    [
+      hourSource([{ count: 5, key: "2026-05-03T10:00:00+00:00" }]),
+      hourSource([
+        { count: 2, key: "2026-05-03T06:00:00-04:00" },
+        { count: 1, key: "2026-05-03T13:00:00+00:00" },
+      ]),
+    ],
+    "hour"
+  );
+  assert.deepEqual(
+    series.buckets.map((b) => [new Date(b.startMs).toISOString(), b.count]),
+    [
+      ["2026-05-03T10:00:00.000Z", 7],
+      ["2026-05-03T11:00:00.000Z", 0],
+      ["2026-05-03T12:00:00.000Z", 0],
+      ["2026-05-03T13:00:00.000Z", 1],
+    ]
+  );
+  assert.equal(series.total, 8);
+});
+
 // ── partial source (design §2 / §4.1) ───────────────────────────────────────
 
 test("deriveBucketSeries flags partial when a source is not-ok and never fabricates its counts", () => {
   const series = deriveBucketSeries([daySource([{ count: 4, key: "2026-05-01" }]), daySource([], false)], "day");
   assert.equal(series.partial, true);
   assert.equal(series.total, 4); // the not-ok source contributes nothing
+});
+
+test("deriveBucketSeries flags partial when a group key cannot be placed", () => {
+  const series = deriveBucketSeries(
+    [{ granularity: "hour", groups: [{ count: 5, key: "2026-05-03T10:00:00+00:00" }, { count: 7, key: "garbage-key" }], ok: true }],
+    "hour"
+  );
+  assert.equal(series.partial, true);
+  assert.equal(series.total, 5); // the unplaceable group is not counted, and the series says so
 });
 
 test("deriveBucketSeries flags partial on a granularity mismatch (cannot union honestly)", () => {
@@ -184,17 +255,17 @@ function dayBucket(key: string, count = 1): Bucket {
   return { count, endMs: startMs + MS_PER_DAY, key, startMs };
 }
 
-test("barsToRange yields whole-day-inclusive (since, until) for a contiguous day run", () => {
+test("barsToRange yields the instants that start the first bar and end the last bar", () => {
   const buckets = ["2026-05-03", "2026-05-04", "2026-05-05"].map((k) => dayBucket(k));
   const { since, until } = barsToRange(buckets);
-  assert.equal(since, "2026-05-03"); // 00:00:00.000 of B3
-  assert.equal(until, "2026-05-05"); // inclusive of the whole last day
+  assert.equal(since, "2026-05-03T00:00:00.000Z"); // start of B3
+  assert.equal(until, "2026-05-06T00:00:00.000Z"); // start of the day after B5, exclusive
 });
 
 test("barsToRange single-bar click → that one bucket's inclusive span", () => {
   const { since, until } = barsToRange([dayBucket("2026-05-03")]);
-  assert.equal(since, "2026-05-03");
-  assert.equal(until, "2026-05-03");
+  assert.equal(since, "2026-05-03T00:00:00.000Z");
+  assert.equal(until, "2026-05-04T00:00:00.000Z");
 });
 
 test("barsToRange empty selection clears the filter", () => {
@@ -205,8 +276,8 @@ test("barsToRange on a week bucket spans the whole week (last day inclusive)", (
   const startMs = Date.parse("2026-04-27T00:00:00Z");
   const weekBucket: Bucket = { count: 3, endMs: startMs + 7 * MS_PER_DAY, key: "2026-04-27", startMs };
   const { since, until } = barsToRange([weekBucket]);
-  assert.equal(since, "2026-04-27");
-  assert.equal(until, "2026-05-03"); // Sunday of the week, inclusive
+  assert.equal(since, "2026-04-27T00:00:00.000Z");
+  assert.equal(until, "2026-05-04T00:00:00.000Z"); // the Monday after the week, exclusive
 });
 
 // ── round-trip exactness (design §9: no drift) ──────────────────────────────
@@ -249,8 +320,41 @@ test("barsToRange over an all-empty span yields a window that filters the feed (
   // an honest zero-results routing — the bar never implies data you can't open.
   const empty = ["2026-05-10", "2026-05-11"].map((k) => dayBucket(k, 0));
   const { since, until } = barsToRange(empty);
-  assert.equal(since, "2026-05-10");
-  assert.equal(until, "2026-05-11");
+  assert.equal(since, "2026-05-10T00:00:00.000Z");
+  assert.equal(until, "2026-05-12T00:00:00.000Z");
+});
+
+// ── the person's day, not UTC (record at 23:30 on 4 Dec in Los Angeles) ─────
+
+const LA = "America/Los_Angeles";
+// 2026-12-04T23:30 in Los Angeles is 2026-12-05T07:30Z. The server buckets it
+// in the day that starts at 2026-12-04T08:00Z.
+const LA_DEC4_START = Date.parse("2026-12-04T08:00:00Z");
+const LA_DEC4_BUCKET: Bucket = {
+  count: 1,
+  endMs: Date.parse("2026-12-05T08:00:00Z"),
+  key: "2026-12-04",
+  startMs: LA_DEC4_START,
+};
+
+test("a 4 Dec Los Angeles bar covers the person's day, not the UTC day", () => {
+  const { since, until } = barsToRange([LA_DEC4_BUCKET]);
+  assert.equal(since, "2026-12-04T08:00:00.000Z");
+  assert.equal(until, "2026-12-05T08:00:00.000Z");
+  // the 23:30 record is inside that window
+  const record = Date.parse("2026-12-05T07:30:00Z");
+  assert.ok(record >= Date.parse(since) && record < Date.parse(until));
+});
+
+test("the 4 Dec Los Angeles bar is labelled 4 Dec and is the selected bar for its own window", () => {
+  assert.match(bucketLabel(LA_DEC4_BUCKET, "day", LA), /4/);
+  assert.doesNotMatch(bucketLabel(LA_DEC4_BUCKET, "day", LA), /5/);
+  const { since, until } = barsToRange([LA_DEC4_BUCKET]);
+  assert.deepEqual([...rangeToSelectedBars(since, until, [LA_DEC4_BUCKET], LA)], [0]);
+});
+
+test("a bare-date window in Los Angeles selects the bar of that Los Angeles day", () => {
+  assert.deepEqual([...rangeToSelectedBars("2026-12-04", "2026-12-04", [LA_DEC4_BUCKET], LA)], [0]);
 });
 
 // ── kind gating (design §4.1 / §5) ──────────────────────────────────────────

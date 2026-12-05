@@ -10,15 +10,23 @@ import {
   type ExploreRecordBucketsOutput,
   executeExploreRecordBuckets,
 } from "../operations/rs-explore-record-buckets/index.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   buildPostgresExploreRecordBucketsDeps,
   buildSqliteExploreRecordBucketsDeps,
 } from "../server/explore-timeline-substrate.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
+// The visibility cases below register their connections to the subject "owner".
+const FIXTURE_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner" } });
+
+const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
 
 const PARTITION_A = {
@@ -108,10 +116,92 @@ async function assertBucketBehavior(label: string, deps: ExploreRecordBucketsDep
 test("rs.explore.record_buckets: SQLite returns dense extent-aware exact buckets", async () => {
   initDb(":memory:");
   try {
-    await assertBucketBehavior("sqlite", buildSqliteExploreRecordBucketsDeps());
+    await assertBucketBehavior("sqlite", buildSqliteExploreRecordBucketsDeps(INSTALL_OWNER));
   } finally {
     closeDb();
   }
+});
+
+test("bucket visibility matches the original predicate for every source case", async () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    db.pragma("foreign_keys = OFF");
+    db.prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
+      .run("registered", JSON.stringify({ streams: [{ name: "declared" }] }), "2026-01-01");
+    const insertInstance = db.prepare(`INSERT INTO connector_instances
+      (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+      VALUES (?, 'owner', ?, 'test', 'active', ?, ?, '{}', '2026-01-01', '2026-01-01')`);
+    insertInstance.run("device", "registered", "local_device", "device");
+    insertInstance.run("account", "registered", "account", "account");
+    insertInstance.run("orphan", "missing", "local_device", "orphan");
+    const cases = [
+      ["device", "hidden", 0], ["device", "declared", 1],
+      ["missing", "hidden", 1], ["orphan", "hidden", 1], ["account", "hidden", 1],
+    ] as const;
+    const insertRecord = db.prepare(`INSERT INTO records
+      (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, semantic_time, deleted)
+      VALUES ('registered', ?, ?, ?, '{}', ?, ?, ?)`);
+    for (const [instance, stream] of cases) {
+      insertRecord.run(instance, stream, instance + stream, "2026-01-02T02:00:00.000Z", "", 0);
+    }
+    insertRecord.run("device", "declared", "offset", new Date("2026-01-02T20:00:00-05:00").toISOString(), "", 0);
+    insertRecord.run("device", "declared", "deleted", "2026-01-02T02:00:00.000Z", "", 1);
+    const old = db.prepare(`SELECT count(*) AS n FROM records WHERE deleted = 0 AND NOT EXISTS (
+      SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
+      WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
+      AND NOT EXISTS (SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind WHERE json_extract(kind.value, '$.name') = records.stream)
+    )`).get() as { n: number };
+    assert.equal(old.n, 1 + cases.reduce((sum, [, , visible]) => sum + visible, 0));
+    for (const [instance, stream, visible] of cases) {
+      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildSqliteExploreRecordBucketsDeps(FIXTURE_OWNER));
+      assert.equal(one.extent.count, visible, `${instance}/${stream}`);
+    }
+    const actual = await executeExploreRecordBuckets({
+      connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"],
+      since: "2026-01-01", until: "2026-01-03", granularity: "day",
+    }, buildSqliteExploreRecordBucketsDeps(FIXTURE_OWNER));
+    assert.equal(actual.extent.count, old.n);
+    assert.deepEqual(actual.buckets.map((bucket) => bucket.count), [old.n - 1, 1]);
+  } finally {
+    closeDb();
+  }
+});
+
+test("Postgres bucket visibility matches the original predicate", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  await withTemporaryPostgresDatabase({ connectionString: POSTGRES_URL, databaseName: "chart_visibility", closeConnections: closePostgresStorage }, async (databaseUrl) => {
+    await initPostgresStorage({ backend: "postgres", databaseUrl });
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3)", ["registered", JSON.stringify({ streams: [{ name: "declared" }] }), "2026-01-01"]);
+    await postgresQuery(`SET session_replication_role = replica;
+      INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at) VALUES
+      ('device', 'owner', 'registered', 'test', 'active', 'local_device', 'device', '{}', '2026-01-01', '2026-01-01'),
+      ('account', 'owner', 'registered', 'test', 'active', 'account', 'account', '{}', '2026-01-01', '2026-01-01'),
+      ('orphan', 'owner', 'missing', 'test', 'active', 'local_device', 'orphan', '{}', '2026-01-01', '2026-01-01');
+      SET session_replication_role = origin`);
+    const cases = [["device", "hidden", 0], ["device", "declared", 1], ["missing", "hidden", 1], ["orphan", "hidden", 1], ["account", "hidden", 1]] as const;
+    for (const [instance, stream] of cases) {
+      await postgresQuery(`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, deleted)
+        VALUES ('registered', $1, $2, $3, $3, '{}'::jsonb, '2026-01-02T02:00:00.000Z', '', FALSE)`, [instance, stream, instance + stream]);
+    }
+    await postgresQuery(`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, deleted)
+      VALUES ('registered', 'device', 'declared', 'offset', 'offset', '{}'::jsonb, $1, '', FALSE),
+      ('registered', 'device', 'declared', 'deleted', 'deleted', '{}'::jsonb, $1, '', TRUE)`, [new Date("2026-01-02T20:00:00-05:00").toISOString()]);
+    const old = await postgresQuery<{ n: string }>(`SELECT count(*) AS n FROM records WHERE deleted = FALSE AND NOT EXISTS (
+      SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
+      WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind WHERE kind->>'name' = records.stream)
+    )`);
+    const expected = Number(old.rows[0]?.n);
+    assert.equal(expected, 1 + cases.reduce((sum, [, , visible]) => sum + visible, 0));
+    for (const [instance, stream, visible] of cases) {
+      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildPostgresExploreRecordBucketsDeps(FIXTURE_OWNER));
+      assert.equal(one.extent.count, visible, `${instance}/${stream}`);
+    }
+    const actual = await executeExploreRecordBuckets({ connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"], since: "2026-01-01", until: "2026-01-03", granularity: "day" }, buildPostgresExploreRecordBucketsDeps(FIXTURE_OWNER));
+    assert.equal(actual.extent.count, expected);
+    assert.deepEqual(actual.buckets.map((bucket) => bucket.count), [expected - 1, 1]);
+  });
 });
 
 test("rs.explore.record_buckets: bucket SQL does not read record_json", () => {
@@ -144,7 +234,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     await cleanupPostgres();
     try {
-      await assertBucketBehavior("postgres", buildPostgresExploreRecordBucketsDeps());
+      await assertBucketBehavior("postgres", buildPostgresExploreRecordBucketsDeps(INSTALL_OWNER));
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();

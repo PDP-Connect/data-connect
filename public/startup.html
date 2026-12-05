@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DataConnect</title>
+    <link rel="stylesheet" href="desktop-ui-tokens.generated.css" />
+    <link rel="stylesheet" href="desktop-window.css" />
+    <style>
+      body {
+        box-sizing: border-box;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: var(--scale-24);
+      }
+      main { width: min(100%, var(--form-width)); }
+      nav {
+        display: flex;
+        gap: var(--gap-stack);
+        margin-top: var(--scale-24);
+      }
+      #log-error { color: var(--destructive); }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="message">Starting DataConnect on this computer</h1>
+      <p id="detail" role="status" hidden></p>
+      <nav id="actions" hidden>
+        <button id="retry">Try again</button>
+        <button id="logs">Show the log</button>
+      </nav>
+      <p id="log-error" role="alert" hidden>DataConnect couldn't show the log.</p>
+    </main>
+    <script>
+      const { invoke } = window.__TAURI__.core;
+      let waiting = false;
+      const apply = ({ message, failed, detail }) => {
+        document.querySelector("#message").textContent = message;
+        document.querySelector("#actions").hidden = !failed;
+        const note = document.querySelector("#detail");
+        note.textContent = detail || "";
+        note.hidden = !detail;
+        waiting = !failed;
+      };
+      // The server can spend a while preparing a large store before it answers; ask again so the note appears
+      // while that happens and goes away after.
+      setInterval(() => { if (waiting) invoke("startup_window_status").then(apply); }, 2000);
+      document.querySelector("#retry").addEventListener("click", () => invoke("startup_retry"));
+      document.querySelector("#logs").addEventListener("click", () => {
+        const error = document.querySelector("#log-error");
+        error.hidden = true;
+        invoke("startup_show_logs").catch(() => { error.hidden = false; });
+      });
+      window.__TAURI__.event.listen("startup-status", event => apply(event.payload));
+      invoke("startup_window_status").then(apply);
+    </script>
+  </body>
+</html>

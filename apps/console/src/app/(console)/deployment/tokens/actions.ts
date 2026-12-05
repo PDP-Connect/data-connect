@@ -7,7 +7,6 @@ import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import {
   approveOwnerBootstrapFlow,
-  denyOwnerBootstrapFlow,
   exchangeOwnerBootstrapToken,
   introspectOwnerBootstrapToken,
   setOwnerBootstrapFlowError,
@@ -23,38 +22,24 @@ function asString(value: FormDataEntryValue | null): string {
 }
 
 function flowHref(flowId: string): string {
-  return `/deployment/tokens?flow=${encodeURIComponent(flowId)}`;
+  return `/server-checks/access-for-scripts-and-tools?flow=${encodeURIComponent(flowId)}`;
 }
 
 function errorHref(message: string): string {
-  return `/deployment/tokens?error=${encodeURIComponent(message)}`;
+  return `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(message)}`;
 }
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Unexpected operator action failure";
 }
 
-export async function startOwnerTokenFlowAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
-  const name = asString(formData.get("name"));
-  let target: string;
-  try {
-    const flow = await startOwnerBootstrapFlow(undefined, name);
-    target = flowHref(flow.flowId);
-  } catch (err) {
-    target = errorHref(errorMessage(err));
-  }
-  redirect(target);
-}
-
 /**
- * Operator-shaped composite action: start → approve → exchange in one click,
- * landing the user on a flow page with the bearer issued and visible. The
- * per-step actions below stay exported so the inspector disclosure can replay
- * the device flow step-by-step for an evaluator who wants to see the wire.
+ * Operator-shaped composite action: start → approve → exchange → introspect in
+ * one click, landing the user on a flow page with the issued token visible
+ * once. The inspector shows the completed steps and the introspection result.
  */
 export async function issueOwnerTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   // The form deliberately doesn't expose client_id — per-token DCR registers a
   // fresh public client for every credential. The Name is operator-supplied
   // dashboard metadata; subject is fixed by the operator's session.
@@ -69,6 +54,9 @@ export async function issueOwnerTokenAction(formData: FormData) {
     try {
       await approveOwnerBootstrapFlow(flow.flowId, subjectId);
       await exchangeOwnerBootstrapToken(flow.flowId);
+      // The page shows the token once and then drops it from the flow store,
+      // so check it here, while the server still holds it.
+      await introspectOwnerBootstrapToken(flow.flowId);
     } catch (err) {
       setOwnerBootstrapFlowError(flow.flowId, errorMessage(err));
     }
@@ -79,68 +67,22 @@ export async function issueOwnerTokenAction(formData: FormData) {
   redirect(target);
 }
 
-export async function approveOwnerTokenFlowAction(formData: FormData) {
-  const flowId = asString(formData.get("flow_id"));
-  await requireDashboardAccess(flowHref(flowId));
-  const subjectId = asString(formData.get("subject_id")) || "owner_local";
-  try {
-    await approveOwnerBootstrapFlow(flowId, subjectId);
-  } catch (err) {
-    setOwnerBootstrapFlowError(flowId, errorMessage(err));
-  }
-  redirect(flowHref(flowId));
-}
-
-export async function denyOwnerTokenFlowAction(formData: FormData) {
-  const flowId = asString(formData.get("flow_id"));
-  await requireDashboardAccess(flowHref(flowId));
-  const subjectId = asString(formData.get("subject_id")) || "owner_local";
-  try {
-    await denyOwnerBootstrapFlow(flowId, subjectId);
-  } catch (err) {
-    setOwnerBootstrapFlowError(flowId, errorMessage(err));
-  }
-  redirect(flowHref(flowId));
-}
-
-export async function exchangeOwnerTokenFlowAction(formData: FormData) {
-  const flowId = asString(formData.get("flow_id"));
-  await requireDashboardAccess(flowHref(flowId));
-  try {
-    await exchangeOwnerBootstrapToken(flowId);
-  } catch (err) {
-    setOwnerBootstrapFlowError(flowId, errorMessage(err));
-  }
-  redirect(flowHref(flowId));
-}
-
-export async function introspectOwnerTokenFlowAction(formData: FormData) {
-  const flowId = asString(formData.get("flow_id"));
-  await requireDashboardAccess(flowHref(flowId));
-  try {
-    await introspectOwnerBootstrapToken(flowId);
-  } catch (err) {
-    setOwnerBootstrapFlowError(flowId, errorMessage(err));
-  }
-  redirect(flowHref(flowId));
-}
-
 /**
  * RFC 7592 client-name update. Renames the owner-facing credential label in
  * place; the AS bumps `updated_at`, so the overview and this page reflect the
  * new label on the next render. Scope and bearer material are untouched.
  */
 export async function renameOwnerTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
   const clientName = asString(formData.get("client_name"));
   if (!clientId) {
-    redirect("/deployment/tokens?error=client_id+required");
+    redirect("/server-checks/access-for-scripts-and-tools?error=client_id+required");
   }
   if (!clientName) {
     redirect(errorHref("A credential name is required"));
   }
-  let target = "/deployment/tokens?notice=renamed";
+  let target = "/server-checks/access-for-scripts-and-tools?notice=renamed";
   try {
     await updateOwnerClientName(clientId, clientName);
   } catch (err) {
@@ -155,13 +97,13 @@ export async function renameOwnerTokenAction(formData: FormData) {
  * by the per-client token drilldown when `active_token_count > 1`.
  */
 export async function revokeOwnerClientTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
   const tokenIdPublic = asString(formData.get("token_id_public"));
   if (!(clientId && tokenIdPublic)) {
-    redirect("/deployment/tokens?error=token+revoke+requires+client+and+token");
+    redirect("/server-checks/access-for-scripts-and-tools?error=token+revoke+requires+client+and+token");
   }
-  let target = "/deployment/tokens?notice=token_revoked";
+  let target = "/server-checks/access-for-scripts-and-tools?notice=token_revoked";
   try {
     await revokeOwnerClientToken(clientId, tokenIdPublic);
   } catch (err) {
@@ -176,12 +118,12 @@ export async function revokeOwnerClientTokenAction(formData: FormData) {
  * so the only thing to clean up here is the AS state.
  */
 export async function revokeOwnerTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
   if (!clientId) {
-    redirect("/deployment/tokens?error=client_id+required");
+    redirect("/server-checks/access-for-scripts-and-tools?error=client_id+required");
   }
-  let target = "/deployment/tokens?notice=revoked";
+  let target = "/server-checks/access-for-scripts-and-tools?notice=revoked";
   try {
     const url = `${getAsInternalUrl()}/oauth/register/${encodeURIComponent(clientId)}`;
     const res = await fetch(
@@ -192,10 +134,10 @@ export async function revokeOwnerTokenAction(formData: FormData) {
       })
     );
     if (res.status !== 204 && res.status !== 404) {
-      target = `/deployment/tokens?error=${encodeURIComponent(`revoke failed (${res.status})`)}`;
+      target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(`revoke failed (${res.status})`)}`;
     }
   } catch (err) {
-    target = `/deployment/tokens?error=${encodeURIComponent(errorMessage(err))}`;
+    target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(errorMessage(err))}`;
   }
   redirect(target);
 }

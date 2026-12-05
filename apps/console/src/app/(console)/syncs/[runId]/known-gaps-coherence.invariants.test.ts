@@ -41,7 +41,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}technical-page.tsx`;
 
 test("the partial-coverage explanation is gated on there being coverage gaps", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
@@ -56,7 +56,7 @@ test("the no-missing-sources claim is gated on nothing being silently skipped", 
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(
     src,
-    /if \(skipped\.count === 0\) \{\s*return \(\s*<p[^>]*>\s*This run reported no missing sources\./,
+    /if \(skipped\.count === 0\) \{\s*return \(\s*<p[^>]*>\s*This sync reported no missing sources\./,
     "an all-clear must not render while there were skips"
   );
 });
@@ -81,6 +81,29 @@ test("skips report the reason the connector recorded, and count records not stre
   // Unit: skip events count records, so the copy must not label them streams.
   assert.doesNotMatch(src, /\{skippedCount\} stream/, "an item count must never be labelled a stream count");
   assert.match(src, /record\$\{skipped\.count === 1 \? "" : "s"\}/, "the skip count must be stated in records");
+});
+
+test("informational gaps keep their recorded meaning", async () => {
+  const src = await readPageWithoutComments();
+  assert.match(
+    src,
+    /informationalGaps\.map\(\(gap\) => \([\s\S]*?gapSentence\(gap\.reason, sourceName, "informational"\)/,
+    "informational reasons must use their informational sentence, not the unknown-failure fallback"
+  );
+});
+
+test("skip copy distinguishes missing-source entries from missing reasons", async () => {
+  const src = await readPageWithoutComments();
+  assert.match(src, /No missing-source entry was reported for this sync\./);
+  assert.doesNotMatch(src, /were skipped, with no reason recorded/);
+  assert.match(src, /skipped\.unexplainedCount > 0 \? \(/);
+});
+
+test("automatic retry wording comes from current state, not an old gap hint", async () => {
+  const src = await readPageWithoutComments();
+  assert.doesNotMatch(src, /recoveryHintRetry/);
+  assert.match(src, /assistance\?\.progressPosture === "waiting_retry"/);
+  assert.match(src, /Trying again on its own/);
 });
 
 test("the unknown-outcome claim is scoped to skips that genuinely recorded no reason", async () => {

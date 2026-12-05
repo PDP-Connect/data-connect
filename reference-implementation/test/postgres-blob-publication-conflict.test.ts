@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { closeDb, initDb } from "../server/db.ts";
 import { postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
@@ -11,10 +10,56 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { deleteConnectionRecordRowsPostgres } from "../server/records.ts";
 import { codeToStatus } from "../server/routes/ref-error-status.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 // Arbitrary advisory-lock namespace, unique to this file's scheduling seam.
 const LOCK_KEY = 590_912;
+
+interface LockActivity {
+  blocking_pids: number[];
+  pid: number;
+  query: string;
+  wait_event: string | null;
+  wait_event_type: string | null;
+}
+
+async function waitForBlockingStatement(
+  observer: pg.Client,
+  blockerPid: number,
+  queryPattern: string,
+  isSettled: () => boolean,
+  expectedWaitEvent?: string
+): Promise<{ blocked: LockActivity | undefined; lastObserved: LockActivity[] }> {
+  const deadline = Date.now() + 10_000;
+  let blocked: LockActivity | undefined;
+  let lastObserved: LockActivity[] = [];
+  while (!(blocked || isSettled()) && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: each catalog snapshot must follow the previous one.
+    const activity = await observer.query<LockActivity>(
+      `SELECT pid, query, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids
+         FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND pid <> pg_backend_pid()
+          AND state = 'active'
+          AND $1::int = ANY(pg_blocking_pids(pid))
+          AND query ILIKE $2`,
+      [blockerPid, queryPattern]
+    );
+    lastObserved = activity.rows;
+    blocked = activity.rows.find(
+      (row) =>
+        row.wait_event_type === "Lock" &&
+        row.blocking_pids.includes(blockerPid) &&
+        (!expectedWaitEvent || row.wait_event === expectedWaitEvent)
+    );
+    if (!(blocked || isSettled())) {
+      // PostgreSQL exposes lock state through catalog snapshots; brief real polling observes the runtime lock under test.
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  return { blocked, lastObserved };
+}
 
 test("blob publication conflict maps to HTTP 409 in the shared error envelope", () => {
   assert.equal(codeToStatus.blob_publication_conflict, 409);
@@ -63,6 +108,7 @@ test("blob publication reports a retryable conflict when reclamation wins the pr
         };
         const original = await postgresPersistContentAddressedBlob(args);
         const gatePid = (await gate.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
+        if (gatePid === undefined) throw new Error("the advisory-lock holder did not expose its backend pid");
         await gate.query("SELECT pg_advisory_lock($1, 1)", [LOCK_KEY]);
         await postgresQuery(
           `CREATE FUNCTION pdpp_pause_blob_insert() RETURNS trigger LANGUAGE plpgsql AS
@@ -72,27 +118,38 @@ test("blob publication reports a retryable conflict when reclamation wins the pr
           "CREATE TRIGGER pdpp_pause_blob_insert AFTER INSERT ON blobs FOR EACH STATEMENT EXECUTE FUNCTION pdpp_pause_blob_insert()"
         );
 
-        publication = postgresPersistContentAddressedBlob({
-          ...args,
-          connectorInstanceId: "cin_blob_prebind_survivor",
-        });
-        publication.catch(() => undefined);
-        let blocked = false;
-        const deadline = Date.now() + 3000;
-        while (!blocked && Date.now() < deadline) {
-          // biome-ignore lint/performance/noAwaitInLoops: observe the parked INSERT before allowing reclamation to commit.
-          const observed = await postgresQuery<{ blocked: boolean }>(
-            `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-             WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))
-               AND query LIKE 'INSERT INTO blobs%') AS blocked`,
-            [gatePid]
+        const observer = new pg.Client({ connectionString: url });
+        await observer.connect();
+        const previousLockWait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
+        process.env.PDPP_INGEST_LOCK_WAIT_MS = "15000";
+        let publicationSettled = false;
+        try {
+          publication = postgresPersistContentAddressedBlob({
+            ...args,
+            connectorInstanceId: "cin_blob_prebind_survivor",
+          });
+          publication.then(
+            () => { publicationSettled = true; },
+            () => { publicationSettled = true; }
           );
-          blocked = observed.rows[0]?.blocked ?? false;
-          if (!blocked) {
-            await delay(10);
+          const { blocked, lastObserved } = await waitForBlockingStatement(
+            observer,
+            gatePid,
+            "%INSERT INTO blobs%",
+            () => publicationSettled
+          );
+          assert.ok(
+            blocked,
+            `publication must park after its blobs INSERT, before the read-back; last activity: ${JSON.stringify(lastObserved)}`
+          );
+        } finally {
+          if (previousLockWait === undefined) {
+            delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+          } else {
+            process.env.PDPP_INGEST_LOCK_WAIT_MS = previousLockWait;
           }
+          await observer.end();
         }
-        assert.ok(blocked, "publication must park after its blobs INSERT, before the read-back");
 
         // Real production reclamation, not a hand-written DELETE.
         await cleanup.query("BEGIN");
@@ -167,36 +224,53 @@ test("blob publication reports a retryable conflict when reclamation wins its FK
         const original = await postgresPersistContentAddressedBlob(args);
         await cleanup.query("BEGIN");
         const pid = await cleanup.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
-        await cleanup.query("SELECT blob_id FROM blobs WHERE blob_id = $1 FOR UPDATE", [original.blob_id]);
-
-        publication = postgresPersistContentAddressedBlob({
-          ...args,
-          connectorInstanceId: "cin_blob_publication_survivor",
-        });
-        publication.catch(() => undefined);
-        let blocked = false;
-        const deadline = Date.now() + 2000;
-        while (!blocked && Date.now() < deadline) {
-          // biome-ignore lint/performance/noAwaitInLoops: observe the FK lock before allowing deletion to commit.
-          const result = await postgresQuery<{ blocked: boolean }>(
-            `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-             WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))
-               AND query LIKE 'INSERT INTO blob_bindings%') AS blocked`,
-            [pid.rows[0]?.pid]
-          );
-          blocked = result.rows[0]?.blocked ?? false;
-          if (!blocked) {
-            await delay(10);
-          }
+        const holderPid = pid.rows[0]?.pid;
+        if (holderPid === undefined) {
+          throw new Error("the FK-lock holder did not expose its backend pid");
         }
-        assert.ok(blocked, "publication must wait on the reclaimed blob's FK lock");
+        await cleanup.query("SELECT blob_id FROM blobs WHERE blob_id = $1 FOR UPDATE", [original.blob_id]);
+        const observer = new pg.Client({ connectionString: url });
+        await observer.connect();
+        const previousLockWait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
+        process.env.PDPP_INGEST_LOCK_WAIT_MS = "15000";
+        let publicationSettled = false;
+        let blocked: LockActivity | undefined;
+        let lastObserved: LockActivity[] = [];
+        try {
+          publication = postgresPersistContentAddressedBlob({
+            ...args,
+            connectorInstanceId: "cin_blob_publication_survivor",
+          });
+          publication.then(
+            () => { publicationSettled = true; },
+            () => { publicationSettled = true; }
+          );
+          ({ blocked, lastObserved } = await waitForBlockingStatement(
+            observer,
+            holderPid,
+            "%INSERT INTO blob_bindings%",
+            () => publicationSettled,
+            "transactionid"
+          ));
+        } finally {
+          if (previousLockWait === undefined) {
+            delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+          } else {
+            process.env.PDPP_INGEST_LOCK_WAIT_MS = previousLockWait;
+          }
+          await observer.end();
+        }
+        assert.ok(
+          blocked,
+          `publication must wait on the reclaimed blob's FK lock; last activity: ${JSON.stringify(lastObserved)}`
+        );
         await cleanup.query("DELETE FROM blob_bindings WHERE blob_id = $1", [original.blob_id]);
         await cleanup.query("DELETE FROM blobs WHERE blob_id = $1", [original.blob_id]);
         await cleanup.query("COMMIT");
         await assert.rejects(publication, {
           code: "blob_publication_conflict",
-          statusCode: 409,
           message: "Blob was reclaimed during publication; retry the upload.",
+          statusCode: 409,
         });
         const retry = await postgresPersistContentAddressedBlob({
           ...args,

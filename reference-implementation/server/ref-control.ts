@@ -12,14 +12,20 @@
 // reference implementation exposes for its own dashboard. Clients must
 // not depend on the response shape.
 
+import { labelsForConnectionBindings } from "./account-labels.ts";
+import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
+import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
+import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
 import type { SpineSummary } from "../lib/spine.ts";
+import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
 import type { RefApprovalDetail } from "../operations/ref-approval-detail/index.ts";
+import type { RefApprovalClient } from "../operations/ref-approvals-list/index.ts";
 import {
   buildLiveConsentApprovalDetail,
   buildOwnerDeviceApprovalDetail,
@@ -108,6 +114,8 @@ import {
   getOwnerDeviceAuthRowByApprovalId,
   getPendingConsent,
   getPendingConsentRowByApprovalId,
+  getRegisteredClient,
+  readPendingConsentRequest,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -121,6 +129,7 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
+import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
   manualUploadSetupFromManifest,
@@ -140,20 +149,20 @@ import {
 } from "./connector-coverage-policy.ts";
 import {
   filterRunCoverageEvidence,
-  firstDegradingKnownGapReason,
   firstPendingDetailGapReason,
-  hasCompetingOwnerInteractionGap,
   hasDegradingKnownGap,
   hasTerminalKnownGap,
   isRetryableKnownGap,
   isStreamFullyUnfillableAccounted,
-  type TerminalGapProofRow,
 } from "./connector-gap-classification.ts";
 import {
   loadOwnerConnectorInstanceGroupsPostgres,
   loadOwnerConnectorInstanceGroupsSqlite,
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
+import { isLocalDeviceConnection, LOCAL_DEVICE_ACTOR_TYPE } from "./connector-instance-placement.ts";
+import { resolveClientTrust } from "./client-trust-registry.ts";
+import { currentConnectorInstallId } from "./connector-id-rename-migration.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
   type HeartbeatRow,
@@ -164,14 +173,12 @@ import {
 import { listConnectorSummaryEvidence } from "./connector-summary-read-model.ts";
 import { filterRunGapsProvenCompleteByReport } from "./continuation-proof.ts";
 import { getSqliteStoreCacheIdentity } from "./db.ts";
+import { fingerprintDeviceAttemptManifest } from "./device-ingest-attempt-context.ts";
 import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
-import { readStoredCollectionScope } from "./local-collection-scope.ts";
+import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
+import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import {
-  readCommittedLocalCoverageDiagnostics,
-  readCommittedLocalCoverageDiagnosticsByConnectionIds,
-} from "./records.ts";
 import {
   chooseDisplayTimestamp,
   compareTimestampValues,
@@ -203,9 +210,20 @@ import {
   createSqliteAcquisitionBatchStore,
 } from "./stores/acquisition-batch-store.ts";
 import { getDefaultBrowserSurfaceLeaseStore } from "./stores/browser-surface-lease-store.ts";
+import {
+  type LocalCoverageRevisionFence,
+  readCollectionRevision,
+  readLocalCoverageRevisionFences,
+} from "./stores/collection-revision-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
-import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
+import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
+import {
+  getDefaultConnectorDetailGapStore,
+  type LatestPendingGapReason,
+  QUARANTINED_GAP_REASON,
+  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+} from "./stores/connector-detail-gap-store.ts";
 import {
   type CredentialStateChange,
   createPostgresConnectorInstanceCredentialStore,
@@ -217,6 +235,7 @@ import {
   isOwnerVisibleConnectorInstance,
   RETIRED_SETUP_SHELL_BINDING_KINDS,
 } from "./stores/connector-instance-store.ts";
+import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import {
   getDefaultDeviceExporterStore,
   listSourceInstanceHeartbeatsByConnectionIds,
@@ -594,6 +613,17 @@ export interface ConnectorRunSummary {
    * `collection_report`; never final coverage truth.
    */
   readonly collection_facts: RuntimeCollectionFacts | null;
+  /**
+   * `run_history.actor_type`: the actor_type of the run's terminal spine event
+   * (`local_device` for a run a device terminal commit recorded). `null` =
+   * provenance not known (still running, predates the column and not yet
+   * backfilled, or spine events with no terminal one). `undefined` = this
+   * summary was not read from `run_history`, so it carries no provenance to
+   * judge.
+   */
+  readonly actor_type?: string | null;
+  /** The per-connection collection revision this run was committed at; `null` when the run carries none. */
+  readonly collection_revision?: number | null;
   readonly connector_error?: ConnectorRunErrorSummary | null;
   readonly event_count: number;
   readonly failure_reason: string | null;
@@ -601,6 +631,21 @@ export interface ConnectorRunSummary {
   readonly first_at: string;
   readonly known_gaps: unknown[];
   readonly last_at: string;
+  /** Authenticated v2 device terminal evidence, kept raw until manifest and current scope are checked on read. */
+  readonly local_terminal_coverage?: {
+    readonly coverageEligibilityReason: string | null;
+    readonly eligibleLocalRun: boolean;
+    readonly collectionScope: unknown;
+    readonly streams: unknown;
+  } | null;
+  /**
+   * Records the server saved (committed) before the run ended: the terminal
+   * event's `records_accepted`. Unlike `records_emitted`, which counts records
+   * the connector handed over (some may still sit unsent in the runtime when a
+   * run fails), this is a floor of what a person's data now holds. Absent for a
+   * run whose terminal event carried no such count.
+   */
+  readonly records_accepted?: number;
   readonly records_emitted?: number | null;
   /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
@@ -635,6 +680,8 @@ export interface ConnectorRunSummary {
   readonly started_at: string;
   readonly status: string;
   readonly terminal_reason: string | null;
+  /** What started the run (`manual`, `scheduled`, `retry`, `webhook`), from the terminal event. Absent for runs recorded before it was kept. */
+  readonly trigger_kind?: string;
   readonly yield_counts_present?: boolean;
 }
 
@@ -672,8 +719,22 @@ export interface PendingDetailGapSummary {
   readonly updated_at?: unknown;
 }
 
+interface TerminalGapStreamEvidence {
+  readonly unfillableAccounted: boolean;
+  readonly retryExhausted: boolean;
+  /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
+  readonly setAside: number;
+}
+
 interface DetailGapProjection {
   readonly gaps: readonly PendingDetailGapSummary[];
+  /**
+   * Per stream, the reason on its latest pending retryable gap, read straight
+   * from the store (not from `gaps`, which is the recovery list: it omits a gap
+   * that is cooling down and is in fair-serving order). Empty when unmeasured,
+   * so nothing is shown rather than a guess.
+   */
+  readonly latestGapReasons: readonly LatestPendingGapReason[];
   /**
    * The `limit` applied to the pending-gap read. When `gaps.length` reaches it
    * the listing is a bounded page, so any count derived from it (the
@@ -695,17 +756,8 @@ interface DetailGapProjection {
    */
   readonly terminal: number | null;
   readonly terminalByStream: ReadonlyMap<string, number> | null;
-  /**
-   * Per-stream unfillable-accounted verdict (§10-A / `unfillableAccounted`):
-   * `true` only when the stream has at least one terminal gap AND every
-   * terminal gap in it carries durable per-item proof of impossibility
-   * ({@link isStreamFullyUnfillableAccounted}). A stream absent from the map,
-   * or explicitly `false`, must NOT be treated as accounted — absence means
-   * "not computed" (store does not implement the terminal-gap read) just as
-   * much as it means "not proven"; either way `unfillableAccounted` stays
-   * unset for that stream, preserving the pre-existing blocking behavior.
-   */
-  readonly unfillableAccountedByStream: ReadonlyMap<string, boolean> | null;
+  /** Durable terminal-row evidence, or null when the read was unavailable. */
+  readonly terminalGapEvidence: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
   readonly unreliable: boolean;
 }
 
@@ -726,6 +778,10 @@ export interface ConnectorDetailGapStoreLike {
     connectorInstanceIds: readonly string[],
     options: { status: string; reasons?: readonly string[] | null }
   ) => Promise<Map<string, number>> | Map<string, number>;
+  latestPendingGapReasonsByStream?: (
+    connectorId: string,
+    options?: { connectorInstanceId?: string | null }
+  ) => Promise<readonly LatestPendingGapReason[]> | readonly LatestPendingGapReason[];
   listPendingGaps: (input: {
     connectorId: string;
     connectorInstanceId?: string;
@@ -824,6 +880,8 @@ export interface ControllerLike {
  * heartbeat from painting another device's pill.
  */
 export interface LocalDeviceProgress {
+  readonly device_name?: string | null;
+  readonly source_instance_id?: string | null;
   readonly last_heartbeat_at: string | null;
   readonly last_heartbeat_status: string | null;
   readonly last_ingest_at: string | null;
@@ -890,8 +948,11 @@ export interface ConnectorSummary {
    * `complete`. Empty when no in-scope stream universe exists.
    */
   readonly collection_report: readonly CollectionReportEntry[];
-  readonly connection_health: ConnectionHealthSnapshot;
+  readonly connection_health: ConnectorConnectionHealth;
   readonly connection_id: string;
+  readonly connection_added_at?: string | null;
+  readonly connection_account_identity?: string | null;
+  readonly connection_account_label?: string;
   readonly connector_display_name: string;
   readonly connector_id: string;
   /**
@@ -917,10 +978,23 @@ export interface ConnectorSummary {
    * here means "not read," never "confirmed absent."
    */
   readonly coverage_horizons: readonly ConnectionCoverageHorizon[];
+  /**
+   * What the local coverage on this row is a fact about: the run, its release
+   * digest, and the collection revision and time it was committed at. `null`
+   * when no current local proof backs the coverage shown.
+   */
+  readonly coverage_as_of: LocalCoverageAsOf | null;
   readonly display_name: string;
   readonly freshness: Freshness;
+  /** Last completed collector run or declared record emission, independent of scheduler history. */
+  readonly last_device_sync_at?: string | null;
+  /** Counts of stored kinds hidden from the owner feed because the device profile retired them. */
+  readonly older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
+  readonly scheduled_failure_streak?: number | null;
+  /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
+  readonly scheduled_failure_streak_since?: string | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -1109,6 +1183,7 @@ export interface ConnectorSummary {
  * interchangeably — both carry the same five identity fields plus `streams`.
  */
 export interface ConnectorIdentityInventorySummary {
+  readonly connection_account_label: string;
   readonly connection_id: string;
   readonly connector_display_name: string;
   readonly connector_id: string;
@@ -1153,8 +1228,10 @@ export interface ConnectorDetail {
    * wide or zeroed snapshot. A consumer must treat `null` here as "no single
    * connection's health is resolvable," not as an absence of any problem.
    */
-  readonly connection_health: ConnectionHealthSnapshot | null;
+  readonly connection_health: ConnectorConnectionHealth | null;
   readonly connection_id: string;
+  /** See {@link ConnectorSummary.coverage_as_of}; `null` when no single connection resolved. */
+  readonly coverage_as_of: LocalCoverageAsOf | null;
   /**
    * How this connector-keyed detail resolved to an owner connection
    * (design.md "Central consumer and cache boundary"): `resolved` when
@@ -1179,6 +1256,7 @@ export interface ConnectorDetail {
   readonly freshness: Freshness;
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
+  readonly scheduled_failure_streak?: number | null;
   readonly manifest_excerpt: ManifestExcerpt;
   readonly manifest_version: string | null;
   /** See `ConnectorSummary.next_action`. `null` also when `connection_health` is `null`. */
@@ -1243,8 +1321,11 @@ interface ConsentApproval {
   readonly approval_id: string;
   /** The console must send batch rows through hosted source review. */
   readonly batch: boolean;
+  readonly client: RefApprovalClient | null;
   readonly client_id: string | null;
   readonly created_at: string;
+  /** The stored request cannot be read: it can be dismissed, never approved. */
+  readonly damaged: boolean;
   readonly grant_preview: {
     readonly access_mode: string | null;
     readonly purpose_code: string | null;
@@ -1268,6 +1349,7 @@ interface ConsentApproval {
 
 interface OwnerDeviceApproval {
   readonly approval_id: string;
+  readonly client: RefApprovalClient | null;
   readonly client_id: string;
   readonly created_at: string;
   readonly grant_preview: null;
@@ -1565,7 +1647,7 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
  *                                  active lease)
  *   terminal row                -> stored status, unchanged
  */
-function productRunHistoryToConnectorRunSummary(
+export function productRunHistoryToConnectorRunSummary(
   history: ProductRunHistoryRecord | null,
   activeRun: ActiveRunRecord | null
 ): ConnectorRunSummary | null {
@@ -1575,6 +1657,7 @@ function productRunHistoryToConnectorRunSummary(
   const facts = history.factsJson ?? null;
   const yieldCounts = productRunYieldCounts(history);
   const isLive = Boolean(activeRun && history.runId && activeRun.run_id === history.runId);
+  const orphaned = history.status === "running" && !isLive;
   let status: string = history.status;
   if (status === "running") {
     status = isLive ? "in_progress" : "failed";
@@ -1588,7 +1671,10 @@ function productRunHistoryToConnectorRunSummary(
       ? facts.browser_surface_wait_reason
       : null;
   return {
+    actor_type: history.actorType ?? null,
     collection_facts: readCollectionFactsFromTerminalData(facts),
+    collection_revision: readCollectionRevision(facts?.collection_revision),
+    local_terminal_coverage: readLocalTerminalCoverage(facts, history),
     connector_error: projectConnectorRunError(history.connectorError),
     event_count: 0,
     failure_reason: history.failureReason ?? history.error ?? browserSurfaceFailureReason,
@@ -1596,6 +1682,7 @@ function productRunHistoryToConnectorRunSummary(
     first_at: history.startedAt,
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
+    ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,
@@ -1603,8 +1690,42 @@ function productRunHistoryToConnectorRunSummary(
     scheduler_managed: history.schedulerManaged === true,
     started_at: history.startedAt,
     status,
-    terminal_reason: history.terminalReason ?? null,
+    terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
+    ...(typeof facts?.trigger_kind === "string" ? { trigger_kind: facts.trigger_kind } : {}),
     yield_counts_present: yieldCounts.present,
+  };
+}
+
+function readLocalTerminalCoverage(
+  facts: Record<string, unknown> | null,
+  history: {
+    readonly connectorInstanceId?: string | null;
+    readonly runId?: string | null;
+    readonly status: string;
+  }
+): NonNullable<ConnectorRunSummary["local_terminal_coverage"]> | null {
+  const block = facts?.collection_facts;
+  if (!block || typeof block !== "object" || Array.isArray(block)) {
+    return null;
+  }
+  const coverage = block as Record<string, unknown>;
+  if (coverage.schema_version !== 2) {
+    return null;
+  }
+  return {
+    coverageEligibilityReason:
+      typeof coverage.coverage_eligibility_reason === "string" ? coverage.coverage_eligibility_reason : null,
+    // A device terminal commit stamps the connection's collection revision
+    // (see `isDeviceTerminalRun`); no server run does. The row's
+    // `scheduler_managed` flag is not provenance here.
+    eligibleLocalRun:
+      history.status === "succeeded" &&
+      readCollectionRevision(facts?.collection_revision) !== null &&
+      typeof history.connectorInstanceId === "string" &&
+      typeof history.runId === "string" &&
+      coverage.reference_only === true,
+    collectionScope: coverage.collection_scope,
+    streams: coverage.streams,
   };
 }
 
@@ -1942,23 +2063,47 @@ async function getConnectorDetailGapProjection(
     }
     return {
       gaps,
+      latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
-      unfillableAccountedByStream: await getUnfillableAccountedByStream(store, connectorId, connectorInstanceId),
+      terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
       unreliable: false,
     };
   } catch {
     return {
       gaps: [],
+      latestGapReasons: [],
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: null,
       terminal: null,
       terminalByStream: null,
-      unfillableAccountedByStream: null,
+      terminalGapEvidence: null,
       unreliable: true,
     };
+  }
+}
+
+/**
+ * The reason on each stream's latest pending retryable gap, or `[]` when the
+ * store cannot say (no method, or the read failed): the owner then sees no
+ * reason rather than one that may belong to an older gap.
+ */
+async function getLatestPendingGapReasons(
+  store: ConnectorDetailGapStoreLike,
+  connectorId: string,
+  connectorInstanceId?: string
+): Promise<readonly LatestPendingGapReason[]> {
+  if (typeof store.latestPendingGapReasonsByStream !== "function") {
+    return [];
+  }
+  try {
+    return await Promise.resolve(
+      store.latestPendingGapReasonsByStream(connectorId, { connectorInstanceId: connectorInstanceId ?? null })
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -2074,16 +2219,16 @@ async function getTerminalGapCountsByStream(
  * accounted the moment one is not. Fleet-wide terminal-gap volume at the time
  * of writing is order-10s, far under the bound.
  */
-async function getUnfillableAccountedByStream(
+async function getTerminalGapEvidence(
   store: ConnectorDetailGapStoreLike,
   connectorId: string,
   connectorInstanceId?: string
-): Promise<ReadonlyMap<string, boolean> | null> {
+): Promise<ReadonlyMap<string, TerminalGapStreamEvidence> | null> {
   if (typeof store.listTerminalGapsForConnector !== "function") {
     return null;
   }
   try {
-    return unfillableAccountedByStreamFromRows(
+    return terminalGapEvidenceFromRows(
       await Promise.resolve(
         store.listTerminalGapsForConnector(connectorId, {
           connectorInstanceId: connectorInstanceId ?? null,
@@ -2099,7 +2244,7 @@ async function getUnfillableAccountedByStream(
  * Group one connection's terminal-gap rows by stream and run
  * {@link isStreamFullyUnfillableAccounted} over each group. Shared verbatim by
  * the single-connection reader above and the batch list-page reader
- * ({@link getUnfillableAccountedByStreamForInstanceIds}) so the two paths
+ * ({@link getTerminalGapEvidenceForInstanceIds}) so the two paths
  * cannot drift into disagreeing verdicts for the same rows — the defect this
  * seam was extracted to fix was exactly that: the list page skipped the read
  * and reported `false` where the detail page reported `true`.
@@ -2109,20 +2254,45 @@ async function getUnfillableAccountedByStream(
  * proven-only prefix claim `true` for a stream whose unproven row was past the
  * cap, so both callers must refuse to call it on a partial read.
  */
-function unfillableAccountedByStreamFromRows(rows: readonly PendingDetailGapSummary[]): ReadonlyMap<string, boolean> {
-  const byStream = new Map<string, TerminalGapProofRow[]>();
+function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): ReadonlyMap<string, TerminalGapStreamEvidence> {
+  const byStream = new Map<string, PendingDetailGapSummary[]>();
   for (const row of rows) {
     const stream = typeof row?.stream === "string" ? row.stream : "";
     if (!stream) {
       continue;
     }
     const group = byStream.get(stream) ?? [];
-    group.push({ last_error: row.last_error, status: row.status });
+    group.push(row);
     byStream.set(stream, group);
   }
-  const result = new Map<string, boolean>();
+  const result = new Map<string, TerminalGapStreamEvidence>();
   for (const [stream, group] of byStream) {
-    result.set(stream, isStreamFullyUnfillableAccounted(group));
+    result.set(stream, {
+      unfillableAccounted: isStreamFullyUnfillableAccounted(group),
+      // Three states of an item that did not copy. This is the one place they
+      // are told apart:
+      //   - retryable: still queued, or its tries ran out (`retry_exhausted`,
+      //     `run_cap_deferred`, `temporary_unavailable`). Another try can
+      //     work, so the owner is offered one (`retryExhausted`).
+      //   - set aside (`reason = quarantined`): it made no progress over
+      //     repeated tries. Another try cannot help it, so it is never
+      //     offered a retry and the owner's "retry older items" leaves it.
+      //     An operator requeue after a connector fix still takes it. It is
+      //     read as set aside here, not written into `retryable`.
+      //   - lost for good (`retryable = false`): a proven permanent loss.
+      //     Nothing retries it, and no connector claim marks it recovered.
+      // Rows written before this rule hold NULL `retryable` and need no
+      // migration: the reason alone decides. A newly quarantined row keeps
+      // its `retryable` (true or NULL), so a later legitimate copy can still
+      // recover it; a row already stored with `retryable = false` stays lost
+      // for good.
+      retryExhausted: group.some(row =>
+        row.status === "terminal" && typeof row.reason === "string" &&
+        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&
+        row.reason !== QUARANTINED_GAP_REASON
+      ),
+      setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
+    });
   }
   return result;
 }
@@ -2148,23 +2318,23 @@ function unfillableAccountedByStreamFromRows(rows: readonly PendingDetailGapSumm
  * reads `false` (not accounted), so truncation degrades to the pre-existing
  * blocking behavior rather than to a fabricated green.
  */
-export async function getUnfillableAccountedByStreamForInstanceIds(
+export async function getTerminalGapEvidenceForInstanceIds(
   store: ConnectorDetailGapStoreLike,
   connectorInstanceIds: readonly string[]
-): Promise<ReadonlyMap<string, ReadonlyMap<string, boolean>> | null> {
+): Promise<ReadonlyMap<string, ReadonlyMap<string, TerminalGapStreamEvidence>> | null> {
   if (typeof store.listTerminalGapsByConnectorInstanceIds !== "function") {
     return null;
   }
   try {
     const read = await Promise.resolve(store.listTerminalGapsByConnectorInstanceIds(connectorInstanceIds));
-    const byInstanceId = new Map<string, ReadonlyMap<string, boolean>>();
+    const byInstanceId = new Map<string, ReadonlyMap<string, TerminalGapStreamEvidence>>();
     for (const [connectorInstanceId, rows] of read.gapsByConnectorInstanceId) {
       // Defense in depth: the store already withholds truncated instances'
       // rows, but never classify a set this side has been told is partial.
       if (read.truncatedConnectorInstanceIds.has(connectorInstanceId)) {
         continue;
       }
-      byInstanceId.set(connectorInstanceId, unfillableAccountedByStreamFromRows(rows));
+      byInstanceId.set(connectorInstanceId, terminalGapEvidenceFromRows(rows));
     }
     return byInstanceId;
   } catch {
@@ -2219,6 +2389,38 @@ export async function listRegisteredConnectorRows(): Promise<readonly ConnectorR
   }
   // REVIEWED-BOUNDED: connectors table is O(registered providers); whole-table scan is acceptable.
   return allowUnboundedReadAcknowledged<ConnectorRow>(referenceQueries.listRegisteredConnectors);
+}
+
+/** Installed connector declarations in the catalog's stable order. */
+export async function listRegisteredConnectorManifests(): Promise<{
+  data: ConnectorManifest[];
+  unreadable_connector_ids: string[];
+}> {
+  const rows = await listRegisteredConnectorRows();
+  const dataDir = connectorLifecycleDataDir();
+  const data: ConnectorManifest[] = [];
+  const unreadableConnectorIds: string[] = [];
+  for (const row of rows) {
+    // Uninstall retains the declaration in the registration catalog.
+    if (isConnectorLifecycleUninstalled(dataDir, row.connector_id)) {
+      continue;
+    }
+    const { declarationState, manifest } = resolveSummaryManifest(row.manifest);
+    if (
+      declarationState !== "current" ||
+      typeof manifest.connector_id !== "string" ||
+      !manifest.connector_id ||
+      !Array.isArray(manifest.streams)
+    ) {
+      unreadableConnectorIds.push(row.connector_id);
+      continue;
+    }
+    // Enrollment can write a catalog placeholder before a connector is installed.
+    if (manifest.streams.length > 0) {
+      data.push(manifest);
+    }
+  }
+  return { data, unreadable_connector_ids: unreadableConnectorIds };
 }
 
 // Exported for the run-history backfill stage's legacy connector-wide
@@ -2309,7 +2511,8 @@ async function getAcquisitionCoverageSummary(connectorInstanceId: string): Promi
  * failure, while reading a different subject can expose its identities.
  */
 export async function listOwnerVisibleConnectorInstances(
-  ownerSubjectId: string
+  ownerSubjectId: string,
+  connectorId: string | readonly string[] | null = null,
 ): Promise<readonly ConnectorInstanceRow[]> {
   // A read SHALL NOT persist a connection. The dashboard / catalog read
   // projects exactly the owner's real (configured or ingest-materialized)
@@ -2362,7 +2565,7 @@ export async function listOwnerVisibleConnectorInstances(
     }
     visitedBoundaries.add(boundaryKey);
     const page: { readonly hasMore: boolean; readonly rows: readonly ConnectorInstanceRow[] } =
-      await store.listOwnerVisibleIdentityPage(ownerSubjectId, { after, limit: 100 });
+      await store.listOwnerVisibleIdentityPage(ownerSubjectId, { after, connectorId, limit: 100 });
     rows.push(...page.rows);
     const last = page.rows.at(-1);
     const nextAfter = last?.createdAt
@@ -2834,6 +3037,68 @@ function coverageClassifyingRun(
   lastSuccessfulRun: ConnectorRunSummary | null,
   latestSettledRun: ConnectorRunSummary | null = lastRun
 ): ConnectorRunSummary | null {
+  if (isDeviceTerminalRun(latestSettledRun)) {
+    return null;
+  }
+  const selected = selectCoverageClassifyingRun(lastRun, lastSuccessfulRun, latestSettledRun);
+  return isDeviceTerminalRun(selected) ? null : selected;
+}
+
+/**
+ * Whether a run may be a device terminal commit, so it is never coverage
+ * evidence. The authority is the run's provenance, `run_history.actor_type`:
+ * the actor_type of its terminal spine event, which both device terminal
+ * writers set to `local_device` (server/stores/terminal-run-commit-store.ts,
+ * operations/local-device-terminal-collection.ts) and no server run uses. It
+ * does not depend on what the row's facts carry (a revision stamp, a stored
+ * ineligibility marker), which a device terminal written before those existed
+ * lacks.
+ *
+ * - `local_device`: a device run. Dropped.
+ * - another actor_type: a server run. Kept.
+ * - `null` on a settled run (provenance unknown): dropped, because the run may
+ *   be a device run and a non-device connection must not credit one. It means
+ *   the row has not been backfilled yet (server/stores/run-history-actor-backfill.ts
+ *   fills it at boot, so after a deploy such rows read as no evidence until
+ *   that pass finishes), or its run has spine events but no terminal one.
+ *   `scheduler_managed` is NOT evidence of a server run: the column defaults to
+ *   true, so device rows carry it too. A scheduler append stamps `runtime`
+ *   itself, so it never reaches this branch.
+ * - `null` on a nonterminal run: kept. A device run is recorded only at its
+ *   terminal commit, so a running row is not one.
+ * - `undefined`: the summary did not come from `run_history`; not judged here.
+ *
+ * Source kind is applied before this point: a local-device connection
+ * quarantines non-scheduler-managed runs (`localDeviceBacked`), and the
+ * Collection Report skips run facts for it. So a device run is coverage
+ * evidence for no connection through this selector, and the stream-facts fold
+ * credits it only while the connection is `local_device`.
+ */
+function isDeviceTerminalRun(run: ConnectorRunSummary | null): boolean {
+  if (run === null || run.actor_type === undefined) {
+    return false;
+  }
+  if (run.actor_type === null) {
+    return !isActiveRunSummaryStatus(run.status);
+  }
+  return run.actor_type === LOCAL_DEVICE_ACTOR_TYPE;
+}
+
+/**
+ * A run the connection's own scheduler recorded. `scheduler_managed` says so,
+ * but a device terminal commit is never scheduler history whatever the flag
+ * holds: a database whose column default was once `true` can still carry such
+ * a row stamped `true`.
+ */
+function isSchedulerOwnedRun(run: ConnectorRunSummary | null): boolean {
+  return run?.scheduler_managed === true && !isDeviceTerminalRun(run);
+}
+
+function selectCoverageClassifyingRun(
+  lastRun: ConnectorRunSummary | null,
+  lastSuccessfulRun: ConnectorRunSummary | null,
+  latestSettledRun: ConnectorRunSummary | null
+): ConnectorRunSummary | null {
   const settledIsIntervening =
     latestSettledRun !== null &&
     latestSettledRun !== lastSuccessfulRun &&
@@ -2880,161 +3145,15 @@ function classifiedRunForOwnerState(
   };
 }
 
-// Generic terminal reasons that carry NO specific cause — a connector that
-// flattens any terminal failure into one of these hides the real signal. When
-// the run reason is one of these, a credential-bearing known-gap should win
-// (§10-C); a SPECIFIC failure_reason is left untouched.
+// Generic terminal reasons that carry NO specific cause. Owner-facing text
+// withholds them (see the placeholder filter below). A credential reason is
+// never derived from connector text or a connector claim (Collection Profile
+// Section 5.11), so these reasons pass through unchanged.
 const GENERIC_TERMINAL_FAILURE_REASONS: ReadonlySet<string> = new Set([
   "connector_reported_failed",
   "connector_exited",
   "unknown",
 ]);
-
-/**
- * §10-C: recover a credential-specific reason from a run whose top-level
- * `failure_reason` is a GENERIC placeholder (e.g. `connector_reported_failed`)
- * but whose degrading known-gaps signal an auth failure (a 401/403 message or a
- * `refresh_credentials` recovery hint). Returns the most specific auth reason
- * the gap proves so the downstream `isCredentialReason` gate can preserve the
- * repair surface (browser session vs stored credential) instead of collapsing a
- * session repair into a credential update.
- * Returns `null` when the failure_reason is already specific (left untouched),
- * a competing owner-interaction gap in the SAME known_gaps array already
- * classifies this failure more specifically (manual_action/interaction, not a
- * proven credential rejection — evidence-specific: this does NOT suppress a
- * genuine `authentication_error`/401/403/credential-rejected signal, only
- * defers to an explicit sibling gap that is itself present this run), or no
- * known-gap signals credentials.
- */
-function credentialReasonFromGenericFailure(run: ConnectorRunSummary | null): string | null {
-  if (!run) {
-    return null;
-  }
-  const failureReason = run.failure_reason;
-  // A specific failure_reason is authoritative — do not override it.
-  if (
-    typeof failureReason === "string" &&
-    failureReason.length > 0 &&
-    !GENERIC_TERMINAL_FAILURE_REASONS.has(failureReason)
-  ) {
-    return null;
-  }
-  const competingOwnerInteraction = hasCompetingOwnerInteractionGap(run.known_gaps);
-  for (const gap of run.known_gaps) {
-    const reason = credentialReasonFromGenericGap(gap, competingOwnerInteraction);
-    if (reason) {
-      return reason;
-    }
-  }
-  return null;
-}
-
-function credentialReasonFromGenericGap(gap: unknown, competingOwnerInteraction: boolean): string | null {
-  if (!gap || typeof gap !== "object" || Array.isArray(gap)) {
-    return null;
-  }
-  // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
-  const severity = (gap as { severity?: unknown }).severity;
-  if (severity === "informational" || severity === "recoverable") {
-    return null;
-  }
-  // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
-  const message = (gap as { message?: unknown }).message;
-  if (isSourceUnavailableMessage(message)) {
-    return null;
-  }
-  // A genuine, definitive credential signal (401/403/explicit
-  // credential-rejected/invalid-token language) always wins, even alongside
-  // a competing manual_action gap — a real rejected credential is never
-  // suppressed. Only the WEAKER signals (a bare `refresh_credentials`
-  // recovery_hint with no definitive auth-failure message, or a
-  // `session_failed`-shaped message with no definitive marker) defer to a
-  // more specific sibling gap when one exists.
-  if (isDefinitiveAuthFailureMessage(message)) {
-    return browserSessionReasonFromAuthMessage(message) ?? "credential_rejected";
-  }
-  if (competingOwnerInteraction) {
-    return null;
-  }
-  const recoveryAction = (gap as { recovery_hint?: { action?: unknown } }).recovery_hint?.action;
-  if (recoveryAction === "refresh_credentials" || isAuthFailureMessage(message)) {
-    return browserSessionReasonFromAuthMessage(message) ?? "credentials_required";
-  }
-  return null;
-}
-
-/**
- * True only for an UNAMBIGUOUS, provably-dead-credential signal: an explicit
- * HTTP 401/403 status or an explicit credential-rejected marker in the
- * message text. Distinct from the broader `isAuthFailureMessage` (which also
- * matches softer, ambiguous markers like "session_failed" that a login-flow
- * stall can trigger just as easily as a genuinely dead session) — this
- * stricter check is what a competing manual_action gap is allowed to defer
- * to without risking suppression of a real credential rejection.
- */
-function isDefinitiveAuthFailureMessage(message: unknown): boolean {
-  if (typeof message !== "string" || message.length === 0) {
-    return false;
-  }
-  const text = message.toLowerCase();
-  return (
-    text.includes("401") ||
-    text.includes("403") ||
-    text.includes("authentication_error") ||
-    text.includes("credential_rejected") ||
-    text.includes("invalid_token") ||
-    text.includes("unauthorized") ||
-    text.includes("forbidden")
-  );
-}
-
-/**
- * True when a known-gap message indicates an authentication/credential failure
- * (a 401/403, expired token, dead session). Mirrors the `isCredentialReason`
- * vocabulary so an auth failure buried in a connector's message is recognised
- * even when the top-level run reason is generic (§10-C).
- */
-function isAuthFailureMessage(message: unknown): boolean {
-  if (typeof message !== "string" || message.length === 0) {
-    return false;
-  }
-  const text = message.toLowerCase();
-  return (
-    text.includes("401") ||
-    text.includes("403") ||
-    text.includes("auth_missing") ||
-    text.includes("authentication_error") ||
-    text.includes("credential") ||
-    text.includes("session_expired") ||
-    text.includes("session_required") ||
-    text.includes("reauth") ||
-    text.includes("unauthorized") ||
-    text.includes("forbidden") ||
-    text.includes("invalid_token")
-  );
-}
-
-function browserSessionReasonFromAuthMessage(message: unknown): string | null {
-  if (typeof message !== "string" || message.length === 0) {
-    return null;
-  }
-  const text = message.toLowerCase();
-  if (text.includes("session_required")) {
-    return "session_required";
-  }
-  if (text.includes("session_expired")) {
-    return "session_expired";
-  }
-  return null;
-}
-
-function isSourceUnavailableMessage(message: unknown): boolean {
-  if (typeof message !== "string" || message.length === 0) {
-    return false;
-  }
-  const text = message.toLowerCase();
-  return text.includes("source_unavailable");
-}
 
 /**
  * Roll per-stream evidence into the connection-scoped coverage axis.
@@ -3117,57 +3236,6 @@ function mapCoverageAxis(
     return "partial";
   }
   return "unknown";
-}
-
-/**
- * Build the projection's coverage evidence: the axis plus the
- * `requiredButAccepted` contradiction signal. The signal is only set
- * when at least one *required* stream declares an accepted-coverage
- * policy; the connection-health projection then refuses to project
- * healthy even though the axis name is `unsupported`/`unavailable`/
- * `deferred`/`inventory_only`.
- *
- * `unknownStaleCollectorBuild` is `true` only when the axis is `unknown`
- * SPECIFICALLY because `localCoverage.unreliableReason === "missing_stores"`
- * (`deriveLocalCoverageAxis`, `describeLocalCoverageUnreliableReason`): the
- * device's committed coverage snapshot structurally cannot contain a store
- * the current descriptor authority requires, because that collector build
- * predates the commit that taught the connector to report it at all (see
- * `4d9e6b7e4`/`67c8730f3`). This is a concrete, owner-actionable cause
- * ("update the collector"), distinct from ordinary evidence-not-yet-observed
- * `unknown` — never fabricates a `complete`/non-`unknown` axis, purely a
- * label the caller may use to give a more specific message.
- */
-function buildCoverageEvidence(
-  lastRun: ConnectorRunSummary | null,
-  pendingDetailGaps: readonly PendingDetailGapSummary[],
-  manifestStreams: readonly ManifestStream[],
-  localCoverage: LocalCoverageDiagnosticAxis | null = null
-): {
-  axis: CoverageAxis;
-  requiredButAccepted: boolean;
-  unknownStaleCollectorBuild: boolean;
-} {
-  const requiredButAccepted = pickRequiredAcceptedCoverage(manifestStreams) !== null;
-  // Run-derived coverage is authoritative whenever a terminal spine run exists
-  // (scheduler-managed connections) or any gap/contradiction evidence is
-  // present. Local-device collectors push records from a device outbox and
-  // never write spine run history, so `mapCoverageAxis` can only ever return
-  // `unknown` for them — there is no run to anchor "complete" on. When the run
-  // path yields `unknown` AND durable local coverage diagnostics exist, prefer
-  // the diagnostic-derived axis. This is the only honest signal of local
-  // collector completeness: an empty/drained outbox is NOT proof of coverage.
-  const runAxis = mapCoverageAxis(lastRun, pendingDetailGaps, manifestStreams);
-  if (runAxis === "unknown" && localCoverage !== null && localCoverage.axis !== "unknown") {
-    return {
-      axis: localCoverage.axis,
-      requiredButAccepted,
-      unknownStaleCollectorBuild: false,
-    };
-  }
-  const unknownStaleCollectorBuild =
-    runAxis === "unknown" && localCoverage !== null && localCoverage.unreliableReason === "missing_stores";
-  return { axis: runAxis, requiredButAccepted, unknownStaleCollectorBuild };
 }
 
 const DEGRADING_REPORT_COVERAGE_ROLLUP_ORDER = ["terminal_gap", "retryable_gap", "gaps", "partial"] as const;
@@ -3254,6 +3322,35 @@ export function rollupCollectionReportCoverageOverride(
  * `resolvedAxis !== "terminal_gap"` this always returns `false`: partial
  * proof of a `retryable_gap`/`gaps`/`partial` axis is not this claim.
  */
+/**
+ * `true` when the connection's resolved coverage is `unknown` only because its
+ * required streams rest on the connector's own collected report: every required
+ * stream is `complete` or a reported-collected `unknown`, and at least one is the
+ * latter. Any stream unknown for another reason (no proof, an unbound release)
+ * makes it `false`, so a report never hides a measurement gap.
+ */
+export function rollupCollectionReportReportedCollected(
+  resolvedAxis: CoverageAxis,
+  report: readonly CollectionReportEntry[],
+  manifestStreams: readonly ManifestStream[] = []
+): boolean {
+  if (resolvedAxis !== "unknown") {
+    return false;
+  }
+  const manifestByStream = firstManifestStreamsByName(manifestStreams);
+  const requiredEntries = report.filter((entry) => {
+    const manifestStream = manifestByStream.get(entry.stream);
+    return manifestStream ? isRequiredStream(manifestStream) : entry.required;
+  });
+  const isReported = (entry: CollectionReportEntry): boolean =>
+    entry.coverage_condition === "unknown" && entry.coverage_reported_collected === true;
+  return (
+    requiredEntries.length > 0 &&
+    requiredEntries.some(isReported) &&
+    requiredEntries.every((entry) => entry.coverage_condition === "complete" || isReported(entry))
+  );
+}
+
 export function rollupCollectionReportUnfillableAccounted(
   resolvedAxis: CoverageAxis,
   report: readonly CollectionReportEntry[],
@@ -3440,7 +3537,8 @@ function proofAgeFreshnessOverride(
 export function refineConnectionHealthWithCollectionReport(
   healthInput: Parameters<typeof projectConnectorSummaryConnectionHealth>[0],
   initialConnectionHealth: ConnectionHealthSnapshot,
-  collectionReport: readonly CollectionReportEntry[]
+  collectionReport: readonly CollectionReportEntry[],
+  options: { readonly promoteToComplete?: boolean } = {}
 ): ConnectionHealthSnapshot {
   const lastRun = filterRunGapsProvenCompleteByReport(healthInput.lastRun ?? null, collectionReport);
   const lastSuccessfulRun = filterRunGapsProvenCompleteByReport(
@@ -3461,11 +3559,15 @@ export function refineConnectionHealthWithCollectionReport(
   const reportAlignedHealth = runEvidenceRefined
     ? projectConnectorSummaryConnectionHealth(refinedHealthInput)
     : initialConnectionHealth;
-  const coverageOverride = rollupCollectionReportCoverageOverride(
+  const rolledUpOverride = rollupCollectionReportCoverageOverride(
     reportAlignedHealth.axes.coverage,
     collectionReport,
     healthInput.manifestStreams
   );
+  // A caller that cannot date the proof (a local-device connection with no
+  // as-of) must not see the connection lifted to complete by its streams.
+  const coverageOverride =
+    rolledUpOverride === "complete" && options.promoteToComplete === false ? null : rolledUpOverride;
   // The axis the connection actually settles on: the override when the report
   // degraded/upgraded it, otherwise the pre-report axis unchanged. Computing
   // `unfillableAccounted` against THIS resolved axis (not blindly whenever a
@@ -3479,15 +3581,26 @@ export function refineConnectionHealthWithCollectionReport(
     collectionReport,
     healthInput.manifestStreams
   );
+  const unknownReportedCollected = rollupCollectionReportReportedCollected(
+    resolvedAxis,
+    collectionReport,
+    healthInput.manifestStreams
+  );
   const freshnessOverride = proofAgeFreshnessOverride(refinedHealthInput, collectionReport);
-  if (coverageOverride === null && freshnessOverride === null && !unfillableAccounted) {
+  if (coverageOverride === null && freshnessOverride === null && !unfillableAccounted && !unknownReportedCollected) {
     return reportAlignedHealth;
   }
   return projectConnectorSummaryConnectionHealth({
     ...refinedHealthInput,
     ...(freshnessOverride ? { freshness: freshnessOverride } : {}),
-    ...(coverageOverride || unfillableAccounted
-      ? { coverageOverride: { axis: resolvedAxis, unfillableAccounted } }
+    ...(coverageOverride || unfillableAccounted || unknownReportedCollected
+      ? {
+          coverageOverride: {
+            axis: resolvedAxis,
+            unfillableAccounted,
+            ...(unknownReportedCollected ? { unknownReportedCollected } : {}),
+          },
+        }
       : {}),
   });
 }
@@ -3497,13 +3610,13 @@ function applyCoverageOverride(
     axis: CoverageAxis;
     requiredButAccepted: boolean;
     unfillableAccounted?: boolean;
-    unknownStaleCollectorBuild: boolean;
   },
   coverageOverride:
     | {
         readonly axis: CoverageAxis | undefined;
         readonly requiredButAccepted?: boolean;
         readonly unfillableAccounted?: boolean;
+        readonly unknownReportedCollected?: boolean;
       }
     | null
     | undefined
@@ -3511,7 +3624,7 @@ function applyCoverageOverride(
   axis: CoverageAxis;
   requiredButAccepted: boolean;
   unfillableAccounted?: boolean;
-  unknownStaleCollectorBuild: boolean;
+  unknownReportedCollected?: boolean;
 } {
   if (!coverageOverride || coverageOverride.axis === undefined) {
     return resolvedCoverage;
@@ -3526,14 +3639,7 @@ function applyCoverageOverride(
     // PRE-override axis/report pairing. Absent/`false` on the override always
     // means `false` here.
     unfillableAccounted: coverageOverride.unfillableAccounted === true,
-    // A collection-report override supplies its OWN, more specific axis
-    // (`refineConnectionHealthWithCollectionReport`'s required-unknown
-    // refusal) — it never re-derives `localCoverage.unreliableReason`, so it
-    // must not carry forward a stale-collector label that described the
-    // PRE-override axis. Only relevant when the override's axis is itself
-    // `unknown`; every other axis already ignores this field.
-    unknownStaleCollectorBuild:
-      coverageOverride.axis === "unknown" ? false : resolvedCoverage.unknownStaleCollectorBuild,
+    ...(coverageOverride.unknownReportedCollected === true ? { unknownReportedCollected: true } : {}),
   };
 }
 
@@ -3584,6 +3690,14 @@ export interface CollectionReportEntry {
    */
   readonly coverage_unfillable_accounted?: boolean;
   /**
+   * `true` when this stream's `unknown` condition is the connector's own
+   * positive report, cross-checked against the host's delivery accounting but
+   * not against the source. It is a stated state, not a gap: a reader shows it
+   * as "the connector reports it collected this", never as `complete`. Omitted
+   * for every other condition.
+   */
+  readonly coverage_reported_collected?: boolean;
+  /**
    * Connector-declared `covered` count (in-boundary items accounted for: emitted +
    * suppressed-because-unchanged), or `unknown` when the connector declared none.
    * When known it is the numerator the coverage gate compares against `considered`,
@@ -3601,6 +3715,10 @@ export interface CollectionReportEntry {
   readonly forward_disposition: ForwardDisposition;
   /** Manifest-declared freshness proof strategy, or `null` when not yet instrumented. */
   readonly freshness_strategy: FreshnessEvidenceStrategy | null;
+  /** Current retry state from the durable gap store. Absent when no such state was observed. */
+  readonly detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
+  readonly set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -3818,7 +3936,6 @@ export function buildCollectionReport(input: {
    * overrides the classifying run's own facts.
    */
   readonly latestStreamFacts?: ReadonlyMap<string, LatestStreamFactRecord> | null;
-  readonly localCoverage?: LocalCoverageDiagnosticAxis | null;
   readonly manifestStreams: readonly ManifestStream[];
   /**
    * Whether the composed projection still authorizes a required stream to
@@ -3859,17 +3976,11 @@ export function buildCollectionReport(input: {
    * which case no staleness comparison is performed and behavior is unchanged.
    */
   readonly declaredCollectionScope?: string | null;
-  /**
-   * Boundary the evidence was measured under, when it does not ride on
-   * `collectionFacts` (the local-device path, whose evidence is the
-   * coverage-diagnostic axis). Falls back to the run fact block's own value.
-   */
-  readonly evidenceCollectionScope?: string | null;
 }): CollectionReportEntry[] {
   const { inScope, ...entryIndexes } = indexCollectionReportInputs(input);
   // One comparison for the whole report, not one per stream.
   const evidenceScopeIsStale = collectionEvidenceScopeIsStale(
-    input.evidenceCollectionScope ?? input.collectionFacts?.collection_scope,
+    input.collectionFacts?.collection_scope,
     input.declaredCollectionScope
   );
   const entries = [...inScope].map((stream) =>
@@ -3879,7 +3990,6 @@ export function buildCollectionReport(input: {
       attentionOpen: input.attentionOpen,
       evidenceScopeIsStale,
       freshness: input.freshness,
-      localCoverage: input.localCoverage ?? null,
       refresh: input.refresh,
       schedule: input.schedule ?? null,
     })
@@ -3940,7 +4050,7 @@ function inheritStateStreamCoverageCondition(
     if (entry.coverage_condition !== "unknown") {
       return entry;
     }
-    const parentStream = localCoverageParentStream(manifestByStream.get(entry.stream));
+    const parentStream = stateStreamParent(manifestByStream.get(entry.stream));
     if (!parentStream) {
       return entry;
     }
@@ -3968,7 +4078,6 @@ function inheritStateStreamCoverageCondition(
 interface IndexedCollectionReportInputs {
   readonly factByStream: ReadonlyMap<string, EffectiveStreamFact>;
   readonly inScope: ReadonlySet<string>;
-  readonly localCoverageConditionByStream: ReadonlyMap<string, CoverageAxis>;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
   readonly pendingGapCountByStream: ReadonlyMap<string, number>;
   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
@@ -3988,7 +4097,6 @@ function indexCollectionReportInputs(input: {
   readonly collectionFactsAsOf?: string | null;
   readonly collectionFactsRunId?: string | null;
   readonly latestStreamFacts?: ReadonlyMap<string, LatestStreamFactRecord> | null;
-  readonly localCoverage?: LocalCoverageDiagnosticAxis | null;
   readonly manifestStreams: readonly ManifestStream[];
   readonly requiredCoverageEvidenceAuthoritative?: boolean;
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
@@ -4020,7 +4128,6 @@ function indexCollectionReportInputs(input: {
       ...permanentGapCountByStream.keys(),
       ...terminalGapCountByStream.keys(),
     ]),
-    localCoverageConditionByStream: localCoverageConditionsByStream(input.localCoverage, manifestByStream),
     manifestByStream,
     pendingGapCountByStream,
     permanentGapCountByStream,
@@ -4051,8 +4158,6 @@ function buildCollectionReportEntry(input: {
   readonly pendingGapReadHitLimit: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
-  readonly localCoverageConditionByStream: ReadonlyMap<string, CoverageAxis>;
-  readonly localCoverage?: LocalCoverageDiagnosticAxis | null;
   readonly freshness: FreshnessAxis;
   readonly attentionOpen: boolean;
   readonly refresh: ConnectionRefreshEvidence | null;
@@ -4093,10 +4198,11 @@ function buildCollectionReportEntry(input: {
     coverage_condition: coverageCondition,
     coverage_strategy: readCoverageEvidenceStrategy(manifestStream),
     coverage_unfillable_accounted: unfillableAccounted,
+    ...(coverageCondition === "retryable_gap" && input.pendingGapCountByStream.has(input.stream)
+      ? { detail_gap_retry: "pending" }
+      : {}),
     covered: effectiveFact.covered === null ? "unknown" : effectiveFact.covered,
-    evidence_as_of:
-      effective?.evidenceAsOf ??
-      (input.localCoverageConditionByStream.has(input.stream) ? (input.localCoverage?.evidenceAsOf ?? null) : null),
+    evidence_as_of: effective?.evidenceAsOf ?? null,
     forward_disposition: forwardDisposition,
     freshness_strategy: readFreshnessEvidenceStrategy(manifestStream),
     pending_detail_gaps: effectiveFact.pending_detail_gaps,
@@ -4123,7 +4229,6 @@ function deriveCollectionReportEntryCoverage(input: {
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
-  readonly localCoverageConditionByStream: ReadonlyMap<string, CoverageAxis>;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
 }): CollectionReportEntryCoverage {
   const effective = input.factByStream.get(input.stream);
@@ -4154,15 +4259,11 @@ function deriveCollectionReportEntryCoverage(input: {
     manifestStream,
     parentFacts: input.factByStream,
   });
-  const localCoverageCondition =
-    !hasRuntimeFact && effectiveFact.pending_detail_gaps === 0 && permanentGaps === 0
-      ? input.localCoverageConditionByStream.get(input.stream)
-      : null;
   const terminalDetailGaps = input.terminalGapCountByStream.get(input.stream) ?? 0;
   const derivedCoverageCondition =
     terminalDetailGaps > 0
       ? "terminal_gap"
-      : (localCoverageCondition ?? deriveStreamCoverageCondition(effectiveFact, manifestStream));
+      : deriveStreamCoverageCondition(effectiveFact, manifestStream);
   // Only meaningful when the stream actually landed on `terminal_gap`: a
   // stream whose per-stream unfillable read happened to be `true` for some
   // other axis (it can't be — the map is only ever populated from terminal
@@ -4206,7 +4307,7 @@ function applyStateStreamCheckpointInheritance(input: {
   ) {
     return fact;
   }
-  const parentStream = localCoverageParentStream(manifestStream);
+  const parentStream = stateStreamParent(manifestStream);
   if (!parentStream) {
     return fact;
   }
@@ -4269,7 +4370,6 @@ export function projectCollectionReport(input: {
   readonly latestSettledRun?: ConnectorRunSummary | null;
   readonly connectionHealth: ConnectionHealthSnapshot;
   readonly latestStreamFacts?: ReadonlyMap<string, LatestStreamFactRecord> | null;
-  readonly localCoverage?: LocalCoverageDiagnosticAxis | null;
   readonly localDeviceBacked?: boolean;
   readonly manifestStreams: readonly ManifestStream[];
   /**
@@ -4282,6 +4382,7 @@ export function projectCollectionReport(input: {
   readonly pendingDetailGapsReadLimit?: number | null;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
+  readonly terminalGapEvidence?: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
   readonly refreshPolicy: unknown;
   readonly schedule?: { readonly enabled: boolean } | null;
   /**
@@ -4291,12 +4392,6 @@ export function projectCollectionReport(input: {
    * different boundary. Omitted where no scope applies, preserving behavior.
    */
   readonly declaredCollectionScope?: string | null;
-  /**
-   * Fingerprint the local-device coverage evidence was measured under. Local
-   * runs carry their evidence in `localCoverage` rather than a run's
-   * `collection_facts`, so the boundary arrives alongside it.
-   */
-  readonly localCoverageCollectionScope?: string | null;
 }): CollectionReportEntry[] {
   // Select source authority before run precedence: local-device scheduler facts
   // are audit history, never coverage evidence.
@@ -4306,35 +4401,13 @@ export function projectCollectionReport(input: {
     latestSettledRun: input.latestSettledRun ?? null,
     localDeviceBacked: input.localDeviceBacked === true,
   });
-  const { declaredCollectionScope: explicitCollectionScope, localCoverage } = input;
-  let declaredCollectionScope = explicitCollectionScope;
-  if (declaredCollectionScope === undefined && input.localDeviceBacked === true) {
-    declaredCollectionScope = localCoverage?.declaredCollectionScope;
-  }
-  return buildCollectionReport({
+  const report = buildCollectionReport({
     attentionOpen: input.connectionHealth.axes.attention !== "none",
     collectionFacts: classifyingRun?.collection_facts ?? null,
-    // Declared boundary: explicit caller value wins; otherwise it rides on the
-    // local-coverage axis, which already read it from the connector-state
-    // projection (no extra query, no per-stream read).
-    ...(declaredCollectionScope === undefined ? {} : { declaredCollectionScope }),
-    // A local-device connection's evidence is the coverage-diagnostic axis, not
-    // a run fact block, so its measured boundary comes off that axis -- which
-    // derived it from the coverage rows themselves. Deriving beats accepting: a
-    // caller-supplied argument is an agreement, and a production call that
-    // omitted it would silently compare a real scoped run against `unscoped`
-    // and read `unknown` forever. An explicit override is honored for tests.
-    ...(input.localDeviceBacked === true
-      ? {
-          evidenceCollectionScope:
-            input.localCoverageCollectionScope ?? input.localCoverage?.measuredCollectionScope ?? null,
-        }
-      : {}),
     collectionFactsAsOf: classifyingRun ? classifyingRun.last_at : null,
     collectionFactsRunId: classifyingRun?.run_id ?? null,
     freshness: input.connectionHealth.axes.freshness,
     latestStreamFacts: input.localDeviceBacked ? null : (input.latestStreamFacts ?? null),
-    localCoverage: input.localDeviceBacked === true ? (input.localCoverage ?? null) : null,
     manifestStreams: input.manifestStreams,
     pendingDetailGaps: input.pendingDetailGaps ?? [],
     pendingDetailGapsReadLimit: input.pendingDetailGapsReadLimit ?? null,
@@ -4345,7 +4418,18 @@ export function projectCollectionReport(input: {
         "false",
     schedule: input.schedule ?? null,
     terminalDetailGapsByStream: input.terminalDetailGapsByStream ?? null,
-    unfillableAccountedByStream: input.unfillableAccountedByStream ?? null,
+    unfillableAccountedByStream: input.terminalGapEvidence
+      ? new Map([...input.terminalGapEvidence].map(([stream, evidence]) => [stream, evidence.unfillableAccounted]))
+      : input.unfillableAccountedByStream ?? null,
+  });
+  return report.map(entry => {
+    const evidence = input.terminalGapEvidence?.get(entry.stream);
+    const setAside = evidence?.setAside ?? 0;
+    const withRetry =
+      entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
+        ? { ...entry, detail_gap_retry: "exhausted" as const }
+        : entry;
+    return setAside > 0 ? { ...withRetry, set_aside_items: setAside } : withRetry;
   });
 }
 
@@ -4366,8 +4450,8 @@ function normalizeLabelForContainment(value: string): string {
  * Append `qualifier` to `label` unless the label already says it.
  *
  * Containment is normalized (case- and punctuation-insensitive) so a label the
- * owner already qualified by hand is never doubled — "peregrine Codex" stays
- * "peregrine Codex", not "peregrine Codex Codex".
+ * owner already qualified by hand is never doubled — "workstation Codex" stays
+ * "workstation Codex", not "workstation Codex Codex".
  */
 function qualifyLabel(label: string, qualifier: string, join: string): string {
   const trimmedQualifier = qualifier.trim();
@@ -4390,7 +4474,7 @@ function qualifyLabel(label: string, qualifier: string, join: string): string {
  *   1. A local-device source's stored `display_name` is whatever the owner typed
  *      into the enrollment form's free-text field, passed through verbatim as
  *      `--device-label`. Nothing ever composed the connector name into it, so
- *      the owner typed "peregrine Codex" by hand but only "peregrine" for
+ *      the owner typed "workstation Codex" by hand but only "workstation" for
  *      Signal — a bare hostname saying nothing about WHAT it collects.
  *      (Owner: "it should have been called 'signal' then".)
  *
@@ -4403,7 +4487,7 @@ function qualifyLabel(label: string, qualifier: string, join: string): string {
  * the label carries the connector, then whatever distinguishes this connection
  * from its siblings of the same connector:
  *
- *   - device-backed  →  "<device> <Connector>"        e.g. "peregrine Signal"
+ *   - device-backed  →  "<device> <Connector>"        e.g. "workstation Signal"
  *   - account-backed →  "<Connector> - <account>"     e.g. "H-E-B - a@b.com"
  *
  * The account identifier is the manifest-declared, NON-SECRET identity field
@@ -4533,437 +4617,296 @@ function pendingDetailGapCountsByStream(
   return counts;
 }
 
-function localCoverageConditionForStatus(status: unknown): CoverageAxis | null {
-  switch (status) {
-    case "collected":
-    case "excluded":
-    case "missing":
-      return "complete";
-    case "inventory_only":
-      return "inventory_only";
-    case "deferred":
-      return "deferred";
-    case "unsupported":
-      return "unsupported";
-    case "unavailable":
-      return "unavailable";
-    case "unaccounted":
-      return "gaps";
-    default:
-      return null;
+/** Project only a complete, current, authenticated v2 terminal inventory. */
+function terminalCoverageByStream(
+  run: Pick<ConnectorRunSummary, "local_terminal_coverage"> | null,
+  manifest: ConnectorManifest,
+  declaredScope: string | null,
+  bindingGeneration: number | null,
+  expectedArtifactDigest: string | null,
+  expectedManifestFingerprint: string | null
+): {
+  readonly conditions: ReadonlyMap<string, CoverageAxis>;
+  readonly bindingReason: "artifact_digest_mismatch" | "artifact_digest_unknown" | null;
+  /**
+   * Streams whose every store is the connector's own `collected` claim, held
+   * only as a report. Their condition is `unknown`: the runtime holds no
+   * evidence of coverage, so nothing here may read as `complete`.
+   */
+  readonly reported: ReadonlySet<string>;
+} | null {
+  const terminal = run?.local_terminal_coverage;
+  if (
+    !terminal ||
+    terminal.coverageEligibilityReason !== null ||
+    !terminal.eligibleLocalRun ||
+    declaredScope === null ||
+    terminal.collectionScope !== declaredScope ||
+    !Array.isArray(terminal.streams)
+  ) {
+    return null;
   }
-}
-
-function localCoverageConditionsByStream(
-  localCoverage: LocalCoverageDiagnosticAxis | null | undefined,
-  manifestByStream: ReadonlyMap<string, ManifestStream>
-): ReadonlyMap<string, CoverageAxis> {
+  const normalized = normalizeTerminalCoverageFacts(terminal.streams, manifest, declaredScope, {
+    allowSubset: true,
+    bindingGeneration,
+    expectedArtifactDigest,
+    expectedManifestFingerprint,
+    validateBindingGeneration: true,
+    validateServerArtifactDigest: true,
+  });
+  if (!normalized) {
+    return null;
+  }
+  const bindingReason = normalized.find((fact) => typeof fact.artifact_binding_reason === "string")
+    ?.artifact_binding_reason as "artifact_digest_mismatch" | "artifact_digest_unknown" | undefined;
   const conditions = new Map<string, CoverageAxis>();
-  if (localCoverage?.reliable !== true || localCoverage.axis !== "complete") {
-    return conditions;
-  }
-  const rows = localCoverage?.rows ?? [];
-  seedLocalCoverageConditions(conditions, rows);
-  addCoverageDiagnosticsCondition(conditions, rows, manifestByStream);
-  inheritLocalCoverageParentConditions(conditions, manifestByStream);
-  return conditions;
-}
-
-function seedLocalCoverageConditions(
-  conditions: Map<string, CoverageAxis>,
-  rows: readonly LocalCoverageDiagnosticRow[]
-): void {
-  for (const row of rows) {
-    const stream = typeof row.stream === "string" && row.stream ? row.stream : null;
-    if (!stream) {
-      continue;
+  const reported = new Set<string>();
+  for (const fact of normalized) {
+    if (typeof fact.stream !== "string" || !Array.isArray(fact.stores)) {
+      return null;
     }
-    const condition = localCoverageConditionForStatus(row.status);
-    if (!condition) {
-      continue;
+    // A whole-corpus run (`unscoped`) has no boundary to miss, so a stream
+    // without a positive scope assertion is not evidence there. A bounded run
+    // may lose the assertion for one stream: its store statuses stay visible,
+    // but a reported-collected status from it proves nothing, not even as the
+    // connector's report.
+    if (fact.scoped !== true && declaredScope === "unscoped") {
+      return null;
     }
-    const existing = conditions.get(stream);
-    if (!existing || localCoverageConditionSeverity(condition) > localCoverageConditionSeverity(existing)) {
-      conditions.set(stream, condition);
+    const statuses = (fact.coverage_statuses as string[]).map((status) =>
+      fact.scoped !== true && status === "reported_collected" ? "unknown" : status
+    );
+    conditions.set(fact.stream, terminalCoverageCondition(statuses, bindingReason));
+    if (!bindingReason && statuses.length > 0 && statuses.every((status) => status === "reported_collected")) {
+      reported.add(fact.stream);
     }
   }
+  return { bindingReason: bindingReason ?? null, conditions, reported };
 }
 
-function localCoverageConditionSeverity(axis: CoverageAxis): number {
-  switch (axis) {
-    case "complete":
-      return 0;
-    case "inventory_only":
-    case "deferred":
-    case "unsupported":
-      return 1;
-    case "unavailable":
-      return 2;
-    case "gaps":
-      return 3;
-    default:
-      return 4;
+function terminalCoverageCondition(
+  statuses: readonly string[],
+  bindingReason: "artifact_digest_mismatch" | "artifact_digest_unknown" | undefined
+): CoverageAxis {
+  if (bindingReason || statuses.includes("unknown")) {
+    return "unknown";
   }
-}
-
-function addCoverageDiagnosticsCondition(
-  conditions: Map<string, CoverageAxis>,
-  rows: readonly LocalCoverageDiagnosticRow[],
-  manifestByStream: ReadonlyMap<string, ManifestStream>
-): void {
-  if (rows.length > 0 && manifestByStream.has("coverage_diagnostics") && !conditions.has("coverage_diagnostics")) {
-    conditions.set("coverage_diagnostics", "complete");
+  // The connector's own claim is a report, not evidence: only worse statuses
+  // outrank it, and by itself it never reaches `complete`.
+  if (statuses.every((status) => status === "reported_collected") && statuses.length > 0) {
+    return "unknown";
   }
-}
-
-function inheritLocalCoverageParentConditions(
-  conditions: Map<string, CoverageAxis>,
-  manifestByStream: ReadonlyMap<string, ManifestStream>
-): void {
-  for (let pass = 0; pass < manifestByStream.size; pass += 1) {
-    let changed = false;
-    for (const [stream, manifestStream] of manifestByStream) {
-      if (conditions.has(stream)) {
-        continue;
-      }
-      const parentStream = localCoverageParentStream(manifestStream);
-      if (!parentStream) {
-        continue;
-      }
-      const parentCondition = conditions.get(parentStream);
-      if (!parentCondition) {
-        continue;
-      }
-      conditions.set(stream, parentCondition);
-      changed = true;
-    }
-    if (!changed) {
-      break;
-    }
+  if (statuses.includes("failed") || statuses.includes("unaccounted")) {
+    return "gaps";
   }
+  if (statuses.includes("partial")) {
+    return "partial";
+  }
+  if (statuses.includes("unavailable")) {
+    return "unavailable";
+  }
+  // Every status the normalizer can emit is handled above. Anything else is not
+  // evidence the runtime holds, so it never defaults to `complete`.
+  return "unknown";
 }
 
-function localCoverageParentStream(stream: ManifestStream | undefined): string | null {
+/**
+ * A connection's health as the owner projections embed it. It carries the
+ * coverage as-of itself, so a health object read on its own still names what
+ * its coverage axis is a fact about.
+ */
+export type ConnectorConnectionHealth = ConnectionHealthSnapshot & {
+  readonly coverage_as_of: LocalCoverageAsOf | null;
+};
+
+/**
+ * What a shown local coverage proof is a fact about. A proof is shown only while
+ * the connection's revision fence admits it, so the run, its release digest, and
+ * the revision and time it was committed at travel with the coverage they qualify.
+ */
+export interface LocalCoverageAsOf {
+  readonly artifact_digest: string;
+  readonly collection_revision: number;
+  readonly committed_at: string | null;
+  readonly evidence: "terminal_run";
+  readonly run_id: string;
+  /** The sequence the server issued to the run at its start. */
+  readonly run_sequence: number;
+}
+
+/**
+ * Whether the boundary read with the proof and its fence (one statement) is
+ * the boundary the rest of this projection was built from: the declared scope
+ * of the coverage read, the manifest generation of the summary evidence, and
+ * the manifest itself. A difference means a scope or manifest change landed
+ * between those reads. The projection then composes no positive from the two
+ * moments; the coverage is unknown.
+ */
+function proofBoundaryIsCoherent(
+  fence: LocalCoverageRevisionFence | null | undefined,
+  declaredCollectionScope: string | null | undefined,
+  manifestGeneration: number | null,
+  manifest: ConnectorManifest
+): boolean {
+  const boundary = fence?.boundary;
+  if (!boundary?.manifestJson || boundary.manifestGeneration === null) {
+    return false;
+  }
+  let proofManifest: unknown;
+  try {
+    proofManifest = JSON.parse(boundary.manifestJson) as unknown;
+  } catch {
+    return false;
+  }
+  return (
+    boundary.declaredCollectionScope === declaredCollectionScope &&
+    boundary.manifestGeneration === manifestGeneration &&
+    JSON.stringify(proofManifest) === JSON.stringify(manifest)
+  );
+}
+
+/**
+ * The terminal run the revision fence names, shaped for
+ * {@link terminalCoverageByStream}. The fence reads the run by id, so a
+ * skewed `completed_at` cannot hide a newer proof behind an older one.
+ */
+function localProofRun(
+  fence: LocalCoverageRevisionFence | null | undefined,
+  connectorInstanceId: string
+): {
+  readonly artifactDigest: string | null;
+  readonly collectionRevision: number | null;
+  readonly run: Pick<ConnectorRunSummary, "last_at" | "local_terminal_coverage">;
+  readonly runId: string;
+  readonly runSequence: number | null;
+  readonly storageEpoch: number | null;
+} | null {
+  const proofRun = fence?.proofRun;
+  // A terminal run record always has a completion time; one without it is not a proof.
+  if (!proofRun?.completedAt) {
+    return null;
+  }
+  const terminal = readLocalTerminalCoverage(proofRun.facts, {
+    connectorInstanceId,
+    runId: proofRun.runId,
+    status: proofRun.status,
+  });
+  if (!terminal) {
+    return null;
+  }
+  const digests = new Set(
+    (Array.isArray(terminal.streams) ? terminal.streams : []).map((fact) => {
+      const digest = (fact as { artifact_digest?: unknown } | null)?.artifact_digest;
+      return typeof digest === "string" ? digest : null;
+    })
+  );
+  const [digest] = digests;
+  return {
+    artifactDigest: digests.size === 1 && typeof digest === "string" ? digest : null,
+    collectionRevision: readCollectionRevision(proofRun.facts?.collection_revision),
+    run: { last_at: proofRun.completedAt, local_terminal_coverage: terminal },
+    runId: proofRun.runId,
+    runSequence: readCollectionRevision(proofRun.facts?.run_sequence),
+    storageEpoch: readCollectionRevision(proofRun.facts?.storage_epoch),
+  };
+}
+
+/**
+ * Keep a local terminal proof only while it is the run-order marker: the
+ * newest observation of the highest observed run sequence, in the current
+ * storage epoch.
+ *
+ * Run order decides eligibility. The server issues each run a sequence at its
+ * start, and every observation that takes a commit revision (state commits,
+ * terminal runs, admitted and refused batches, delivered failure reports) also
+ * moves the marker when its run sequence is at least the highest observed one.
+ * A proof is current only when the marker is its terminal record: the same
+ * run, sequence and commit revision, in the connection's current storage
+ * epoch. An older run's proof that arrives after a newer run's terminal record
+ * stays history. The commit revision orders observations and dates the as-of.
+ * No wall clock is compared. The proof must also name its release digest.
+ *
+ * Only a v2 terminal run record is a positive proof. A legacy
+ * `coverage_diagnostics` state row names no run and no release, so it never
+ * shows positive coverage: the projection is unknown.
+ *
+ * Fails closed: a missing fence, an unreadable or NULL revision, sequence or
+ * epoch, a run without an issued sequence, any mismatch, a proof without a
+ * single release digest, or a newest settled device run that is not the proof
+ * and carries no revision, whose order is ambiguous, leaves the connection
+ * without current coverage.
+ */
+function fenceTerminalCoverageProof(
+  coverage: ReturnType<typeof terminalCoverageByStream>,
+  proof: ReturnType<typeof localProofRun>,
+  fence: LocalCoverageRevisionFence | null | undefined,
+  latestSettledRun: Pick<ConnectorRunSummary, "collection_revision" | "run_id" | "scheduler_managed"> | null
+): { asOf: LocalCoverageAsOf | null; coverage: ReturnType<typeof terminalCoverageByStream> } {
+  const runOrder = fence?.runOrder ?? null;
+  // A settled device run record with no revision cannot be ordered against a
+  // terminal proof (a pre-revision row, or a writer that assigns none). If it
+  // is the newest settled run and not the proof itself, the order is
+  // ambiguous. A scheduler-managed run is not a device collection attempt.
+  const unorderedLaterRun =
+    proof !== null &&
+    latestSettledRun !== null &&
+    latestSettledRun.scheduler_managed !== true &&
+    latestSettledRun.run_id !== proof.runId &&
+    (latestSettledRun.collection_revision === null || latestSettledRun.collection_revision === undefined);
+  if (
+    coverage === null ||
+    proof === null ||
+    proof.artifactDigest === null ||
+    runOrder === null ||
+    proof.collectionRevision === null ||
+    unorderedLaterRun ||
+    runOrder.event !== "terminal_run" ||
+    runOrder.runId !== proof.runId ||
+    runOrder.revision !== proof.collectionRevision ||
+    proof.runSequence === null ||
+    proof.runSequence !== runOrder.sequence ||
+    proof.storageEpoch === null ||
+    proof.storageEpoch !== fence?.storageEpoch
+  ) {
+    // A proof the fence does not admit shows no per-stream coverage. The
+    // release-binding reason stays, so the owner still sees why it is unknown.
+    return {
+      asOf: null,
+      coverage:
+        coverage === null
+          ? null
+          : { bindingReason: coverage.bindingReason, conditions: new Map(), reported: new Set<string>() },
+    };
+  }
+  // The as-of dates every per-stream condition the proof supports: it is
+  // present whenever at least one stream condition is not unknown, so a shown
+  // Complete chip always names its run. A subset proof is dated for the streams
+  // it covers; the connection axis still needs every required stream complete.
+  // An unbound release or a proof that supports no stream names no run.
+  const supportsAStream =
+    coverage.reported.size > 0 || [...coverage.conditions.values()].some((condition) => condition !== "unknown");
+  return {
+    asOf:
+      coverage.bindingReason === null && supportsAStream
+        ? {
+            artifact_digest: proof.artifactDigest,
+            collection_revision: proof.collectionRevision,
+            committed_at: proof.run.last_at ?? null,
+            evidence: "terminal_run",
+            run_id: proof.runId,
+            run_sequence: proof.runSequence,
+          }
+        : null,
+    coverage,
+  };
+}
+
+function stateStreamParent(stream: ManifestStream | undefined): string | null {
   if (!stream || typeof stream !== "object") {
     return null;
   }
   const parent = stream.state_stream;
   return typeof parent === "string" && parent ? parent : null;
-}
-
-/**
- * The measured boundary carried on one coverage row, in either producer's
- * spelling. Only a non-empty string counts: a blank or malformed value reads as
- * NO recorded boundary rather than as an empty one, so it can never be mistaken
- * for a measured full pass.
- */
-/**
- * The boundary a connection currently declares, for the coverage axis.
- *
- * The reader resolves it from the reserved `$collection_scope` state row and
- * passes it in directly (one projection per connection, so this stays O(1)).
- * The `state` lookup is the fallback for callers that still hand over a whole
- * multi-stream projection; it cannot serve the reader's own payload, which is
- * the `coverage_diagnostics` snapshot and structurally cannot hold a boundary.
- */
-function resolveDeclaredCoverageScope(declared: string | null | undefined, state: unknown): string {
-  if (typeof declared === "string" && declared.trim()) {
-    return declared.trim();
-  }
-  const projection = state && typeof state === "object" && !Array.isArray(state) ? state : null;
-  return readStoredCollectionScope(projection as Record<string, unknown> | null).fingerprint;
-}
-
-function readRowCollectionScope(row: LocalCoverageDiagnosticRow): string | null {
-  for (const candidate of [row.collection_scope, row.collectionScope]) {
-    if (typeof candidate === "string" && candidate.trim()) {
-      return candidate.trim();
-    }
-  }
-  return null;
-}
-
-/** Safe per-store coverage triple read from `coverage_diagnostics` records. */
-interface LocalCoverageDiagnosticRow {
-  /**
-   * Boundary this row was measured under, committed with the row itself.
-   *
-   * Two producers feed this type and they name the field differently: the
-   * durable state snapshot uses the wire form `collection_scope` (what
-   * `buildCoverageDiagnosticsStateSnapshot` writes and
-   * `parseCoverageDiagnosticsStateSnapshot` returns), while the records-table
-   * projection uses the camelCase `collectionScope`. Both are read, so the
-   * fingerprint survives whichever path the caller took.
-   */
-  readonly collection_scope?: unknown;
-  readonly collectionScope?: unknown;
-  readonly status?: unknown;
-  readonly store?: unknown;
-  readonly stream?: unknown;
-}
-
-interface LocalCoverageDiagnosticAxis {
-  readonly axis: CoverageAxis;
-  /**
-   * Boundary this connection CURRENTLY declares, read off the same
-   * connector-state projection this axis is already derived from — so binding
-   * coverage to the declared scope costs no additional query and cannot become
-   * an N+1 across a page of connections.
-   */
-  readonly declaredCollectionScope?: string;
-  readonly evidenceAsOf: string | null;
-  /**
-   * Boundary the connection's stored terminal evidence was MEASURED under, read
-   * off the same state projection as the declared one. Derived here rather than
-   * accepted from a caller: an argument is an agreement, and a caller that omits
-   * it silently compares a real scoped run against `unscoped` forever.
-   * `null` when no local run has committed terminal evidence under the contract.
-   */
-  readonly measuredCollectionScope?: string | null;
-  readonly reliable: boolean;
-  /** Safe per-store triples from `coverage_diagnostics`, used to project stream rows. */
-  readonly rows?: readonly LocalCoverageDiagnosticRow[];
-  /** Stores the collector discovered but could not account for. */
-  readonly unaccountedStores: readonly string[];
-  /**
-   * Which reliability precondition failed, present only when `reliable` is
-   * false. Distinguishes "this collector's build genuinely never measured a
-   * required store" (`missing_stores` — see `missingStores` on the read-side
-   * parse result) from every other refusal reason, so an operator does not
-   * have to re-derive this by hand-tracing `parseCoverageDiagnosticsStateSnapshot`
-   * against `LOCAL_COVERAGE_STORE_DESCRIPTORS_BY_CONNECTOR` the way this was
-   * first diagnosed in production (four local-device connections stuck on
-   * `coverage=unknown` because their agent build predated the derived-stream
-   * descriptors `derived_messages`/`derived_attachments`/`derived_memory_notes`
-   * (claude_code) and `derived_messages`/`derived_function_calls` (codex)).
-   * Never widens what counts as reliable -- purely a label on the same gate.
-   */
-  readonly unreliableReason?:
-    | "invalid_cursor"
-    | "generation_mismatch"
-    | "malformed"
-    | "no_authoritative_inventory"
-    | "no_committed_snapshot"
-    | "duplicate_stores"
-    | "missing_stores"
-    | "unexpected_stores";
-}
-
-const LOCAL_COVERAGE_ACCOUNTED_STATUSES = new Set([
-  "collected",
-  "inventory_only",
-  "excluded",
-  "deferred",
-  "missing",
-  "unsupported",
-]);
-
-/**
- * Derive a connection coverage axis from durable local-collector
- * `coverage_diagnostics` records.
- *
- * Mirrors the honest classification `summarizeLocalCoverage` uses for the
- * device-exporter diagnostics surface (Section 5.3 / the
- * `local-agent-collector-completeness` spec): a store is accounted for when
- * its status is any recognized safe status other than `unaccounted`. The axis:
- *
- *   - no rows observed              -> `unknown` (a run never proved coverage;
- *                                      an empty/drained outbox is NOT complete)
- *   - every observed store accounted -> `complete`
- *   - any unaccounted store          -> `gaps` (degrading; names the shortfall)
- *
- * This refuses to project `complete` from an absence of evidence, which is the
- * load-bearing honesty guarantee: the spec forbids treating declared-stream
- * success (or a quiet outbox) as complete local collection.
- */
-/**
- * Which reliability precondition failed, checked in the same order
- * `deriveLocalCoverageAxis`'s `reliable` conjunction short-circuits, so the
- * reported reason is always the FIRST precondition that actually failed --
- * matching what a reader tracing the boolean by hand would find.
- */
-function describeLocalCoverageUnreliableReason(input: {
-  readonly currentGeneration: number | null | undefined;
-  readonly duplicateStores: readonly string[];
-  readonly hasAuthoritativeInventory: boolean;
-  readonly hasCommittedSnapshot: boolean | undefined;
-  readonly malformed: boolean;
-  readonly missingStores: readonly string[];
-  readonly proofGeneration: number | null | undefined;
-  readonly unexpectedStores: readonly string[];
-  readonly validCursor: boolean;
-}): NonNullable<LocalCoverageDiagnosticAxis["unreliableReason"]> {
-  if (!input.validCursor) {
-    return "invalid_cursor";
-  }
-  if (!Number.isInteger(input.currentGeneration) || input.currentGeneration !== input.proofGeneration) {
-    return "generation_mismatch";
-  }
-  if (input.malformed) {
-    return "malformed";
-  }
-  if (!input.hasAuthoritativeInventory) {
-    return "no_authoritative_inventory";
-  }
-  if (input.hasCommittedSnapshot !== true) {
-    return "no_committed_snapshot";
-  }
-  if (input.duplicateStores.length > 0) {
-    return "duplicate_stores";
-  }
-  if (input.missingStores.length > 0) {
-    return "missing_stores";
-  }
-  return "unexpected_stores";
-}
-
-export function deriveLocalCoverageAxis(input: {
-  readonly rows: readonly LocalCoverageDiagnosticRow[];
-  readonly malformed: boolean;
-  readonly duplicateStores: readonly string[];
-  readonly missingStores: readonly string[];
-  readonly unexpectedStores: readonly string[];
-  readonly hasAuthoritativeInventory: boolean;
-  readonly hasCommittedSnapshot?: boolean;
-  readonly state: unknown;
-  readonly updatedAt: string | null;
-  readonly manifestGeneration?: number | null;
-  readonly stateManifestGeneration?: number | null;
-  readonly nowIso?: string;
-  /**
-   * Fingerprint of the boundary this connection CURRENTLY declares, resolved by
-   * the coverage reader from the reserved `$collection_scope` state row.
-   *
-   * It arrives as its own field because it cannot live in `state`: that is the
-   * `coverage_diagnostics` payload, validated against an exact `fetched_at`/
-   * `stores` key set. Reading the boundary out of `state` therefore always
-   * resolved `unscoped`, which made the staleness comparison trivially agree and
-   * let a whole-corpus pass prove a narrowed horizon it never enforced. Callers
-   * that hold no boundary omit it and keep the honest `unscoped` default.
-   */
-  readonly declaredCollectionScope?: string | null;
-}): LocalCoverageDiagnosticAxis {
-  const declaredScope = resolveDeclaredCoverageScope(input.declaredCollectionScope, input.state);
-  const { rows } = input;
-  // The MEASURED boundary is derived from the coverage rows themselves -- the
-  // same rows this axis is already reading, written in the same ingest batch as
-  // the evidence they qualify. No second store, so no crash window can pair one
-  // run's coverage with another run's boundary, and no caller can hand over a
-  // value the evidence does not support.
-  //
-  // A run whose rows disagree (a partially-replaced set spanning two runs, which
-  // the stable `coverage:<store>` keys make possible under interleaved upserts)
-  // is deliberately treated as having NO measured boundary rather than picking
-  // one: an ambiguous pairing must not be able to read as proof.
-  const measuredScopes = new Set(
-    rows.map((row) => readRowCollectionScope(row)).filter((value): value is string => value !== null)
-  );
-  const measuredScope: string | null = measuredScopes.size === 1 ? ([...measuredScopes][0] ?? null) : null;
-  const scopeField = { declaredCollectionScope: declaredScope, measuredCollectionScope: measuredScope };
-  const stateCursor =
-    input.state && typeof input.state === "object" && !Array.isArray(input.state)
-      ? (input.state as Record<string, unknown>).fetched_at
-      : null;
-  const validCursor = typeof stateCursor === "string" && Number.isFinite(Date.parse(stateCursor));
-  const currentGeneration = input.manifestGeneration;
-  const proofGeneration = input.stateManifestGeneration;
-  const reliable =
-    validCursor &&
-    Number.isInteger(currentGeneration) &&
-    currentGeneration === proofGeneration &&
-    !input.malformed &&
-    input.hasAuthoritativeInventory &&
-    input.hasCommittedSnapshot === true &&
-    input.duplicateStores.length === 0 &&
-    input.missingStores.length === 0 &&
-    input.unexpectedStores.length === 0;
-  if (!reliable) {
-    return {
-      ...scopeField,
-      axis: "unknown",
-      evidenceAsOf: null,
-      reliable: false,
-      rows,
-      unaccountedStores: [],
-      unreliableReason: describeLocalCoverageUnreliableReason({
-        currentGeneration,
-        duplicateStores: input.duplicateStores,
-        hasAuthoritativeInventory: input.hasAuthoritativeInventory,
-        hasCommittedSnapshot: input.hasCommittedSnapshot,
-        malformed: input.malformed,
-        missingStores: input.missingStores,
-        proofGeneration,
-        unexpectedStores: input.unexpectedStores,
-        validCursor,
-      }),
-    };
-  }
-  if (rows.length === 0) {
-    return {
-      ...scopeField,
-      axis: "unknown",
-      evidenceAsOf: input.updatedAt,
-      reliable: true,
-      rows,
-      unaccountedStores: [],
-    };
-  }
-  const unaccountedStores: string[] = [];
-  for (const row of rows) {
-    const store = typeof row.store === "string" && row.store ? row.store : "unknown_store";
-    const status =
-      typeof row.status === "string" && LOCAL_COVERAGE_ACCOUNTED_STATUSES.has(row.status) ? row.status : "unaccounted";
-    if (status === "unaccounted") {
-      unaccountedStores.push(store);
-    }
-  }
-  if (unaccountedStores.length > 0) {
-    return {
-      ...scopeField,
-      axis: "gaps",
-      evidenceAsOf: input.updatedAt,
-      reliable: true,
-      rows,
-      unaccountedStores: unaccountedStores.sort((left, right) => left.localeCompare(right)),
-    };
-  }
-  return {
-    ...scopeField,
-    axis: "complete",
-    evidenceAsOf: input.updatedAt,
-    reliable: true,
-    rows,
-    unaccountedStores: [],
-  };
-}
-
-/**
- * Read durable local coverage diagnostics for one connection and project the
- * coverage axis. Returns `null` (axis derivation skipped) when the read throws —
- * a read failure must not turn an otherwise-fine connection into a fabricated
- * `complete`, and absence of evidence already maps to `unknown` inside the
- * projection.
- *
- * When `connectorInstanceId` is provided, coverage is scoped to exactly that
- * connection so one device's diagnostics cannot color another device's pill.
- * When it is absent (the connector-keyed detail surface), the read falls back to
- * the default-account instance the same way `listLocalCoverageDiagnostics` does.
- */
-async function getConnectorLocalCoverageAxis(
-  connectorId: string,
-  connectorInstanceId: string | null | undefined,
-  nowIso?: string
-): Promise<LocalCoverageDiagnosticAxis | null> {
-  const storageTarget: { connector_id: string; connector_instance_id?: string } = { connector_id: connectorId };
-  if (connectorInstanceId) {
-    storageTarget.connector_instance_id = connectorInstanceId;
-  }
-  try {
-    const proof = await readCommittedLocalCoverageDiagnostics(storageTarget);
-    return deriveLocalCoverageAxis(nowIso ? { ...proof, nowIso } : proof);
-  } catch {
-    return null;
-  }
 }
 
 function mapRunStatus(status: string | null | undefined): "failed" | "succeeded" | null {
@@ -5042,10 +4985,10 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     attention,
     acquisition,
     credentials,
-    coverage,
     heartbeats,
-    unfillableAccounted,
+    terminalGapEvidence,
     coverageHorizons,
+    revisionFences,
   ] = await Promise.all([
     listRetainedSizeConnectionsByInstanceIds(ids),
     listRetainedSizeStreamsByInstanceIds(ids),
@@ -5071,14 +5014,13 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     getConnectorCredentialStore()
       .getMetadataByInstanceIds(ids)
       .catch(() => null),
-    readCommittedLocalCoverageDiagnosticsByConnectionIds(ids).catch(() => null),
     listSourceInstanceHeartbeatsByConnectionIds(ids).catch(() => null),
-    getUnfillableAccountedByStreamForInstanceIds(detailStore, ids),
+    getTerminalGapEvidenceForInstanceIds(detailStore, ids),
     getDefaultConnectorCoverageHorizonStore()
       .getCurrentCoverageHorizonsByInstanceIds(ids)
       .catch(() => null),
+    readLocalCoverageRevisionFences(ids).catch(() => null),
   ]);
-
   const connectionsByInstanceId = new Map<string, RetainedSizeConnectionProjectionRow>();
   for (const [id, row] of connections) {
     connectionsByInstanceId.set(id, row as RetainedSizeConnectionProjectionRow);
@@ -5094,6 +5036,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
             id,
             {
               gaps: pending.get(id) ?? [],
+              // The page batch has no latest-gap read, so list rows show no gap reason.
+              latestGapReasons: [],
               readLimit: DETAIL_GAP_PROJECTION_LIMIT,
               recovered: recovered.get(id) ?? 0,
               terminal: terminal.get(id) ?? 0,
@@ -5109,26 +5053,18 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
               //
               // `null` survives as the honest unmeasured signal in exactly two
               // cases, both decided upstream in
-              // `getUnfillableAccountedByStreamForInstanceIds`: the whole read
+              // `getTerminalGapEvidenceForInstanceIds`: the whole read
               // was unavailable (store lacks the method, or it threw), or THIS
               // instance's read was truncated by the store's per-instance cap.
               // A truncated read is a partial row set and partial proof is not
               // proof, so it must never yield a verdict. Never derived from
               // counts.
-              unfillableAccountedByStream: unfillableAccounted?.get(id) ?? null,
+              terminalGapEvidence: terminalGapEvidence?.get(id) ?? null,
               unreliable: false,
             } satisfies DetailGapProjection,
           ])
         )
       : null;
-  const localCoverageByInstanceId = coverage
-    ? new Map(
-        ids.map((id) => {
-          const proof = coverage.get(id);
-          return [id, proof ? deriveLocalCoverageAxis({ ...proof, nowIso }) : null] as const;
-        })
-      )
-    : null;
   const outboxByInstanceId = heartbeats
     ? new Map(
         ids.map((id) => {
@@ -5145,8 +5081,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
       coverageHorizonsByInstanceId: coverageHorizons,
       credentialMetadataByInstanceId: credentials as ReadonlyMap<string, CredentialStoreMetadata> | null,
       detailGapsByInstanceId,
-      localCoverageByInstanceId,
       outboxByInstanceId,
+      localRevisionFenceByInstanceId: revisionFences,
     },
     retainedSizeSnapshot: {
       connectionsByInstanceId,
@@ -5781,7 +5717,7 @@ function projectConnectionHealthScheduleEvidence(
 }
 
 function buildLocalDeviceCollectionEvidence(input: {
-  readonly coverage: { readonly axis: CoverageAxis };
+  readonly coverage: { readonly axis: CoverageAxis; readonly unknownReportedCollected?: boolean };
   readonly freshnessAxis: FreshnessAxis;
   readonly localDeviceBacked: boolean | undefined;
   readonly outbox: { readonly axis: OutboxAxis; readonly cause?: OutboxStalledCause | null };
@@ -5789,7 +5725,11 @@ function buildLocalDeviceCollectionEvidence(input: {
   if (
     input.localDeviceBacked === true &&
     input.outbox.axis === "idle" &&
-    input.coverage.axis === "complete" &&
+    // The collection succeeded when the run committed and the outbox drained.
+    // Whether coverage is also independently checked is a separate question
+    // that `SourceCoverageComplete` answers, so a reported-only coverage must
+    // not hide that the collection itself finished.
+    (input.coverage.axis === "complete" || input.coverage.unknownReportedCollected === true) &&
     input.freshnessAxis === "fresh"
   ) {
     return { verdict: "succeeded" };
@@ -5880,15 +5820,6 @@ export function projectConnectorSummaryConnectionHealth(input: {
    */
   readonly latestSettledRun?: ConnectorRunSummary | null;
   /**
-   * Coverage axis derived from durable local-collector `coverage_diagnostics`
-   * records, used only as a fallback when no spine run exists to anchor
-   * run-derived coverage (local-device collectors push from a device outbox and
-   * write no run history). `null` means "no local coverage evidence read", which
-   * preserves the prior behavior (run-derived axis, typically `unknown` for
-   * local collectors). Never lets an empty/drained outbox imply `complete`.
-   */
-  readonly localCoverage?: LocalCoverageDiagnosticAxis | null;
-  /**
    * Whether this connection is backed by a local-device collector
    * (`sourceKind === "local_device"`). Only the caller knows the source
    * kind. When `true`, the projection MAY establish the local-device
@@ -5900,6 +5831,7 @@ export function projectConnectorSummaryConnectionHealth(input: {
    * connections (device evidence never greens them).
    */
   readonly localDeviceBacked?: boolean;
+  readonly unknownArtifactBinding?: "artifact_digest_mismatch" | "artifact_digest_unknown" | null;
   /**
    * Manifest-declared streams. The projection reads each stream's
    * `required` flag and `coverage_policy` to roll up accepted-coverage
@@ -5989,6 +5921,7 @@ export function projectConnectorSummaryConnectionHealth(input: {
     readonly axis: CoverageAxis;
     readonly requiredButAccepted?: boolean;
     readonly unfillableAccounted?: boolean;
+    readonly unknownReportedCollected?: boolean;
   } | null;
   readonly refreshPolicy?: unknown;
   readonly unreliableSources?: readonly string[];
@@ -5997,16 +5930,12 @@ export function projectConnectorSummaryConnectionHealth(input: {
   // Persisted source kind decides authority before health derives any scheduler
   // fact. A local device may have historical/foreign server runs, but they are
   // never evidence for its current device-side collection proof — UNLESS the
-  // row itself proves it is this connection's own current scheduler-managed
-  // run (`scheduler_managed = true`), not a foreign/stale artifact. A local
-  // device can still be enrolled behind this connection's own scheduler (e.g.
-  // a push-mode collector whose runs the scheduler nonetheless records), and
-  // discarding that proof unconditionally left `axes.coverage` stuck at
-  // `"unknown"` forever even when every required stream's collection report
-  // had already proven `"complete"` from the same run's evidence.
+  // row itself proves it is this connection's own scheduler-managed run, not a
+  // foreign/stale artifact. Keep that rule for historical rows written before
+  // placement admission began refusing new server runs for local-device
+  // connections.
   const localDeviceBacked = input.localDeviceBacked === true;
-  const isOwnScopedRun = (run: ConnectorRunSummary | null): boolean =>
-    !localDeviceBacked || run?.scheduler_managed === true;
+  const isOwnScopedRun = (run: ConnectorRunSummary | null): boolean => !localDeviceBacked || isSchedulerOwnedRun(run);
   const authoritativeLastRun = isOwnScopedRun(input.lastRun) ? input.lastRun : null;
   const authoritativeLastSuccessfulRun = isOwnScopedRun(input.lastSuccessfulRun) ? input.lastSuccessfulRun : null;
   const fallbackSettledRun = input.latestSettledRun ?? fallbackLatestSettledRun(input.lastRun, input.lastSuccessfulRun);
@@ -6035,15 +5964,13 @@ export function projectConnectorSummaryConnectionHealth(input: {
     lastErrorCode: scheduleEvidence.lastErrorCode,
     nowIso,
   });
-  const coverage = applyCoverageOverride(
-    buildCoverageEvidence(
-      coverageRunForHealth,
-      pendingDetailGaps,
-      input.manifestStreams ?? [],
-      input.localCoverage ?? null
-    ),
-    input.coverageOverride
-  );
+  const coverage = {
+    ...applyCoverageOverride({
+      axis: mapCoverageAxis(coverageRunForHealth, pendingDetailGaps, input.manifestStreams ?? []),
+      requiredButAccepted: pickRequiredAcceptedCoverage(input.manifestStreams ?? []) !== null,
+    }, input.coverageOverride),
+    ...(input.unknownArtifactBinding ? { unknownArtifactBinding: input.unknownArtifactBinding } : {}),
+  };
   const outbox = input.outbox ?? { axis: "unknown" };
   const freshnessAxis = mapFreshnessAxis(input.freshness);
   // Cadence-relative lateness: "did the expected collection happen?", sized
@@ -6132,16 +6059,11 @@ export function projectConnectorSummaryConnectionHealth(input: {
         ? authoritativeLastSuccessfulRun.last_at
         : scheduleEvidence.lastSuccessfulAt,
       latestStatus: mapRunStatus(latestRunForHealth?.status) ?? scheduleEvidence.backoffEvidence.schedulerFailureStatus,
+      // A known-gap reason is never the run's reason code: a SKIP_RESULT reason is the
+      // connector's own text and must not reach the credential classifier
+      // (Collection Profile Section 5.11).
       reasonCode:
-        // §10-C: a credential/auth signal buried in a known-gap takes priority
-        // over a GENERIC top-level `failure_reason` (e.g. ChatGPT's terminal 401
-        // surfaces as `connector_reported_failed`, which hides the auth cause and
-        // produces a silent failure with no reconnect prompt). A SPECIFIC
-        // failure_reason still wins — this only fires when the run reason is the
-        // generic `connector_reported_failed` placeholder.
-        credentialReasonFromGenericFailure(latestRunForHealth) ??
         latestRunForHealth?.failure_reason ??
-        firstDegradingKnownGapReason(latestRunForHealth) ??
         firstPendingDetailGapReason(pendingDetailGaps) ??
         scheduleEvidence.lastErrorCode,
     },
@@ -6236,7 +6158,7 @@ export function buildConnectorFreshness({
  * A dead-lettered row has exhausted its retries and will never drain on its
  * own; only an owner-run recovery can move it. That makes it a *settled* fact
  * about lost records, NOT evidence that the collector stopped working. The two
- * were conflated: one permanently-rejected record out of 10,001 (peregrine
+ * were conflated: one permanently-rejected record out of 10,001 (workstation
  * Claude Code, 2026-08-22) forced `backlog_open: 1` -> heartbeat `blocked` ->
  * outbox `stalled`, which disqualified the freshness heartbeat and rendered a
  * 2.5-million-record source as RED "can't collect - freshness has not been
@@ -6484,6 +6406,7 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
    * Which registered connectors the controller can run, read ONCE per
@@ -6587,7 +6510,6 @@ interface PageProductEvidence {
   readonly coverageHorizonsByInstanceId: ReadonlyMap<string, readonly ConnectionCoverageHorizon[]> | null;
   readonly credentialMetadataByInstanceId: ReadonlyMap<string, CredentialStoreMetadata> | null;
   readonly detailGapsByInstanceId: ReadonlyMap<string, DetailGapProjection> | null;
-  readonly localCoverageByInstanceId: ReadonlyMap<string, LocalCoverageDiagnosticAxis | null> | null;
   readonly outboxByInstanceId: ReadonlyMap<
     string,
     {
@@ -6597,6 +6519,8 @@ interface PageProductEvidence {
       readonly unreliable: boolean;
     }
   > | null;
+  /** Collection-revision fence per connection, or null when the batch read failed. */
+  readonly localRevisionFenceByInstanceId: ReadonlyMap<string, LocalCoverageRevisionFence> | null;
 }
 
 // A revoked row whose binding is still a setup-shell kind: setup was started
@@ -6712,6 +6636,7 @@ function buildRenderedVerdictForSummary(input: {
   readonly connectionHealth: ConnectionHealthSnapshot;
   readonly freshness: Freshness;
   readonly hasRecoveredDetailGaps: boolean;
+  readonly latestGapReasons: readonly LatestPendingGapReason[];
   readonly localDeviceBacked: boolean;
   /**
    * Durable last-successful-ingest evidence for a local-device connection
@@ -6789,6 +6714,7 @@ function buildRenderedVerdictForSummary(input: {
     acknowledgedLoss: input.acknowledgedLoss,
     attention: structuredAttention,
     manifestStreams: input.manifestStreams,
+    latestGapReasons: input.latestGapReasons,
     progress: progressEvidence,
     refresh,
     report: input.collectionReport,
@@ -6830,6 +6756,10 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly scheduledFailureStreak: number | null;
+  /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
+  readonly scheduledFailureStreakSince: string | null;
+  readonly scheduledFailureStreakLatestRunId: string | null;
   readonly acquisitionCoverage: Awaited<ReturnType<typeof getAcquisitionCoverageSummary>>;
   readonly activeRun: ActiveRunRecord | null;
   readonly attention: Awaited<ReturnType<typeof getConnectorAttentionProjection>>;
@@ -6838,6 +6768,10 @@ interface ConnectorSummarySynthesisInput {
   /** Pre-resolved by the caller; see `ConnectorSummary.connector_implementation`. */
   readonly connectorImplementation: ConnectorImplementationSummary | null;
   readonly connectorInstanceId: string;
+  /** Current owner boundary; null if the state read failed. */
+  readonly declaredLocalCollectionScope: string | null;
+  /** The connection's collection-revision fence; null off the local device path or when that read failed. */
+  readonly localRevisionFence: LocalCoverageRevisionFence | null;
   /**
    * Provider coverage-horizon/provenance disclosures for this connection,
    * pre-fetched by the caller via `ConnectorCoverageHorizonStore` (kept out
@@ -6848,6 +6782,8 @@ interface ConnectorSummarySynthesisInput {
    * `openspec/changes/add-coverage-horizon-and-actionability-banner/design.md`.
    */
   readonly coverageHorizons: readonly ConnectionCoverageHorizon[];
+  /** Durable runtime-observed sign-in proof for this connection, pre-fetched by the caller; `null` when none. */
+  readonly browserSurfaceRepair: BrowserSurfaceRepairContext | null;
   /**
    * Durable stored-credential presence evidence for this connection, pre-
    * fetched by the caller (kept out of this function so it stays a pure
@@ -6893,7 +6829,6 @@ interface ConnectorSummarySynthesisInput {
    */
   readonly latestStreamFacts: ReadonlyMap<string, LatestStreamFactRecord> | null;
   readonly live: RecordProjection;
-  readonly localCoverage: Awaited<ReturnType<typeof getConnectorLocalCoverageAxis>>;
   readonly manifest: ConnectorManifest;
   /**
    * The parse-layer manifest-declaration result (see
@@ -6912,6 +6847,16 @@ interface ConnectorSummarySynthesisInput {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
+  const { run, fallback } = input;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
+  const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
+  // "Scheduled" means the row is armed for automatic runs. Whether the next
+  // check is due or overdue does not change that; the scheduler still retries.
+  const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+  return !scheduled || (input.streak ?? 0) >= 3 ? "needs_owner" : "system_issue";
+}
+
 function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): ConnectorSummary {
   const {
     acquisitionCoverage,
@@ -6931,7 +6876,6 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     latestSettledRun,
     latestStreamFacts,
     live,
-    localCoverage,
     manifest,
     manifestDeclaration,
     nowIso,
@@ -6941,13 +6885,12 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     runtimeOk,
     schedule,
   } = input;
-  const localDeviceBacked = instance.sourceKind === "local_device";
+  const localDeviceBacked = isLocalDeviceConnection(instance);
   // See the matching comment in `projectConnectorSummaryConnectionHealth`: a
-  // local device's run evidence is quarantined as foreign/historical UNLESS
-  // the row itself proves it is this connection's own current
-  // scheduler-managed run (`scheduler_managed = true`).
-  const isOwnScopedRun = (run: ConnectorRunSummary | null): boolean =>
-    !localDeviceBacked || run?.scheduler_managed === true;
+  // local device's run evidence is quarantined as foreign/historical unless
+  // the row proves it is this connection's own scheduler-managed run. This
+  // keeps historical rows readable after placement admission blocks new ones.
+  const isOwnScopedRun = (run: ConnectorRunSummary | null): boolean => !localDeviceBacked || isSchedulerOwnedRun(run);
   const authoritativeActiveRun = localDeviceBacked ? null : activeRun;
   const authoritativeCollectionRate = localDeviceBacked ? null : collectionRate;
   const authoritativeEphemeralBrowserRuntime = localDeviceBacked ? null : ephemeralBrowserRuntime;
@@ -6955,6 +6898,38 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   const authoritativeLastSuccessfulRun = isOwnScopedRun(lastSuccessfulRun) ? lastSuccessfulRun : null;
   const fallbackSettledRun = latestSettledRun ?? fallbackLatestSettledRun(lastRun, lastSuccessfulRun);
   const authoritativeLatestSettledRun = isOwnScopedRun(fallbackSettledRun) ? fallbackSettledRun : null;
+  const localCollectorRelease = localDeviceBacked ? readLocalCollectorRelease(connectorId) : null;
+  // The proof is the terminal run the run-order marker names. Fenced here,
+  // once, so every reader of `terminalCoverage` below (the collection report,
+  // the artifact binding) and the as-of sees the same decision. A scope or
+  // manifest change between the fence read and this projection leaves no proof.
+  const proofRun =
+    localDeviceBacked &&
+    proofBoundaryIsCoherent(
+      input.localRevisionFence,
+      input.declaredLocalCollectionScope,
+      evidence?.manifest_generation ?? null,
+      manifest
+    )
+      ? localProofRun(input.localRevisionFence, connectorInstanceId)
+      : null;
+  const fencedTerminal = localDeviceBacked
+    ? fenceTerminalCoverageProof(
+        terminalCoverageByStream(
+          proofRun?.run ?? null,
+          manifest,
+          input.declaredLocalCollectionScope,
+          input.localRevisionFence?.boundary.manifestGeneration ?? null,
+          localCollectorRelease?.artifactDigest ?? null,
+          localCollectorRelease ? fingerprintDeviceAttemptManifest(localCollectorRelease.manifest) : null
+        ),
+        proofRun,
+        input.localRevisionFence,
+        fallbackSettledRun
+      )
+    : null;
+  const terminalCoverage = fencedTerminal?.coverage ?? null;
+  const coverageAsOf = fencedTerminal?.asOf ?? null;
   const authoritativeLatestStreamFacts = localDeviceBacked ? null : latestStreamFacts;
   const terminalSetupDisposition =
     instance.status === "draft" && authoritativeLastRun
@@ -7013,6 +6988,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     // credential row.
     authenticates: connectionAuthenticatesToProvider(manifest),
     browserSessionRepairCapable,
+    browserSurfaceRepair: input.browserSurfaceRepair,
     collectionRate: authoritativeCollectionRate,
     coverageHorizons: input.coverageHorizons,
     credential,
@@ -7029,7 +7005,6 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     lastRun: authoritativeLastRun,
     lastSuccessfulRun: authoritativeLastSuccessfulRun,
     latestSettledRun: authoritativeLatestSettledRun,
-    localCoverage,
     localDeviceBacked,
     manifestStreams: manifest.streams ?? [],
     nowIso,
@@ -7047,6 +7022,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     refreshPolicy,
     remoteSurface: healthRemoteSurface.evidence,
     schedule: localDeviceBacked ? null : schedule,
+    unknownArtifactBinding: terminalCoverage?.bindingReason ?? null,
     unreliableSources: combineUnreliableSources(
       detailGaps.unreliable,
       outbox.unreliable,
@@ -7057,13 +7033,12 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   };
   const initialConnectionHealth = projectConnectorSummaryConnectionHealth(healthInput);
   const connectorDisplayName = manifest.display_name || connectorId;
-  const collectionReport = projectCollectionReport({
+  const baseCollectionReport = projectCollectionReport({
     connectionHealth: initialConnectionHealth,
     lastRun: authoritativeLastRun,
     lastSuccessfulRun: authoritativeLastSuccessfulRun,
     latestSettledRun: authoritativeLatestSettledRun,
     latestStreamFacts: authoritativeLatestStreamFacts,
-    localCoverage,
     localDeviceBacked,
     manifestStreams: manifest.streams ?? [],
     pendingDetailGaps: detailGaps.gaps,
@@ -7075,17 +7050,50 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     }),
     schedule: localDeviceBacked ? null : normalizeScheduleEvidence(schedule),
     terminalDetailGapsByStream: detailGaps.terminalByStream,
-    unfillableAccountedByStream: detailGaps.unfillableAccountedByStream,
+    terminalGapEvidence: detailGaps.terminalGapEvidence,
   });
+  const collectionReport = terminalCoverage
+    ? baseCollectionReport.map((entry) => {
+        const condition = terminalCoverage.conditions.get(entry.stream);
+        if (!condition) {
+          return entry;
+        }
+        const entryDegrades = ["terminal_gap", "retryable_gap", "gaps", "partial"].includes(entry.coverage_condition);
+        const coverageCondition = entryDegrades ? entry.coverage_condition : condition;
+        // The connector's report is shown as a report. A worse condition from
+        // the run's own gap evidence still names the problem instead.
+        const reportedCollected = !entryDegrades && terminalCoverage.reported.has(entry.stream);
+        return {
+          ...entry,
+          checkpoint: "committed",
+          coverage_condition: coverageCondition,
+          ...(reportedCollected ? { coverage_reported_collected: true } : {}),
+          evidence_as_of: proofRun?.run.last_at ?? null,
+          forward_disposition: deriveForwardDisposition({
+            attentionOpen: initialConnectionHealth.axes.attention !== "none",
+            coverage: coverageCondition,
+            ...(reportedCollected ? { reportedCollected: true } : {}),
+            freshness: initialConnectionHealth.axes.freshness,
+            gapRetryable: false,
+            refresh: buildRefreshEvidence(refreshPolicy),
+            schedule: null,
+            unfillableAccounted: false,
+          }),
+        };
+      })
+    : baseCollectionReport;
   // `refineConnectionHealthWithCollectionReport` owns both report-derived
   // overrides: the required-unknown coverage refusal and the proof-age
   // freshness anchor (oldest required-stream proof). The owner-facing
   // `freshness` payload field keeps reporting record recency; only the
   // health projection ages against the proof anchor.
+  // A local-device connection is never lifted to complete by its streams alone:
+  // "complete" there is a fact about one proof run, so it needs the as-of.
   const connectionHealth = refineConnectionHealthWithCollectionReport(
     healthInput,
     initialConnectionHealth,
-    collectionReport
+    collectionReport,
+    { promoteToComplete: !localDeviceBacked || coverageAsOf !== null }
   );
   const recoveredCount = detailGaps.recovered;
   // A non-current `record_snapshot` means the stored counts predate a failure,
@@ -7093,6 +7101,24 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // because both the rendered verdict below and the `total_records` projection
   // further down gate on the same fact.
   const recordSnapshotCurrent = evidence ? evidence.record_snapshot.state === "current" : false;
+  const lastDeviceRun = lastSuccessfulRun?.actor_type === LOCAL_DEVICE_ACTOR_TYPE
+    ? lastSuccessfulRun.finished_at ?? lastSuccessfulRun.last_at
+    : null;
+  const lastDeviceRecord = recordSnapshotCurrent && evidence?.manifest_declaration.state === "current"
+    ? evidence.last_record_updated_at
+    : null;
+  const lastDeviceSync = lastDeviceRecord && (!lastDeviceRun || lastDeviceRecord > lastDeviceRun)
+    ? lastDeviceRecord
+    : lastDeviceRun;
+  const declaredDeviceKinds = deviceKindNames(instance, manifest);
+  const olderRecordKinds = declaredDeviceKinds
+    ? (recordSnapshotCurrent && evidence
+      ? evidence.stream_records
+      : projectStreamRecordSummaries(live.byStream))
+      .flatMap(({ stream, record_count }) => record_count && record_count > 0 && !declaredDeviceKinds.has(stream)
+        ? [{ stream, record_count }]
+        : [])
+    : [];
   // The retained-size projection (`live.totalRecords`) is a SPARSE, separately
   // maintained rollup: a connection it has never measured has no
   // `retained_size_stream`/`retained_size_connection` rows at all, and summing
@@ -7109,12 +7135,20 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // `retainedRecordsForVerdict` is `null` exactly when nothing measured stands
   // behind a count — the renderer already turns that into honest "unavailable"
   // wording.
+  const ownerLiveStreamRecords = evidence ? [] : ownerStreamRecords(
+    instance,
+    manifest,
+    projectStreamRecordSummariesWithDeclaredZeros(live.byStream, manifest.streams, live.retainedSizeReliable)
+  );
+  const ownerLiveTotalRecords = localDeviceBacked && manifest.streams
+    ? ownerLiveStreamRecords.reduce((count, kind) => count + (kind.record_count ?? 0), 0)
+    : live.totalRecords;
   const retainedRecordsForVerdict: number | null = evidence
     ? // biome-ignore lint/style/noNestedTernary: Mirrors the protocol's compact value selection contract used throughout this projection.
       recordSnapshotCurrent
       ? evidence.total_records
       : null
-    : liveRetainedRecordsOrNull(live);
+    : liveRetainedRecordsOrNull({ ...live, totalRecords: ownerLiveTotalRecords });
   const builtRenderedVerdict = buildRenderedVerdictForSummary({
     // Read exactly as the writer stamped it (owner ruling 2026-08-22, the same
     // discipline as `deriveSetupFailedReason` below): if no record exists this
@@ -7125,6 +7159,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connectionHealth,
     freshness,
     hasRecoveredDetailGaps: recoveredCount !== null && recoveredCount > 0,
+    latestGapReasons: detailGaps.latestGapReasons,
     localDeviceBacked,
     localDeviceLastIngestAt: localDeviceProgress?.last_ingest_at ?? null,
     manifestStreams: (manifest.streams ?? []) as VerdictManifestStreamLike[],
@@ -7227,12 +7262,13 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       authoritativeLatestStreamFacts?.get(stream)?.fact ?? null,
       manifestStreamsByName.get(stream)
     );
+  const recordCountsCurrent = evidence ? recordCountsAreCurrent(evidence) : false;
   const streamRecords: readonly StreamRecordSummary[] = evidence
-    ? evidence.stream_records.map((entry) => ({
+    ? ownerStreamRecords(instance, manifest, evidence.stream_records).map((entry) => ({
         count_state: downgradePersistedCountState({
           countState: entry.count_state,
           recordCount: entry.record_count,
-          recordSnapshotCurrent,
+          recordSnapshotCurrent: recordCountsCurrent,
           retainsZeroProof,
           stream: entry.stream,
         }),
@@ -7242,8 +7278,8 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
         retained_record_count: entry.retained_record_count,
         stream: entry.stream,
       }))
-    : projectStreamRecordSummariesWithDeclaredZeros(live.byStream, manifest.streams, live.retainedSizeReliable);
-  const totalRecords = evidence ? evidence.total_records : live.totalRecords;
+    : ownerLiveStreamRecords;
+  const totalRecords = evidence ? evidence.total_records : ownerLiveTotalRecords;
   // Same downgrade `streamRecords` above already applies per-stream (Sol
   // P1.3): a non-current record_snapshot means the stored `totalRecords`
   // value predates the failure, so it must never read as an authoritative
@@ -7258,7 +7294,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // re-asserted at the connection level by the aggregate.
   const totalRecordsState: ConnectorSummary["total_records_state"] = evidence
     ? // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
-      recordSnapshotCurrent
+      recordCountsCurrent
       ? aggregateCountState(streamRecords, totalRecords)
       : "stale"
     : "unobserved";
@@ -7275,8 +7311,10 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     acquisition_coverage: acquisitionCoverage,
     auto_enroll_skip_reason: recordedAutoEnrollSkipReason(instance),
     collection_report: collectionReport,
-    connection_health: connectionHealth,
+    connection_health: { ...connectionHealth, coverage_as_of: coverageAsOf },
     connection_id: connectorInstanceId,
+    connection_added_at: instance.createdAt ?? null,
+    connection_account_identity: staticSecretVerifiedIdentityFromBinding(instance.sourceBinding),
     connector_display_name: connectorDisplayName,
     connector_id: connectorId,
     connector_implementation: input.connectorImplementation,
@@ -7286,6 +7324,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     // passed straight through — empty only when no horizon has ever been
     // confirmed for this connection. See `ConnectorSummary.coverage_horizons`'s
     // doc comment.
+    coverage_as_of: coverageAsOf,
     coverage_horizons: input.coverageHorizons,
     // B8: a source's label must identify WHICH source it is — the device for a
     // device-backed source, the account for an account-backed one. Derived,
@@ -7297,8 +7336,19 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       storedDisplayName: instance.displayName,
     }),
     freshness,
+    ...(localDeviceBacked ? {
+      last_device_sync_at: lastDeviceSync,
+    } : {}),
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
+    ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
+    scheduled_failure_streak: input.scheduledFailureStreak,
+    // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
+    // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
+    scheduled_failure_streak_since:
+      input.scheduledFailureStreakSince !== null && authoritativeLatestSettledRun?.run_id === input.scheduledFailureStreakLatestRunId
+        ? input.scheduledFailureStreakSince
+        : null,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
     // it is known at parse time, independent of whether the observation
@@ -7330,7 +7380,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     source_binding_kind: connectionBindingKind(instance),
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
-    source_work: sourceWorkGroupFromOwnerState(ownerState.resolver),
+    source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
     stream_count: evidence ? evidence.stream_count : streamRecords.length,
     stream_records: streamRecords,
@@ -7717,6 +7767,29 @@ function connectorUsesNekoSurface(
     .some((entry) => entry === connectorId || (canonicalConnectorKey(entry) ?? entry) === canonicalTarget);
 }
 
+// Loads the durable runtime-observed sign-in proof for a browser-session
+// connection. A store read failure yields no proof (never a fabricated one).
+async function loadBrowserSurfaceRepair(input: {
+  readonly connectorId: string;
+  readonly connectorInstanceId: string;
+  readonly instance: ConnectorInstanceRow;
+  readonly manifest: ConnectorManifest;
+}): Promise<BrowserSurfaceRepairContext | null> {
+  if (!connectionHasBrowserSessionRepairCapability(input.instance, input.manifest)) {
+    return null;
+  }
+  try {
+    const { proof, repairedProofKeys } = await getDefaultProviderInvalidationProofStore().load(
+      input.connectorInstanceId
+    );
+    return proof
+      ? { connectionId: input.connectorInstanceId, evidence: proof, provider: input.connectorId, repairedProofKeys }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function connectionHasBrowserSessionRepairCapability(
   instance: ConnectorInstanceRow,
   manifest: ConnectorManifest
@@ -7832,7 +7905,7 @@ function connectorImplementationForSummary(
     return null;
   }
   const state = states === "failed" ? undefined : states.get(connectorId);
-  return { connector_id: connectorId, state: state ?? "unknown" };
+  return { connector_id: state === "not_installed" ? currentConnectorInstallId(connectorId) : connectorId, state: state ?? "unknown" };
 }
 
 // Project one configured connection into its summary, or `null` when the
@@ -7888,7 +7961,7 @@ async function projectConnectorSummaryForInstance(
   // `projectConnectorSummaryConnectionHealth` are the actual authority
   // boundary for run evidence: they quarantine any hydrated run that is not
   // proven `scheduler_managed`, exactly as before for every other run.
-  const localDeviceBacked = instance.sourceKind === "local_device";
+  const localDeviceBacked = isLocalDeviceConnection(instance);
   const hydrateRunSummaries = shouldHydrateRunSummariesForInstance(
     deps.includeRunSummaries,
     instance,
@@ -7917,16 +7990,6 @@ async function projectConnectorSummaryForInstance(
     schedulePromise = getScheduleFrom(controller, connectorId, { connectorInstanceId });
   } else {
     schedulePromise = Promise.resolve(deps.schedulesByInstanceId.get(connectorInstanceId) ?? null);
-  }
-  let localCoveragePromise: Promise<LocalCoverageDiagnosticAxis | null>;
-  if (!localDeviceBacked) {
-    localCoveragePromise = Promise.resolve(null);
-  } else if (pageProductEvidence) {
-    localCoveragePromise = Promise.resolve(
-      pageProductEvidence.localCoverageByInstanceId?.get(connectorInstanceId) ?? null
-    );
-  } else {
-    localCoveragePromise = getConnectorLocalCoverageAxis(connectorId, connectorInstanceId, nowIso);
   }
   let credentialMetadataPromise: Promise<CredentialMetadataRead>;
   if (staticSecretBound && pageProductEvidence) {
@@ -7959,10 +8022,10 @@ async function projectConnectorSummaryForInstance(
     outbox,
     attention,
     remoteSurface,
-    localCoverage,
     acquisitionCoverage,
     credentialMetadata,
     coverageHorizons,
+    browserSurfaceRepair,
   ] = await Promise.all([
     schedulePromise,
     hydrateRunSummaries ? getLatestRunSummaryForConnectionId(connectorInstanceId) : Promise.resolve(null),
@@ -7975,11 +8038,12 @@ async function projectConnectorSummaryForInstance(
       ? Promise.resolve(
           pageProductEvidence.detailGapsByInstanceId?.get(connectorInstanceId) ?? {
             gaps: [],
+            latestGapReasons: [],
             readLimit: DETAIL_GAP_PROJECTION_LIMIT,
             recovered: null,
             terminal: null,
             terminalByStream: null,
-            unfillableAccountedByStream: null,
+            terminalGapEvidence: null,
             unreliable: true,
           }
         )
@@ -8006,7 +8070,6 @@ async function projectConnectorSummaryForInstance(
       profileKey: browserSurfaceProfileKey,
       store: sharedBrowserSurfaceReader,
     }),
-    localCoveragePromise,
     pageProductEvidence
       ? Promise.resolve(
           (() => {
@@ -8025,7 +8088,17 @@ async function projectConnectorSummaryForInstance(
       : getDefaultConnectorCoverageHorizonStore()
           .getCurrentCoverageHorizons(connectorInstanceId)
           .catch(() => []),
+    loadBrowserSurfaceRepair({ connectorId, connectorInstanceId, instance, manifest }),
   ]);
+  const declaredLocalCollectionScope = localDeviceBacked
+    ? await getDefaultConnectorStateStore()
+        .getState(
+          { connectorId, connectorInstanceId, grantId: null },
+          { allowedStreams: [COLLECTION_SCOPE_STATE_KEY] }
+        )
+        .then((projection) => readStoredCollectionScope(projection.state).fingerprint)
+        .catch(() => null)
+    : null;
   // Connections that are not static-secret-bound (browser-session connections,
   // or non-static-secret connectors): the ternary above resolved
   // `{ ok: true, metadata: null }` and `deriveCredentialEvidence` returns `null`
@@ -8066,6 +8139,15 @@ async function projectConnectorSummaryForInstance(
   const connectorImplementation = localDeviceBacked
     ? null
     : connectorImplementationForSummary(deps.connectorImplementationStates, connectorId);
+  // The revision fence retires a terminal proof that a later observed event has
+  // superseded. Page callers batch it; a singleton read fails open, as the batch does.
+  let localRevisionFence: LocalCoverageRevisionFence | null = null;
+  if (localDeviceBacked) {
+    const fences = pageProductEvidence
+      ? pageProductEvidence.localRevisionFenceByInstanceId
+      : await readLocalCoverageRevisionFences([connectorInstanceId]).catch(() => null);
+    localRevisionFence = fences?.get(connectorInstanceId) ?? null;
+  }
   return synthesizeConnectorSummary({
     acquisitionCoverage,
     activeRun,
@@ -8073,7 +8155,10 @@ async function projectConnectorSummaryForInstance(
     collectionRate,
     connectorId,
     connectorImplementation,
+    browserSurfaceRepair,
     connectorInstanceId,
+    declaredLocalCollectionScope,
+    localRevisionFence,
     coverageHorizons,
     credential,
     detailGaps,
@@ -8083,10 +8168,12 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
+    scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
+    scheduledFailureStreakLatestRunId: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.latestRunId ?? null,
     latestSettledRun,
     latestStreamFacts: deps.latestStreamFactsByInstanceId.get(connectorInstanceId) ?? null,
     live,
-    localCoverage,
     manifest,
     manifestDeclaration,
     nowIso,
@@ -8330,6 +8417,7 @@ async function loadConnectorSummaryProjectionDeps(
     latestRunHistoryRows,
     latestSuccessfulRunHistoryRows,
     latestSettledRunHistoryRows,
+    scheduledFailureRows,
     scheduleRows,
   ] = await Promise.all([
     listRegisteredConnectorRows(),
@@ -8350,6 +8438,9 @@ async function loadConnectorSummaryProjectionDeps(
     // currently active. Distinct from the unfiltered `latestRunHistoryRows`
     // batch above, which may hold a still-active/pending row.
     readLatestSettledRunHistoryBatch(schedulerStore, runHistoryScopeIds),
+    runHistoryScopeIds && schedulerStore.listScheduledFailureStreaks
+      ? Promise.resolve(schedulerStore.listScheduledFailureStreaks(runHistoryScopeIds)).catch(() => null)
+      : Promise.resolve(null),
     runHistoryScopeIds && typeof controller?.listSchedulesForConnections === "function"
       ? Promise.resolve(controller.listSchedulesForConnections(runHistoryScopeIds)).catch(() => null)
       : Promise.resolve(null),
@@ -8416,6 +8507,7 @@ async function loadConnectorSummaryProjectionDeps(
   ]);
   return {
     activeRunsByInstanceId,
+    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,
     controller,
     evidenceByInstanceId,
@@ -8458,6 +8550,7 @@ export interface ConnectorSummaryEvidenceRow {
   readonly canonical_evidence_revision: string;
   readonly dirty: boolean;
   readonly last_error: string | null;
+  readonly last_record_updated_at?: string | null;
   readonly manifest_declaration: {
     readonly state: "current" | "unavailable" | "failed";
     readonly as_of: string | null;
@@ -8675,6 +8768,22 @@ export function listConnectorSummaries(
   return listAllConnectorSummariesByPaging(controller, options);
 }
 
+function deviceKindNames(instance: ConnectorInstanceRow, manifest: ConnectorManifest): ReadonlySet<string> | null {
+  return isLocalDeviceConnection(instance) && manifest.streams
+    ? new Set(manifest.streams.map((kind) => kind.name))
+    : null;
+}
+
+/** Device compatibility writes may retain records of kinds the active profile has retired. */
+function ownerStreamRecords<T extends { readonly stream: string }>(
+  instance: ConnectorInstanceRow,
+  manifest: ConnectorManifest,
+  records: readonly T[]
+): readonly T[] {
+  const declared = deviceKindNames(instance, manifest);
+  return declared ? records.filter((entry) => declared.has(entry.stream)) : records;
+}
+
 /**
  * Project an already-authorized identity page under the `identity_inventory`
  * profile (Fable ruling §8, R8.1): pure connection identity + stream
@@ -8686,26 +8795,52 @@ export function listConnectorSummaries(
  *
  * Membership authority (R8.2): `streams` is the evidence row's stored
  * declared∪observed union (`stream_records`, excluding `unavailable` entries
- * which mean "not declared and never observed"), read exactly as stored —
- * never re-derived from record tables. No evidence row yet (new connection,
+ * which mean "not declared and never observed"), never re-derived from
+ * record tables. Device kinds must also still be declared by the active
+ * profile. No evidence row yet (new connection,
  * pre-sweep) serves declared-only from the manifest with
  * `membership_state: "pending"`; an evidence row present serves
  * `membership_state: "complete"` regardless of each entry's own
  * `declaration_state` (a `dormant`/`unexpected` stream is still an observed,
  * complete membership fact — never a reason to relabel the whole row pending).
  */
+function summaryAccountLabels(
+  bindings: readonly ConnectorInstanceRow[],
+  serviceNames: ReadonlyMap<string, string>
+): Map<string, string> {
+  const byService = new Map<string, ConnectorInstanceRow[]>();
+  for (const binding of bindings) {
+    const accounts = byService.get(binding.connectorId) ?? [];
+    accounts.push(binding);
+    byService.set(binding.connectorId, accounts);
+  }
+  const labels = new Map<string, string>();
+  for (const [connectorId, accounts] of byService) {
+    for (const [id, label] of labelsForConnectionBindings(
+      connectorId, serviceNames.get(connectorId) ?? connectorId, accounts, projectBindingForWire
+    )) labels.set(id, label);
+  }
+  return labels;
+}
+
 async function projectConnectorIdentityInventoryPage(
-  rows: readonly ConnectorInstanceRow[]
+  rows: readonly ConnectorInstanceRow[],
+  ownerSubjectId: string,
+  complete: boolean
 ): Promise<readonly ConnectorIdentityInventorySummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
-  const [connectorRows, summaryEvidenceRead] = await Promise.all([
+  const serviceIds = [...new Set(rows.map(row => row.connectorId))];
+  const [connectorRows, summaryEvidenceRead, bindings] = await Promise.all([
     listRegisteredConnectorRows(),
     readSummaryEvidenceRowsOrFailure(pageIds),
+    complete ? rows : getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, serviceIds),
   ]);
   const manifestsByConnectorId = new Map(
     connectorRows.map((row) => [row.connector_id, resolveSummaryManifest(row.manifest).manifest])
   );
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
+  const serviceNames = new Map(serviceIds.map(id => [id, manifestsByConnectorId.get(id)?.display_name || id]));
+  const accountLabels = summaryAccountLabels(bindings, serviceNames);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
     if (!manifest) {
@@ -8716,7 +8851,7 @@ async function projectConnectorIdentityInventoryPage(
     const streams = evidence
       ? [
           ...new Set(
-            evidence.stream_records
+            ownerStreamRecords(instance, manifest, evidence.stream_records)
               .filter((entry) => entry.declaration_state !== "unavailable")
               .map((entry) => entry.stream)
           ),
@@ -8725,6 +8860,7 @@ async function projectConnectorIdentityInventoryPage(
     return [
       {
         connection_id: instance.connectorInstanceId,
+        connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
         connector_instance_id: instance.connectorInstanceId,
@@ -8739,6 +8875,17 @@ async function projectConnectorIdentityInventoryPage(
       },
     ];
   });
+}
+
+/**
+ * A stored record count is current only while its snapshot is current AND no write has marked the
+ * row for a recount. `dirty` is set the moment records change under a stored count and cleared only
+ * when the recount publishes, so a count behind a pending recount reads `stale`. Without this a
+ * source whose recount kept failing showed hours-old figures as current: its snapshot state stayed
+ * `current` because the recount never finished and so never wrote a failure either.
+ */
+function recordCountsAreCurrent(evidence: ConnectorSummaryEvidenceRow): boolean {
+  return evidence.record_snapshot.state === "current" && evidence.dirty !== true;
 }
 
 /**
@@ -8785,7 +8932,7 @@ function deriveRetainedCountState(
   if (!evidence) {
     return "unobserved";
   }
-  if (evidence.record_snapshot.state !== "current") {
+  if (!recordCountsAreCurrent(evidence)) {
     return "stale";
   }
   const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
@@ -9134,7 +9281,7 @@ export async function listConnectorSummaryPage(
     | readonly ConnectorIdentityInventorySummary[]
     | readonly ConnectorRetainedCountSummary[];
   if (profile === "identity_inventory") {
-    data = await projectConnectorIdentityInventoryPage(identityPage.rows);
+    data = await projectConnectorIdentityInventoryPage(identityPage.rows, ownerSubjectId, !after && !identityPage.hasMore);
   } else if (profile === "retained_count_summary") {
     data = await projectConnectorRetainedCountSummaryPage(identityPage.rows);
   } else {
@@ -9202,9 +9349,15 @@ export async function listConnectorSourcesSummaryPage(
     ownerSubjectId,
     rows: identityPage.rows,
   });
+  const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
+  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
+  const labels = summaryAccountLabels(bindings, serviceNames);
   const last = identityPage.rows.at(-1);
   return {
-    data,
+    data: data.map(row => {
+      const accountLabel = labels.get(row.connection_id);
+      return accountLabel === undefined ? row : { ...row, connection_account_label: accountLabel };
+    }),
     has_more: identityPage.hasMore,
     inventory: identityPage.rows,
     next_cursor:
@@ -9345,7 +9498,7 @@ export async function getConnectorSummaryForRoute(
     return null;
   }
   if (options.profile === "identity_inventory") {
-    const rows = await projectConnectorIdentityInventoryPage([match]);
+    const rows = await projectConnectorIdentityInventoryPage([match], match.ownerSubjectId, false);
     return rows[0] ?? null;
   }
   if (options.profile === "retained_count_summary") {
@@ -9417,6 +9570,7 @@ function buildUnresolvedConnectorDetail(
     connection_id: connectorId,
     connection_resolution: resolution,
     connector_id: connectorId,
+    coverage_as_of: null,
     display_name: manifest.display_name || connectorId,
     freshness: { status: "unknown" },
     last_run: null,
@@ -9486,10 +9640,12 @@ export async function getConnectorDetail(
     connection_id: summary.connector_instance_id,
     connection_resolution: "resolved",
     connector_id: summary.connector_id,
+    coverage_as_of: summary.coverage_as_of,
     display_name: summary.display_name,
     freshness: summary.freshness,
     last_run: summary.last_run,
     last_successful_run: summary.last_successful_run,
+    scheduled_failure_streak: summary.scheduled_failure_streak ?? null,
     manifest_excerpt: buildManifestExcerpt(manifest),
     manifest_version: summary.manifest_version,
     next_action: summary.next_action,
@@ -9555,6 +9711,8 @@ export interface OwnerConnectionDiagnosticsRun {
 export interface OwnerConnectionDiagnosticsHealth {
   readonly axes: ConnectionHealthSnapshot["axes"];
   readonly badges: ConnectionHealthSnapshot["badges"];
+  /** What `axes.coverage` is a fact about; the same value as the top-level `coverage_as_of`. */
+  readonly coverage_as_of: LocalCoverageAsOf | null;
   readonly last_success_at: string | null;
   readonly next_attempt_at: string | null;
   readonly reason_code: string | null;
@@ -9577,6 +9735,11 @@ export interface OwnerConnectionDiagnostics {
   readonly connection_id: string;
   readonly connector_id: string;
   readonly connector_key: string;
+  /**
+   * What the coverage in `health.axes` and `rendered_verdict` is a fact
+   * about. See {@link ConnectorSummary.coverage_as_of}.
+   */
+  readonly coverage_as_of: LocalCoverageAsOf | null;
   readonly display_name: string | null;
   readonly freshness: Freshness;
   readonly health: OwnerConnectionDiagnosticsHealth;
@@ -9711,11 +9874,13 @@ export async function getOwnerConnectionDiagnostics(
     connection_id: summary.connection_id,
     connector_id: summary.connector_id,
     connector_key: summary.connector_id,
+    coverage_as_of: summary.coverage_as_of,
     display_name: summary.display_name,
     freshness: summary.freshness,
     health: {
       axes: health.axes,
       badges: health.badges,
+      coverage_as_of: health.coverage_as_of,
       last_success_at: health.last_success_at,
       next_attempt_at: health.next_attempt_at,
       reason_code: health.reason_code,
@@ -9744,13 +9909,21 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  const request = parseManifest(row.params_json, `pending consent ${row.approval_id}`) as ConsentRequestEnvelope;
+  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
+  // Fixed text: nothing from the row is logged.
+  const stored = readPendingConsentRequest(row.params_json);
+  if (!stored) {
+    console.warn("[approvals] a pending request is damaged; listing it as damaged");
+  }
+  const request = (stored ?? {}) as ConsentRequestEnvelope;
   const source = sourcePreviewFromConsentRequest(request);
   return {
     approval_id: row.approval_id,
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
+    client: null,
     client_id: request.client?.client_id || null,
     created_at: row.created_at,
+    damaged: stored === null,
     grant_preview: {
       access_mode: request.selection?.access_mode || null,
       purpose_code: request.selection?.purpose_code || null,
@@ -9782,6 +9955,7 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
   }
   return {
     approval_id: row.approval_id,
+    client: null,
     client_id: row.client_id,
     created_at: row.created_at,
     grant_preview: null,
@@ -9792,7 +9966,70 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
   };
 }
 
-export function listPendingApprovals(): Promise<Approval[]> {
+interface RegisteredClientFacts {
+  readonly client_id: string;
+  readonly created_at: string | null;
+  readonly metadata: { client_name?: string | null; redirect_uris?: unknown };
+  readonly registration_mode: string;
+}
+
+/** The one place a registered client becomes the facts an approval row may carry. */
+export function projectRefApprovalClient(registered: RegisteredClientFacts): RefApprovalClient {
+  return {
+    display_name: registered.metadata.client_name?.trim() || null,
+    registered_at: registered.created_at,
+    return_host: redirectHost(registered.metadata.redirect_uris),
+    verified_domain: resolveClientTrust({
+      client_id: registered.client_id,
+      registration_mode: registered.registration_mode,
+    }).verifiedDomain,
+  };
+}
+
+/** How long the approvals list waits for one app's identity before showing it nameless. */
+const CLIENT_IDENTITY_LOOKUP_DEADLINE_MS = 2000;
+
+/** Rejects, and leaves no timer behind, when `lookup` has not settled by `deadlineMs`. */
+async function withLookupDeadline<T>(lookup: Promise<T>, deadlineMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("deadline")), deadlineMs);
+  });
+  try {
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A client whose identity cannot be read in time is shown nameless; it must not hide or delay the
+ * other pending approvals. `lookup` and `deadlineMs` are test seams.
+ */
+export async function listPendingApprovals(
+  lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient,
+  deadlineMs = CLIENT_IDENTITY_LOOKUP_DEADLINE_MS
+): Promise<Approval[]> {
+  const approvals = await readPendingApprovals();
+  const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
+  const clients = new Map<string, RefApprovalClient | null>(
+    await Promise.all(
+      clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
+        try {
+          const registered = await withLookupDeadline(lookup(clientId), deadlineMs);
+          return [clientId, registered ? projectRefApprovalClient(registered) : null];
+        } catch {
+          // Fixed text: nothing from the error or the client is written to the log.
+          console.warn("[approvals] an app's identity could not be read; listing it without a name");
+          return [clientId, null];
+        }
+      })
+    )
+  );
+  return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
+}
+
+function readPendingApprovals(): Promise<Approval[]> {
   const now = new Date().toISOString();
   if (isPostgresStorageBackend()) {
     return Promise.all([
@@ -9867,6 +10104,34 @@ export async function getPendingApprovalDetail(approvalId: string): Promise<RefA
     return buildLiveConsentApprovalDetail(consent, await getPendingConsent(consent.device_code));
   }
   return buildOwnerDeviceApprovalDetail(await getOwnerDeviceAuthRowByApprovalId(approvalId));
+}
+
+export async function getConsentRequestOutcome(approvalId: string): Promise<{
+  state: "waiting" | "approved" | "refused" | "expired";
+  name: string | null;
+  address: string | null;
+  clientId: string | null;
+  refusedByOwner?: true;
+} | null> {
+  const row = await getPendingConsentRowByApprovalId(approvalId);
+  if (!row) return null;
+  const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
+  const clientId = request?.client?.client_id;
+  const registered = clientId ? await getRegisteredClient(clientId) : null;
+  const client = registered ? projectRefApprovalClient(registered) : null;
+  let state: "waiting" | "approved" | "refused" | "expired";
+  if (row.status === "approved") state = "approved";
+  else if (row.status === "denied") state = "refused";
+  else if (row.status === "expired" || (row.status === "pending" && new Date(String(row.expires_at)).getTime() <= Date.now())) state = "expired";
+  else if (row.status === "pending") state = "waiting";
+  else return null;
+  return {
+    state,
+    name: client?.display_name ?? null,
+    address: client?.verified_domain ?? null,
+    clientId: clientId ?? null,
+    ...(state === "refused" && row.denied_at ? { refusedByOwner: true } : {}),
+  };
 }
 
 // ─── Records timeline ───────────────────────────────────────────────────────

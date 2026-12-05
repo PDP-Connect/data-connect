@@ -103,6 +103,11 @@ interface UpsertGapInput {
   stream?: string | null;
 }
 
+interface UpsertGapOptions {
+  /** Record this upsert as an observed collection event, in the same transaction. */
+  readonly collectionRevision?: CollectionRevisionEventInput;
+}
+
 // Normalized/derived shape produced by `normalizeGapInput`, consumed by both
 // backend `upsertPendingGap` implementations.
 interface NormalizedGapInput {
@@ -182,10 +187,21 @@ interface CountByStream {
   stream: string;
 }
 
-import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "../../runtime/recovery-quarantine.ts";
+import { getDb } from "../db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
-import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import {
+  getStorageBackendKind,
+  isPostgresStorageBackend,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../postgres-storage.ts";
+import {
+  type CollectionRevisionEventInput,
+  requirePostgresCollectionRevisionInTransaction,
+  requireSqliteCollectionRevisionInTransaction,
+} from "./collection-revision-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 
 const VALID_STATUSES = new Set(["pending", "in_progress", "recovered", "terminal"]);
@@ -219,6 +235,30 @@ const SAFE_ROUTE_TEMPLATE_PATTERN = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+// The gap instants are text columns that the "latest reason" index orders by,
+// so a caller-supplied `now` must be a real instant. Every internal writer uses
+// nowIso(); this guards the `now` option. An ISO 8601 value with Z or an offset
+// is stored as UTC `...Z`; anything else is refused before it reaches a row.
+const GAP_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+function gapInstantOrNow(value: string | null | undefined): string {
+  if (!value) {
+    return nowIso();
+  }
+  const match = GAP_INSTANT_PATTERN.exec(value);
+  const parsed = match ? new Date(value) : null;
+  if (!(match && parsed) || Number.isNaN(parsed.getTime()) || !gapDateFieldsExist(value)) {
+    throw new TypeError("gap now must be an ISO 8601 instant with Z or a UTC offset");
+  }
+  return parsed.toISOString();
+}
+
+// `new Date` rolls an impossible day (2026-02-30) into the next month; refuse it.
+function gapDateFieldsExist(value: string): boolean {
+  const [year, month, day, hour, minute, second] = value.split(/[-T:.Z+]/).map(Number) as [number, number, number, number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day && hour < 24 && minute < 60 && second < 60;
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -423,7 +463,7 @@ function normalizeGapInput(input: UpsertGapInput): NormalizedGapInput {
   const parentStream = nonEmptyString(input.parentStream);
   const recordKey = input.recordKey === null || input.recordKey === undefined ? null : String(input.recordKey);
   const reason = nonEmptyString(input.reason) || null;
-  const now = input.now || nowIso();
+  const now = gapInstantOrNow(input.now);
   const gapId = deriveGapId(
     input,
     connectorInstanceId,
@@ -560,6 +600,112 @@ function optionalSqlPlaceholders(values: readonly unknown[] | null | undefined):
 // for eligibility, ordering, and the per-connection limit.
 const SQLITE_BATCH_INSTANCE_ID_CHUNK_SIZE = 900;
 const SQLITE_BATCH_REASON_CHUNK_SIZE = 98;
+
+// Newest pending retryable gap per stream, for the owner-facing "why is this
+// stream missing data" sentence. The page-time read must not grow with the
+// backlog, so each (connection, stream) pair is found by skipping from one
+// stream to the next, and only the newest row of each pair is read, from the
+// partial index `idx_*_connector_detail_gaps_latest_pending` whose order is
+// the winner order (instant, then gap id). Only that winner is compared across
+// connections, so a newer gap with no reason never exposes an older reason.
+// The `status`/`retryable` predicate repeats the index predicate on purpose:
+// both engines use the partial index only when the query implies it.
+const SQLITE_LATEST_PENDING_REASON_INSTANCES_ALL = `
+  instances(inst) AS (
+    SELECT (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = :C AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+      ORDER BY g.connector_instance_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = :C AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+        AND g.connector_instance_id > i.inst
+      ORDER BY g.connector_instance_id LIMIT 1)
+    FROM instances i WHERE i.inst IS NOT NULL
+  )`;
+const SQLITE_LATEST_PENDING_REASON_INSTANCES_ONE = "instances(inst) AS (SELECT :I)";
+const sqliteLatestPendingReasonSql = (instances: string) => `
+WITH RECURSIVE ${instances}, pairs(inst, stream) AS (
+  SELECT i.inst, (SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = :C AND g.connector_instance_id = i.inst
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1)
+  FROM instances i WHERE i.inst IS NOT NULL
+  UNION ALL
+  SELECT p.inst, (SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = :C AND g.connector_instance_id = p.inst AND g.stream > p.stream
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1)
+  FROM pairs p WHERE p.stream IS NOT NULL
+)
+SELECT stream, reason FROM (
+  SELECT g.stream, g.reason, ROW_NUMBER() OVER (
+    PARTITION BY g.stream
+    ORDER BY julianday(COALESCE(g.last_attempt_at, g.updated_at)) DESC, g.gap_id DESC
+  ) AS latest_rank
+  FROM (
+    SELECT (SELECT l.gap_id FROM connector_detail_gaps l
+      WHERE l.connector_id = :C AND l.connector_instance_id = p.inst AND l.stream = p.stream
+        AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
+      ORDER BY julianday(COALESCE(l.last_attempt_at, l.updated_at)) DESC, l.gap_id DESC LIMIT 1) AS gap_id
+    FROM pairs p WHERE p.stream IS NOT NULL
+  ) latest JOIN connector_detail_gaps g ON g.gap_id = latest.gap_id
+) WHERE latest_rank = 1`;
+// The driver binds each `?` on its own, so `:C` (connector id) and `:I`
+// (connection id) become `?` with the values repeated in order of appearance.
+function compileSqliteLatestPendingReason(instances: string) {
+  const template = sqliteLatestPendingReasonSql(instances);
+  const order = [...template.matchAll(/:([CI])\b/g)].map((match) => match[1]);
+  return {
+    bind: (connectorId: string, instanceId: string | null) =>
+      order.map((slot) => (slot === "C" ? connectorId : instanceId)),
+    sql: template.replace(/:[CI]\b/g, "?"),
+  };
+}
+const SQLITE_LATEST_PENDING_REASON = compileSqliteLatestPendingReason(SQLITE_LATEST_PENDING_REASON_INSTANCES_ALL);
+const SQLITE_LATEST_PENDING_REASON_SCOPED = compileSqliteLatestPendingReason(
+  SQLITE_LATEST_PENDING_REASON_INSTANCES_ONE
+);
+
+const POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL = `
+  instances(inst) AS (
+    (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = $1 AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+      ORDER BY g.connector_instance_id LIMIT 1)
+    UNION ALL
+    SELECT n.inst FROM instances i, LATERAL (
+      SELECT g.connector_instance_id AS inst FROM connector_detail_gaps g
+      WHERE g.connector_id = $1 AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+        AND g.connector_instance_id > i.inst
+      ORDER BY g.connector_instance_id LIMIT 1) n
+  )`;
+const POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE = "instances(inst) AS (SELECT $2::text)";
+const postgresLatestPendingReasonSql = (instances: string) => `
+WITH RECURSIVE ${instances}, pairs(inst, stream) AS (
+  SELECT i.inst, f.stream FROM instances i, LATERAL (
+    SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = $1 AND g.connector_instance_id = i.inst
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1) f
+  UNION ALL
+  SELECT p.inst, n.stream FROM pairs p, LATERAL (
+    SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = $1 AND g.connector_instance_id = p.inst AND g.stream > p.stream
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1) n
+)
+SELECT DISTINCT ON (p.stream) p.stream, latest.reason
+FROM pairs p, LATERAL (
+  SELECT l.reason, pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) AS at, l.gap_id
+  FROM connector_detail_gaps l
+  WHERE l.connector_id = $1 AND l.connector_instance_id = p.inst AND l.stream = p.stream
+    AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
+  ORDER BY pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) DESC NULLS LAST, l.gap_id DESC
+  LIMIT 1) latest
+ORDER BY p.stream, latest.at DESC NULLS LAST, latest.gap_id DESC`;
+const POSTGRES_LATEST_PENDING_REASON_SQL = postgresLatestPendingReasonSql(POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL);
+const POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL = postgresLatestPendingReasonSql(
+  POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE
+);
 
 function exactConnectorInstanceIds(values: readonly (string | null | undefined)[]): string[] {
   return [...new Set(values.map(nonEmptyString).filter((value): value is string => value !== null))];
@@ -850,7 +996,7 @@ function normalizePendingGapScope(
 
 function normalizeGapStatusMutation(gapId: string, status: string, options: MarkGapStatusOptions): GapStatusMutation {
   assertValidGapStatus(status);
-  const now = options.now || nowIso();
+  const now = gapInstantOrNow(options.now);
   const attemptDelta = status === "in_progress" ? 1 : 0;
   const recoveredRunId = status === "recovered" ? nonEmptyString(options.runId) : null;
   const reason = nonEmptyString(options.reason);
@@ -931,6 +1077,19 @@ export const TERMINAL_REQUEUE_REASON_ALLOWLIST: ReadonlySet<string> = new Set([
   "run_cap_deferred",
   "temporary_unavailable",
 ]);
+
+/** The reason stamped on an item set aside after repeated no-progress attempts. */
+export const QUARANTINED_GAP_REASON = "quarantined";
+
+/**
+ * The reasons the owner's "retry older items" action requeues. An operator
+ * requeue (repair script) may still take a quarantined item after a connector
+ * fix; the owner's retry does not, because a quarantined item already made no
+ * progress over repeated tries.
+ */
+export const OWNER_RETRY_REQUEUE_REASONS: readonly string[] = [...TERMINAL_REQUEUE_REASON_ALLOWLIST].filter(
+  (reason) => reason !== QUARANTINED_GAP_REASON
+);
 
 /** Durable-impossibility reasons called out by name in refusal errors, so an operator sees WHY, not just a generic rejection. */
 const TERMINAL_REQUEUE_REASON_IMPOSSIBILITY_NOTE: ReadonlyMap<string, string> = new Map([
@@ -1023,7 +1182,7 @@ function normalizeQuarantinedRequeueScope(
     connectorId: cid,
     connectorInstanceId: nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(cid),
     limit: normalizeGapMutationLimit(options.limit),
-    now: nonEmptyString(options.now) || nowIso(),
+    now: gapInstantOrNow(nonEmptyString(options.now)),
     reason,
     streams: normalizeStreamScope(options.streams),
   };
@@ -1233,6 +1392,169 @@ function postgresPendingReadFilter(
     parts.push(`AND (reason IS NULL OR reason <> ALL($${firstParamIndex + params.length - 1}::text[]))`);
   }
   return { params, sql: parts.join("\n          ") };
+}
+
+/** The SQLite upsert. Runs on the caller's transaction when there is one. */
+function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
+  const gap = normalizeGapInput(input);
+  const detailLocatorJson = encodeJson(gap.detailLocator);
+  // REVIEWED-DYNAMIC: connector_detail_gaps is owned by this store and
+  // not yet represented in the static query registry.
+  execDynamicSqlAcknowledged(
+    `
+    INSERT INTO connector_detail_gaps(
+      gap_id, connector_id, connector_instance_id, grant_id, source_json, stream, parent_stream, record_key,
+      detail_locator_json, list_cursor_json, scope_json, reason, status, attempt_count,
+      next_attempt_after, last_error_json, discovered_run_id, last_run_id, created_at, updated_at, retryable
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(gap_id) DO UPDATE SET
+      source_json = excluded.source_json,
+      detail_locator_json = excluded.detail_locator_json,
+      list_cursor_json = excluded.list_cursor_json,
+      scope_json = excluded.scope_json,
+      -- retryable: a NULL (absent) observation is NOT a fresh classification.
+      -- On a row that already carries a known value it preserves BOTH the stored
+      -- boolean and its paired reason; a fresh explicit boolean replaces the
+      -- pair atomically (latest valid observation wins, like every other column).
+      reason = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
+                    THEN connector_detail_gaps.reason ELSE excluded.reason END,
+      retryable = COALESCE(excluded.retryable, connector_detail_gaps.retryable),
+      -- §10-A: 'terminal' is always sticky — a terminalized gap must not be
+      -- silently resurrected into the fillable-pending set by a re-upsert.
+      -- 'recovered' is sticky ONLY against a re-upsert from the SAME run
+      -- that recovered it (an ordinary-forward-pass re-defer with no new
+      -- attempt evidence, per the original §10-A regression) — i.e. a
+      -- NON-NULL 'recovered_run_id' that matches 'excluded.last_run_id'
+      -- exactly. A NULL 'recovered_run_id' (a run-id-less recovery, e.g.
+      -- the local-collector policy-budget path in
+      -- 'ref-device-exporters.ts:recoverLocalCollectorGap', which marks a
+      -- gap recovered with '{}' — no spine run backs it) carries no
+      -- same-attempt context to compare against, so SQL's 'NULL = x'
+      -- already evaluates false/unmatched for every 'x' here — the row is
+      -- NEVER treated as a same-attempt re-defer and always reopens on the
+      -- next re-upsert. Do not special-case NULL as a stickiness
+      -- wildcard: an earlier revision did 'recovered_run_id IS NULL OR
+      -- ...', which made every run-id-less recovery sticky FOREVER
+      -- (P1 review finding, reproduced locally: a gap recovered via
+      -- 'markGapStatus(id, 'recovered', {})' never reopened on a later
+      -- 'upsertPendingGap' with a real 'lastRunId') — the exact opposite
+      -- of the reopen-on-later-evidence rule this fix exists to enforce.
+      -- A re-upsert from a LATER run (or ANY re-upsert of a null-run-id
+      -- recovery) reopens the row to 'pending': the connector is
+      -- reporting, with fresh attempt evidence, that a previously-closed
+      -- record is missing again — treating that as permanently satisfied
+      -- silently strands it outside both the pending-retry queue and the
+      -- quarantine escalation path forever (live Amazon order_items
+      -- evidence: 12 order ids stuck 'recovered' while DETAIL_COVERAGE
+      -- reported them uncovered on every run for weeks).
+      status = CASE
+        WHEN connector_detail_gaps.status = 'terminal' THEN 'terminal'
+        WHEN connector_detail_gaps.status = 'recovered'
+          AND connector_detail_gaps.recovered_run_id = excluded.last_run_id
+          THEN 'recovered'
+        ELSE 'pending'
+      END,
+      next_attempt_after = excluded.next_attempt_after,
+      -- Explanatory metadata is never written over a stored permanent
+      -- classification by an unclassified observation.
+      last_error_json = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
+                             THEN connector_detail_gaps.last_error_json ELSE excluded.last_error_json END,
+      last_run_id = excluded.last_run_id,
+      updated_at = excluded.updated_at
+    -- Identity conflict target = the natural key, with the volatile locator
+    -- dropped when a record_key exists (see detailGapIdentityKey). This is
+    -- what closes the locator-drift orphan class: a re-discovery under a new
+    -- locator shape re-upserts the SAME row instead of inserting a duplicate.
+    ON CONFLICT(connector_instance_id, ifnull(grant_id, ''), stream, ifnull(parent_stream, ''), CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END) DO UPDATE SET
+      source_json = excluded.source_json,
+      detail_locator_json = excluded.detail_locator_json,
+      list_cursor_json = excluded.list_cursor_json,
+      scope_json = excluded.scope_json,
+      -- retryable: a NULL (absent) observation is NOT a fresh classification.
+      -- On a row that already carries a known value it preserves BOTH the stored
+      -- boolean and its paired reason; a fresh explicit boolean replaces the
+      -- pair atomically (latest valid observation wins, like every other column).
+      reason = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
+                    THEN connector_detail_gaps.reason ELSE excluded.reason END,
+      retryable = COALESCE(excluded.retryable, connector_detail_gaps.retryable),
+      -- §10-A: see the mirrored ON CONFLICT(gap_id) branch above for the
+      -- reopen-on-later-run rationale and the NULL-recovered_run_id
+      -- non-wildcard rule (a run-id-less recovery is never same-attempt).
+      status = CASE
+        WHEN connector_detail_gaps.status = 'terminal' THEN 'terminal'
+        WHEN connector_detail_gaps.status = 'recovered'
+          AND connector_detail_gaps.recovered_run_id = excluded.last_run_id
+          THEN 'recovered'
+        ELSE 'pending'
+      END,
+      next_attempt_after = excluded.next_attempt_after,
+      -- Explanatory metadata is never written over a stored permanent
+      -- classification by an unclassified observation.
+      last_error_json = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
+                             THEN connector_detail_gaps.last_error_json ELSE excluded.last_error_json END,
+      last_run_id = excluded.last_run_id,
+      updated_at = excluded.updated_at
+  `,
+    [
+      gap.gapId,
+      gap.connectorId,
+      gap.connectorInstanceId,
+      gap.grantId,
+      encodeJson(gap.source),
+      gap.stream,
+      gap.parentStream,
+      gap.recordKey,
+      detailLocatorJson,
+      encodeJson(gap.listCursor),
+      encodeJson(gap.scope),
+      gap.reason,
+      gap.nextAttemptAfter,
+      encodeJson(gap.lastError),
+      gap.discoveredRunId,
+      gap.lastRunId,
+      gap.now,
+      gap.now,
+      gap.retryable,
+    ]
+  );
+  // REVIEWED-DYNAMIC: single-row lookup for the store-owned detail-gap table.
+  // Look up by the identity expression (NOT the locator): on a locator-drift
+  // re-upsert the stored row updates to the newer locator shape, so a
+  // locator-based lookup against the old shape would miss.
+  return rowToGap(
+    firstSqliteRow(
+      `
+    SELECT * FROM connector_detail_gaps
+    WHERE connector_instance_id = ?
+      AND ifnull(grant_id, '') = ?
+      AND stream = ?
+      AND ifnull(parent_stream, '') = ?
+      AND CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END = ?
+    LIMIT 1
+  `,
+      [
+        gap.connectorInstanceId,
+        gap.grantId || "",
+        gap.stream,
+        gap.parentStream || "",
+        detailGapIdentityKey(gap.recordKey, detailLocatorJson),
+      ]
+    )
+  );
+}
+
+/**
+ * Per stream, the reason recorded on its latest pending retryable gap. Used by
+ * the owner-facing "why is this stream missing data" sentence. It reads ONLY
+ * this fact: no eligibility clock (a gap cooling down is still the latest one),
+ * no fairness ordering and no limit. "Latest" is the gap's last attempt, else
+ * its last update, compared as an instant (never as a string), with the gap id
+ * as the tie rule. A latest gap with no recorded reason yields `reason: null`,
+ * so an older gap's reason never stands in for it.
+ */
+export interface LatestPendingGapReason {
+  readonly reason: string | null;
+  readonly stream: string;
 }
 
 export function createSqliteConnectorDetailGapStore() {
@@ -1453,6 +1775,17 @@ export function createSqliteConnectorDetailGapStore() {
         ),
       ];
       return rows.map((row) => rowToGap(row) as DetailGap);
+    },
+
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async latestPendingGapReasonsByStream(
+      connectorId: string,
+      { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
+    ): Promise<LatestPendingGapReason[]> {
+      const scopedInstance = nonEmptyString(connectorInstanceId);
+      const query = scopedInstance ? SQLITE_LATEST_PENDING_REASON_SCOPED : SQLITE_LATEST_PENDING_REASON;
+      // REVIEWED-DYNAMIC: one row per stream, selected over the store-owned table.
+      return [...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(query.sql, query.bind(connectorId, scopedInstance))];
     },
 
     // Page-scoped summary evidence. Each map is keyed only by the durable
@@ -1884,155 +2217,112 @@ export function createSqliteConnectorDetailGapStore() {
       }
       return rowToGap(firstSqliteRow("SELECT * FROM connector_detail_gaps WHERE gap_id = ? LIMIT 1", [owner.gapId]));
     },
+    // A delivered failure report is an observed collection event: with
+    // `collectionRevision`, the gap and the connection's next collection
+    // revision commit in one transaction, or neither does.
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-    async upsertPendingGap(input: UpsertGapInput): Promise<DetailGap | null> {
-      const gap = normalizeGapInput(input);
-      const detailLocatorJson = encodeJson(gap.detailLocator);
-      // REVIEWED-DYNAMIC: connector_detail_gaps is owned by this store and
-      // not yet represented in the static query registry.
-      execDynamicSqlAcknowledged(
-        `
-        INSERT INTO connector_detail_gaps(
-          gap_id, connector_id, connector_instance_id, grant_id, source_json, stream, parent_stream, record_key,
-          detail_locator_json, list_cursor_json, scope_json, reason, status, attempt_count,
-          next_attempt_after, last_error_json, discovered_run_id, last_run_id, created_at, updated_at, retryable
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(gap_id) DO UPDATE SET
-          source_json = excluded.source_json,
-          detail_locator_json = excluded.detail_locator_json,
-          list_cursor_json = excluded.list_cursor_json,
-          scope_json = excluded.scope_json,
-          -- retryable: a NULL (absent) observation is NOT a fresh classification.
-          -- On a row that already carries a known value it preserves BOTH the stored
-          -- boolean and its paired reason; a fresh explicit boolean replaces the
-          -- pair atomically (latest valid observation wins, like every other column).
-          reason = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
-                        THEN connector_detail_gaps.reason ELSE excluded.reason END,
-          retryable = COALESCE(excluded.retryable, connector_detail_gaps.retryable),
-          -- §10-A: 'terminal' is always sticky — a terminalized gap must not be
-          -- silently resurrected into the fillable-pending set by a re-upsert.
-          -- 'recovered' is sticky ONLY against a re-upsert from the SAME run
-          -- that recovered it (an ordinary-forward-pass re-defer with no new
-          -- attempt evidence, per the original §10-A regression) — i.e. a
-          -- NON-NULL 'recovered_run_id' that matches 'excluded.last_run_id'
-          -- exactly. A NULL 'recovered_run_id' (a run-id-less recovery, e.g.
-          -- the local-collector policy-budget path in
-          -- 'ref-device-exporters.ts:recoverLocalCollectorGap', which marks a
-          -- gap recovered with '{}' — no spine run backs it) carries no
-          -- same-attempt context to compare against, so SQL's 'NULL = x'
-          -- already evaluates false/unmatched for every 'x' here — the row is
-          -- NEVER treated as a same-attempt re-defer and always reopens on the
-          -- next re-upsert. Do not special-case NULL as a stickiness
-          -- wildcard: an earlier revision did 'recovered_run_id IS NULL OR
-          -- ...', which made every run-id-less recovery sticky FOREVER
-          -- (P1 review finding, reproduced locally: a gap recovered via
-          -- 'markGapStatus(id, 'recovered', {})' never reopened on a later
-          -- 'upsertPendingGap' with a real 'lastRunId') — the exact opposite
-          -- of the reopen-on-later-evidence rule this fix exists to enforce.
-          -- A re-upsert from a LATER run (or ANY re-upsert of a null-run-id
-          -- recovery) reopens the row to 'pending': the connector is
-          -- reporting, with fresh attempt evidence, that a previously-closed
-          -- record is missing again — treating that as permanently satisfied
-          -- silently strands it outside both the pending-retry queue and the
-          -- quarantine escalation path forever (live Amazon order_items
-          -- evidence: 12 order ids stuck 'recovered' while DETAIL_COVERAGE
-          -- reported them uncovered on every run for weeks).
-          status = CASE
-            WHEN connector_detail_gaps.status = 'terminal' THEN 'terminal'
-            WHEN connector_detail_gaps.status = 'recovered'
-              AND connector_detail_gaps.recovered_run_id = excluded.last_run_id
-              THEN 'recovered'
-            ELSE 'pending'
-          END,
-          next_attempt_after = excluded.next_attempt_after,
-          -- Explanatory metadata is never written over a stored permanent
-          -- classification by an unclassified observation.
-          last_error_json = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
-                                 THEN connector_detail_gaps.last_error_json ELSE excluded.last_error_json END,
-          last_run_id = excluded.last_run_id,
-          updated_at = excluded.updated_at
-        -- Identity conflict target = the natural key, with the volatile locator
-        -- dropped when a record_key exists (see detailGapIdentityKey). This is
-        -- what closes the locator-drift orphan class: a re-discovery under a new
-        -- locator shape re-upserts the SAME row instead of inserting a duplicate.
-        ON CONFLICT(connector_instance_id, ifnull(grant_id, ''), stream, ifnull(parent_stream, ''), CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END) DO UPDATE SET
-          source_json = excluded.source_json,
-          detail_locator_json = excluded.detail_locator_json,
-          list_cursor_json = excluded.list_cursor_json,
-          scope_json = excluded.scope_json,
-          -- retryable: a NULL (absent) observation is NOT a fresh classification.
-          -- On a row that already carries a known value it preserves BOTH the stored
-          -- boolean and its paired reason; a fresh explicit boolean replaces the
-          -- pair atomically (latest valid observation wins, like every other column).
-          reason = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
-                        THEN connector_detail_gaps.reason ELSE excluded.reason END,
-          retryable = COALESCE(excluded.retryable, connector_detail_gaps.retryable),
-          -- §10-A: see the mirrored ON CONFLICT(gap_id) branch above for the
-          -- reopen-on-later-run rationale and the NULL-recovered_run_id
-          -- non-wildcard rule (a run-id-less recovery is never same-attempt).
-          status = CASE
-            WHEN connector_detail_gaps.status = 'terminal' THEN 'terminal'
-            WHEN connector_detail_gaps.status = 'recovered'
-              AND connector_detail_gaps.recovered_run_id = excluded.last_run_id
-              THEN 'recovered'
-            ELSE 'pending'
-          END,
-          next_attempt_after = excluded.next_attempt_after,
-          -- Explanatory metadata is never written over a stored permanent
-          -- classification by an unclassified observation.
-          last_error_json = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
-                                 THEN connector_detail_gaps.last_error_json ELSE excluded.last_error_json END,
-          last_run_id = excluded.last_run_id,
-          updated_at = excluded.updated_at
-      `,
-        [
-          gap.gapId,
-          gap.connectorId,
-          gap.connectorInstanceId,
-          gap.grantId,
-          encodeJson(gap.source),
-          gap.stream,
-          gap.parentStream,
-          gap.recordKey,
-          detailLocatorJson,
-          encodeJson(gap.listCursor),
-          encodeJson(gap.scope),
-          gap.reason,
-          gap.nextAttemptAfter,
-          encodeJson(gap.lastError),
-          gap.discoveredRunId,
-          gap.lastRunId,
-          gap.now,
-          gap.now,
-          gap.retryable,
-        ]
-      );
-      // REVIEWED-DYNAMIC: single-row lookup for the store-owned detail-gap table.
-      // Look up by the identity expression (NOT the locator): on a locator-drift
-      // re-upsert the stored row updates to the newer locator shape, so a
-      // locator-based lookup against the old shape would miss.
-      return rowToGap(
-        firstSqliteRow(
-          `
-        SELECT * FROM connector_detail_gaps
-        WHERE connector_instance_id = ?
-          AND ifnull(grant_id, '') = ?
-          AND stream = ?
-          AND ifnull(parent_stream, '') = ?
-          AND CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END = ?
-        LIMIT 1
-      `,
-          [
-            gap.connectorInstanceId,
-            gap.grantId || "",
-            gap.stream,
-            gap.parentStream || "",
-            detailGapIdentityKey(gap.recordKey, detailLocatorJson),
-          ]
-        )
-      );
+    async upsertPendingGap(input: UpsertGapInput, options: UpsertGapOptions = {}): Promise<DetailGap | null> {
+      const revision = options.collectionRevision;
+      if (!revision) {
+        return upsertSqlitePendingGap(input);
+      }
+      return writeTransaction(() => {
+        requireSqliteCollectionRevisionInTransaction(getDb(), normalizeGapInput(input).connectorInstanceId, revision);
+        return upsertSqlitePendingGap(input);
+      });
     },
   };
+}
+
+/** The Postgres upsert, on the pool or on the caller's transaction client. */
+async function upsertPostgresPendingGap(
+  query: (sql: string, params: unknown[]) => Promise<{ rows: DetailGapRow[] }>,
+  input: UpsertGapInput
+): Promise<DetailGap | null> {
+  const gap = normalizeGapInput(input);
+  const result = await query(
+    `
+    INSERT INTO connector_detail_gaps(
+      gap_id, connector_id, connector_instance_id, grant_id, source_json, stream, parent_stream, record_key,
+      detail_locator_json, list_cursor_json, scope_json, reason, status, attempt_count,
+      next_attempt_after, last_error_json, discovered_run_id, last_run_id, created_at, updated_at, retryable
+    ) VALUES($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12, 'pending', 0, $13, $14::jsonb, $15, $16, $17, $17, $18::integer)
+    -- Identity conflict target = the natural key, with the volatile locator
+    -- dropped when a record_key exists (see detailGapIdentityKey). Closes the
+    -- locator-drift orphan class: a re-discovery under a new locator shape
+    -- re-upserts the SAME row instead of inserting a duplicate.
+    ON CONFLICT (connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''), (CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END)) DO UPDATE SET
+      source_json = EXCLUDED.source_json,
+      detail_locator_json = EXCLUDED.detail_locator_json,
+      list_cursor_json = EXCLUDED.list_cursor_json,
+      scope_json = EXCLUDED.scope_json,
+      -- retryable: see the SQLite upsert. A NULL observation preserves BOTH the stored
+      -- boolean and its paired reason; a fresh explicit boolean replaces the pair.
+      reason = CASE WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
+                    THEN connector_detail_gaps.reason ELSE EXCLUDED.reason END,
+      retryable = COALESCE(EXCLUDED.retryable, connector_detail_gaps.retryable),
+      -- §10-A: 'terminal' is always sticky — a terminalized gap must not be
+      -- silently resurrected into the fillable-pending set by a re-upsert.
+      -- 'recovered' is sticky ONLY against a re-upsert from the SAME run
+      -- that recovered it (an ordinary-forward-pass re-defer with no new
+      -- attempt evidence, per the original §10-A regression) — i.e. a
+      -- NON-NULL 'recovered_run_id' that matches 'EXCLUDED.last_run_id'
+      -- exactly. A NULL 'recovered_run_id' (a run-id-less recovery, e.g.
+      -- the local-collector policy-budget path in
+      -- 'ref-device-exporters.ts:recoverLocalCollectorGap', which marks a
+      -- gap recovered with '{}' — no spine run backs it) carries no
+      -- same-attempt context to compare against, so SQL's 'NULL = x'
+      -- already evaluates false/unmatched for every 'x' here — the row is
+      -- NEVER treated as a same-attempt re-defer and always reopens on the
+      -- next re-upsert. Do not special-case NULL as a stickiness
+      -- wildcard: an earlier revision did 'recovered_run_id IS NULL OR
+      -- ...', which made every run-id-less recovery sticky FOREVER
+      -- (P1 review finding) — the exact opposite of the reopen-on-later-
+      -- evidence rule this fix exists to enforce. A re-upsert from a
+      -- LATER run (or ANY re-upsert of a null-run-id recovery) reopens
+      -- the row to 'pending': the connector is reporting, with fresh
+      -- attempt evidence, that a previously-closed record is missing
+      -- again — treating that as permanently satisfied silently strands
+      -- it outside both the pending-retry queue and the quarantine
+      -- escalation path forever (live Amazon order_items evidence: 12
+      -- order ids stuck 'recovered' while DETAIL_COVERAGE reported them
+      -- uncovered on every run for weeks).
+      status = CASE
+        WHEN connector_detail_gaps.status = 'terminal' THEN 'terminal'
+        WHEN connector_detail_gaps.status = 'recovered'
+          AND connector_detail_gaps.recovered_run_id = EXCLUDED.last_run_id
+          THEN 'recovered'
+        ELSE 'pending'
+      END,
+      next_attempt_after = EXCLUDED.next_attempt_after,
+      last_error_json = CASE WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable = 0
+                             THEN connector_detail_gaps.last_error_json ELSE EXCLUDED.last_error_json END,
+      last_run_id = EXCLUDED.last_run_id,
+      updated_at = EXCLUDED.updated_at
+    RETURNING *
+  `,
+    [
+      gap.gapId,
+      gap.connectorId,
+      gap.connectorInstanceId,
+      gap.grantId,
+      JSON.stringify(gap.source),
+      gap.stream,
+      gap.parentStream,
+      gap.recordKey,
+      encodeJson(gap.detailLocator),
+      encodeJson(gap.listCursor),
+      encodeJson(gap.scope),
+      gap.reason,
+      gap.nextAttemptAfter,
+      encodeJson(gap.lastError),
+      gap.discoveredRunId,
+      gap.lastRunId,
+      gap.now,
+      gap.retryable,
+    ]
+  );
+  return rowToGap(result.rows[0] ?? null);
 }
 
 export function createPostgresConnectorDetailGapStore() {
@@ -2243,6 +2533,18 @@ export function createPostgresConnectorDetailGapStore() {
         ]
       );
       return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+    },
+
+    async latestPendingGapReasonsByStream(
+      connectorId: string,
+      { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
+    ): Promise<LatestPendingGapReason[]> {
+      const scopedInstance = nonEmptyString(connectorInstanceId);
+      const result = await postgresQuery<LatestPendingGapReason>(
+        scopedInstance ? POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL : POSTGRES_LATEST_PENDING_REASON_SQL,
+        scopedInstance ? [connectorId, scopedInstance] : [connectorId]
+      );
+      return result.rows as LatestPendingGapReason[];
     },
 
     async listPendingGapsByConnectorInstanceIds(
@@ -2637,91 +2939,22 @@ export function createPostgresConnectorDetailGapStore() {
       );
       return result.rows[0] ? rowToGap(result.rows[0]) : null;
     },
-    async upsertPendingGap(input: UpsertGapInput): Promise<DetailGap | null> {
-      const gap = normalizeGapInput(input);
-      const result = await postgresQuery<DetailGapRow>(
-        `
-        INSERT INTO connector_detail_gaps(
-          gap_id, connector_id, connector_instance_id, grant_id, source_json, stream, parent_stream, record_key,
-          detail_locator_json, list_cursor_json, scope_json, reason, status, attempt_count,
-          next_attempt_after, last_error_json, discovered_run_id, last_run_id, created_at, updated_at, retryable
-        ) VALUES($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12, 'pending', 0, $13, $14::jsonb, $15, $16, $17, $17, $18::integer)
-        -- Identity conflict target = the natural key, with the volatile locator
-        -- dropped when a record_key exists (see detailGapIdentityKey). Closes the
-        -- locator-drift orphan class: a re-discovery under a new locator shape
-        -- re-upserts the SAME row instead of inserting a duplicate.
-        ON CONFLICT (connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''), (CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END)) DO UPDATE SET
-          source_json = EXCLUDED.source_json,
-          detail_locator_json = EXCLUDED.detail_locator_json,
-          list_cursor_json = EXCLUDED.list_cursor_json,
-          scope_json = EXCLUDED.scope_json,
-          -- retryable: see the SQLite upsert. A NULL observation preserves BOTH the stored
-          -- boolean and its paired reason; a fresh explicit boolean replaces the pair.
-          reason = CASE WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
-                        THEN connector_detail_gaps.reason ELSE EXCLUDED.reason END,
-          retryable = COALESCE(EXCLUDED.retryable, connector_detail_gaps.retryable),
-          -- §10-A: 'terminal' is always sticky — a terminalized gap must not be
-          -- silently resurrected into the fillable-pending set by a re-upsert.
-          -- 'recovered' is sticky ONLY against a re-upsert from the SAME run
-          -- that recovered it (an ordinary-forward-pass re-defer with no new
-          -- attempt evidence, per the original §10-A regression) — i.e. a
-          -- NON-NULL 'recovered_run_id' that matches 'EXCLUDED.last_run_id'
-          -- exactly. A NULL 'recovered_run_id' (a run-id-less recovery, e.g.
-          -- the local-collector policy-budget path in
-          -- 'ref-device-exporters.ts:recoverLocalCollectorGap', which marks a
-          -- gap recovered with '{}' — no spine run backs it) carries no
-          -- same-attempt context to compare against, so SQL's 'NULL = x'
-          -- already evaluates false/unmatched for every 'x' here — the row is
-          -- NEVER treated as a same-attempt re-defer and always reopens on the
-          -- next re-upsert. Do not special-case NULL as a stickiness
-          -- wildcard: an earlier revision did 'recovered_run_id IS NULL OR
-          -- ...', which made every run-id-less recovery sticky FOREVER
-          -- (P1 review finding) — the exact opposite of the reopen-on-later-
-          -- evidence rule this fix exists to enforce. A re-upsert from a
-          -- LATER run (or ANY re-upsert of a null-run-id recovery) reopens
-          -- the row to 'pending': the connector is reporting, with fresh
-          -- attempt evidence, that a previously-closed record is missing
-          -- again — treating that as permanently satisfied silently strands
-          -- it outside both the pending-retry queue and the quarantine
-          -- escalation path forever (live Amazon order_items evidence: 12
-          -- order ids stuck 'recovered' while DETAIL_COVERAGE reported them
-          -- uncovered on every run for weeks).
-          status = CASE
-            WHEN connector_detail_gaps.status = 'terminal' THEN 'terminal'
-            WHEN connector_detail_gaps.status = 'recovered'
-              AND connector_detail_gaps.recovered_run_id = EXCLUDED.last_run_id
-              THEN 'recovered'
-            ELSE 'pending'
-          END,
-          next_attempt_after = EXCLUDED.next_attempt_after,
-          last_error_json = CASE WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable = 0
-                                 THEN connector_detail_gaps.last_error_json ELSE EXCLUDED.last_error_json END,
-          last_run_id = EXCLUDED.last_run_id,
-          updated_at = EXCLUDED.updated_at
-        RETURNING *
-      `,
-        [
-          gap.gapId,
-          gap.connectorId,
-          gap.connectorInstanceId,
-          gap.grantId,
-          JSON.stringify(gap.source),
-          gap.stream,
-          gap.parentStream,
-          gap.recordKey,
-          encodeJson(gap.detailLocator),
-          encodeJson(gap.listCursor),
-          encodeJson(gap.scope),
-          gap.reason,
-          gap.nextAttemptAfter,
-          encodeJson(gap.lastError),
-          gap.discoveredRunId,
-          gap.lastRunId,
-          gap.now,
-          gap.retryable,
-        ]
-      );
-      return rowToGap(result.rows[0] ?? null);
+    // See the SQLite store: with `collectionRevision`, the gap and its
+    // revision commit in one transaction. The revision is taken first, so the
+    // connection row is locked before the gap row.
+    async upsertPendingGap(input: UpsertGapInput, options: UpsertGapOptions = {}): Promise<DetailGap | null> {
+      const revision = options.collectionRevision;
+      if (!revision) {
+        return await upsertPostgresPendingGap(postgresQuery, input);
+      }
+      return await withPostgresTransaction(async (client) => {
+        await requirePostgresCollectionRevisionInTransaction(
+          client,
+          normalizeGapInput(input).connectorInstanceId,
+          revision
+        );
+        return await upsertPostgresPendingGap((sql, params) => client.query<DetailGapRow>(sql, params), input);
+      });
     },
   };
 }

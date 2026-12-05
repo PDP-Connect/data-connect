@@ -75,6 +75,7 @@
 import { validateListEnvelope } from "@pdpp/list-envelope";
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
+import { ReferenceServerUnreachableError } from "../lib/reference-server-unreachable.ts";
 import {
   buildNextPageHref,
   buildRestartHref,
@@ -91,11 +92,15 @@ export interface ConnectorSummaryPageParams {
 /**
  * Outcome of the one bounded request a fleet view's page.tsx makes.
  * `kind: "error"` covers a malformed/rejected continuation as well as a
- * genuine transport failure — either way the view must show an explicit
+ * failure the server answered with — either way the view must show an explicit
  * restart, never a silently-empty or silently-truncated list.
+ * `kind: "unreachable"` is the server not answering at all (the read threw
+ * `ReferenceServerUnreachableError`). A view that can tell the person "DataConnect
+ * couldn't reach your server" branches on it; one that cannot treats it as `error`.
  */
 export type ConnectorSummaryPageResult<T, R = undefined, H = undefined> =
   | { readonly kind: "error"; readonly message: string }
+  | { readonly kind: "unreachable"; readonly message: string }
   | {
       readonly hasMore: boolean;
       readonly items: readonly T[];
@@ -158,10 +163,13 @@ export async function loadConnectorSummaryPage<T, R = undefined, H = undefined>(
     // import the server-only wrapper used by page modules. Call the same public
     // Next.js primitive directly before converting real data errors.
     unstable_rethrow(err);
-    // A rejected continuation (malformed/expired cursor) and a genuine
-    // transport failure both land here. Both are "this page could not be
-    // shown" — never silently reinterpreted as "no more pages" or "the
-    // fleet is empty".
+    // A rejected continuation (malformed/expired cursor) and a failure the
+    // server answered with both land here as "error"; a server that did not
+    // answer is "unreachable". Neither is silently reinterpreted as "no more
+    // pages" or "the fleet is empty".
+    if (err instanceof ReferenceServerUnreachableError) {
+      return { kind: "unreachable", message: err.message };
+    }
     return {
       kind: "error",
       message: err instanceof Error ? err.message : "Could not load this page.",
@@ -196,13 +204,13 @@ export function ConnectorSummaryPager({
   }
   return (
     <nav
-      aria-label="Fleet pagination"
+      aria-label="Page navigation"
       className="rr-connector-pager"
-      style={{ display: "flex", gap: 12, marginTop: 16 }}
+      style={{ display: "flex", gap: "var(--scale-12)", marginTop: "var(--scale-16)" }}
     >
       {isPaged ? (
         <Link className="rr-connector-pager__restart" href={buildRestartHref(basePath, currentParams)}>
-          Restart from page 1
+          Start again
         </Link>
       ) : null}
       {canAdvance && nextCursor ? (
@@ -221,16 +229,16 @@ export function ConnectorSummaryPager({
 export function ConnectorSummaryPageError({
   basePath,
   currentParams,
-  message,
+  subject,
 }: {
   basePath: string;
   currentParams: RawSearchParams;
-  message: string;
+  subject: string;
 }) {
   return (
-    <div className="rr-s-toast" data-tone="error" role="alert" style={{ marginBottom: 16 }}>
-      <p style={{ margin: "0 0 8px" }}>{message}</p>
-      <Link href={buildRestartHref(basePath, currentParams)}>Restart from page 1</Link>
+    <div className="rr-s-toast" data-tone="error" role="alert" style={{ marginBottom: "var(--scale-16)" }}>
+      <p style={{ margin: "0 0 var(--scale-8)" }}>Couldn’t load {subject}.</p>
+      <Link href={buildRestartHref(basePath, currentParams)}>Start again</Link>
     </div>
   );
 }

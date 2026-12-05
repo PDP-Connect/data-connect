@@ -136,7 +136,10 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   COLLECTION_SUCCEEDED_IMPORT_COMPLETE: "collection_succeeded_import_complete",
   COLLECTION_SUCCEEDED_LOCAL_DEVICE: "collection_succeeded_local_device",
   COVERAGE_COMPLETE_UNFILLABLE_ACCOUNTED: "coverage_complete_unfillable_accounted",
+  COVERAGE_REPORTED_COLLECTED: "coverage_reported_collected",
   COVERAGE_UNKNOWN: "coverage_unknown",
+  COVERAGE_UNKNOWN_ARTIFACT_MISMATCH: "coverage_unknown_artifact_mismatch",
+  COVERAGE_UNKNOWN_ARTIFACT_UNPINNED: "coverage_unknown_artifact_unpinned",
   COVERAGE_UNKNOWN_STALE_COLLECTOR: "coverage_unknown_stale_collector",
   CREDENTIAL_CONTINUITY_NOT_APPLICABLE: "credential_continuity_not_applicable",
   CREDENTIAL_CONTINUITY_PROVEN: "credential_continuity_proven",
@@ -1100,6 +1103,19 @@ export interface ConnectionCoverageEvidence {
    * other cause.
    */
   readonly unknownStaleCollectorBuild?: boolean;
+  /**
+   * `true` when `axis === "unknown"` because the connector reported every
+   * store collected and the runtime found no contradiction in its delivery
+   * accounting, but holds no evidence about the source itself. The runtime
+   * enumerates none of a local connector's stores, so the report is the only
+   * claim there is. It is a stated, neutral state: not `complete` (nothing
+   * independent verified it), and not a gap (nothing disagrees with it). It
+   * never satisfies `SourceCoverageComplete`, so it never makes a source
+   * Healthy. Absent preserves the generic `unknown` message.
+   */
+  readonly unknownReportedCollected?: boolean;
+  /** Why a local terminal receipt cannot be bound to server-known executable bytes. */
+  readonly unknownArtifactBinding?: "artifact_digest_mismatch" | "artifact_digest_unknown" | undefined;
 }
 
 /** Outbox/work rollup from local collector or other durable executor. */
@@ -1547,7 +1563,12 @@ export function computeConnectionHealth(input: ComputeConnectionHealthInput): Co
     }
   }
   // Fallback -> unknown. Reached when evidence combinations don't line up
-  // cleanly (e.g. succeeded run but coverage axis is unknown).
+  // cleanly (e.g. succeeded run but coverage axis is unknown). A connector
+  // report that nothing contradicts is named as such: the state is neutral,
+  // and the reason says why it is not Healthy.
+  const reportedCollected = conditions.some(
+    (item) => item.type === "SourceCoverageComplete" && item.reason === CONDITION_REASON.COVERAGE_REPORTED_COLLECTED
+  );
   return finishWith({
     axes,
     badges,
@@ -1556,7 +1577,7 @@ export function computeConnectionHealth(input: ComputeConnectionHealthInput): Co
     reasonCode: null,
     remoteSurface,
     state: "unknown",
-    unknownReasons: ["unclassified"],
+    unknownReasons: [reportedCollected ? CONDITION_REASON.COVERAGE_REPORTED_COLLECTED : "unclassified"],
   });
 }
 
@@ -2259,7 +2280,7 @@ function scheduleEligibleCondition(input: ComputeConnectionHealthInput): Connect
     });
   }
   return condition({
-    message: "The schedule is eligible to run.",
+    message: "The schedule can start a sync now.",
     origin: "scheduler",
     reason: CONDITION_REASON.SCHEDULE_ENABLED,
     severity: "info",
@@ -2314,8 +2335,8 @@ function attentionClearCondition(input: ComputeConnectionHealthInput): Connectio
   if (!input.attention || conditionExpired(input.attention.expiresAt, input.observedAt ?? null)) {
     return condition({
       message: input.attention
-        ? "The previous owner action request has expired."
-        : "No owner action is currently required.",
+        ? "The earlier request for you has expired."
+        : "Nothing is waiting on you.",
       origin: "runtime",
       reason: input.attention ? CONDITION_REASON.ATTENTION_EXPIRED : CONDITION_REASON.NO_OPEN_ATTENTION,
       severity: "info",
@@ -2325,7 +2346,7 @@ function attentionClearCondition(input: ComputeConnectionHealthInput): Connectio
   }
   return condition({
     expiresAt: input.attention.expiresAt,
-    message: "Owner action is required before collection can continue.",
+    message: "Waiting on you before syncing can continue.",
     origin: "runtime",
     reason: input.attention.reasonCode ?? CONDITION_REASON.ATTENTION_REQUIRED,
     remediation: {
@@ -2352,7 +2373,7 @@ function collectionSucceededCondition(input: ComputeConnectionHealthInput): Conn
     // a real run is always authoritative.
     if (input.localDeviceCollection?.verdict === "succeeded") {
       return condition({
-        message: "The local collector drained cleanly with complete coverage.",
+        message: "DataConnect on that computer finished sending saved records, and its latest sync was saved.",
         observedAt: input.run?.lastSuccessAt ?? null,
         origin: "local_device",
         reason: CONDITION_REASON.COLLECTION_SUCCEEDED_LOCAL_DEVICE,
@@ -2372,7 +2393,7 @@ function collectionSucceededCondition(input: ComputeConnectionHealthInput): Conn
     // healthy predicate.
     if (input.acquisition?.complete === true) {
       return condition({
-        message: "The one-time import finished ingesting.",
+        message: "The one-time import finished.",
         observedAt: input.run?.lastSuccessAt ?? null,
         origin: "connector",
         reason: CONDITION_REASON.COLLECTION_SUCCEEDED_IMPORT_COMPLETE,
@@ -2525,6 +2546,7 @@ function credentialsValidCondition(input: ComputeConnectionHealthInput): Connect
   const credential = input.credential ?? null;
   const credentialAbsent = credential?.capable === true && credential.present !== true;
   const credentialRejectedDurably = credential?.capable === true && credential.rejected === true;
+  const browserSessionRepairProven = browserSessionRepairAuthorized(input);
   // A connector that authenticates to no provider has no credential to probe.
   // Answered before every other branch because for these connections the
   // question has no referent at all — but deliberately NOT when contradicting
@@ -2534,7 +2556,10 @@ function credentialsValidCondition(input: ComputeConnectionHealthInput): Connect
   // `not_applicable` would hide exactly the failure the owner must act on.
   // Evidence wins over declaration, so those cases fall through to the honest
   // classification below.
-  if (input.authentication?.authenticates === false && credential === null && !(reason && isCredentialReason(reason))) {
+  if (
+    input.authentication?.authenticates === false && credential === null &&
+    !(reason && isCredentialReason(reason)) && !browserSessionRepairProven
+  ) {
     return credentialsNotApplicableCondition();
   }
   // A credential-shaped run reason is present: classify honestly by durable
@@ -2564,7 +2589,7 @@ function credentialsValidCondition(input: ComputeConnectionHealthInput): Connect
     if (credentialAbsent) {
       return credentialRequiredCondition();
     }
-    if (browserSessionRepairReason && browserSessionRepairAuthorized(input)) {
+    if (browserSessionRepairReason && browserSessionRepairProven) {
       return browserSessionRequiredCondition(reason);
     }
     if (browserSessionRepairReason || (definitiveStoredCredentialRejection && input.browserSessionRepairCapable)) {
@@ -2600,6 +2625,11 @@ function credentialsValidCondition(input: ComputeConnectionHealthInput): Connect
   }
   if (credentialAbsent) {
     return credentialRequiredCondition();
+  }
+  // Verified runtime evidence stands on its own. A generic connector failure
+  // neither grants repair authority nor hides a proof the runtime already owns.
+  if (browserSessionRepairProven) {
+    return browserSessionRequiredCondition("session_required");
   }
   if (input.run?.latestStatus === "succeeded") {
     return condition({
@@ -2859,7 +2889,7 @@ function idleDynamicRuntimeRemoteSurfaceCondition(
     return null;
   }
   return condition({
-    message: "No leased remote browser surface is required while the dynamic runtime is idle.",
+    message: "No remote browser is needed while DataConnect is idle.",
     origin: "remote_surface",
     reason: CONDITION_REASON.REMOTE_SURFACE_NOT_REQUIRED,
     severity: "info",
@@ -2947,21 +2977,21 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "state_read_failed":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector is blocked reading saved state, not waiting on failed uploads.",
+        backlogMessage: "DataConnect on that computer cannot read what it saved. It is not waiting on failed uploads.",
         backlogReason: CONDITION_REASON.OUTBOX_STATE_READ_FAILED,
         exporterMessage:
-          "The local collector cannot read its last saved state. Run it again on the host; there are no failed uploads to retry.",
+          "DataConnect on that computer cannot read what it last saved. Run it there again. There are no failed uploads to retry.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STATE_READ_FAILED,
-        remediationLabel: "Run the local collector again on the host",
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
     case "dead_letter_backlog":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has saved failed uploads waiting to be retried.",
+        backlogMessage: "The computer that holds this data could not send some records.",
         backlogReason: CONDITION_REASON.OUTBOX_DEAD_LETTER_BACKLOG,
         exporterMessage:
-          "The local collector has saved records that failed to upload. Prepare those uploads for retry, then run the collector again on the host.",
+          "The computer that holds this data could not send some records.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_DEAD_LETTER_BACKLOG,
         // Kept verbatim in lockstep with the rendered verdict's own
         // dead-letter label (`stalledOutboxRemediation`, `rendered-verdict.ts`)
@@ -2972,10 +3002,10 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "transient_upload_failure":
       return {
         action: "wait",
-        backlogMessage: "Local-device uploads are waiting for the server or network to recover.",
+        backlogMessage: "Uploads from that computer are waiting for the server or network to work again.",
         backlogReason: CONDITION_REASON.OUTBOX_TRANSIENT_UPLOAD_FAILURE,
         exporterMessage:
-          "The local collector hit temporary server or network errors while uploading. It will retry without owner action.",
+          "DataConnect on that computer hit temporary server or network errors while uploading. It tries again on its own.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_TRANSIENT_UPLOAD_FAILURE,
         remediationLabel: "Wait for upload retry",
         severity: "warning",
@@ -2983,33 +3013,33 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "stale_pending":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has queued work that stopped moving.",
+        backlogMessage: "DataConnect on that computer has saved records that stopped uploading.",
         backlogReason: CONDITION_REASON.OUTBOX_STALE_PENDING,
         exporterMessage:
-          "The local collector has queued work but stopped checking in. Run it again on the host to resume uploads.",
+          "DataConnect on that computer has saved records but stopped checking in. Run it there again to start uploads again.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STALE_PENDING,
-        remediationLabel: "Run the local collector again on the host",
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
     case "stale_heartbeat":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has not checked in since it last reported starting or retrying.",
+        backlogMessage: "DataConnect on that computer has not checked in since it said it was starting or trying again.",
         backlogReason: CONDITION_REASON.OUTBOX_STALE_HEARTBEAT,
         exporterMessage:
-          "The local collector reported it was starting or retrying but stopped checking in. Run it again on the host.",
+          "DataConnect on that computer said it was starting or trying again, but stopped checking in. Run it there again.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STALE_HEARTBEAT,
-        remediationLabel: "Run the local collector again on the host",
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
     default:
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has work that appears stalled.",
+        backlogMessage: "DataConnect on that computer looks stuck.",
         backlogReason: CONDITION_REASON.OUTBOX_STALLED,
-        exporterMessage: "The local collector is not making progress.",
+        exporterMessage: "DataConnect on that computer is not making progress.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STALLED,
-        remediationLabel: "Check the local collector",
+        remediationLabel: "Check DataConnect on that computer",
         severity: "error",
       };
   }
@@ -3032,7 +3062,7 @@ function localExporterAvailableCondition(
       });
     case "active":
       return condition({
-        message: "Local exporter is draining queued work normally.",
+        message: "DataConnect on that computer is sending saved records normally.",
         origin: "local_device",
         reason: CONDITION_REASON.LOCAL_EXPORTER_ACTIVE,
         severity: "info",
@@ -3083,14 +3113,40 @@ function localExporterAvailableCondition(
 
 function sourceCoverageCondition(input: ComputeConnectionHealthInput, axes: ConnectionAxes): ConnectionHealthCondition {
   if (axes.coverage === "unknown") {
+    if (input.coverage?.unknownArtifactBinding) {
+      const missingPin = input.coverage.unknownArtifactBinding === "artifact_digest_unknown";
+      return condition({
+        message: missingPin
+          ? "The server has no known artifact digest for this local connector, so its collection result is unverified."
+          : "The local collection result names a different artifact than the server's current pin.",
+        origin: "local_device",
+        reason: missingPin
+          ? CONDITION_REASON.COVERAGE_UNKNOWN_ARTIFACT_UNPINNED
+          : CONDITION_REASON.COVERAGE_UNKNOWN_ARTIFACT_MISMATCH,
+        severity: "warning",
+        status: "unknown",
+        type: "SourceCoverageComplete",
+      });
+    }
+    if (input.coverage?.unknownReportedCollected === true) {
+      return condition({
+        message:
+          "The connector reports it collected every store in its latest run, and nothing in the run's delivery contradicts it. PDP Connect has not independently checked coverage of the source.",
+        origin: "connector",
+        reason: CONDITION_REASON.COVERAGE_REPORTED_COLLECTED,
+        severity: "info",
+        status: "unknown",
+        type: "SourceCoverageComplete",
+      });
+    }
     if (input.coverage?.unknownStaleCollectorBuild === true) {
       return condition({
-        message: "This local collector build predates coverage evidence the server now requires. Update the collector.",
+        message: "DataConnect on that computer is too old to report everything the server needs. Update it.",
         origin: "connector",
         reason: CONDITION_REASON.COVERAGE_UNKNOWN_STALE_COLLECTOR,
         remediation: {
           action: "update_connector",
-          label: "Update the local collector",
+          label: "Update DataConnect on that computer",
           retryable: false,
           target: "coverage",
         },
@@ -3442,6 +3498,16 @@ export interface ForwardDispositionInput {
    * Optional; absent/`false` preserves the shipped behavior exactly.
    */
   readonly unfillableAccounted?: boolean;
+  /**
+   * Whether an `unknown` coverage condition is the connector's own positive
+   * report that nothing contradicts. No outstanding gap is recorded and none is
+   * suspected, so no later run owes anything: the disposition answers "what does
+   * the next run do" the same way it does for any gap-free stream. What the
+   * runtime cannot say, that it checked the source, stays on the coverage
+   * condition. Meaningful only with `coverage: "unknown"`; absent/`false`
+   * preserves the shipped behavior exactly.
+   */
+  readonly reportedCollected?: boolean;
 }
 
 /**
@@ -3559,7 +3625,7 @@ export function deriveForwardDisposition(input: ForwardDispositionInput): Forwar
   // evidence, not proof of completeness and not proof of a recoverable gap.
   // Keep it in a resting measurement-gap disposition rather than fabricating
   // `checking` or `resumable`.
-  if (input.coverage === "unknown") {
+  if (input.coverage === "unknown" && input.reportedCollected !== true) {
     return "unmeasured";
   }
 
@@ -3642,6 +3708,7 @@ function deriveConnectionForwardDisposition(
     // the flag must never become a bypass for a manifest that both requires a
     // stream and accepts its absence.
     unfillableAccounted: input.coverage?.requiredButAccepted !== true && input.coverage?.unfillableAccounted === true,
+    reportedCollected: input.coverage?.unknownReportedCollected === true,
   });
 }
 
@@ -3653,7 +3720,7 @@ function backlogClearCondition(
   switch (axes.outbox) {
     case "idle":
       return condition({
-        message: "No local-device outbox backlog is pending.",
+        message: "No saved uploads are waiting on that computer.",
         origin: "local_device",
         reason: CONDITION_REASON.OUTBOX_IDLE,
         severity: "info",
@@ -3662,12 +3729,12 @@ function backlogClearCondition(
       });
     case "active":
       return condition({
-        message: "Local-device outbox work is currently draining.",
+        message: "Saved uploads on that computer are being sent.",
         origin: "local_device",
         reason: CONDITION_REASON.OUTBOX_ACTIVE,
         remediation: {
           action: "wait",
-          label: "Wait for the local-device outbox to drain",
+          label: "Wait for the saved uploads to finish sending",
           retryable: true,
           target: "local_device",
         },
@@ -3698,7 +3765,7 @@ function backlogClearCondition(
       // connection with no heartbeat yet stays honestly `unknown`.
       return localDeviceBacked
         ? condition({
-            message: "No trusted local-device outbox evidence is available.",
+            message: "DataConnect has no trusted record of the saved uploads on that computer.",
             origin: "local_device",
             reason: CONDITION_REASON.OUTBOX_UNKNOWN,
             severity: "info",
@@ -3706,7 +3773,7 @@ function backlogClearCondition(
             type: "BacklogClear",
           })
         : condition({
-            message: "This connection collects on the server, so there is no local-device outbox.",
+            message: "This source is collected on the server, so no uploads are saved on a computer.",
             origin: "local_device",
             reason: CONDITION_REASON.OUTBOX_NOT_APPLICABLE,
             severity: "info",
@@ -4299,11 +4366,11 @@ export function deriveOutboxAxisFromHeartbeat(
  * Extracted from `deriveOutboxAxisFromHeartbeat` to keep that function's
  * cognitive complexity within the repo's lint budget.
  *
- * Stale-heartbeat split (owner-reported 2026-08-27, Signal/peregrine): a
+ * Stale-heartbeat split (owner-reported 2026-08-27, Signal/workstation): a
  * `blocked` heartbeat with no dead letters used to classify
  * `state_read_failed` REGARDLESS of heartbeat age, and that cause renders
  * "The server cannot read the collector's last state from that host." For
- * `cin_992b0c94cebeb3066ba42a6e` that sentence was simply false — the server
+ * `cin_7c3e1d5a9b2f4086d1e0a3c7` that sentence was simply false — the server
  * had read the host's state fine (a `blocked` heartbeat plus 22 outbox rows,
  * all `succeeded`, 7,780 records accepted across 18 batches at HTTP 201). What
  * had actually happened is that the collector on that machine stopped checking

@@ -55,9 +55,8 @@ services:
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-}
       AS_PUBLIC_URL: ${AS_PUBLIC_URL:-}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-}
-      # Explicit internal RS base for server-internal hosted-MCP self-calls.
-      # Keep this distinct from RS_PUBLIC_URL so the adapter does not hairpin
-      # PATCH/GET/POST/DELETE self-calls through the public reverse proxy.
+      # Internal RS base, distinct from RS_PUBLIC_URL, for connector runs and
+      # the console to reach the reference server without the public edge.
       PDPP_RS_URL: ${PDPP_RS_URL:-http://127.0.0.1:7663}
       AS_ISSUER: ${AS_ISSUER:-}
       PDPP_WEB_BASE_URL: ${PDPP_WEB_BASE_URL:-}
@@ -88,6 +87,8 @@ services:
       PDPP_DEPLOYMENT_STORAGE_CONTRACT: postgres
       PDPP_STORAGE_BACKEND: ${PDPP_STORAGE_BACKEND:-}
       PDPP_DATABASE_URL: ${PDPP_DATABASE_URL:-}
+      # Where free disk space is measured for the relationship-key index build.
+      PDPP_PG_DISK_PATH: /var/lib/pdpp-postgres-volume
       PDPP_EMBEDDING_CACHE_DIR: ${PDPP_EMBEDDING_CACHE_DIR:-/var/cache/pdpp/transformers}
       PDPP_EMBEDDING_DOWNLOAD_ALLOWED: ${PDPP_EMBEDDING_DOWNLOAD_ALLOWED:-1}
       # This is a server deployment even when the console is used through
@@ -105,6 +106,7 @@ services:
       PDPP_CREDENTIAL_ENCRYPTION_KEY: ${PDPP_CREDENTIAL_ENCRYPTION_KEY:-}
       PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE: ${PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE:-}
       PDPP_DCR_INITIAL_ACCESS_TOKENS: ${PDPP_DCR_INITIAL_ACCESS_TOKENS:-}
+      # Optional override; the server stores its own pair (see .env.docker.example).
       PDPP_WEB_PUSH_VAPID_PUBLIC_KEY: ${PDPP_WEB_PUSH_VAPID_PUBLIC_KEY:-}
       PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: ${PDPP_WEB_PUSH_VAPID_PRIVATE_KEY:-}
       PDPP_WEB_PUSH_VAPID_SUBJECT: ${PDPP_WEB_PUSH_VAPID_SUBJECT:-}
@@ -204,9 +206,13 @@ services:
       - pdpp-data:/var/lib/pdpp
       - pdpp-transformers:/var/cache/pdpp/transformers
       - pdpp-home:/root/.pdpp
+      # Read-only view of the database volume, only so the background index
+      # builder can read its free space (statfs) before it starts a build.
+      # It reads no file from it. Without it the builder skips and says why.
+      - pdpp-postgres-data:/var/lib/pdpp-postgres-volume:ro
       # File connector imports. Override the host-side paths with
       # PDPP_DOCKER_CLAUDE_CODE_HOME / PDPP_DOCKER_CODEX_HOME when running
-      # claude_code or codex inside this Docker service.
+      # claude-code or codex inside this Docker service.
       - ${PDPP_DOCKER_CLAUDE_CODE_HOME:-./packages/polyfill-connectors/.pdpp-imports/claude}:/imports/claude:ro
       - ${PDPP_DOCKER_CODEX_HOME:-./packages/polyfill-connectors/.pdpp-imports/codex}:/imports/codex:ro
       # Optional external-tool mount. slackdump is AGPL-licensed and is not

@@ -3,25 +3,17 @@
 
 /**
  * Typed wrappers around the Resource Server endpoints used by the dashboard.
- * All calls go through the standard PDPP `/v1/streams` surface as an owner-
- * self-export client.
- *
- * Because `/v1/streams` is per-connector for owner tokens, source views use
- * the live, signature-verified connector install catalog and owner templates
- * to derive available connectors. Optional package manifests add display and
- * stream detail in development builds; they are not required in production.
- * Only the records path is exercised through the spec API.
+ * Records use the standard PDPP read surface as an owner self-export client.
+ * Source views get connector and stream declarations from the owner's server.
  *
  * Server-only: do not import from client components.
  */
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
-import { resolveInstalledConnectorManifestsDir } from "./connector-manifests-dir.ts";
+import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
-import { resolveConnectorIconFromManifestPath } from "./resolve-connector-icon-path.ts";
-import { resolveConnectorIconFromSimpleIcons } from "./resolve-connector-icon-simple-icons.ts";
+import { type RecordRangeFilter, recordFilterParams } from "./record-filter-params.ts";
 import {
   getOwnerToken,
   getRsInternalUrl,
@@ -29,6 +21,7 @@ import {
   ResourceServerHttpError,
 } from "./owner-token.ts";
 import { type CanonicalReadWarning, extractReadWarnings } from "./read-envelope.ts";
+import { resolveManifestDisplayMark } from "./resolve-manifest-display-mark.ts";
 import type {
   RefAcquisitionCoverageSummary,
   RefCollectionReportEntry,
@@ -42,6 +35,7 @@ import { aggregateStreamRecordCounts } from "./stream-record-count-aggregate.ts"
 import { verifyDashboardSession } from "./verify-session.ts";
 
 export interface StreamSummary {
+  retained_record_count?: number | null;
   count_state?: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
   /**
    * Orthogonal declaration/count state pair (`reconcile-active-summary-evidence`
@@ -68,7 +62,9 @@ export interface StreamRecord {
   display_name?: string;
   emitted_at: string;
   id: string;
+  instance_id?: string;
   object: "record";
+  expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
    * populated on the single-record-detail read (`getRecord()` below) — the
@@ -171,11 +167,9 @@ export interface ConnectorManifest {
   connector_key?: string;
   display_name?: string;
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
-  icon?: {
-    color?: string | null;
-    kind?: string | null;
-    svg?: string | null;
-  } | null;
+  icon?: ConnectorIconLike | null;
+  /** Server-side enrichment provenance; never read from or written to a manifest. */
+  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
@@ -184,6 +178,7 @@ export interface ConnectorManifest {
    * single `icon` (inline_svg) shape.
    */
   brand?: {
+    background_color?: string | null;
     icon?: string | null;
   } | null;
   name?: string;
@@ -212,54 +207,17 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
+  source?: { id?: string } | null;
   streams?: Array<{ name: string; [k: string]: unknown }>;
 }
 
-// Resolve the installed package first so the standalone/staged server reads the
-// package-owned data. Keep source-tree candidates for `next dev` and unit tests.
-const SOURCE_MANIFEST_DIR_FALLBACKS = [
-  // standalone image / cwd = monorepo root
-  join(process.cwd(), "packages", "polyfill-connectors", "manifests"),
-  // cwd = apps/console (next dev, unit tests)
-  join(process.cwd(), "..", "..", "packages", "polyfill-connectors", "manifests"),
-];
-
-let resolvedManifestsDir: string | null | undefined;
-
-function manifestsDirCandidates(): string[] {
-  const installedManifestsDir = resolveInstalledConnectorManifestsDir();
-  return installedManifestsDir
-    ? [installedManifestsDir, ...SOURCE_MANIFEST_DIR_FALLBACKS]
-    : SOURCE_MANIFEST_DIR_FALLBACKS;
-}
-
-/** First candidate manifests dir that exists, or null if none (caller degrades). */
-async function manifestsDir(): Promise<string | null> {
-  if (resolvedManifestsDir !== undefined) {
-    return resolvedManifestsDir;
-  }
-  const candidates = manifestsDirCandidates();
-  for (const candidate of candidates) {
-    try {
-      // First-match wins (returns on the first existing candidate), so
-      // checking every candidate up front with Promise.all would do
-      // unnecessary I/O on candidates after the first hit.
-      // biome-ignore lint/performance/noAwaitInLoops: see comment above.
-      const entries = await readdir(candidate);
-      if (entries.length > 0) {
-        resolvedManifestsDir = candidate;
-        return candidate;
-      }
-    } catch {
-      // not this layout — try the next candidate
-    }
-  }
-  resolvedManifestsDir = null;
-  return null;
-}
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | number | undefined | null>) {
+async function authedFetch(
+  path: string,
+  params?: Record<string, string | string[] | number | undefined | null>,
+  options: { redirect?: RequestRedirect; signal?: AbortSignal } = {}
+) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -268,7 +226,9 @@ async function authedFetch(path: string, params?: Record<string, string | number
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== "") {
-        url.searchParams.set(k, String(v));
+        for (const value of Array.isArray(v) ? v : [v]) {
+          url.searchParams.append(k, String(value));
+        }
       }
     }
   }
@@ -277,8 +237,14 @@ async function authedFetch(path: string, params?: Record<string, string | number
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
+      ...(options.redirect ? { redirect: options.redirect } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch (err) {
+    if (options.signal?.aborted) {
+      // The caller stopped the request; this is not a failure of the server.
+      throw err;
+    }
     // ReferenceServerUnreachableError already threads `err` through to
     // Error's native `cause` (see its constructor in owner-token.ts); Biome's
     // syntactic check doesn't look inside a custom class to see that.
@@ -295,6 +261,8 @@ async function authedFetch(path: string, params?: Record<string, string | number
 interface ConnectionReadOptions {
   connectionId?: string | null;
   connectorInstanceId?: string | null;
+  /** Ends the request when aborted. */
+  signal?: AbortSignal;
 }
 
 export async function listStreams(connectorId: string, opts: ConnectionReadOptions = {}): Promise<StreamSummary[]> {
@@ -317,7 +285,7 @@ export async function getStreamMetadata(
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
-  })) as StreamMetadata;
+  }, opts.signal ? { signal: opts.signal } : {})) as StreamMetadata;
 }
 
 export async function queryRecords(
@@ -335,17 +303,18 @@ export async function queryRecords(
      * top-level scalar fields are exact-filterable by the resource server.
      */
     filter?: Record<string, string>;
+    /** Range filters on declared range fields, encoded as `filter[field][op]=value`. */
+    range?: RecordRangeFilter;
     limit?: number;
     order?: "asc" | "desc";
+    /** Ends the request when aborted. */
+    signal?: AbortSignal;
+    /** Sort by this field (the stream's declared cursor field), ascending; sent as `sort=<field>`. */
+    sort?: string;
     window?: "exact" | "none";
   } = {}
 ): Promise<RecordsPage> {
-  const filterParams: Record<string, string> = {};
-  if (opts.filter) {
-    for (const [field, value] of Object.entries(opts.filter)) {
-      filterParams[`filter[${field}]`] = value;
-    }
-  }
+  const filterParams = recordFilterParams(opts);
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records`, {
     connection_id: opts.connectionId,
     connector_id: connectorId,
@@ -354,9 +323,10 @@ export async function queryRecords(
     cursor: opts.cursor,
     limit: opts.limit ?? 50,
     order: opts.order,
+    sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  })) as RecordsPage;
+  }, opts.signal ? { signal: opts.signal } : {})) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path
@@ -375,9 +345,10 @@ export async function queryRecords(
 
 /**
  * One time bucket from the `group_by_time` aggregate (the server's `groups[]`).
- * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month, `…THH:MM` for
- * hour) or null (the null/unparseable bucket). `count` is the TRUE total over
- * the filtered, grant-scoped corpus — not a loaded page.
+ * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month/quarter/year,
+ * `…THH:MM:SS±HH:MM` with the bucket's UTC offset for minute/hour) or null (the
+ * null/unparseable bucket). `count` is the TRUE total over the filtered,
+ * grant-scoped corpus — not a loaded page.
  */
 export interface AggregateTimeBucket {
   count: number;
@@ -520,6 +491,46 @@ export async function listExploreRecordBuckets(opts: {
   };
 }
 
+/** The statuses of the owner listing that say nothing about the owner's access: only these fall back. */
+const LISTING_FALLBACK_STATUSES: ReadonlySet<number> = new Set([404, 500, 502, 503]);
+
+/**
+ * The per-app instance handle the owner listing gives a stored connection id, or undefined when it has none or the
+ * listing is down: a 404, 500, 502 or 503, or an unreachable server, or a body that is JSON but not a list of rows
+ * with a usable handle (a non-blank string; a row with a blank one is skipped and the scan goes on). The caller then sends the stored id as `connection_id`, as it did before handles. Every
+ * other outcome is thrown, so opening a record never falls back on behalf of a caller the server refused: a 401 or
+ * 403, any other status (400, 409, 429), a failed session check, a redirect (the listing is fetched without
+ * following them, so a login redirect arrives as a 3xx and is not read as a page), and a body that is not JSON.
+ */
+async function lookupOwnerInstanceHandle(connectorId: string, connectionId: string): Promise<string | undefined> {
+  let listing: unknown;
+  try {
+    listing = await authedFetch("/v1/owner/connections", { connector_id: connectorId }, { redirect: "manual" });
+  } catch (err) {
+    const down =
+      (err instanceof ResourceServerHttpError && LISTING_FALLBACK_STATUSES.has(err.status)) ||
+      err instanceof ReferenceServerUnreachableError;
+    if (down) {
+      return undefined;
+    }
+    throw err;
+  }
+  const rows = (listing as { data?: unknown } | null)?.data;
+  if (!Array.isArray(rows)) {
+    return undefined;
+  }
+  for (const row of rows) {
+    if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
+      const handle = (row as { instance_id?: unknown }).instance_id;
+      // A handle is an opaque id the server issued; one with surrounding whitespace is malformed, not something to trim.
+      if (typeof handle === "string" && handle !== "" && handle === handle.trim()) {
+        return handle;
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Fetch a single record by its envelope key.
  *
@@ -533,12 +544,16 @@ export async function getRecord(
   connectorId: string,
   stream: string,
   recordId: string,
-  opts: ConnectionReadOptions = {}
+  opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
+  const connectionId = opts.connectionId ?? opts.connectorInstanceId;
+  const handle = connectionId ? await lookupOwnerInstanceHandle(connectorId, connectionId) : undefined;
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
-    connection_id: opts.connectionId,
+    "expand[]": opts.expand,
     connector_id: connectorId,
-    connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
+    ...(handle
+      ? { instance_id: handle }
+      : { connection_id: connectionId }),
   })) as StreamRecord;
   return {
     ...body,
@@ -802,45 +817,36 @@ export async function searchRecordsHybrid(
 }
 
 export async function listConnectorManifests(): Promise<ConnectorManifest[]> {
-  const dir = await manifestsDir();
-  if (!dir) {
-    // Production images intentionally resolve availability from the signed
-    // runtime catalog and owner templates. Local manifests are optional
-    // presentation enrichment, so their absence must not make catalog reads
-    // look like a deploy error.
-    return [];
+  return (await readConnectorManifests()).manifests;
+}
+
+export async function readConnectorManifests(): Promise<{
+  manifests: ConnectorManifest[];
+  unreadableConnectorIds: string[];
+}> {
+  const body = (await refFetch("/_ref/connector-manifests")) as {
+    data?: ConnectorManifest[];
+    unreadable_connector_ids?: unknown;
+  } | null;
+  if (!Array.isArray(body?.data)) {
+    throw new Error("Invalid connector manifest list from the reference server");
   }
-  const files = await readdir(dir);
-  const jsonFiles = files.filter((file) => file.endsWith(".json"));
-  const parsed = await Promise.all(
-    jsonFiles.map(async (file) => {
-      try {
-        const raw = await readFile(join(dir, file), "utf8");
-        const manifest = JSON.parse(raw) as ConnectorManifest;
-        // Three-layer icon resolution (first hit wins), so every reader
-        // downstream keeps consuming the single `icon` (inline_svg) shape it
-        // already knows:
-        //   1. Bundled: the manifest's own `brand.icon` relative path (e.g.
-        //      "icons/amazon.svg"), shipped with every connector today.
-        //   2. Vendored: a same-slug lookup into the offline simple-icons
-        //      corpus, for a connector added later with no bundled icon.
-        //   3. Deterministic Monogram — @pdpp/brand-react's ConnectorIcon
-        //      fallback when `icon` is left unset here.
-        if (!manifest.icon && manifest.brand?.icon) {
-          manifest.icon = await resolveConnectorIconFromManifestPath(dir, manifest.brand.icon);
-        }
-        if (!manifest.icon && manifest.connector_key) {
-          manifest.icon = await resolveConnectorIconFromSimpleIcons(manifest.connector_key);
-        }
-        return manifest;
-      } catch {
-        return null;
-      }
+
+  const { unreadable_connector_ids: unreadableConnectorIds = [] } = body;
+  if (!Array.isArray(unreadableConnectorIds) || !unreadableConnectorIds.every((id) => typeof id === "string")) {
+    throw new Error("Invalid unreadable connector IDs from the reference server");
+  }
+
+  // Optional icon files supplement the server's declarations in development.
+  const iconDir = resolvePackagedConnectorAssetDir();
+  const manifests = await Promise.all(
+    body.data.map(async (manifest) => {
+      const mark = await resolveManifestDisplayMark(manifest, iconDir);
+      return { ...manifest, icon: mark.icon, resolvedIconSource: mark.source };
     })
   );
-  const manifests = parsed.filter((m): m is ConnectorManifest => Boolean(m?.connector_id));
   manifests.sort((a, b) => a.connector_id.localeCompare(b.connector_id));
-  return manifests;
+  return { manifests, unreadableConnectorIds };
 }
 
 /** Server-owned catalog projection consumed by the live Add Source surface. */
@@ -1202,7 +1208,10 @@ async function resolveStreamDef(
   connectorId: string,
   streamName: string
 ): Promise<{ cursorField: string | null; declaredProps: string[] }> {
-  const manifests = await listConnectorManifests();
+  const { manifests, unreadableConnectorIds } = await readConnectorManifests();
+  if (unreadableConnectorIds.includes(connectorId)) {
+    throw new Error(`Could not read registered manifest for ${connectorId}`);
+  }
   const manifest = findManifestForConnectorId(manifests, connectorId);
   const streamDef = (manifest?.streams ?? []).find((s) => s.name === streamName) as StreamDef | undefined;
   const declaredProps = streamDef?.schema?.properties ? Object.keys(streamDef.schema.properties) : [];
@@ -1218,9 +1227,9 @@ async function resolveTotalRecords(
   try {
     const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
     return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch {
+  } catch (error) {
     // soft: health still works, just unknown total
-    return 0;
+    throw error;
   }
 }
 

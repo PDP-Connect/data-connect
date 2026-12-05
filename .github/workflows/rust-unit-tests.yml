@@ -9,19 +9,31 @@ on:
       - "src-tauri/**"
       - "connectors/**"
       - "pdpp-runtime/**"
+      - "public/startup.html"
       - "reference-implementation/vendor/**"
       - "reference-implementation/server/**"
       - "reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts"
+      - "reference-implementation/test/fixtures/assistance-message-cases.json"
       - "reference-implementation/package.json"
       - "packages/connector-protocol/**"
       - "packages/collector-runtime/**"
       - "scripts/rust-test-path-filter.test.mjs"
+      - "scripts/ci/webkitgtk-cookie-probe.sh"
+      - "scripts/ci/webkitgtk-cookie-probe-test.sh"
       - "scripts/ensure-pdpp-runtime.js"
       - "scripts/is-main-module.js"
       - "scripts/resolve-connectors.js"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/rust-unit-tests.yml"
+      - ".github/actions/dependency-download-cache/action.yml"
+  push:
+    branches: [integration]
+    paths:
+      - "src-tauri/**"
+      - "pdpp-runtime/**"
+      - ".github/workflows/rust-unit-tests.yml"
+      - ".github/actions/dependency-download-cache/action.yml"
   merge_group: {}
   workflow_dispatch: {}
 
@@ -50,10 +62,13 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
       - name: Check Rust test path filter
         run: node --test scripts/rust-test-path-filter.test.mjs
+
+      - name: Restore npm downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install connector tooling
         run: npm ci --ignore-scripts
@@ -71,10 +86,19 @@ jobs:
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Resolve locked connector fixtures
-        run: node scripts/resolve-connectors.js --install-locked
+        run: node scripts/fetch-connectors.js
+
+      - name: Save missing npm downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
 
       - name: Install PDPP runtime fixtures
         run: node scripts/ensure-pdpp-runtime.js
+
+      - name: Test WebKitGTK probe with synthetic fixtures
+        run: bash scripts/ci/webkitgtk-cookie-probe-test.sh
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
@@ -85,11 +109,34 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: Install Linux Tauri dependencies
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb dbus
+          # The runner image points APT at azure.archive.ubuntu.com, which has stalled
+          # mid-download here. Use the official Ubuntu archive for this step only; the
+          # suite, the package list and APT's signature checks are unchanged.
+          # The image's lists use "mirror+file:/etc/apt/apt-mirrors.txt", so the mirror
+          # host lives in that file; rewrite it there as well as in any plain lists.
+          for list in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$list" ] || continue
+            sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
+          done
+          grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u || true
+          cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
+
+          packages=(libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb dbus)
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${apt_options[@]}" update
+          # Download and install are timed apart, so a slow mirror and a slow unpack
+          # show up as different numbers in the log.
+          started=$SECONDS
+          sudo apt-get "${apt_options[@]}" install -y --download-only "${packages[@]}"
+          echo "apt download: $((SECONDS - started)) s"
+          started=$SECONDS
+          sudo apt-get install -y --no-download "${packages[@]}"
+          echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Test Rust library
         working-directory: src-tauri
@@ -145,12 +192,15 @@ jobs:
         # wry. WebKitGTK drops a cookie it will not send without an error, so
         # this ignored test builds a real webview on its own X display and
         # session bus and checks the Cookie header a local server receives.
+        # Run the already-compiled test binary directly so the bound covers the
+        # run only, not Cargo or compilation. The script keeps raw output in
+        # private scratch and reports only fixed summaries.
         working-directory: src-tauri
         run: |
           set -euo pipefail
           test_home="$RUNNER_TEMP/dataconnect-rust-test-home"
           test_tmp="$RUNNER_TEMP/dataconnect-rust-test-tmp"
-          CARGO_HOME="$HOME/.cargo" \
+          export CARGO_HOME="$HOME/.cargo" \
             RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
             HOME="$test_home" \
             XDG_CONFIG_HOME="$test_home/.config" \
@@ -158,12 +208,30 @@ jobs:
             XDG_CACHE_HOME="$test_home/.cache" \
             TMPDIR="$test_tmp" TMP="$test_tmp" TEMP="$test_tmp" \
             CARGO_BUILD_JOBS=4 \
-            TAURI_CONFIG='{"bundle":{"resources":null,"externalBin":[]}}' \
-            xvfb-run -a dbus-run-session -- \
-            cargo test --lib -- --ignored --exact \
-            unified::tests::the_console_webview_sends_the_session_and_reveal_cookies \
-            --nocapture 2>&1 | tee "$RUNNER_TEMP/webkitgtk-cookie-test.log"
-          grep -q '^WEBKITGTK COOKIE TEST RAN$' "$RUNNER_TEMP/webkitgtk-cookie-test.log" || {
-            echo "::error::WebKitGTK cookie test did not print its RAN marker"
+            CARGO_MANIFEST_DIR="$PWD" \
+            TAURI_CONFIG='{"bundle":{"resources":null,"externalBin":[]}}'
+          test_bin="$(cargo test --lib --no-run --message-format=json 2>/dev/null \
+            | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -n 1)"
+          test -x "$test_bin"
+          # Preserve one retry for a bounded stall; no other failure is retried.
+          for attempt in 1 2; do
+            set +e
+            timeout --signal=TERM --kill-after=5s 240s xvfb-run -a dbus-run-session -- \
+              bash ../scripts/ci/webkitgtk-cookie-probe.sh "$test_bin" 2>/dev/null
+            code=$?
+            set -e
+            [ "$code" = 124 ] && [ "$attempt" = 1 ] || break
+            echo "::warning::WebKitGTK cookie test stalled; retrying once."
+          done
+          [ "$code" = 0 ] || {
+            echo "::error::WebKitGTK cookie test failed (exit $code)"
             exit 1
           }
+          for test in \
+            a_failed_first_console_navigation_allows_a_clean_retry \
+            a_failed_restart_reopens_a_closed_startup_window \
+            retry_after_restart_failure_restores_the_existing_console; do
+            timeout --signal=TERM --kill-after=5s 60s xvfb-run -a dbus-run-session -- \
+              "$test_bin" --ignored --exact "unified::tests::$test" | tee "$test_tmp/startup-window-test.log"
+            grep -Fq "test unified::tests::$test ... ok" "$test_tmp/startup-window-test.log"
+          done

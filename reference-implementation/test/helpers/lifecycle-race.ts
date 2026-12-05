@@ -29,23 +29,15 @@ import {
   postgresQuery,
 } from "../../server/postgres-storage.ts";
 import { ingestRecord } from "../../server/records.ts";
+import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./postgres-test-urls.ts";
 
 export const CONNECTOR_ID = "lifecycle-race-probe";
 export const INSTANCE_ID = "cin_lifecycle_race_probe";
 export const STREAM = "items";
 export const OLD_TEXT = "text that only the OLD database holds";
 export const NEW_TEXT = "text that only the NEW database holds";
-
-/** Polls in-process state; each turn yields to the event loop. */
-export async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (!condition()) {
-    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-    // biome-ignore lint/performance/noAwaitInLoops: bounded poll of in-process state.
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
 
 /** Collects rejections nobody handled: old work must exit cleanly. */
 export function trackUnhandledRejections(): { stop: () => unknown[] } {
@@ -107,33 +99,36 @@ export interface ManifestOptions {
 }
 
 export function lifecycleManifest(options: ManifestOptions): Record<string, unknown> {
-  return {
-    capabilities: { human_interaction: [] },
-    connector_id: CONNECTOR_ID,
-    display_name: "Lifecycle race probe",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: options.removedStream ? "other" : STREAM,
-        primary_key: ["id"],
-        query: {
-          search: {
-            ...(options.lexical === false ? {} : { lexical_fields: ["subject"] }),
-            ...(options.semantic ? { semantic_fields: ["subject"] } : {}),
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: CONNECTOR_ID,
+      display_name: "Lifecycle race probe",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: options.removedStream ? "other" : STREAM,
+          primary_key: ["id"],
+          query: {
+            search: {
+              ...(options.lexical === false ? {} : { lexical_fields: ["subject"] }),
+              ...(options.semantic ? { semantic_fields: ["subject"] } : {}),
+            },
           },
+          schema: {
+            properties: { id: { type: "string" }, subject: { type: "string" } },
+            required: ["id", "subject"],
+            type: "object",
+          },
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
         },
-        schema: {
-          properties: { id: { type: "string" }, subject: { type: "string" } },
-          required: ["id", "subject"],
-          type: "object",
-        },
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-      },
-    ],
-    version: "0.1.0",
-  };
+      ],
+      version: "0.1.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}` }
+  );
 }
 
 export const TARGET = { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID };
@@ -388,10 +383,20 @@ export async function withTwoPostgresDatabases<T>(
   const suffix = `${process.pid}_${Date.now().toString(36)}`;
   // withTemporaryPostgresDatabase is typed to return unknown; it returns the callback's value.
   return (await withTemporaryPostgresDatabase(
-    { closeConnections: closePostgresStorage, connectionString, databaseName: `pdpp_lifecycle_old_${suffix}` },
+    {
+      closeConnections: closePostgresStorage,
+      connectionString,
+      databaseName: `pdpp_lifecycle_old_${suffix}`,
+      templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null,
+    },
     async (oldUrl) =>
       await withTemporaryPostgresDatabase(
-        { closeConnections: closePostgresStorage, connectionString, databaseName: `pdpp_lifecycle_new_${suffix}` },
+        {
+          closeConnections: closePostgresStorage,
+          connectionString,
+          databaseName: `pdpp_lifecycle_new_${suffix}`,
+          templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null,
+        },
         async (newUrl) => {
           initDb(":memory:");
           try {
@@ -422,7 +427,7 @@ export interface BackendKit {
   readonly skip: string | false;
 }
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
+const postgresUrl = configuredPostgresTestUrl;
 
 export const backendKits: readonly BackendKit[] = [
   { name: "SQLite", run: withTwoSqliteDatabases, skip: false },

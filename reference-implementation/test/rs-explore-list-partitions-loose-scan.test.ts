@@ -34,8 +34,13 @@ import {
 } from "../server/explore-timeline-substrate.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
+
+const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
 
 function sortPartitions(rows: readonly ExploreTimelinePartition[]): ExploreTimelinePartition[] {
@@ -151,7 +156,7 @@ test("listPartitions (sqlite): filter matrix, deleted handling, and deterministi
       stream: "mixed",
     });
 
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
 
     const expectedUnscoped: ExploreTimelinePartition[] = [
       { connectorId: cinA, connectorType: "ctype_a", stream: "accounts" },
@@ -251,7 +256,7 @@ test("listPartitions (sqlite): special string values round-trip exactly", async 
       stream: "stream_文字",
     });
 
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     const result = await deps.listPartitions();
 
     assertSameOrderedSet(
@@ -316,7 +321,7 @@ if (POSTGRES_URL) {
         stream: "mixed",
       });
 
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
 
       const expectedUnscoped: ExploreTimelinePartition[] = [
         { connectorId: cinA, connectorType: "ctype_a", stream: "accounts" },
@@ -420,7 +425,7 @@ if (POSTGRES_URL) {
         stream: "stream_文字",
       });
 
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       const result = await deps.listPartitions({ connectionIds: [cinQuote, cinUnicode] });
 
       assertSameOrderedSet(
@@ -468,7 +473,7 @@ if (POSTGRES_URL) {
         recordKey: "ghost_k",
         stream: "ghost",
       });
-      sqliteResult = await buildSqliteExploreTimelineDeps().listPartitions();
+      sqliteResult = await buildSqliteExploreTimelineDeps(INSTALL_OWNER).listPartitions();
     } finally {
       closeDb();
     }
@@ -492,7 +497,7 @@ if (POSTGRES_URL) {
         recordKey: "ghost_k",
         stream: "ghost",
       });
-      postgresResult = await buildPostgresExploreTimelineDeps().listPartitions({ connectionIds: [cinA, cinB, cinC] });
+      postgresResult = await buildPostgresExploreTimelineDeps(INSTALL_OWNER).listPartitions({ connectionIds: [cinA, cinB, cinC] });
     } finally {
       await postgresQuery("DELETE FROM records WHERE connector_instance_id = ANY($1::text[])", [[cinA, cinB, cinC]]);
       await closePostgresStorage();

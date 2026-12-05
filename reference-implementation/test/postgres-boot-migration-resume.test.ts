@@ -58,8 +58,9 @@ import {
   readPostgresLocalDeviceCanonicalizationReceipt,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const OWNER = "owner_boot_migration";
 const DEVICE = "dev_boot_migration";
@@ -230,7 +231,7 @@ async function seedStaleLocalDeviceIdentity(
 }
 
 if (POSTGRES_URL) {
-  test("pre-column upgrade keeps new and local-device repair scopes eligible", async () => {
+  test("pre-column upgrade keeps new, local-device and delayed repair scopes eligible", async () => {
     await withTempDb(POSTGRES_URL, async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
       const pool = getPostgresPool();
@@ -254,13 +255,13 @@ if (POSTGRES_URL) {
       assert.deepEqual(states.rows, [
         { connector_instance_id: "cin_boot_pre_column", operator_parked: 0 },
         { connector_instance_id: "cin_future_enqueue", operator_parked: 0 },
-        { connector_instance_id: "cin_legacy_delayed", operator_parked: null },
+        { connector_instance_id: "cin_legacy_delayed", operator_parked: 0 },
       ]);
       const { listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
       assert.deepEqual(
         (await listDirtySearchIndexScopes(100)).map((scope) => scope.connectorInstanceId).sort(),
-        ["cin_boot_pre_column", "cin_future_enqueue"],
-        "both migration and future enqueues must be automatically repairable after upgrade"
+        ["cin_boot_pre_column", "cin_future_enqueue", "cin_legacy_delayed"],
+        "migration, future enqueues and a pre-column delay (an automatic backoff, nothing could park yet) must all be automatically repairable after upgrade"
       );
     });
   });
@@ -954,11 +955,12 @@ if (POSTGRES_URL) {
       });
       await bootstrapPostgresSchema();
 
-      const migrationMark = await pool.query<{ dirty: number; revision: string }>(
-        `SELECT dirty, revision::text FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'messages'`,
+      const migrationMark = await pool.query<{ dirty: number; needs_full_check: number; revision: string }>(
+        `SELECT dirty, needs_full_check, revision::text FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'messages'`,
         ["cin_equiv"]
       );
       assert.equal(Number(migrationMark.rows[0]?.dirty), 1);
+      assert.equal(Number(migrationMark.rows[0]?.needs_full_check), 1);
       assert.equal(migrationMark.rows[0]?.revision, "1", "the migration's first mark must start the revision at 1");
 
       const client = await pool.connect();

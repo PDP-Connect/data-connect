@@ -32,7 +32,7 @@
 
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -45,8 +45,9 @@ import {
   runUndeclaredParentScenario,
 } from "./helpers/checkpoint-dependency-multi-parent-scenario.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 interface ClosableServer {
   abortStartupBackfill: (reason: unknown) => void;
@@ -138,7 +139,7 @@ if (POSTGRES_URL) {
     });
   });
 
-  test("SQLite/Postgres parity scenario (Postgres side): only a DETAIL_COVERAGE_KEY_SETS connector needs a record behind a hydrated key", async () => {
+  test("SQLite/Postgres parity scenario (Postgres side): a hydrated key credits by assertion whether or not the manifest declares DETAIL_COVERAGE_KEY_SETS", async () => {
     await withScenarioServer(baseUrl, async (server) => {
       const asUrl = `http://localhost:${server.asPort}`;
       const rsUrl = `http://localhost:${server.rsPort}`;

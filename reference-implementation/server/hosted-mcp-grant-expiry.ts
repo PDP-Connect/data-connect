@@ -26,10 +26,16 @@
  * first, and its copy never restates the other two — the previous footnote's
  * failure was exactly that it did, contradicting the radio above it.
  *
- * For `single_use` the control is suppressed rather than shown with a
- * contradictory note: a single-use grant is consumed at first token issuance
- * (`spec-core.md:920`), so a scheduled end date is not the thing bounding it.
+ * For `single_use` no expiry is resolved here: the grant gets a fixed 24-hour
+ * end (`HOSTED_SINGLE_USE_TTL_MS`) when it is approved, and a grant that
+ * allows one token issuance is marked consumed when that token row is
+ * inserted. A hosted package inserts its tokens inside the approval itself
+ * (`persistHostedPackageAtomically`), so both the 24 hours and "consumed"
+ * start at approval, not at first read. On the server-drawn page it is the
+ * "24 hours" choice of one list.
  */
+
+import { approvalDurationChoiceLabels } from "@pdpp/display";
 
 /** An expiry option the picker offers. `days: null` means no scheduled end. */
 export interface GrantExpiryOption {
@@ -46,12 +52,84 @@ export interface GrantExpiryOption {
  * that a forgotten grant closes by itself within a quarter.
  */
 export const HOSTED_MCP_GRANT_EXPIRY_OPTIONS: readonly GrantExpiryOption[] = Object.freeze([
-  Object.freeze({ days: 90, id: "90d", label: "90 days" }),
-  Object.freeze({ days: 365, id: "1y", label: "1 year" }),
-  Object.freeze({ days: null, id: "never", label: "No end date" }),
+  Object.freeze({ days: 90, id: "90d", label: approvalDurationChoiceLabels["90d"] }),
+  Object.freeze({ days: 365, id: "1y", label: approvalDurationChoiceLabels["1y"] }),
+  Object.freeze({ days: null, id: "never", label: approvalDurationChoiceLabels.never }),
 ]);
 
 export const HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID = "90d";
+
+/**
+ * One answer to "For how long" on the server-drawn approval page.
+ *
+ * The page asks one question, so it posts one field (`grant_duration`). Each
+ * choice stands for exactly one (access mode, expiry choice) pair, the two
+ * fields the approval path has always validated; the server expands the choice
+ * into them in `expandGrantDuration` and nothing downstream sees a new field.
+ * Single-use ignores the expiry (see `resolveGrantExpiry`), so its expiry id is
+ * empty and its 24-hour end is the issuance backstop, not a dated expiry.
+ */
+export interface GrantDurationChoice {
+  readonly accessMode: "continuous" | "single_use";
+  /** The `grant_expiry` vocabulary id the choice stands for; empty for single-use. */
+  readonly expiryId: string;
+  /** Stable form value; what the POST carries in `grant_duration`. */
+  readonly id: keyof typeof approvalDurationChoiceLabels;
+  readonly label: string;
+}
+
+export const HOSTED_MCP_GRANT_DURATION_CHOICES: readonly GrantDurationChoice[] = Object.freeze([
+  Object.freeze({ accessMode: "single_use", expiryId: "", id: "24h", label: approvalDurationChoiceLabels["24h"] }),
+  ...HOSTED_MCP_GRANT_EXPIRY_OPTIONS.map((option) =>
+    Object.freeze({
+      accessMode: "continuous",
+      expiryId: option.id,
+      id: option.id as GrantDurationChoice["id"],
+      label: option.label,
+    } as const)
+  ),
+]);
+
+/** The choice selected when the page loads. */
+export const HOSTED_MCP_DEFAULT_GRANT_DURATION_ID = HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID as GrantDurationChoice["id"];
+
+const DURATION_ERROR = "Choose how long this access should last.";
+
+/** The refusal for a request whose length fields disagree, or that arrives where a length can no longer change. */
+export const GRANT_DURATION_OUT_OF_DATE = "This page is out of date. Start again to choose how long this access should last.";
+
+/**
+ * Expand a posted `grant_duration` into the `access_mode` and `grant_expiry`
+ * the approval path validates, or say why it cannot.
+ *
+ * Returns null when the request does not carry the field at all, so a request
+ * that still posts the two older fields (a page opened before this change) is
+ * handled exactly as it always was. A request that carries the new field AND
+ * either older field is refused: honouring one over the other could grant
+ * longer than the person chose on either, so the only safe answer is to start
+ * again. An unknown value is an error, never a default.
+ *
+ * Every route that can issue calls this on its body, so none can ignore the
+ * field. Routes that take a decision already saved (the two-step confirm)
+ * refuse the field outright instead: see `refusesGrantDuration`.
+ */
+export function expandGrantDuration(
+  body: Record<string, unknown>
+): { error: string } | { accessMode: string; grantExpiry: string } | null {
+  if (body.grant_duration === undefined) {
+    return null;
+  }
+  const hasOlderField = (value: unknown) => value !== undefined && !(typeof value === "string" && value.trim() === "");
+  if (hasOlderField(body.access_mode) || hasOlderField(body.grant_expiry)) {
+    return { error: GRANT_DURATION_OUT_OF_DATE };
+  }
+  const submitted = typeof body.grant_duration === "string" ? body.grant_duration.trim() : "";
+  const choice = HOSTED_MCP_GRANT_DURATION_CHOICES.find((candidate) => candidate.id === submitted);
+  if (!choice) {
+    return { error: DURATION_ERROR };
+  }
+  return { accessMode: choice.accessMode, grantExpiry: choice.expiryId };
+}
 
 /**
  * The longest dated expiry an owner may pick, in days.
@@ -60,12 +138,22 @@ export const HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID = "90d";
  * would let a mis-typed year (2226 for 2026) become a two-century grant that
  * looks, on the confirmation, exactly like a correct one. Five years is well
  * past any plausible deliberate choice while still closing that gap — and an
- * owner who genuinely wants unbounded access has "No end date", which says so
+ * owner who genuinely wants unbounded access has "Until I remove it", which says so
  * out loud instead of hiding behind a far-future date.
  */
 const MAX_DATED_EXPIRY_DAYS = 5 * 365;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Calendar bounds whose end-of-day expiry the server accepts. Dependency-free for approval UIs. */
+export function grantExpiryDateBounds(nowMs = Date.now()): { min: string; max: string } {
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  const tomorrow = Date.parse(`${day}T00:00:00.000Z`) + DAY_MS;
+  return {
+    min: new Date(tomorrow).toISOString().slice(0, 10),
+    max: new Date(nowMs + MAX_DATED_EXPIRY_DAYS * DAY_MS - DAY_MS).toISOString().slice(0, 10),
+  };
+}
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -133,8 +221,9 @@ export function resolveGrantExpiry(
   accessMode: string,
   nowMs: number = Date.now()
 ): { error: string } | { expiresAt: string | null } {
-  // A single_use grant is consumed at first token issuance (spec-core.md:920),
-  // so the picker does not offer this control for it and ignores any value.
+  // A single_use grant has a fixed 24-hour end set at approval (auth.ts, where
+  // the grant row is issued), so the picker does not offer this control for it
+  // and ignores any value.
   if (accessMode === "single_use") {
     return { expiresAt: null };
   }
@@ -170,4 +259,13 @@ export function describeGrantExpiry(expiresAt: string | null, formatDate: (iso: 
     return "No scheduled end date.";
   }
   return `Access ends ${formatDate(expiresAt)}.`;
+}
+
+/**
+ * True when a request carries `grant_duration` where the length is already
+ * fixed (the two-step confirm). Such a request must be refused, not ignored:
+ * the person sent a length the server will not apply.
+ */
+export function refusesGrantDuration(body: Record<string, unknown>): boolean {
+  return body.grant_duration !== undefined;
 }

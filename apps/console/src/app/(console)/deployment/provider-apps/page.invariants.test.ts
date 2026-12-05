@@ -23,7 +23,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../server-checks/sign-in-apps-for-data-sources/page.tsx`;
 const ACTIONS_FILE = `${HERE}actions.ts`;
 const REF_CLIENT_FILE = `${HERE}../../lib/ref-client.ts`;
 
@@ -32,7 +32,8 @@ const REVALIDATE_PATH_RE = /revalidatePath\(PAGE_PATH\)/;
 const DASHBOARD_ACCESS_RE = /requireDashboardAccess\(PAGE_PATH\)/;
 const PROVIDER_APP_CONFIG_FIELD_INTERFACE_RE = /export interface ProviderAppConfigField \{[\s\S]*?\n\}/;
 const PROVIDER_APP_CONFIG_GROUP_LABEL_RE = /provider_identity_label: string/;
-const PLAIN_LANGUAGE_TITLE_RE = /title="Set up provider access"/;
+// Brief settings-pages, decision 4: use the page's job in plain words.
+const PLAIN_LANGUAGE_TITLE_RE = /title="Sign-in apps for data sources"/;
 const NO_INTERNAL_PROVIDER_APPS_COPY_RE = /Provider apps/;
 const NO_AUTHORIZE_ON_BEHALF_COPY_RE = /authorize on this deployment's behalf/;
 
@@ -77,4 +78,12 @@ test("provider-app config page uses plain external copy, not internal 'provider 
   assert.match(src, PLAIN_LANGUAGE_TITLE_RE);
   assert.doesNotMatch(src, NO_INTERNAL_PROVIDER_APPS_COPY_RE);
   assert.doesNotMatch(src, NO_AUTHORIZE_ON_BEHALF_COPY_RE);
+});
+
+test("provider-app config page has one way back, the Settings trail, and no second Server button", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  // RAISE-RULES.md 2 and 4: /deployment is "Server" in the menu and breadcrumb; no "Deployment overview".
+  assert.doesNotMatch(src, /Deployment overview/);
+  assert.match(src, /developersTrail\(\{ label: "Sign-in apps for data sources" \}\)/);
+  assert.doesNotMatch(src, /href="\/server-checks">\s*Server\s*</);
 });

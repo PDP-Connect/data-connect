@@ -40,6 +40,7 @@ import { createInterface } from "node:readline";
 
 import { closePostgresStorage, initPostgresStorage } from "../../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
 
 interface GoPayload {
   connectorId: string;
@@ -51,7 +52,7 @@ interface GoPayload {
   sourceBindingKey: string;
 }
 
-const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+const databaseUrl = configuredPostgresTestUrl;
 if (!databaseUrl) {
   throw new Error("connector-instance two-process race fixture requires PDPP_TEST_POSTGRES_URL");
 }

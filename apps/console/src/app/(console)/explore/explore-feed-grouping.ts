@@ -12,6 +12,8 @@
  */
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { groupDateFallbackRuns, type FeedRowItem } from "./explore-presentation.ts";
+import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
 
@@ -28,9 +30,9 @@ export const MS_PER_DAY = 86_400_000;
 /**
  * Human-readable day label with relative names for recent days.
  *
- * - "Today"     — if `day` matches today's UTC date
- * - "Yesterday" — if `day` matches yesterday's UTC date
- * - "Tomorrow"  — if `day` matches tomorrow's UTC date (future groups)
+ * - "Today"     — if `day` matches today in the viewer’s zone
+ * - "Yesterday" — if `day` matches yesterday in the viewer’s zone
+ * - "Tomorrow"  — if `day` matches tomorrow in the viewer’s zone (future groups)
  * - "Thursday, June 19, 2026" (full weekday+year+month+date) — any other day. The
  *   YEAR is included: this is a multi-year personal corpus, so an unqualified
  *   "Monday, April 20" is ambiguous across years.
@@ -38,7 +40,7 @@ export const MS_PER_DAY = 86_400_000;
  *
  * The `nowMs` parameter (default `Date.now()`) lets tests pin the clock.
  */
-export function dayLabel(day: string, nowMs: number = Date.now()): string {
+export function dayLabel(day: string, nowMs: number = Date.now(), offset: ViewerTimeZone = 0): string {
   if (!day) {
     return "Undated";
   }
@@ -46,9 +48,10 @@ export function dayLabel(day: string, nowMs: number = Date.now()): string {
   if (Number.isNaN(ms)) {
     return "Undated";
   }
-  const todayKeyValue = todayKey(nowMs);
-  const yesterdayKey = new Date(nowMs - MS_PER_DAY).toISOString().slice(0, 10);
-  const tomorrowKey = new Date(nowMs + MS_PER_DAY).toISOString().slice(0, 10);
+  const todayKeyValue = todayKey(nowMs, offset);
+  const today = Date.parse(`${todayKeyValue}T00:00:00Z`);
+  const yesterdayKey = calendarDayAt(today - MS_PER_DAY, 0);
+  const tomorrowKey = calendarDayAt(today + MS_PER_DAY, 0);
   if (day === todayKeyValue) {
     return "Today";
   }
@@ -61,14 +64,23 @@ export function dayLabel(day: string, nowMs: number = Date.now()): string {
   return DAY_FMT.format(new Date(ms));
 }
 
-/** Today's UTC date key ("YYYY-MM-DD"). A day strictly after this is "future". */
-export function todayKey(nowMs: number = Date.now()): string {
-  return new Date(nowMs).toISOString().slice(0, 10);
+/**
+ * Today's date key ("YYYY-MM-DD") in the viewer's day cut. A day strictly after this
+ * is "future". `offset` is minutes east of UTC, the same value Home uses.
+ */
+export function todayKey(nowMs: number = Date.now(), offset: ViewerTimeZone = 0): string {
+  return calendarDayAt(nowMs, offset);
+}
+
+/** The day an entry sits under: the viewer's day cut, or "" when it has no usable time. */
+export function entryDay(entry: ExplorerFeedEntry, offset: ViewerTimeZone = 0): string {
+  const value = recordTimeValue(entry);
+  return typeof value === "string" ? recordCalendarDay(value, offset) : "";
 }
 
 /** True when a feed entry's day is strictly AFTER today (a scheduled/future record). */
-export function isFutureDay(day: string, nowMs: number = Date.now()): boolean {
-  return day !== "" && day > todayKey(nowMs);
+export function isFutureDay(day: string, nowMs: number = Date.now(), offset: ViewerTimeZone = 0): boolean {
+  return day !== "" && day > todayKey(nowMs, offset);
 }
 
 // ─── Burst collapse ──────────────────────────────────────────────────────────
@@ -218,7 +230,7 @@ function orderDayUnits(units: DayRenderUnit[]): DayRenderUnit[] {
 }
 
 /** Split one day's entries into singles + burst groups (≥ BURST_THRESHOLD per partition). */
-function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number): DayGroupWithBursts {
+function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts {
   const partitionCounts = new Map<string, number>();
   for (const e of entries) {
     partitionCounts.set(partitionKey(e), (partitionCounts.get(partitionKey(e)) ?? 0) + 1);
@@ -271,21 +283,21 @@ function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number
     }
   }
 
-  return { bursts, day, label: dayLabel(day, nowMs), singles, units: orderDayUnits(orderedUnits) };
+  return { bursts, day, label: dayLabel(day, nowMs, offset), singles, units: orderDayUnits(orderedUnits) };
 }
 
 /** Group entries into ordered day buckets (insertion order preserved → already-sorted feed). */
-function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number): DayGroupWithBursts[] {
+function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
   for (const entry of feed) {
-    const day = typeof entry.displayAt === "string" ? entry.displayAt.slice(0, 10) : "";
+    const day = entryDay(entry, offset);
     const bucket = dayMap.get(day) ?? [];
     bucket.push(entry);
     dayMap.set(day, bucket);
   }
   const days: DayGroupWithBursts[] = [];
   for (const [day, entries] of dayMap) {
-    days.push(splitDayBursts(day, entries, nowMs));
+    days.push(splitDayBursts(day, entries, nowMs, offset));
   }
   return days;
 }
@@ -296,9 +308,10 @@ function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number): DayGroupW
  */
 export function groupFeedWithBursts(
   feed: readonly ExplorerFeedEntry[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  offset: ViewerTimeZone = 0
 ): DayGroupWithBursts[] {
-  return groupDays(feed, nowMs);
+  return groupDays(feed, nowMs, offset);
 }
 
 /**
@@ -310,11 +323,12 @@ export function groupFeedWithBursts(
  */
 export function groupFeedDaysNoBursts(
   feed: readonly ExplorerFeedEntry[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  offset: ViewerTimeZone = 0
 ): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
   for (const entry of feed) {
-    const day = typeof entry.displayAt === "string" ? entry.displayAt.slice(0, 10) : "";
+    const day = entryDay(entry, offset);
     const bucket = dayMap.get(day) ?? [];
     bucket.push(entry);
     dayMap.set(day, bucket);
@@ -329,7 +343,7 @@ export function groupFeedDaysNoBursts(
       kind: "single",
       latestAt: entryLatestAt(entry),
     }));
-    days.push({ bursts: [], day, label: dayLabel(day, nowMs), singles: entries, units });
+    days.push({ bursts: [], day, label: dayLabel(day, nowMs, offset), singles: entries, units });
   }
   return days;
 }
@@ -355,12 +369,12 @@ export interface PartitionedFeed {
  * rows move into a forward-chronological Upcoming bucket. Undated entries ("" day)
  * stay in `past` (they are not "future").
  */
-export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: number = Date.now()): PartitionedFeed {
-  const cutoff = todayKey(nowMs);
+export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: number = Date.now(), offset: ViewerTimeZone = 0): PartitionedFeed {
+  const cutoff = todayKey(nowMs, offset);
   const futureEntries: ExplorerFeedEntry[] = [];
   const pastEntries: ExplorerFeedEntry[] = [];
   for (const entry of feed) {
-    const day = typeof entry.displayAt === "string" ? entry.displayAt.slice(0, 10) : "";
+    const day = entryDay(entry, offset);
     if (day !== "" && day > cutoff) {
       futureEntries.push(entry);
     } else {
@@ -374,7 +388,32 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
   const dayOf = (e: ExplorerFeedEntry): string => (typeof e.displayAt === "string" ? e.displayAt : "");
   const upcomingSorted = [...futureEntries].sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
 
-  const upcoming = groupDays(upcomingSorted, nowMs);
-  const past = groupDays(pastEntries, nowMs);
+  const upcoming = groupDays(upcomingSorted, nowMs, offset);
+  const past = groupDays(pastEntries, nowMs, offset);
   return { past, upcoming, upcomingCount: futureEntries.length };
+}
+
+/** What a day draws, in order: a burst, or a row (a record, or a run of records that would all read the same date fallback). */
+export type DayItem =
+  | { burst: BurstGroup; kind: "burst" }
+  | { item: FeedRowItem<ExplorerFeedEntry>; kind: "row" };
+
+/** The day's units with every stretch of consecutive single records grouped by `groupDateFallbackRuns`. */
+export function dayItems(units: readonly DayRenderUnit[]): DayItem[] {
+  const items: DayItem[] = [];
+  let singles: ExplorerFeedEntry[] = [];
+  const flush = () => {
+    items.push(...groupDateFallbackRuns(singles).map((item): DayItem => ({ item, kind: "row" })));
+    singles = [];
+  };
+  for (const unit of units) {
+    if (unit.kind === "single") {
+      singles.push(unit.entry);
+    } else {
+      flush();
+      items.push({ burst: unit.burst, kind: "burst" });
+    }
+  }
+  flush();
+  return items;
 }

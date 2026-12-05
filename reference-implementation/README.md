@@ -49,7 +49,7 @@ The current reference is centered on one architectural claim:
   - Collection Profile runner and related runtime helpers
 - `cli/`
   - `pdpp` CLI for owner login, export, provider inspection, grant staging, and trace/timeline inspection
-- `manifests/`
+- `fixtures/seed-manifests/`
   - sample connector manifests plus the native `northstar-hr` manifest
 - `test/`
   - black-box integration, metadata, CLI, event-spine, and Collection Profile conformance tests
@@ -220,6 +220,112 @@ continue to expose no bytes and no fabricated blob reference. Reverse/belongs-to
 expansion such as `messages -> thread` remains deferred; clients can still query
 directly by the relevant foreign key.
 
+#### Relationship-key indexes
+
+Expanding a relation (`expand[]=message_bodies`) finds the child rows by the child's own copy of the foreign key
+(`record_json->>'<foreign_key>' = …`). Without an index that is a walk over the whole child stream. One index per
+distinct `relationships[].foreign_key` in the installed manifests (declared in
+`server/relation-key-index-declarations.ts`) makes it a keyed probe. Reads work without the indexes, only slower;
+nothing depends on them.
+
+**PostgreSQL.** The server builds the missing indexes in the background, once after start-up and again only when a
+connector install, update or removal changes the declared set (it checks the catalog every five minutes, which is a
+read, and builds only on a change). On a new database `records` is empty when the first connector is installed, so
+that build takes no time; on an existing large one it is the build described below.
+The builder (`server/postgres-relation-key-indexes.ts`):
+
+- holds one advisory lock across all processes (a second process skips), on a dedicated connection, not the pool;
+- builds one index at a time with `CREATE INDEX CONCURRENTLY`, which does not block reads or writes;
+- before each build estimates what that index takes on the data volume and skips, with a logged reason, if less than
+  that is free, if free space cannot be measured, or if there is nothing to estimate from. The estimate is the number of
+  rows of `records` (`reltuples`, set by `ANALYZE`; autovacuum runs it) times the share of a sample of pages that carry the
+  field (the index is partial) times the average width of the three keys (read from that sample, because `pg_stats`
+  has nothing for `record_json->>'field'` until an index over it exists; the sample is sized from the row count so its 30,000-row limit rarely applies, and when it does the rows kept are a random draw of the sampled ones, not the first met; the sample is whole pages, which can differ from the rest of the table, so fewer than 500 rows from a table not read whole is called unknown, not an estimate, and is tried again later) plus 20 bytes of entry overhead, over a 90% fill;
+  plus sort files of about the same size again unless `maintenance_work_mem` holds the whole sort; times 1.25. At least
+  1 GiB is always required. A heap-based rule cannot do this: a store whose bodies live in TOAST has a small heap and
+  wide keys. A table that was never analyzed has no row count, so the build defers, says so, and is retried (an empty
+  table needs nothing). A sample with no matching row does not mean an empty index: relationship rows cluster by source
+  and import, and a sample of whole pages can miss a compact one. One scan of `records` per pass settles every such field at once
+  (`SELECT bool_or(<expression 1> IS NOT NULL), bool_or(<expression 2> IS NOT NULL), ... FROM records`, one read of each row, each
+  expression tested, 30 s timeout shared by all of them, rolled back; so six absent fields cost one scan, not six). A field
+  with none found is empty and is built on the floor. A field with a row found, or any field when the scan times out (a large
+  table with no such row is read to the end), has no estimate, so that index defers and says why, while the others go on.
+  Neither outcome clears by a short wait, so neither is retried on the quick timer: the server keeps the table's row estimate
+  from that attempt and tries the field again when the estimate has moved by a quarter or more (up or down: the scan
+  reads the whole table, so what it costs grows with the table, and what it found does not change until the table does; a
+  quarter is the 1.25 margin the estimate itself carries), when the declared set changes, when an operator runs the
+  build command (which has no memory and always scans), or on a slow re-check that does not depend on the row count (the rows that carry a rare key, and the lock state, can change while the total stays flat): an hour after the attempt, then after twice as long each time that still settles nothing, a day at most, and every such look scans again. Each such index has its own wait (kept by index name, like the learned deadlines): one that becomes unproven later gets its first look an hour after it did, whatever an older one's wait has grown to, and a look that is due joins any pass that starts for another reason, scanning only the fields that are due. A due look is known before anything is awaited, so it starts its pass without reading the row estimate, and that read is itself given up on after 10 s. Only one such read is out at a time: while one has not answered, later checks treat the estimate as unknown instead of starting another, and a stop lets any waiting check go. The read the server makes runs through `withPostgresTransaction` with phase bounds (`server/postgres-transaction.ts`): getting a connection, BEGIN, the 5 s `statement_timeout`, the query, COMMIT and ROLLBACK each have an 8 s client-side limit, because the connection pool sets no statement or connect timeout of its own. A connection whose call timed out, or whose ROLLBACK failed or timed out, is destroyed rather than returned to the pool, and a read that ends in an error frees the single-flight slot. The bounds are off by default, so other callers of `withPostgresTransaction` are unchanged. A pass that could not read the declared list keeps the last unsettled fields and their schedules. Like the learned deadlines it is kept in memory, so a restart starts it over. Slow growth adds up: the first attempt stays the basis until a
+  retry. A table that was never analyzed, or whose sample cannot be read, still retries on the schedule below. With fewer than 30 matching rows in the sample the
+  average width and the share are noise (thirty values is where a mean becomes reliable), so the estimate uses the
+  widest key seen and an upper bound for the count, matched + 3 sqrt(matched) + 3. The report (no `--apply`) prints
+  each estimate. The estimate trails the table by what changed
+  since the last `ANALYZE`, which autovacuum keeps to about a tenth; the 1.25 covers that;
+- waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
+- cancels a build that runs past its deadline, `relation size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
+  100 GB table), because a volume that slow is too busy for it. The relation size is the whole of `records` (heap, TOAST and indexes), because the build reads each row's `record_json`: a table whose bodies sit in TOAST has a small heap and a large read. A background deadline is one day at most (a relation of about 2 TB or more is held to that), however large the table or often it was doubled. A background pass that hits its deadline is retried with twice the deadline for that index (one day at most, then the same), never given up. The doubled deadline belongs to the index (by name, so by definition) and is cleared only when that index is built or is no longer declared, never by a skip for another reason such as an open transaction or low disk. It is kept in memory: a restart goes back to the scaled deadline, so a build that needs more than that is only reached again by the retries, or by the command, which has no deadline unless `--deadline-minutes` is given;
+- drops an index left invalid by an interrupted build, or defined differently from the declaration (judged by
+  `pg_get_indexdef`, not by name; a unique index of the same name and columns counts as different), and builds it again; the disk check credits the bytes of the index it is about to drop, since they are free by the time the build needs them; both that drop and the build are cancelled by Ctrl-C, a stop or the deadline (the deadline is also set on the server as the statement's own timeout, so it holds even when no cancel request gets through; at most one cancel request is in flight at a time, each is bounded to 5 s, and the next statement on the connection starts only after it has finished, so a late request cannot cancel it; a request that was sent and got no answer may still have been accepted, and a failed reset of the statement timeout leaves the session short, so in either case the connection is retired: nothing more runs on it, the pass ends with a retryable skip, and the next pass starts on a new connection), so a drop waiting on an old transaction cannot hold the pass; a cancelled build drops its partial index;
+- yields to a booting process's schema bootstrap, which cancels a build in progress.
+
+The server measures free space at `PDPP_PG_DISK_PATH`, else at the server's `data_directory` setting; the
+compose files mount the database volume read-only at `/var/lib/pdpp-postgres-volume` for this. If the volume
+cannot be read from the server, builds skip and say so; run the command below on the database host. When indexes
+are still missing after the background pass, `GET /_ref/deployment` shows them in `postgres_relation_key_indexes` and
+raises the `relation_key_indexes_missing` warning, with the reason the pass stopped.
+
+A skip that can clear on its own (low disk, open transactions, another builder, a schema bootstrap) is retried with
+backoff, each retry going through the same lock and disk check: after 1, 2, 4, 8 and 15 minutes, then three times after
+30 minutes. After those, the check of the declared set that runs every five minutes tries again, no sooner than 30
+minutes after the last attempt, for as long as the indexes are missing, so room that comes back later is used without a
+restart or a manifest change. A blocked repair drop (`DROP INDEX CONCURRENTLY` of an invalid or differently defined
+index) is a skip of this kind; any other drop error is a failure of that index. A pass that fails as a whole (it cannot connect, or its catalog read fails) counts as an attempt of the
+declared set it was started for, and is tried again by that check no sooner than 30 minutes later, not at once. A skip
+that cannot clear by itself (free space not measurable) and a failure of one index are not retried
+until the declared set changes or the server restarts; a retryable skip in the same pass (index B skipped for low disk after
+index A failed) is still retried, and retries A with it. The retry pacing is kept in memory, so a restart tries again at
+once. The deployment diagnostics say when the next attempt is.
+
+**Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
+
+```
+npm run build:relation-key-indexes --workspace=reference-implementation                    # report only
+npm run build:relation-key-indexes --workspace=reference-implementation -- --apply [--field=message_id] [--data-dir=<path on the database volume>]
+```
+
+It is the same builder, so it has the same guarantees; the default run changes nothing and prints what is missing, the
+disk headroom needed and measured, and how to build. Exit code 0: built (or a report); 1: a build failed; 2: skipped
+or refused; 130: cancelled (Ctrl-C drops the partial index).
+
+**SQLite.** `CREATE INDEX` holds the database's one write lock for the whole build, and the driver is synchronous, so
+a save that lands in a background build would wait for it with the whole server blocked, and fail after the 30 s busy
+timeout if the build is slower than that. There is no background build. The size of `records` decides
+(`server/sqlite-relation-key-indexes.ts`):
+
+| Records | What happens |
+|---|---|
+| up to 200,000, counting rows times the indexes to build (one index over 200,000 rows, or ten over 20,000), and up to 1 GiB of database file times the indexes to build (`SQLITE_INLINE_BUILD_MAX_BYTES`, so large bodies under the row line count) | built on the spot, at start-up or later; about one to two seconds in all |
+| more than either | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
+| more than 100,000,000 rows times indexes to build | not built at start-up either (`SQLITE_START_BUILD_MAX_ROW_INDEXES`, about 560 s at the slowest measured rate, inside the platform's start-up limit); the log says the store belongs on PostgreSQL |
+
+Measured, building the index on a second connection (a worker thread) while the first did an indexed read every 5 ms
+and a save every 100 ms. This is why the build is not moved to the background: it saves the owner about the seconds a
+start-up build costs once, and a save in the window waits that long with the server blocked, or fails:
+
+| Records | Build | Reads meanwhile | A save in the window |
+|---|---|---|---|
+| 1,000,000 | 1.7 s | unaffected (worst 2.5 ms) | waited up to 1.5 s |
+| 2,000,000 | 4.6 s | unaffected (worst 1.8 ms) | waited 4.4 s |
+| 3,000,000 | 19.5 s | fine (worst 56 ms) | waited 18.3 s, server frozen |
+| 8,000,000 | 44.5 s | fine (worst 345 ms) | failed ("database is locked") after the 30 s timeout; server frozen 32 s |
+
+On SQLite, `filter[<foreign key>]=` is evaluated in JavaScript over the stream's rows, so these indexes serve the
+expansion only. A start-up build can take tens of seconds on a very large store, so every wait for the server to be
+ready is scaled to the size of the database file (`src-tauri/src/startup_wait.rs`, `deploy/railway/core-supervisor.ts`).
+While that build runs the server leaves a one-line note, "Preparing your records. This happens once and can take a
+minute.", in `<database>.preparing-records` (or `PDPP_REFERENCE_PREPARING_FILE`), and removes it when the build ends
+(`server/preparing-records-marker.ts` owns the words). The desktop start-up window and the hosted console's starting
+page show that line under "Starting", so a long start says why.
+
 ### Filtered retrieval
 
 `GET /v1/search` and `GET /v1/search/semantic` accept record-list compatible
@@ -327,7 +433,7 @@ Environment variables:
 Routes gated by the placeholder (when enabled):
 
 - `GET /consent`, `POST /consent/review`, `POST /consent/approve`, `POST /consent/deny`
-- `GET /device`, `POST /device/approve`, `POST /device/deny`
+- `GET /device` (shows the code-entry form; checks nothing), `POST /device/lookup` (checks a typed code against the per-owner budget), `POST /device/approve`, `POST /device/deny`
 - clean owner-console routes (via the composed console origin)
 - every reference-only `_ref` read (`GET /_ref/*`) and mutation (`POST/PUT /_ref/*`). When `PDPP_OWNER_PASSWORD` is unset, `_ref` routes preserve the open local-dev behavior. When set, callers must present an owner session - the dashboard already forwards the `pdpp_owner_session` cookie, and CLI callers can pass the same value via `PDPP_OWNER_SESSION_COOKIE`.
 
@@ -359,7 +465,7 @@ Most config keys have exactly one precedence rule, implemented once in
 > is still present, and the env var is consulted again only if the stored
 > value is cleared.
 
-Two exceptions:
+Three exceptions:
 
 - **Platform-owned keys** (`PORT`, `AS_PORT`, `RS_PORT` today) never consult
   the store at all — env always wins, so the UI can never fight the platform
@@ -373,6 +479,15 @@ Two exceptions:
   because storing it would let store-write access grant itself store-read
   access. These are read directly from `process.env`, never through this
   resolver.
+- **Browser notification (Web Push) keys** are generated by the server and
+  stored encrypted with the credential encryption key
+  ([`server/web-push-key-config.ts`](server/web-push-key-config.ts),
+  `resolvePersistentWebPushConfig`, the one place that picks the active pair).
+  `PDPP_WEB_PUSH_VAPID_PUBLIC_KEY` and `PDPP_WEB_PUSH_VAPID_PRIVATE_KEY` are an
+  optional operator override: when both are set they win over the stored
+  pair; when only one is set, notifications stay off. Without a credential
+  encryption key and without the override, notifications are off and the
+  console says the encryption key is missing.
 
 `createDeploymentConfigResolver` (in
 [`server/stores/provider-app-config-store.ts`](server/stores/provider-app-config-store.ts))
@@ -383,7 +498,7 @@ generic resolver above. No provider-app-config key is platform-owned.
 This PR lands the rule, its generic form, and the platform-owned exception —
 it does not migrate additional env vars into the store. `PDPP_INSTANCE_NAME`,
 `PDPP_TRUSTED_HOSTS`/`PDPP_TRUSTED_PROXIES`, the `GOOGLE_DATAPORTABILITY_*`
-vars, VAPID web-push keys, operational limits
+vars, operational limits
 (`PDPP_MANUAL_UPLOAD_MAX_BYTES`, `PDPP_RECORD_REJECTION_*_QUOTA_BYTES`,
 `PDPP_CHANGE_HISTORY_LIMIT`), feature toggles
 (`PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION`, `PDPP_DCR_INITIAL_ACCESS_TOKENS`,
@@ -826,6 +941,11 @@ The example is a third-party client illustration - it is **not** a full
 generic OAuth authorization-code redirect client. It has no PKCE, no
 `/callback`, and no code exchange. It only exercises the endpoints the
 reference currently advertises.
+
+### PDPP client conformance
+
+[Run the PDPP client checks](../docs/261201-pdpp-client-conformance.md) against
+the DataConnect MCP executable using synthetic records and a local resource server.
 
 ## Published generated artifacts
 

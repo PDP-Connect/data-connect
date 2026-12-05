@@ -74,6 +74,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Subscriptions are durable client delivery configuration.",
   },
+  collection_run_sequences: {
+    classification: "backup_required",
+    reason:
+      "The run sequence the server issued to each run at its start, with its storage epoch. It decides whether a terminal coverage proof can be current, and cannot be rebuilt from any other table. A restore that regresses it must be followed by the storage-epoch restore step (scripts/mark-storage-restored.ts).",
+  },
   connector_accepted_declarations: {
     classification: "backup_required",
     reason:
@@ -86,6 +91,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   connector_activations: {
     classification: "backup_required",
     reason: "Installed connector activation state is durable runtime authority for which verified manifest revision may run.",
+  },
+  connector_activation_source_identity_evidence: {
+    classification: "backup_required",
+    reason: "Immutable pre-migration activation declarations preserve the source identity evidence used to derive the current activation.",
   },
   connector_checkpoint_withholds: {
     classification: "backup_required",
@@ -127,6 +136,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Stored connector credentials require the credential encryption key to decrypt after restore.",
   },
+  client_domain_verifications: {
+    classification: "backup_required",
+    reason:
+      "Each row records when and how the server last validated an https client's metadata document. A re-fetch may not reproduce it if the client's site has changed, so it is kept rather than rebuilt.",
+  },
   connector_instance_groups: {
     classification: "backup_required",
     reason:
@@ -143,6 +157,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   connector_maintenance_cursor: {
     classification: "backup_required",
     reason: "Maintenance sweep cursors can be retried after crash recovery.",
+  },
+  connector_observation_runs: {
+    classification: "backup_required",
+    reason:
+      "Collection Profile diagnostic record per completed run (runtime observation snapshot and diagnosis, bounded to 8 runs per connector). It is owner-visible evidence that cannot be rebuilt from connector state or records, so a restore that drops it loses the diagnosis of recent failed runs.",
   },
   connector_schedules: {
     classification: "backup_required",
@@ -279,6 +298,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Manifest write violations are durable diagnostics for connector integrity.",
   },
+  manual_import_sets: {
+    classification: "backup_required",
+    reason: "Import set claims and their run receipts prevent resubmitting stored exports.",
+  },
   manual_upload_artifacts: {
     classification: "backup_required",
     reason: "Manual upload artifact metadata must match restored artifact files.",
@@ -299,6 +322,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner-device authorization state must survive restore.",
   },
+  owner_device_code_guesses: {
+    classification: "backup_required",
+    reason:
+      "The per-owner window limiting device-code guesses must not reset on restore; a stale window only makes an owner wait out at most one window.",
+  },
   owner_password_verifier: {
     classification: "backup_required",
     reason: "Owner password verifier state is the durable local owner credential authority.",
@@ -306,6 +334,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   owner_sessions: {
     classification: "backup_required",
     reason: "Owner session records are durable bearer inventory and revocation state until expiry.",
+  },
+  owner_show_on_today_preferences: {
+    classification: "backup_required",
+    reason: "Per-owner Today visibility choices are user-set preferences that must survive restore.",
   },
   pending_consents: {
     classification: "backup_required",
@@ -323,6 +355,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   provider_app_config: {
     classification: "backup_required",
     reason: "Provider app secrets/config depend on the credential encryption key.",
+  },
+  provider_invalidation_proofs: {
+    classification: "backup_required",
+    reason:
+      "Runtime-observed sign-in proofs and their repaired markers; losing the markers would replay an already-handled sign-in prompt.",
   },
   record_acquisition_provenance: {
     classification: "backup_required",

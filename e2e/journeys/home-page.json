@@ -1,0 +1,13 @@
+{
+  "id": "home-page",
+  "name": "Home page",
+  "seed": ["spotify"],
+  "steps": [
+    {
+      "id": "home-overview",
+      "open": "/",
+      "readyText": "1 data source",
+      "assertText": "1 data source"
+    }
+  ]
+}

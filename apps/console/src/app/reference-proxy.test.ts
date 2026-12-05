@@ -30,11 +30,16 @@ function withActiveTunnelProvider(t: { after: (fn: () => void) => void }, provid
 }
 
 test("the console distinguishes reference startup from a failed service", async (t) => {
-  const readyFile = path.join(mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-")), "ready");
+  const directory = mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-"));
+  const readyFile = path.join(directory, "ready");
+  const startFile = path.join(directory, "start");
   const previousAsUrl = process.env.PDPP_AS_URL;
   const previousReadyFile = process.env.PDPP_REFERENCE_READY_FILE;
+  const previousStartFile = process.env.PDPP_REFERENCE_START_FILE;
   process.env.PDPP_AS_URL = UNREACHABLE_AS;
   process.env.PDPP_REFERENCE_READY_FILE = readyFile;
+  process.env.PDPP_REFERENCE_START_FILE = startFile;
+  writeFileSync(startFile, JSON.stringify({ attempt: "attempt-1", started_at: new Date().toISOString() }));
   t.after(() => {
     if (previousAsUrl === undefined) {
       delete process.env.PDPP_AS_URL;
@@ -45,6 +50,11 @@ test("the console distinguishes reference startup from a failed service", async 
       delete process.env.PDPP_REFERENCE_READY_FILE;
     } else {
       process.env.PDPP_REFERENCE_READY_FILE = previousReadyFile;
+    }
+    if (previousStartFile === undefined) {
+      delete process.env.PDPP_REFERENCE_START_FILE;
+    } else {
+      process.env.PDPP_REFERENCE_START_FILE = previousStartFile;
     }
     try {
       unlinkSync(readyFile);
@@ -61,13 +71,46 @@ test("the console distinguishes reference startup from a failed service", async 
   assert.equal(starting.headers.get("retry-after"), "2");
   assert.match(await starting.text(), STARTUP_RETRY_COPY);
 
-  writeFileSync(readyFile, "ready\n");
+  writeFileSync(readyFile, JSON.stringify({ attempt: "attempt-1" }));
   const failed = await proxyReferenceRequest(browserRequest, "as", ["owner"]);
   assert.equal(failed.status, 502);
   const body = (await failed.json()) as { error?: { code?: unknown; detail?: unknown; message?: unknown } };
   assert.equal(body.error?.code, "reference_unreachable");
   assert.equal(typeof body.error?.detail, "string");
   assert.equal(body.error?.message, "Cannot reach PDPP AS service.");
+});
+
+test("the proxy's startup page says why a large store makes Starting long, escaped, only while the note exists", async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-"));
+  const startFile = path.join(directory, "start");
+  const preparingFile = path.join(directory, "preparing");
+  const names = ["PDPP_AS_URL", "PDPP_REFERENCE_READY_FILE", "PDPP_REFERENCE_START_FILE", "PDPP_REFERENCE_PREPARING_FILE"] as const;
+  const previous = names.map((name) => process.env[name]);
+  process.env.PDPP_AS_URL = UNREACHABLE_AS;
+  process.env.PDPP_REFERENCE_READY_FILE = path.join(directory, "ready");
+  process.env.PDPP_REFERENCE_START_FILE = startFile;
+  process.env.PDPP_REFERENCE_PREPARING_FILE = preparingFile;
+  writeFileSync(startFile, JSON.stringify({ attempt: "attempt-1", started_at: new Date().toISOString() }));
+  t.after(() => {
+    names.forEach((name, index) => {
+      const value = previous[index];
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    });
+  });
+  const request = new Request("http://console.test/owner/login", { headers: { accept: "text/html" } });
+  const sentence = "Preparing your records. This happens once and can take a minute.";
+  const without = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+  assert.doesNotMatch(without, /Preparing your records/);
+  writeFileSync(preparingFile, `${sentence}\n`);
+  const withNote = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+  assert.ok(withNote.includes(`<p>${sentence}</p>`), withNote);
+  writeFileSync(preparingFile, "<script>alert(1)</script>");
+  const escaped = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+  assert.doesNotMatch(escaped, /<script>alert/);
 });
 
 test("owner login proxy stamps Cloudflare CF-Connecting-IP for the private limiter marker", (t) => {

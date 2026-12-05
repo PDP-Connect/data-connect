@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer } from "../server/index.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 
@@ -132,6 +132,7 @@ const UNLISTED_STREAMS = [
     name: "items",
     primary_key: ["id"],
     schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+    selection: { fields: true, resources: true },
     semantics: "append_only",
   },
 ];

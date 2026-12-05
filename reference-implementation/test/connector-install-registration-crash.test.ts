@@ -47,7 +47,11 @@ import { installedConnectorManifestRegistration } from "../server/connector-inst
 import { closeDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { listPendingRecordDerivedRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
-import { GMAIL_INSTALL_DIGEST, installedGmail } from "./helpers/connector-install-gmail-fixture.ts";
+import {
+  GMAIL_INSTALL_DIGEST,
+  gmailUpdateChangingDerivedInput,
+  installedGmail,
+} from "./helpers/connector-install-gmail-fixture.ts";
 import { killChildAt, runCrashChild } from "./helpers/crash-harness.ts";
 
 const CHILD = join(import.meta.dirname, "fixtures/crash/connector-install-registration-child.ts");
@@ -114,6 +118,7 @@ function installService(
         connector_key: "gmail",
         digest,
         latest: true,
+        tier: "supported",
         version: String(manifest.version),
       },
     ],
@@ -127,7 +132,7 @@ function installService(
   });
 }
 
-const updatedGmail = { ...installedGmail, version: UPDATE_VERSION };
+const updatedGmail = gmailUpdateChangingDerivedInput(UPDATE_VERSION);
 /** The registry rejects this manifest before it writes anything. */
 const unregistrableGmail = {
   ...updatedGmail,
@@ -266,6 +271,50 @@ test("a registry rejection before commit leaves no install, no root and no regis
     assert.equal(await activeRecord(), null);
     assert.equal(existsSync(rootOf(dataDir, GMAIL_INSTALL_DIGEST)), false);
     assert.equal(await getConnectorManifest("gmail"), null);
+  });
+});
+
+test("installs a catalog connector whose key no build ever saw", async () => {
+  // A connector published to the catalog after this server was built: a
+  // registry-URL connector_id with a matching declared connector_key. Install
+  // must work without a server redeploy.
+  const key = "unlisted-catalog-connector";
+  const manifest = {
+    ...installedGmail,
+    connector_id: `https://registry.pdpp.dev/connectors/${key}`,
+    connector_key: key,
+    manifest_uri: `https://registry.pdpp.dev/connectors/${key}`,
+  };
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [
+        {
+          bindings: {},
+          config_digest: CONFIG_DIGEST,
+          connector_id: key,
+          connector_key: key,
+          digest: GMAIL_INSTALL_DIGEST,
+          latest: true,
+          version: String(manifest.version),
+        },
+      ],
+      dataDir,
+      installArtifact: (root) => {
+        writeArtifact(root, manifest);
+      },
+      registerManifest: installedConnectorManifestRegistration.registerManifest,
+      store: createConnectorInstallStore(),
+    });
+
+    const active = await service.install(key, GMAIL_INSTALL_DIGEST);
+
+    assert.equal(active.connectorId, key);
+    assert.equal((await createConnectorInstallStore().getActive(key))?.digest, GMAIL_INSTALL_DIGEST);
+    const registered = await getConnectorManifest(key);
+    assert.equal(registered?.connector_id, key);
+    assert.equal(registered?.connector_key, key);
+    assert.equal(registered?.manifest_uri, `https://registry.pdpp.dev/connectors/${key}`);
   });
 });
 
@@ -460,6 +509,44 @@ test("a retried install after a kill between pointer and registry also restores 
 
     await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
 
+    assert.equal((await agreement()).agree, true);
+  });
+});
+
+test("Add retries a published connector without an active record", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    writeArtifact(rootOf(dataDir, GMAIL_INSTALL_DIGEST), installedGmail);
+    assert.equal(await activeRecord(), null);
+
+    const installed = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST, "add");
+
+    assert.equal(installed.digest, GMAIL_INSTALL_DIGEST);
+    assert.equal((await agreement()).agree, true);
+  });
+});
+
+test("Add retry after an activation crash succeeds only once manifest registration succeeds", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await killChildAt(CHILD, "connector-install:after-activate", {
+      args: [dbPath, dataDir, "install"],
+      env: { PDPP_DATA_DIR: dataDir },
+    });
+    await initDb(dbPath);
+    assert.equal((await activeRecord())?.digest, GMAIL_INSTALL_DIGEST);
+    assert.equal(await registeredVersion(), null);
+
+    const service = installService(dataDir);
+    __setRegisterConnectorPhaseHookForTest(async (point) => {
+      if (point === "before-manifest-persisted") throw new Error("registration unavailable");
+    });
+    await assert.rejects(service.install("gmail", GMAIL_INSTALL_DIGEST, "add"), /registration unavailable/);
+    assert.equal(await registeredVersion(), null);
+    assert.ok(installFenceIsFree(dataDir));
+
+    __setRegisterConnectorPhaseHookForTest(null);
+    const installed = await service.install("gmail", GMAIL_INSTALL_DIGEST, "add");
+    assert.equal(installed.digest, GMAIL_INSTALL_DIGEST);
     assert.equal((await agreement()).agree, true);
   });
 });

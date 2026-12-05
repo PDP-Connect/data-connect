@@ -23,7 +23,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
 import type { ActiveRunRecord, ScheduleRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 
-const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/self-heal-test";
+const CONNECTOR_ID = "self-heal-test";
 const INSTANCE_ID = "cin_self_heal";
 const OWNER_A = "owner_self_heal_a";
 const OWNER_B = "owner_self_heal_b";
@@ -177,6 +177,7 @@ function createSchedulerStore(): SchedulerStore {
         connector_instance_id: key,
         created_at: record.created_at,
         enabled: record.enabled,
+        generation: "",
         interval_seconds: record.interval_seconds,
         jitter_seconds: record.jitter_seconds,
         updated_at: record.updated_at,

@@ -1,20 +1,20 @@
 const TOP_LEVEL_REGEX_PROJECTION_NEEDS_RUN = /has not run since/i;
-const TOP_LEVEL_REGEX_1 = /queued work but stopped checking in/i;
-const TOP_LEVEL_REGEX_2 = /without owner action/i;
+const TOP_LEVEL_REGEX_1 = /saved records but stopped checking in/i;
+const TOP_LEVEL_REGEX_2 = /tries again on its own/i;
 const TOP_LEVEL_REGEX_3 = /dead[- ]letter/i;
-const TOP_LEVEL_REGEX_4 = /starting or retrying but stopped checking in/i;
+const TOP_LEVEL_REGEX_4 = /starting or trying again, but stopped checking in/i;
 const TOP_LEVEL_REGEX_5 = /not making progress/i;
-const TOP_LEVEL_REGEX_6 = /draining queued work normally/i;
+const TOP_LEVEL_REGEX_6 = /sending saved records normally/i;
 const TOP_LEVEL_REGEX_7 = /rejected/i;
 const TOP_LEVEL_REGEX_8 = /rejected/i;
 const TOP_LEVEL_REGEX_9 = /rejected/i;
 const TOP_LEVEL_REGEX_10 = /rejected/i;
 const TOP_LEVEL_REGEX_11 = /^wait/i;
 const TOP_LEVEL_REGEX_12 = /run the connector/i;
-const TOP_LEVEL_REGEX_13 = /cannot read its last saved state/i;
+const TOP_LEVEL_REGEX_13 = /cannot read what it last saved/i;
 const TOP_LEVEL_REGEX_14 = /no failed uploads to retry/i;
-const TOP_LEVEL_REGEX_15 = /run the local collector again/i;
-const TOP_LEVEL_REGEX_16 = /saved records that failed to upload/i;
+const TOP_LEVEL_REGEX_15 = /run DataConnect again on the computer that holds this data/i;
+const TOP_LEVEL_REGEX_16 = /could not send some records/i;
 const TOP_LEVEL_REGEX_17 = /upload records stuck on your computer/i;
 const TOP_LEVEL_REGEX_18 = /dead[- ]letter/i;
 const TOP_LEVEL_REGEX_19 = /temporary server or network errors/i;
@@ -107,6 +107,38 @@ function backoff(overrides: Partial<ConnectionBackoffEvidence> = {}): Connection
     ...overrides,
   };
 }
+
+// ─── Coverage: a connector's own report is not runtime evidence ───────────
+
+test("coverage: a connector-reported collection is unknown with a named cause, never complete or healthy", () => {
+  const snap = computeConnectionHealth(
+    input({
+      coverage: { axis: "unknown", unknownReportedCollected: true },
+      freshness: { axis: "fresh" },
+      run: run(),
+    })
+  );
+  assert.notEqual(snap.state, "healthy");
+  assert.equal(snap.axes.coverage, "unknown");
+  const condition = findCondition(snap, "SourceCoverageComplete");
+  assert.equal(condition?.status, "unknown");
+  assert.equal(condition?.reason, CONNECTION_CONDITION_REASONS.COVERAGE_REPORTED_COLLECTED);
+  assert.equal(condition?.origin, "connector");
+  assert.match(condition?.message ?? "", /connector reports/i);
+  assert.match(condition?.message ?? "", /not independently checked/i);
+  assert.equal(snap.forward_disposition, "complete");
+});
+
+test("coverage: unknown without the reported-collected cause stays unmeasured", () => {
+  const snap = computeConnectionHealth(
+    input({ coverage: { axis: "unknown" }, freshness: { axis: "fresh" }, run: run() })
+  );
+  assert.equal(snap.forward_disposition, "unmeasured");
+  assert.notEqual(
+    findCondition(snap, "SourceCoverageComplete")?.reason,
+    CONNECTION_CONDITION_REASONS.COVERAGE_REPORTED_COLLECTED
+  );
+});
 
 // ─── 1. Projection unreliable → unknown ───────────────────────────────────
 
@@ -620,6 +652,38 @@ test("surface: an exact verified provider proof remains a monotonic one-repair a
     assert.equal(findCondition(unauthorized, "CredentialsValid")?.remediation, null);
     assert.equal(unauthorized.next_action, null);
   }
+});
+
+test("surface: a verified proof is evaluated before the credentials-accepted branch when the run has no failure reason", () => {
+  const proof = providerInvalidationProof();
+  const context = { connectionId: proof.connection_id, evidence: proof, provider: proof.provider };
+  for (const latestStatus of ["failed", "succeeded"] as const) {
+    const proven = computeConnectionHealth(
+      managedBrowserSessionInput({
+        browserSurfaceRepair: context,
+        run: run({ latestStatus, reasonCode: null }),
+      })
+    );
+    assert.equal(
+      findCondition(proven, "CredentialsValid")?.remediation?.surface?.kind,
+      "browser_session",
+      `a verified proof must prompt for sign-in on a ${latestStatus} run with no reason`
+    );
+  }
+  const withoutProof = computeConnectionHealth(
+    managedBrowserSessionInput({ run: run({ latestStatus: "succeeded", reasonCode: null }) })
+  );
+  assert.equal(findCondition(withoutProof, "CredentialsValid")?.remediation, null);
+  const repaired = computeConnectionHealth(
+    managedBrowserSessionInput({
+      browserSurfaceRepair: {
+        ...context,
+        repairedProofKeys: [`${proof.connection_id}\n${proof.provider}\n${proof.evidence_id}`],
+      },
+      run: run({ latestStatus: "succeeded", reasonCode: null }),
+    })
+  );
+  assert.equal(findCondition(repaired, "CredentialsValid")?.remediation, null);
 });
 
 test("surface: structured attention remains the owner-action authority", () => {
@@ -2137,7 +2201,7 @@ test("outbox axis: blocked status with no dead letters is a state-read stall", (
 });
 
 test("outbox axis: blocked status with a small open backlog, zero dead letters, zero pending, and a fresh heartbeat is idle (bounded-debris carve-out)", () => {
-  // Reproduces cin_992b0c94cebeb3066ba42a6e (peregrine / Signal Desktop):
+  // Reproduces cin_7c3e1d5a9b2f4086d1e0a3c7 (workstation / Signal Desktop):
   // collection genuinely succeeded (6,448 records, all batches accepted,
   // evidence fresh), but a single superseded-attempt gap-notification row
   // left backlog_open=1 behind. That row already uploaded successfully
@@ -2188,12 +2252,12 @@ test("outbox axis: a small open backlog does NOT get the debris carve-out when t
   // is evidence the collector stopped checking in, not that the server failed
   // to read its state. This assertion previously read `state_read_failed` and
   // encoded the owner-facing defect fixed on 2026-08-27 — see the
-  // Signal/peregrine test below.
+  // Signal/workstation test below.
   assert.equal(r.cause, "stale_heartbeat");
 });
 
 // Owner-reported 2026-08-27 on /sources: the Signal source (connection
-// cin_992b0c94cebeb3066ba42a6e, local_device on host "peregrine") rendered
+// cin_7c3e1d5a9b2f4086d1e0a3c7, local_device on host "workstation") rendered
 // "Can't collect · Freshness has not been measured yet." The connector was
 // never broken — it had accepted 7,780 records across 18 ingest batches, every
 // one HTTP 201, last at 2026-08-22T01:00:17Z. What changed is that the
@@ -2207,7 +2271,7 @@ test("outbox axis: a small open backlog does NOT get the debris carve-out when t
 // server could read it fine. The honest fact — and the only one that points at
 // the action that fixes it — is that the collector is no longer running on the
 // owner's own machine.
-test("outbox axis: the Signal/peregrine shape blames the stopped collector, not a server read failure", () => {
+test("outbox axis: the Signal/workstation shape blames the stopped collector, not a server read failure", () => {
   const r = deriveOutboxAxisFromHeartbeat(
     heartbeat({
       backlogOpenCount: 1,

@@ -6,13 +6,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-
 import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
-import { loadSyncState, runConnector } from "../runtime/index.ts";
+import { loadSyncState } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const OWNER_SUBJECT_ID = "owner_alice";
 const OWNER_PASSWORD = "runtime-record-rejection-multistream-password";
@@ -111,30 +114,33 @@ function streamSchema() {
 }
 
 function manifest(connectorId: string) {
-  return {
-    connector_id: connectorId,
-    connector_key: connectorId,
-    display_name: "Runtime Record Rejection Multistream Test Connector",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "stream_a",
-        primary_key: ["id"],
-        schema: streamSchema(),
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-      },
-      {
-        name: "stream_b",
-        primary_key: ["id"],
-        schema: streamSchema(),
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-      },
-    ],
-    version: "1.0.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      connector_id: connectorId,
+      connector_key: connectorId,
+      display_name: "Runtime Record Rejection Multistream Test Connector",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "stream_a",
+          primary_key: ["id"],
+          schema: streamSchema(),
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+        },
+        {
+          name: "stream_b",
+          primary_key: ["id"],
+          schema: streamSchema(),
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+        },
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` }
+  );
 }
 
 function runtimeManifest(connectorId: string): Parameters<typeof runConnector>[0]["manifest"] {
@@ -250,6 +256,7 @@ test("runtime/server SQLite isolates durable record rejections and cursor commit
       ownerAuthSubjectId: OWNER_SUBJECT_ID,
       quiet: true,
       rsPort: 0,
+      ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
@@ -354,8 +361,15 @@ test("runtime/server SQLite isolates durable record rejections and cursor commit
       ((streamBRecordsBody as { data?: unknown[] }).data ?? []).map((record) => (record as { id?: string }).id),
       ["stream-b-ok"]
     );
+    const detailUrl = `${rsUrl}/v1/streams/stream_b/records/${encodeURIComponent("stream-b-ok")}?connector_id=${encodeURIComponent(connectorId)}`;
+    const { status: storedIdDetailStatus } = await fetchJson(
+      `${detailUrl}&connector_instance_id=${encodeURIComponent(connectorInstanceId)}`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    assert.equal(storedIdDetailStatus, 400, "record detail refuses the stored instance id");
+    const handle = await instanceHandle(asUrl, ownerToken, connectorInstanceId);
     const { body: streamBDetailBody, status: streamBDetailStatus } = await fetchJson(
-      `${rsUrl}/v1/streams/stream_b/records/${encodeURIComponent("stream-b-ok")}?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${encodeURIComponent(connectorInstanceId)}`,
+      `${detailUrl}&instance_id=${encodeURIComponent(handle)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(streamBDetailStatus, 200);

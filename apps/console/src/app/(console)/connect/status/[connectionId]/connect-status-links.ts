@@ -12,6 +12,9 @@
  * existing connection's REPLACE flow, not a brand-new draft.
  */
 
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../browser-session/browser-session-query.ts";
+
 export interface ConnectStatusLinkStatus {
   readonly connection_id: string;
   readonly connector_id: string;
@@ -19,20 +22,24 @@ export interface ConnectStatusLinkStatus {
   readonly status: string;
 }
 
-export function setupHref(status: ConnectStatusLinkStatus): string {
+export function setupHref(status: ConnectStatusLinkStatus, { repair = false } = {}): string {
   const encoded = encodeURIComponent(status.connector_id);
+  if (status.status === "revoked") {
+    return `${dashboardRoutes.section.addSource}/${encoded}`;
+  }
+  if (status.setup_kind === "unknown") {
+    return sourceDetailHref(status);
+  }
   if (status.setup_kind === "manual_upload") {
     return `/connect/manual-upload/${encoded}?connection_id=${encodeURIComponent(status.connection_id)}`;
   }
   if (status.setup_kind === "browser_session") {
-    // A revoked browser-session shell can't be relaunched — send the owner
-    // back to the connect form to start a fresh enrollment instead of the
-    // launch route, which requires a live (draft or active) connection.
-    if (status.status === "revoked") {
-      return `/connect/browser-session/${encoded}`;
+    if (repair && status.status === "active") {
+      const params = new URLSearchParams({ [BROWSER_SESSION_CONNECTION_PARAM]: status.connection_id });
+      return `/connect/browser-session/${encoded}?${params.toString()}`;
     }
     const params = new URLSearchParams({
-      connection_id: status.connection_id,
+      [BROWSER_SESSION_CONNECTION_PARAM]: status.connection_id,
       draft: status.status === "draft" ? "1" : "0",
     });
     return `/connect/browser-session/${encoded}/launch?${params.toString()}`;
@@ -48,12 +55,25 @@ export function setupHref(status: ConnectStatusLinkStatus): string {
   return `/connect/static-secret/${encoded}?${params.toString()}`;
 }
 
-export function sourceDetailHref(status: ConnectStatusLinkStatus): string {
+export function sourceDetailHref(status: Pick<ConnectStatusLinkStatus, "connection_id" | "connector_id">): string {
   const params = new URLSearchParams({ connection_id: status.connection_id });
-  return `/sources/${encodeURIComponent(status.connector_id)}?${params.toString()}`;
+  return `${dashboardRoutes.connector(status.connector_id)}?${params.toString()}`;
 }
 
-export function sourceRecordsHref(status: ConnectStatusLinkStatus): string {
+export function sourceRecordsHref(status: Pick<ConnectStatusLinkStatus, "connection_id">): string {
   const params = new URLSearchParams({ connection: status.connection_id });
   return `/explore?${params.toString()}`;
+}
+
+
+export function resultHref(connectionId: string, runId?: string, { retryFailed = false } = {}): string {
+  const params = new URLSearchParams();
+  if (runId) {
+    params.set("run_id", runId);
+  }
+  if (retryFailed) {
+    params.set("retry", "failed");
+  }
+  const query = params.toString();
+  return `/connect/status/${encodeURIComponent(connectionId)}${query ? `?${query}` : ""}`;
 }

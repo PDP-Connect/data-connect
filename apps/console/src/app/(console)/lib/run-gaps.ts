@@ -52,6 +52,31 @@ export function classifyKnownGaps(gaps: readonly KnownGap[]): GapClassification 
   };
 }
 
+const COMPLETED_RUN_STATUSES: ReadonlySet<string> = new Set(["succeeded", "success", "completed", "finished"]);
+
+/**
+ * The one place that says a run which finished but left something behind is
+ * "succeeded with gaps". The run page, sync history and the source page all
+ * call it; nothing stores the result. `hasGaps` is the caller's own reading of
+ * "at least one gap that is not informational".
+ */
+export function runStatusWithGaps(status: string, hasGaps: boolean): string {
+  return hasGaps && COMPLETED_RUN_STATUSES.has(status) ? "succeeded_with_gaps" : status;
+}
+
+/** The reason code the runtime records for a set-aside item. */
+export const SET_ASIDE_GAP_REASON = "quarantined";
+
+/** True when a run's own recorded gaps include one that is not informational. */
+export function knownGapsHaveCoverageGaps(raw: unknown): boolean {
+  return classifyKnownGaps(normalizeKnownGaps(raw)).coverageGaps.length > 0;
+}
+
+/** The gaps for items DataConnect set aside after repeated no-progress tries. */
+export function setAsideGaps<T extends { reason?: string | null }>(gaps: readonly T[] | null | undefined): T[] {
+  return (gaps ?? []).filter((gap) => gap.reason === SET_ASIDE_GAP_REASON);
+}
+
 export function connectorHasPartialCoverageHint({
   lastRunKnownGaps,
   totalRecords,
@@ -248,20 +273,30 @@ function digestSkipDiagnostics(raw: unknown): SkipDiagnosticsDigest | null {
   return null;
 }
 
-export function formatGapReason(reason: string): string {
-  return reason.replace(/_/g, " ");
+/** The hint's action code, printed as labelled data. */
+export function formatRecoveryHint(gap: KnownGap): string {
+  return gap.recovery_hint?.action || "unknown";
 }
 
-export function formatRecoveryHint(gap: KnownGap): string {
-  const action = gap.recovery_hint?.action;
-  if (!action) {
-    return "unknown";
+/**
+ * The connector sends the recovery hint on these gap kinds (`SKIP_RESULT`
+ * and a failed `DONE`). The runtime writes the hint on every other kind.
+ */
+const CONNECTOR_HINT_GAP_KINDS: ReadonlySet<string> = new Set(["run_failed", "skip_result"]);
+
+/**
+ * The label in front of a gap's recovery hint, or `null` when there is
+ * nothing to show. A connector's hint is its suggestion, never an
+ * instruction to the owner (Collection Profile 0.2.0, Section 5.11), so it is
+ * labelled as the connector's. A connector that sent no hint suggested
+ * nothing, so its gap shows no hint at all.
+ */
+export function recoveryHintLabel(gap: KnownGap): "connector suggests" | "Next step" | null {
+  if (!CONNECTOR_HINT_GAP_KINDS.has(gap.kind)) {
+    return "Next step";
   }
-  const retryable =
-    typeof gap.recovery_hint?.retryable === "boolean"
-      ? ` · ${gap.recovery_hint.retryable ? "retryable" : "not retryable"}`
-      : "";
-  return `${formatGapReason(action)}${retryable}`;
+  const action = gap.recovery_hint?.action;
+  return action && action !== "unknown" ? "connector suggests" : null;
 }
 
 export function normalizeKnownGaps(raw: unknown): KnownGap[] {

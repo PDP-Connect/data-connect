@@ -17,7 +17,7 @@ import type {
   SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
 
-const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/instance-runtime-test";
+const CONNECTOR_ID = "instance-runtime-test";
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
   name: "Instance Runtime Test",
@@ -40,6 +40,7 @@ function createSchedulerStore(): SchedulerStore {
         connector_instance_id: record.connector_instance_id ?? record.connector_id,
         created_at: record.created_at,
         enabled: record.enabled,
+        generation: "",
         interval_seconds: record.interval_seconds,
         jitter_seconds: record.jitter_seconds,
         updated_at: record.updated_at,

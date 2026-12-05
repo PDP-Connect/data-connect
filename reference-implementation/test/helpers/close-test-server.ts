@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { startServer } from "../../server/index.ts";
+import { drainConnectorInstanceIndexWork } from "../../server/records.ts";
 
 type HttpServer = {
   close: (callback: (error?: Error) => void) => void;
@@ -53,17 +54,26 @@ async function closeOnce(server: TestServer): Promise<void> {
   errors.push(...(await runOperations([() => closeHttpServer(server.asServer), () => closeHttpServer(server.rsServer)])));
   errors.push(
     ...(await runOperations([
+      // Closing the RS aborts this startup reconciler. Wait for its final
+      // storage writes before a caller can truncate or close the database.
+      () => server.startupConnectorInstallReconciliationDone,
       // After stop(), refresh() queues a no-op restart behind any in-flight
       // refresh, so awaiting it waits for that refresh to finish.
       () => server.schedulerManager?.refresh(),
       () => server.manifestReconciliationDone,
       () => server.postgresSemanticHnswMaintenanceDone,
+      () => server.postgresRelationKeyIndexMaintenanceDone,
+      () => server.postgresRunHistoryIndexMaintenanceDone,
       () => server.startupBackfillDone,
       () => server.startupRunHistoryBackfillDone,
       () => server.startupSummaryEvidenceSweepDone,
     ]))
   );
   errors.push(...(await runOperations([() => server.stopClientEventDeliveryWorker()])));
+  // Ingest acknowledges canonical rows before its derived-index job finishes.
+  // Stop every producer and listener first, then wait for those detached jobs
+  // before a test closes or truncates the shared storage.
+  errors.push(...(await runOperations([() => drainConnectorInstanceIndexWork()])));
   if (errors.length > 0) {
     throw new AggregateError(errors, "test server teardown failed");
   }
@@ -78,7 +88,7 @@ function flattenErrors(error: unknown): unknown[] {
   return error instanceof AggregateError ? error.errors.flatMap(flattenErrors) : [error];
 }
 
-async function closeHttpServer(server: HttpServer): Promise<void> {
+export async function closeHttpServer(server: HttpServer): Promise<void> {
   const errors: unknown[] = [];
   for (const closeConnections of [server.closeIdleConnections, server.closeAllConnections]) {
     if (!closeConnections) continue;

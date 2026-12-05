@@ -1,0 +1,337 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Reads the console's page files the way the grammar checks need them (grammar.invariants.test.ts):
+ * every `page.tsx`, the `.tsx` files each page reaches through its imports, and counts of the
+ * things GRAMMAR.md says a page file must not do for itself. Source-level on purpose: it runs in
+ * the unit tests, with no server and no browser.
+ */
+
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import {
+  createSourceFile,
+  isArrowFunction,
+  isBlock,
+  isBreakStatement,
+  isCallExpression,
+  isConditionalExpression,
+  isContinueStatement,
+  isFunctionDeclaration,
+  isFunctionExpression,
+  isIdentifier,
+  isIfStatement,
+  isJsxAttribute,
+  isJsxElement,
+  isJsxOpeningElement,
+  isJsxSelfClosingElement,
+  isObjectLiteralExpression,
+  isPropertyAssignment,
+  isReturnStatement,
+  isSwitchStatement,
+  isThrowStatement,
+  isVariableStatement,
+  type JsxAttribute,
+  type JsxOpeningLikeElement,
+  type Node,
+  ScriptKind,
+  ScriptTarget,
+  type SourceFile,
+  type Statement,
+} from "typescript";
+
+export const SRC = resolve(dirname(new URL(import.meta.url).pathname), "..", "..", "..");
+export const APP = join(SRC, "app");
+const TEST_FILE = /\.test\./;
+const SOURCE_EXTENSION = /\.(?:ts|tsx|css)$/;
+
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
+}
+
+/** Every page, as its path under `src/app` ("(console)/settings/page.tsx"). */
+export function pages(): string[] {
+  return walk(APP)
+    .filter((path) => path.endsWith("/page.tsx"))
+    .map((path) => relative(APP, path))
+    .sort();
+}
+
+/** The shapes themselves and the shell: they draw the grammar, so they are not page content. */
+const NOT_PAGE_CONTENT = /components\/(page-kinds|row|steps|record-row|state-mark|copy-field|recordroom-shell-with-palette|shell|server-unreachable|server-unreachable-view|live-provider|dashboard-palette-provider|command-palette|technical-details-link|server-unreachable-restart-button)\.tsx$/;
+
+function resolveImport(from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith("@/")) base = join(SRC, spec.slice(2));
+  else if (spec.startsWith(".")) base = resolve(dirname(from), spec);
+  else return null;
+  for (const candidate of [base, `${base}.tsx`, join(base, "index.tsx")]) {
+    if (candidate.endsWith(".tsx") && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+const IMPORT = /(?:import|export)\s[^"']*?from\s+["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
+
+/** The `.tsx` files a page reaches inside `src`, the page itself first, as absolute paths. */
+export function reach(page: string): string[] {
+  const seen = new Set<string>();
+  const stack = [join(APP, page)];
+  while (stack.length) {
+    const file = stack.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const match of readFileSync(file, "utf8").matchAll(IMPORT)) {
+      const next = resolveImport(file, match[1] ?? match[2] ?? "");
+      if (next && !NOT_PAGE_CONTENT.test(next)) stack.push(next);
+    }
+  }
+  return [...seen];
+}
+
+/** A technical page (the target of "Technical details") may fold raw answers; nothing else may. */
+export function isTechnicalFile(file: string): boolean {
+  return /\/technical\//.test(file) || /technical-page\.tsx$/.test(file) || /<TechnicalPage\b/.test(readFileSync(file, "utf8"));
+}
+
+const count = (source: string, pattern: RegExp) => (source.match(pattern) ?? []).length;
+
+export const PATTERNS = {
+  /** A margin, padding, gap or space utility: the page spacing itself. */
+  ownSpacing: /\b(?:-?m[trblxy]?|p[trblxy]?|gap(?:-[xy])?|space-[xy])-(?:\d|\[|px\b)/g,
+  /** A font size utility or a type-scale class: the page sizing its own type. */
+  ownFontSize: /\btext-(?:\[\d+(?:\.\d+)?(?:px|rem)\]|\[length:[^\]]*\]|(?:xs|sm|base|lg|xl|2xl|3xl)\b)|\bpdpp-(?:heading|title|caption|body|display|lede|eyebrow)\b/g,
+  /** A list drawn without Row: a divided list, a table, the old DataList, the old source row. */
+  listWithoutRow: /\bdivide-y\b|<table\b|<Table\b|<DataList\b|\brr-s-row\b/g,
+  fold: /<details\b/g,
+  /** A text node that starts with "!" (a typed warning mark). */
+  bang: />\s*!\s|aria-label="Needs attention">!/g,
+  /** An emoji in the source: emoji presentation, the U+1Fxxx planes, or the warning sign. */
+  emoji: /\p{Emoji_Presentation}|[\u{1F000}-\u{1FAFF}]|\u26A0/gu,
+} as const;
+
+/** Dialog popups: what they hold is a screen of its own, drawn over the page. */
+const OVERLAY_TAGS = new Set(["DialogPopup", "IcDialogPopup"]);
+
+type Screens = { base: number; overlays: number[] };
+
+function declaredFunctions(parsed: SourceFile): Map<string, Node> {
+  const functions = new Map<string, Node>();
+  parsed.forEachChild((node) => {
+    if (isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node);
+    if (isVariableStatement(node)) {
+      for (const declaration of node.declarationList.declarations) {
+        const init = declaration.initializer;
+        if (isIdentifier(declaration.name) && init && (isArrowFunction(init) || isFunctionExpression(init))) {
+          functions.set(declaration.name.text, init);
+        }
+      }
+    }
+  });
+  return functions;
+}
+
+const tagName = (element: JsxOpeningLikeElement) => element.tagName.getText();
+
+function attribute(element: JsxOpeningLikeElement, name: string): JsxAttribute | undefined {
+  return element.attributes.properties.find((property): property is JsxAttribute => isJsxAttribute(property) && property.name.getText() === name);
+}
+
+/** A grammar `Button` with `tone="filled"` or no tone (the default is filled), or a brand `IcButton` with no variant. A tone chosen by an expression that can be "filled" counts as one. */
+function isFilledButtonElement(element: JsxOpeningLikeElement): boolean {
+  const name = tagName(element);
+  if (name === "IcButton") {
+    const variant = attribute(element, "variant");
+    return !variant || /"(?:default|human)"/.test(variant.getText());
+  }
+  if (name === "Button" || name === "PendingButton") {
+    const tone = attribute(element, "tone");
+    return !tone || /"filled"/.test(tone.getText());
+  }
+  return false;
+}
+
+/** `buttonClass({ ..., tone: "filled" })`: a link or native button drawn as a filled button. */
+function isFilledButtonClass(node: Node): boolean {
+  if (!isCallExpression(node) || node.expression.getText() !== "buttonClass") return false;
+  const [options] = node.arguments;
+  if (!options || !isObjectLiteralExpression(options)) return false;
+  return options.properties.some((property) => isPropertyAssignment(property) && property.name.getText() === "tone" && /"filled"/.test(property.initializer.getText()));
+}
+
+/**
+ * The filled buttons one file draws, as what a person sees at once. Alternatives are not added up:
+ * the branches of a ternary or an `if`, and the cases of a `switch` (one step each), count as the
+ * largest one. A dialog popup is its own screen, so it is counted apart from the page behind it
+ * (`overlays`). A component of this file that is drawn once, inside such alternatives or a dialog
+ * popup, counts where it is drawn, not again as a file root. Everything else adds up, as it always did.
+ */
+export function filledButtonScreens(source: string): Screens {
+  const parsed = createSourceFile("screen.tsx", source, ScriptTarget.Latest, true, ScriptKind.TSX);
+  const functions = declaredFunctions(parsed);
+  const isComponent = (name: string) => functions.has(name) && /^[A-Z]/.test(name);
+
+  /** One pass over the file. A component in `inline` is counted where it is drawn; the others as file roots. */
+  function pass(inline: ReadonlySet<string>) {
+    const overlays: number[] = [];
+    const uses = new Map<string, { inPlace: number; elsewhere: number }>();
+    const drawing = new Set<string>();
+
+    /**
+     * What a run of statements shows on the paths that leave it (return, throw, break, continue) and on the
+     * paths that run on past its end (`null`: none do).
+     */
+    function flow(statements: readonly Statement[], inPlace: boolean): { leaving: number; continuing: number | null } {
+      let leaving = 0;
+      let continuing: number | null = 0;
+      for (const statement of statements) {
+        if (continuing === null) break;
+        const step = statementFlow(statement, inPlace);
+        leaving = Math.max(leaving, continuing + step.leaving);
+        continuing = step.continuing === null ? null : continuing + step.continuing;
+      }
+      return { continuing, leaving };
+    }
+
+    function statementFlow(statement: Statement, inPlace: boolean): { leaving: number; continuing: number | null } {
+      if (isReturnStatement(statement) || isThrowStatement(statement) || isBreakStatement(statement) || isContinueStatement(statement)) {
+        return { continuing: null, leaving: count(statement, inPlace) };
+      }
+      if (isBlock(statement)) return flow(statement.statements, inPlace);
+      if (isIfStatement(statement)) {
+        const test = count(statement.expression, inPlace);
+        const then = statementFlow(statement.thenStatement, true);
+        const otherwise = statement.elseStatement ? statementFlow(statement.elseStatement, true) : { continuing: 0, leaving: 0 };
+        const continuings = [then.continuing, otherwise.continuing].filter((value): value is number => value !== null);
+        return {
+          continuing: continuings.length === 0 ? null : test + Math.max(...continuings),
+          leaving: test + Math.max(then.leaving, otherwise.leaving),
+        };
+      }
+      return { continuing: count(statement, inPlace), leaving: 0 };
+    }
+
+    function count(node: Node, inPlace: boolean): number {
+      if (isJsxElement(node) && OVERLAY_TAGS.has(tagName(node.openingElement))) {
+        overlays.push(node.children.reduce((sum, child) => sum + count(child, true), 0));
+        return 0;
+      }
+      if (isConditionalExpression(node)) {
+        return count(node.condition, inPlace) + Math.max(count(node.whenTrue, true), count(node.whenFalse, true));
+      }
+      if (isIfStatement(node)) {
+        return count(node.expression, inPlace) + Math.max(count(node.thenStatement, true), node.elseStatement ? count(node.elseStatement, true) : 0);
+      }
+      if (isSwitchStatement(node)) {
+        // A clause that can finish without return, break or throw runs on into the next one, so what it
+        // shows there adds to what the next clause shows. Paths that leave the switch (return, throw,
+        // break, continue) end the step. Each clause therefore has two maxima: the paths that leave,
+        // and the paths that run on; only the second is carried into the next clause.
+        let leaving = 0;
+        let carried = 0;
+        for (const clause of node.caseBlock.clauses) {
+          const path = flow(clause.statements, true);
+          leaving = Math.max(leaving, carried + path.leaving);
+          carried = path.continuing === null ? 0 : carried + path.continuing;
+        }
+        return count(node.expression, inPlace) + Math.max(leaving, carried);
+      }
+      let own = isFilledButtonClass(node) ? 1 : 0;
+      if (isJsxSelfClosingElement(node) || isJsxOpeningElement(node)) {
+        if (isFilledButtonElement(node)) own += 1;
+        const name = tagName(node);
+        if (isComponent(name)) {
+          const seen = uses.get(name) ?? { elsewhere: 0, inPlace: 0 };
+          seen[inPlace ? "inPlace" : "elsewhere"] += 1;
+          uses.set(name, seen);
+          if (inline.has(name) && !drawing.has(name)) {
+            drawing.add(name);
+            own += count(functions.get(name) as Node, true);
+            drawing.delete(name);
+          }
+        }
+      }
+      let inner = 0;
+      node.forEachChild((child) => {
+        inner += count(child, inPlace);
+      });
+      return own + inner;
+    }
+
+    let base = 0;
+    parsed.forEachChild((node) => {
+      const name = isFunctionDeclaration(node)
+        ? node.name?.text
+        : isVariableStatement(node)
+          ? node.declarationList.declarations.map((declaration) => declaration.name.getText()).find((declared) => functions.has(declared))
+          : undefined;
+      if (name && inline.has(name)) return;
+      base += count(node, false);
+    });
+    return { base, overlays, uses };
+  }
+
+  // A component moves to where it is drawn when it is drawn once, inside an alternative, a dialog
+  // popup or another such component. Uses inside a moved component are in place too, so repeat.
+  let inline: ReadonlySet<string> = new Set();
+  for (let round = 0; round < functions.size + 1; round += 1) {
+    const { uses } = pass(inline);
+    const next = new Set([...uses].filter(([, seen]) => seen.elsewhere === 0 && seen.inPlace === 1).map(([name]) => name));
+    if (next.size === inline.size && [...next].every((name) => inline.has(name))) break;
+    inline = next;
+  }
+  const { base, overlays } = pass(inline);
+  return { base, overlays };
+}
+
+/** Filled buttons shown at once in one file (see `filledButtonScreens`). */
+export function filledButtons(source: string): number {
+  const { base, overlays } = filledButtonScreens(source);
+  return Math.max(base, ...overlays);
+}
+
+export type PageCounts = {
+  ownSpacing: number;
+  ownFontSize: number;
+  listWithoutRow: number;
+  fold: number;
+  filledButtons: number;
+};
+
+/** What one page and the files it reaches do for themselves. Folds on technical files do not count. */
+export function pageCounts(page: string): PageCounts {
+  const totals: PageCounts = { filledButtons: 0, fold: 0, listWithoutRow: 0, ownFontSize: 0, ownSpacing: 0 };
+  let pageFilled = 0;
+  const overlayFilled: number[] = [];
+  for (const file of reach(page)) {
+    const source = readFileSync(file, "utf8");
+    totals.ownSpacing += count(source, PATTERNS.ownSpacing);
+    totals.ownFontSize += count(source, PATTERNS.ownFontSize);
+    totals.listWithoutRow += count(source, PATTERNS.listWithoutRow);
+    if (!isTechnicalFile(file)) totals.fold += count(source, PATTERNS.fold);
+    const screens = filledButtonScreens(source);
+    pageFilled += screens.base;
+    overlayFilled.push(...screens.overlays);
+  }
+  totals.filledButtons = Math.max(pageFilled, ...overlayFilled);
+  return totals;
+}
+
+/** Whether the page is drawn by one of the four page kinds. */
+export function usesPageKind(page: string): boolean {
+  return reach(page).some((file) => /<(?:ListPage|ThingPage|TaskPage|CheckPage|TechnicalPage|DocumentPage)\b/.test(readFileSync(file, "utf8")));
+}
+
+/** Every `.tsx` file under `src/app` that is not a test. */
+export function appFiles(): string[] {
+  return walk(APP).filter((path) => path.endsWith(".tsx") && !/\.test\./.test(path));
+}
+
+/** The console's authored TS, TSX and CSS, excluding test and generated files. */
+export function sourceFiles(): string[] {
+  return walk(SRC).filter((path) => SOURCE_EXTENSION.test(path) && !TEST_FILE.test(path));
+}

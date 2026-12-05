@@ -34,6 +34,7 @@
  */
 
 import type { SetDescriptor } from "./set-descriptor.ts";
+import { startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-day.ts";
 
 /**
  * The timezone the chart buckets in. UTC, to MATCH the live feed's day-grouping
@@ -43,6 +44,10 @@ import type { SetDescriptor } from "./set-descriptor.ts";
  * `date_trunc` day key equals the feed's. Changing the feed's grouping tz
  * REQUIRES changing this constant in lockstep (the design's "they must match"
  * invariant). See design §4.3.
+ *
+ * It is now only the DEFAULT zone of the pure helpers here: the console passes the
+ * viewer's own zone to the bucket query, the labels and the brush, because the feed
+ * groups days in the viewer's zone and every day boundary the person sees must agree.
  */
 export const BUCKET_TIME_ZONE = "UTC";
 
@@ -73,14 +78,16 @@ export interface BucketSeries {
    * undercount. (design §2 partial-source / §4.1 partial.)
    */
   partial: boolean;
-  /** Sum of all bucket counts = the true total in scope. */
+  /** Every record in scope, including the ones in `unplaced`. */
   total: number;
+  /** How many records have a time that cannot be read, so they are in no bar (the total minus the bars). Absent when none. */
+  unplaced?: number;
 }
 
 /** A single per-stream aggregate group list (the server `group_by_time` groups). */
 export interface AggregateGroup {
   count: number;
-  /** ISO bucket-start key (`YYYY-MM-DD` for day/week/month, `…THH:MM` for hour), or null. */
+  /** ISO bucket-start key (`YYYY-MM-DD` for day/week/month, `…THH:MM:SS±HH:MM` for hour), or null. */
   key: string | null;
 }
 
@@ -147,7 +154,10 @@ export function bucketKeyForDisplayAt(
   return bucketKeyForMs(ms, granularity);
 }
 
-/** The bucket KEY for a UTC instant (ms) at `granularity`. */
+/**
+ * The bucket KEY for a UTC instant (ms) at `granularity`. Hour keys use the
+ * server's UTC form (`…THH:00:00+00:00`).
+ */
 export function bucketKeyForMs(ms: number, granularity: BucketGranularity): string {
   const d = new Date(ms);
   const y = d.getUTCFullYear();
@@ -155,7 +165,7 @@ export function bucketKeyForMs(ms: number, granularity: BucketGranularity): stri
   const day = d.getUTCDate();
   switch (granularity) {
     case "hour":
-      return `${iso10(ms)}T${pad2(d.getUTCHours())}:00`;
+      return `${iso10(ms)}T${pad2(d.getUTCHours())}:00:00+00:00`;
     case "day":
       return iso10(ms);
     case "week": {
@@ -184,7 +194,8 @@ export function bucketKeyForMs(ms: number, granularity: BucketGranularity): stri
 /** Inclusive [startMs, endMs) UTC bounds of the bucket whose start key is `key`. */
 export function bucketBounds(key: string, granularity: BucketGranularity): { startMs: number; endMs: number } {
   if (granularity === "hour") {
-    const startMs = Date.parse(`${key}:00Z`);
+    // Hour keys carry their own offset (`…THH:MM:SS±HH:MM`), so they parse as-is.
+    const startMs = Date.parse(key);
     return { endMs: startMs + 3_600_000, startMs };
   }
   const startMs = Date.parse(`${key}T00:00:00Z`);
@@ -206,12 +217,6 @@ export function bucketBounds(key: string, granularity: BucketGranularity): { sta
     default:
       return { endMs: startMs + MS_PER_DAY, startMs };
   }
-}
-
-/** The key of the bucket immediately AFTER `key` (used to zero-fill the gaps). */
-function nextBucketKey(key: string, granularity: BucketGranularity): string {
-  const { endMs } = bucketBounds(key, granularity);
-  return bucketKeyForMs(endMs, granularity);
 }
 
 function iso10(ms: number): string {
@@ -241,22 +246,28 @@ function pad2(n: number): string {
  * on a time axis), but it is NOT silently absorbed into a neighbour.
  */
 export function deriveBucketSeries(sources: readonly AggregateSource[], granularity: BucketGranularity): BucketSeries {
-  const { counts, partial } = accumulateSourceCounts(sources, granularity);
-  const { buckets, total } = zeroFillBuckets(counts, granularity);
+  const { present, partial } = accumulateSourceCounts(sources, granularity);
+  const { buckets, total } = zeroFillBuckets(present, granularity);
   return { buckets, granularity, partial, total };
 }
 
 /**
- * Fan the per-stream aggregate group lists into ONE keyed count map (the union
- * total per bucket). A not-ok source contributes nothing (we never fabricate); a
+ * Fan the per-stream aggregate group lists into ONE count map keyed by bucket
+ * start instant (the union total per bucket). Keying by instant, not by key
+ * string, keeps a repeated DST fall-back hour (`01:00:00-04:00` and
+ * `01:00:00-05:00`) as two buckets and lets equal instants written with
+ * different offsets union. The first server key seen for an instant is kept.
+ * A not-ok source contributes nothing (we never fabricate); a
  * granularity-mismatched source is skipped (cannot union honestly). Either makes
- * the series `partial`. The null bucket is excluded (no axis position).
+ * the series `partial`. The null bucket is excluded (no axis position). An
+ * unparseable key is excluded too, and marks the series `partial` because its
+ * count is missing from the total.
  */
 function accumulateSourceCounts(
   sources: readonly AggregateSource[],
   granularity: BucketGranularity
-): { counts: Map<string, number>; partial: boolean } {
-  const counts = new Map<string, number>();
+): { present: Map<number, Bucket>; partial: boolean } {
+  const present = new Map<number, Bucket>();
   let partial = false;
   for (const source of sources) {
     if (!source.ok || source.granularity !== granularity) {
@@ -264,54 +275,79 @@ function accumulateSourceCounts(
       continue;
     }
     for (const group of source.groups) {
-      if (group.key !== null) {
-        counts.set(group.key, (counts.get(group.key) ?? 0) + group.count);
+      if (group.key === null) {
+        continue;
+      }
+      const { startMs, endMs } = bucketBounds(group.key, granularity);
+      if (Number.isNaN(startMs)) {
+        // A counted group the chart cannot place: the total would undercount silently.
+        partial = true;
+        continue;
+      }
+      const existing = present.get(startMs);
+      if (existing) {
+        existing.count += group.count;
+      } else {
+        present.set(startMs, { count: group.count, endMs, key: group.key, startMs });
       }
     }
   }
-  return { counts, partial };
+  return { present, partial };
 }
 
 /**
  * Materialize a contiguous, zero-filled bucket series from earliest to latest
- * present key (empty buckets present with count 0 — never omitted; design §4.2).
+ * present bucket (empty buckets present with count 0 — never omitted; design
+ * §4.2). Gaps are filled by instant from each present bucket's end, so filling
+ * never needs to rebuild the server's offset-bearing key.
  */
 function zeroFillBuckets(
-  counts: ReadonlyMap<string, number>,
+  present: ReadonlyMap<number, Bucket>,
   granularity: BucketGranularity
 ): { buckets: Bucket[]; total: number } {
-  const presentKeys = [...counts.keys()].sort();
+  const starts = [...present.keys()].sort((a, b) => a - b);
   const buckets: Bucket[] = [];
   let total = 0;
-  if (presentKeys.length === 0) {
-    return { buckets, total };
-  }
-  const lastKey = presentKeys.at(-1) as string;
-  let key = presentKeys[0] as string;
-  // Guard against an unbounded loop on a malformed key.
+  // Guard against an unbounded series.
   const guardMax = 10_000;
-  for (let guard = 0; guard < guardMax; guard += 1) {
-    const { startMs, endMs } = bucketBounds(key, granularity);
-    const count = counts.get(key) ?? 0;
-    total += count;
-    buckets.push({ count, endMs, key, startMs });
-    if (key === lastKey) {
+  for (let i = 0; i < starts.length && buckets.length < guardMax; i += 1) {
+    const bucket = present.get(starts[i] as number) as Bucket;
+    buckets.push(bucket);
+    total += bucket.count;
+    const nextStart = starts[i + 1];
+    if (nextStart === undefined) {
       break;
     }
-    key = nextBucketKey(key, granularity);
+    let gap = emptyBucketAt(bucket.endMs, granularity);
+    while (gap.endMs <= nextStart && buckets.length < guardMax) {
+      buckets.push(gap);
+      gap = emptyBucketAt(gap.endMs, granularity);
+    }
   }
   return { buckets, total };
+}
+
+/** An empty bucket that starts at the instant `startMs`. */
+function emptyBucketAt(startMs: number, granularity: BucketGranularity): Bucket {
+  const key =
+    granularity === "hour"
+      ? `${new Date(startMs).toISOString().slice(0, 19)}+00:00`
+      : bucketKeyForMs(startMs, granularity);
+  const { endMs } = bucketBounds(key, granularity);
+  return { count: 0, endMs, key, startMs };
 }
 
 // ── Brush ↔ canonical (since, until) round-trip (design §4.4) ────────────────
 
 /**
  * Map a contiguous run of selected buckets to the canonical `(since, until)`
- * pair, inclusive of the whole edge buckets (UTC):
- *   since = 00:00:00.000Z of the first bucket's start day
- *   until = 23:59:59.999Z of the last bucket's LAST day
- * so the window includes every record the bars count (no off-by-one boundary lie).
- * Returns empty strings for an empty selection (clears the filter).
+ * pair, as instants — the same shape the Date chip writes (`resolveCustomRange`):
+ *   since = the first bucket's start instant (inclusive)
+ *   until = the last bucket's end instant (exclusive)
+ * A bucket's bounds come from the server, which cut them on the person's calendar,
+ * so the window holds exactly the records the bars count whatever the zone (no
+ * off-by-one boundary lie). Returns empty strings for an empty selection (clears
+ * the filter).
  */
 export function barsToRange(selected: readonly Bucket[]): { since: string; until: string } {
   if (selected.length === 0) {
@@ -320,14 +356,7 @@ export function barsToRange(selected: readonly Bucket[]): { since: string; until
   const sorted = [...selected].sort((a, b) => a.startMs - b.startMs);
   const first = sorted[0] as Bucket;
   const last = sorted.at(-1) as Bucket;
-  // `since`: the calendar day of the first bucket's start (00:00:00 UTC).
-  const since = iso10(first.startMs);
-  // `until`: the LAST calendar day fully inside the last bucket = the day before
-  // the bucket's exclusive end. (For a day bucket this is the bucket's own day;
-  // for week/month it is the bucket's final day.) The Date chip / server treat
-  // `until` as inclusive-through-23:59:59.999 of that local day.
-  const until = iso10(last.endMs - 1);
-  return { since, until };
+  return { since: new Date(first.startMs).toISOString(), until: new Date(last.endMs).toISOString() };
 }
 
 /**
@@ -340,16 +369,21 @@ export function barsToRange(selected: readonly Bucket[]): { since: string; until
  *
  * Empty `since` AND empty `until` → no selection (the resting full-extent view).
  */
-export function rangeToSelectedBars(since: string, until: string, buckets: readonly Bucket[]): readonly number[] {
+export function rangeToSelectedBars(
+  since: string,
+  until: string,
+  buckets: readonly Bucket[],
+  timeZone: string = BUCKET_TIME_ZONE
+): readonly number[] {
   const hasSince = typeof since === "string" && since.length > 0;
   const hasUntil = typeof until === "string" && until.length > 0;
   if (!(hasSince || hasUntil)) {
     return [];
   }
-  // `since` is inclusive from 00:00:00.000 of its day; `until` is inclusive
-  // through 23:59:59.999 of its day. Build the window in UTC ms.
-  const sinceMs = hasSince ? startOfDayMs(since) : Number.NEGATIVE_INFINITY;
-  const untilMs = hasUntil ? endOfDayMs(until) : Number.POSITIVE_INFINITY;
+  // A bound with a time is an instant (`until` exclusive, as the chip and `barsToRange` write it); a bare
+  // date is a calendar day in `timeZone`, whole.
+  const sinceMs = hasSince ? sinceInstantMs(since, timeZone) : Number.NEGATIVE_INFINITY;
+  const untilMs = hasUntil ? untilInclusiveMs(until, timeZone) : Number.POSITIVE_INFINITY;
   const out: number[] = [];
   for (let i = 0; i < buckets.length; i += 1) {
     const b = buckets[i] as Bucket;
@@ -362,16 +396,16 @@ export function rangeToSelectedBars(since: string, until: string, buckets: reado
   return out;
 }
 
-function startOfDayMs(isoDate: string): number {
-  // Accept either `yyyy-mm-dd` or a full ISO; normalize to the UTC day start.
-  const day = isoDate.slice(0, 10);
-  const ms = Date.parse(`${day}T00:00:00.000Z`);
+const BARE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function sinceInstantMs(since: string, timeZone: string): number {
+  const ms = BARE_DAY.test(since) ? startOfZoneDayMs(since, timeZone) : Date.parse(since);
   return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
 }
 
-function endOfDayMs(isoDate: string): number {
-  const day = isoDate.slice(0, 10);
-  const ms = Date.parse(`${day}T23:59:59.999Z`);
+/** The last millisecond the window includes: an instant `until` is exclusive, a bare day runs through its end. */
+function untilInclusiveMs(until: string, timeZone: string): number {
+  const ms = BARE_DAY.test(until) ? startOfNextZoneDayMs(until, timeZone) - 1 : Date.parse(until) - 1;
   return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
 }
 
@@ -445,50 +479,56 @@ export function chartCaption(_kind: SetDescriptor["kind"], granularity: BucketGr
   return `Records over time · ${GRANULARITY_LABEL[granularity]}`;
 }
 
-/** Human bucket label for a tooltip / aria-label (e.g. "Mon, May 3, 2026" or the hour). */
-const TOOLTIP_DAY_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: BUCKET_TIME_ZONE,
-  weekday: "short",
-  year: "numeric",
-});
-const TOOLTIP_MONTH_FMT = new Intl.DateTimeFormat("en-US", {
-  month: "long",
-  timeZone: BUCKET_TIME_ZONE,
-  year: "numeric",
-});
-const TOOLTIP_HOUR_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  hour: "numeric",
-  month: "short",
-  timeZone: BUCKET_TIME_ZONE,
-});
-/** Just the 4-digit calendar year (e.g. "2019") for a year bucket. */
-const TOOLTIP_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
-  timeZone: BUCKET_TIME_ZONE,
-  year: "numeric",
-});
+/** Human bucket label for a tooltip / aria-label (e.g. "Mon, May 3, 2026" or the hour), in the person's zone. */
+interface LabelFormats {
+  day: Intl.DateTimeFormat;
+  hour: Intl.DateTimeFormat;
+  month: Intl.DateTimeFormat;
+  monthNumber: Intl.DateTimeFormat;
+  year: Intl.DateTimeFormat;
+}
+
+const LABEL_FORMATS = new Map<string, LabelFormats>();
+
+function labelFormats(timeZone: string): LabelFormats {
+  let formats = LABEL_FORMATS.get(timeZone);
+  if (!formats) {
+    formats = {
+      day: new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone, weekday: "short", year: "numeric" }),
+      hour: new Intl.DateTimeFormat("en-US", { day: "numeric", hour: "numeric", month: "short", timeZone }),
+      month: new Intl.DateTimeFormat("en-US", { month: "long", timeZone, year: "numeric" }),
+      monthNumber: new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone }),
+      year: new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" }),
+    };
+    LABEL_FORMATS.set(timeZone, formats);
+  }
+  return formats;
+}
 
 /** Human label for a bucket, by granularity. Used in tooltip + per-bar aria-label. */
-export function bucketLabel(bucket: Bucket, granularity: BucketGranularity): string {
+export function bucketLabel(
+  bucket: Bucket,
+  granularity: BucketGranularity,
+  timeZone: string = BUCKET_TIME_ZONE
+): string {
   const at = new Date(bucket.startMs);
+  const formats = labelFormats(timeZone);
   switch (granularity) {
     case "hour":
-      return TOOLTIP_HOUR_FMT.format(at);
+      return formats.hour.format(at);
     case "month":
-      return TOOLTIP_MONTH_FMT.format(at);
+      return formats.month.format(at);
     case "week":
-      return `Week of ${TOOLTIP_DAY_FMT.format(at)}`;
+      return `Week of ${formats.day.format(at)}`;
     case "quarter": {
-      // "Q1 2019" — quarter derived from the UTC month (0-based) of the bucket start.
-      const quarter = Math.floor(at.getUTCMonth() / 3) + 1; // 1..4
-      return `Q${quarter} ${at.getUTCFullYear()}`;
+      // "Q1 2019" — quarter derived from the month (1..12) of the bucket start in the person's zone.
+      const quarter = Math.floor((Number(formats.monthNumber.format(at)) - 1) / 3) + 1; // 1..4
+      return `Q${quarter} ${formats.year.format(at)}`;
     }
     case "year":
-      // "2019" — never the old "January 2019" mislabel from TOOLTIP_MONTH_FMT.
-      return TOOLTIP_YEAR_FMT.format(at);
+      // "2019" — never the old "January 2019" mislabel from the month format.
+      return formats.year.format(at);
     default:
-      return TOOLTIP_DAY_FMT.format(at);
+      return formats.day.format(at);
   }
 }

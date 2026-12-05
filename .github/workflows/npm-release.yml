@@ -90,6 +90,12 @@ jobs:
           node-version: "24.22.1"
           cache: npm
 
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+
       - name: Install dependencies
         run: npm ci
 
@@ -171,6 +177,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # mcp-server's artifact receipt binds a merge-base with a fixed
+          # commit, which a shallow clone does not have.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
@@ -178,6 +187,12 @@ jobs:
         with:
           node-version: "24.22.1"
           cache: npm
+
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
         run: npm ci
@@ -300,6 +315,12 @@ jobs:
           node-version: "24.22.1"
           cache: npm
 
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+
       - name: Install dependencies
         run: npm ci
 
@@ -415,6 +436,12 @@ jobs:
         with:
           node-version: "24.22.1"
           cache: npm
+
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
         run: npm ci

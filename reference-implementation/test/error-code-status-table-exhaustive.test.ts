@@ -51,6 +51,8 @@ const EXPECTED_CODE_TO_STATUS = {
   connection_run_active: 409,
   connection_tombstoned: 409,
   connector_in_use: 409,
+  connector_source_identity_collision: 409,
+  connector_source_identity_refused: 409,
   connector_run_active: 409,
   connector_instance_busy: 503,
   // The three config-revision codes. `stale_write` is a propose() whose
@@ -114,6 +116,7 @@ const EXPECTED_CODE_TO_STATUS = {
   provider_pressure_cooldown: 425,
   query_not_found: 404,
   resource_limit: 413,
+  resource_unconfigured: 503,
   run_already_active: 409,
   run_not_writable: 409,
   run_owner_mismatch: 403,

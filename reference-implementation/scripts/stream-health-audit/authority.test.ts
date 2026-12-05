@@ -504,7 +504,6 @@ test("accepts canonical RI producer reasons but rejects unknown reasons", () => 
     "credentials_required",
     "collection_succeeded_import_complete",
     "coverage_complete_unfillable_accounted",
-    "coverage_unknown_stale_collector",
     "credentials_not_applicable_file_import",
     "freshness_not_applicable_complete",
     "projection_superseded_by_definition_change",
@@ -1894,13 +1893,13 @@ test("the DOM parser fails closed instead of resolving when a rendered source ro
 
 test("the DOM parser recognizes source identities, pagination, empty state, and unresolved auth/loading", () => {
   const resolved = parseOwnerSourcesDom(
-    '<a data-pdpp-source-row="c1" data-pdpp-source-scope="active" href="/sources/c1">one</a><a class="rr-s-stream-row" data-connection-id="c1" data-pdpp-stream-row="true" data-stream-name="messages" href="/explore?connection=c1&amp;stream=messages">messages</a><a href="/sources?page_cursor=next">Next</a>'
+    '<a data-pdpp-source-row="c1" data-pdpp-source-scope="active" href="/sources/c1">one</a><a class="rr-s-stream-row" data-connection-id="c1" data-pdpp-stream-row="true" data-stream-name="messages" href="/explore?connection=c1&amp;stream=messages">messages</a><a href="/data-sources?page_cursor=next">Next</a>'
   );
   assert.equal(resolved.resolved, true);
   assert.deepEqual(resolved.connectionIds, ["c1"]);
   assert.deepEqual(resolved.sourceScopes, [{ connectionId: "c1", scope: "active" }]);
   assert.deepEqual(resolved.streamKeys, [{ connectionId: "c1", stream: "messages" }]);
-  assert.deepEqual(resolved.nextPageHrefs, ["/sources?page_cursor=next"]);
+  assert.deepEqual(resolved.nextPageHrefs, ["/data-sources?page_cursor=next"]);
 
   assert.equal(parseOwnerSourcesDom('<div data-testid="sources-empty">No sources</div>').resolved, true);
   assert.equal(parseOwnerSourcesDom('<a href="/sources/c1">unrelated documentation</a>').resolved, false);

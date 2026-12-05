@@ -32,6 +32,7 @@
  * only the reported path distinguishes the two.
  */
 
+import { configuredPostgresRestoreUrl, configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -55,7 +56,7 @@ const { Client } = pg;
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(__dirname);
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated";
 
 /**
@@ -155,7 +156,7 @@ test("runner refuses a database name collision without dropping the existing dat
   timeout: 600_000,
 }, async () => {
   const baseUrl = POSTGRES_URL as string;
-  const restoreUrl = process.env.PDPP_TEST_POSTGRES_RESTORE_URL as string;
+  const restoreUrl = configuredPostgresRestoreUrl as string;
   assert.ok(restoreUrl);
   const target = "test/device-ingest-reservation-migration.test.ts";
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes(target));
@@ -215,7 +216,7 @@ test(
   { skip: POSTGRES_SKIP, timeout: 600_000 },
   async () => {
     const baseUrl = POSTGRES_URL as string;
-    const restoreUrl = process.env.PDPP_TEST_POSTGRES_RESTORE_URL as string;
+    const restoreUrl = configuredPostgresRestoreUrl as string;
     assert.ok(restoreUrl, "this test drives the real runner, which requires PDPP_TEST_POSTGRES_RESTORE_URL");
 
     // Guard the premise: this must be a cold-required file, not merely one
@@ -278,6 +279,7 @@ test(
           database: string;
           file: string;
           path: string;
+          startupSchema: "cold" | "prebootstrapped";
         });
       for (const provision of provisionLines) {
         if (isDedicatedPostgresTestDatabaseName(provision.database)) {
@@ -298,6 +300,11 @@ test(
         "cold-bootstrap",
         `a cold-required file must be bootstrapped from scratch even though a template exists for this run; the runner reported ${JSON.stringify(record.path)}`
       );
+      assert.equal(
+        record.startupSchema,
+        "cold",
+        "a cold-required file must not receive the prebootstrapped-schema startup option"
+      );
       const eligibleRecord = provisionLines.find((entry) => entry.file === ELIGIBLE_TARGET);
       assert.ok(
         eligibleRecord,
@@ -307,6 +314,11 @@ test(
         eligibleRecord.path,
         "template-clone",
         `a template-eligible file must be cloned from the run's template; the runner reported ${JSON.stringify(eligibleRecord.path)}`
+      );
+      assert.equal(
+        eligibleRecord.startupSchema,
+        "prebootstrapped",
+        "only the template clone may opt out of repeating schema bootstrap"
       );
       assert.doesNotMatch(
         output,

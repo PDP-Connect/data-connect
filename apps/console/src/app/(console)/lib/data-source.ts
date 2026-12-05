@@ -23,6 +23,7 @@
  */
 
 import {
+  type AppAccess,
   type DatasetSummary,
   type DeploymentDiagnostics,
   type ExploreTimelinePage,
@@ -36,6 +37,7 @@ import {
   type ListResponse,
   listConnectorSummaries,
   listExploreTimeline,
+  listAppAccess,
   listGrants,
   listPendingApprovals,
   listRuns,
@@ -43,6 +45,9 @@ import {
   type PendingApproval,
   type RefConnectorIdentitySummariesResponse,
   type RefConnectorSummariesResponse,
+  removeAppAccess,
+  type RemoveAppAccessInput,
+  type RemoveAppAccessResult,
   type RunSummary,
   refSearch,
   type TimelineEnvelope,
@@ -73,6 +78,13 @@ import {
   type TimeBucketAggregate,
   type TimeBucketGranularity,
 } from "./rs-client.ts";
+
+export interface AppAccessDataSource {
+  listAppAccess: () => Promise<ListResponse<AppAccess>>;
+  removeAppAccess: (input: RemoveAppAccessInput) => Promise<RemoveAppAccessResult>;
+}
+
+export const liveAppAccessDataSource: AppAccessDataSource = { listAppAccess, removeAppAccess };
 
 export interface DashboardDataSource {
   /**
@@ -106,7 +118,7 @@ export interface DashboardDataSource {
   getStreamMetadata: (
     connectorId: string,
     stream: string,
-    opts?: { connectorInstanceId?: string | null }
+    opts?: { connectorInstanceId?: string | null; signal?: AbortSignal }
   ) => Promise<StreamMetadata>;
   getTraceTimeline: (traceId: string) => Promise<TimelineEnvelope | null>;
   isHybridRetrievalAdvertised: () => Promise<boolean>;
@@ -198,11 +210,20 @@ export interface DashboardDataSource {
     connectorId: string,
     stream: string,
     opts?: {
+      connectionId?: string | null;
       connectorInstanceId?: string | null;
       cursor?: string;
       count?: "estimated" | "exact" | "none";
+      /** Exact-match field filters, sent as `filter[field]=value`. */
+      filter?: Record<string, string>;
       limit?: number;
       order?: "asc" | "desc";
+      /** Range filters on declared range fields, sent as `filter[field][op]=value`: a date window is `{ [field]: { gte, lt } }`. */
+      range?: Record<string, { gt?: string; gte?: string; lt?: string; lte?: string }>;
+      /** Ends the request when aborted, so a read nobody is waiting for any more stops using the source. */
+      signal?: AbortSignal;
+      /** Sort by this field (the stream's declared cursor field), ascending. */
+      sort?: string;
       window?: "exact" | "none";
     }
   ) => Promise<RecordsPage>;
@@ -260,3 +281,15 @@ export const liveDashboardDataSource: DashboardDataSource = {
   searchRecordsSemantic,
   supportsExploreTimelineDirection: async () => process.env.PDPP_EXPLORE_TIMELINE_DIRECTION === "1",
 };
+
+export interface HistoryDataSource {
+  listSyncHistory: typeof import("./ref-client.ts").listSyncHistory;
+  listAppHistory: typeof import("./ref-client.ts").listAppHistory;
+}
+export const liveHistoryDataSource: HistoryDataSource = {
+  listSyncHistory: (input) => import("./ref-client.ts").then(client => client.listSyncHistory(input)),
+  listAppHistory: (input) => import("./ref-client.ts").then(client => client.listAppHistory(input)),
+};
+export function createHistoryPracticeDataSource(syncs: import("./ref-client.ts").SyncHistory, reads: import("./ref-client.ts").AppHistory): HistoryDataSource {
+  return { listSyncHistory: async () => structuredClone(syncs), listAppHistory: async () => structuredClone(reads) };
+}

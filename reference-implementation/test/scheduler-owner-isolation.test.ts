@@ -10,13 +10,14 @@
  * and child environment rather than a resolver stub.
  */
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -513,13 +514,7 @@ test("scheduler legacy marker probes use the representable default row on SQLite
   }
 });
 
-const RAW_POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
-const POSTGRES_URL = dedicatedPostgresTestUrl(RAW_POSTGRES_URL);
-if (RAW_POSTGRES_URL && !POSTGRES_URL) {
-  throw new Error(
-    "PDPP_TEST_POSTGRES_URL must target the dedicated loopback PostgreSQL test listener on 127.0.0.1:55447"
-  );
-}
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 let postgresDatabaseCounter = 0;
 function postgresDatabaseName(): string {

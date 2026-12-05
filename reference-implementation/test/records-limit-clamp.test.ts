@@ -38,6 +38,7 @@ import {
   queryRecords as queryRecordsUntyped,
 } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 // queryRecords/queryRecordsAcrossBindings are imported from checkJs:false
 // JS; their `manifest` parameters are inferred as exactly `null` from a
@@ -82,32 +83,35 @@ const STREAM = "messages";
 const INSTANCE_A = "cin_limit_clamp_account_a";
 const INSTANCE_B = "cin_limit_clamp_account_b";
 
-const manifest = {
-  capabilities: { human_interaction: [] },
-  connector_id: CONNECTOR_ID,
-  display_name: "Limit-clamp Test Connector",
-  manifest_uri: `https://sources.example/${CONNECTOR_ID}`,
-  protocol_version: "0.1.0",
-  streams: [
-    {
-      cursor_field: "received_at",
-      name: STREAM,
-      primary_key: ["id"],
-      schema: {
-        properties: {
-          id: { type: "string" },
-          received_at: { format: "date-time", type: "string" },
-          subject: { type: "string" },
+const manifest = withFixtureSourceDeclaration(
+  {
+    capabilities: { human_interaction: [] },
+    connector_id: CONNECTOR_ID,
+    display_name: "Limit-clamp Test Connector",
+    manifest_uri: `https://sources.example/${CONNECTOR_ID}`,
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        cursor_field: "received_at",
+        name: STREAM,
+        primary_key: ["id"],
+        schema: {
+          properties: {
+            id: { type: "string" },
+            received_at: { format: "date-time", type: "string" },
+            subject: { type: "string" },
+          },
+          required: ["id", "subject", "received_at"],
+          type: "object",
         },
-        required: ["id", "subject", "received_at"],
-        type: "object",
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
       },
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
-    },
-  ],
-  version: "1.0.0",
-};
+    ],
+    version: "1.0.0",
+  },
+  { sourceId: `https://sources.example/${CONNECTOR_ID}` }
+);
 
 const grant = {
   streams: [{ fields: ["id", "subject", "received_at"], name: STREAM }],
@@ -357,10 +361,9 @@ test("limit exactly at the maximum (100) is not treated as a clamp", async () =>
 // ─── multi-connection fan-in ─────────────────────────────────────────────────
 
 test("multi-connection fan-in surfaces a single deduplicated limit_clamped warning", async () => {
-  // Each per-binding query clamps and emits its own limit_clamped warning;
-  // appendUniqueWarning must collapse them to one row so a fan-in caller sees
-  // exactly one limit_clamped entry (alongside the existing partial_results
-  // warning), not one per connection.
+  // The clamp applies once to the combined page: the fan-in caller sees
+  // exactly one limit_clamped entry, not one per connection, and at most
+  // RECORDS_MAX_PAGE_LIMIT records in total.
   await withDualConnectionDb(80, async () => {
     const { bindings } = await resolveFanInBindings({
       authorizedInstanceIds: [INSTANCE_A, INSTANCE_B],
@@ -370,6 +373,8 @@ test("multi-connection fan-in surfaces a single deduplicated limit_clamped warni
     assert.equal(bindings.length, 2, "expected two active bindings to fan in");
 
     const response = await queryRecordsAcrossBindings(bindings, STREAM, grant, { limit: 500 }, manifest);
+    assert.equal(response.data.length, RECORDS_MAX_PAGE_LIMIT, "the clamp bounds the combined page");
+    assert.equal(response.has_more, true, "60 of the 160 records remain");
 
     const clampWarnings = (response.meta?.warnings ?? []).filter(
       (w) => w.code === CANONICAL_WARNING_CODES.LIMIT_CLAMPED

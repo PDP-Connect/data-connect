@@ -123,3 +123,47 @@ test("accepts a well-formed viewport event and rejects one missing a required fi
 	assert.equal(parsed.width, 390);
 	assertRejected({ type: "viewport", width: 390 });
 });
+
+test("accepts each Remote Surface keyboard payload the viewer sends", () => {
+	const payloads = [
+		// A physical key: the viewer always sends the held modifiers as a list.
+		{ action: "keydown", code: "KeyA", key: "a", modifiers: [], type: "keyboard" },
+		{ action: "keyup", code: "KeyA", key: "A", modifiers: ["Shift"], type: "keyboard" },
+		// A soft-keyboard special key: a bare X11 keysym (Ctrl+Backspace).
+		{ action: "keydown", keysym: 0xff_08, modifiers: ["Control"], type: "keyboard" },
+		// The full protocol shape, with a fractional DOMHighResTimeStamp.
+		{
+			action: "keypress",
+			code: "Enter",
+			key: "Enter",
+			keysym: 0xff_0d,
+			modifiers: ["Control", "Meta"],
+			timestamp: 1.5,
+			type: "keyboard",
+		},
+		// The Space bar's DOM key is a single space.
+		{ action: "keydown", key: " ", type: "keyboard" },
+	];
+	for (const payload of payloads) {
+		assert.deepEqual(parseReferenceWireInputPayload(payload), payload);
+	}
+});
+
+test("rejects a keyboard payload that names no key or a malformed modifier or keysym", () => {
+	const keydown = (extra: Record<string, unknown>) => ({ action: "keydown", type: "keyboard", ...extra });
+	for (const payload of [
+		keydown({}),
+		keydown({ key: "  " }),
+		keydown({ code: "\t", key: "" }),
+		keydown({ keysym: 0 }),
+		keydown({ keysym: 65_288.5 }),
+		keydown({ keysym: 0x20_00_00_00 }),
+		keydown({ key: "a", modifiers: 2 }),
+		keydown({ key: "a", modifiers: ["Hyper"] }),
+		keydown({ key: "a", modifiers: [{ name: "Shift" }] }),
+		// The CDP backend adds modifier bits, so a repeat would send a different chord.
+		keydown({ key: "a", modifiers: ["Control", "Control"] }),
+	]) {
+		assertRejected(payload);
+	}
+});

@@ -9,7 +9,7 @@ read directly.
 
 For filesystem-class local collectors, the device or host supervisor owns when a
 collector process runs. Use `launchd`, `systemd`, cron, or another local
-supervisor to decide cadence, retries, and host-level resource limits. The
+supervisor to decide how often it runs, when it tries again, and host-level resource limits. The
 reference server does not start arbitrary local processes or own a scheduler for
 these collectors.
 
@@ -179,7 +179,7 @@ data:
 npx -y @pdpp/local-collector setup \
   --base-url https://<reference-host> \
   --code <one-time-code> \
-  --connector claude_code \
+  --connector claude-code \
   --device-label "<host label>" \
   --sample 20
 ```
@@ -194,8 +194,8 @@ raw device token. `--sample 20` runs a bounded 20-record proof pass
 immediately after enrolling, so you get real evidence the pairing works
 before deciding to collect the full source; omit it to only enroll and save
 credentials. Add `--json` for machine-readable output. Connector ids are
-case-insensitive and hyphens normalize to underscores (`claude-code` ==
-`claude_code`).
+case-insensitive, and underscores normalize to hyphens (`claude_code` ==
+`claude-code`).
 
 Once `setup` has written a profile, `run --connection-id <id>` resolves
 device id/device token/connector from it automatically — see "Run" below.
@@ -249,7 +249,7 @@ PDPP_LOCAL_DEVICE_TOKEN=<device_token> \
 PDPP_CONNECTION_ID=<source_instance_id> \
 npx -y @pdpp/local-collector run \
   --base-url https://<reference-host> \
-  --connector claude_code
+  --connector claude-code
 ```
 
 Codex uses the same shape:
@@ -282,7 +282,7 @@ credential is revoked (or was already revoked); a network/server failure
 leaves local credentials in place so you can retry:
 
 ```bash
-npx -y @pdpp/local-collector logout --connector claude_code
+npx -y @pdpp/local-collector logout --connector claude-code
 ```
 
 If the server is unreachable or decommissioned, `--local-only` skips the
@@ -290,23 +290,26 @@ server call and deletes local credentials unconditionally — the device token
 then stays valid server-side until revoked some other way:
 
 ```bash
-npx -y @pdpp/local-collector logout --connector claude_code --local-only
+npx -y @pdpp/local-collector logout --connector claude-code --local-only
 ```
 
 ## Recover A Stalled Collector
 
-When the dashboard says a local collector needs attention, run the recovery
-command on the host that owns that collector. Use the `source_instance_id`
-shown in the dashboard's focused recovery panel; do not substitute the
-owner-facing `connector_instance_id` / `connection_id`.
+When the dashboard says DataConnect on a computer needs attention, run the
+recovery command on the computer that holds that data. Use the `source_instance_id`
+shown in the dashboard's recovery panel; do not substitute the
+`connector_instance_id` / `connection_id`.
 
 ```bash
-# Dry run: resolves the enrolled local profile and reports what would happen.
+# Preview: finds the saved profile for this source and shows what would happen. Changes nothing.
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id>
 
-# Apply: requeues failed uploads if present, then runs the collector once.
+# Apply: prepares uploads that can be sent again and starts recovery.
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id> --apply
 ```
+
+Recovery can run the collector several times. It stops when the saved work is
+clear, a run makes no progress, or it reaches the recovery limit.
 
 `recover` looks for a local collector profile matching that source instance
 under `${PDPP_LOCAL_COLLECTOR_PROFILE_DIR}` or
@@ -328,7 +331,7 @@ PDPP_LOCAL_DEVICE_TOKEN=<device_token> \
 PDPP_CONNECTION_ID=<source_instance_id> \
 pdpp-local-collector run \
   --base-url https://<reference-host> \
-  --connector claude_code
+  --connector claude-code
 ```
 
 The `@pdpp/cli` shim remains available for operators who have both packages
@@ -336,7 +339,7 @@ installed:
 
 ```bash
 # @pdpp/cli package, pdpp binary lazily resolves the installed @pdpp/local-collector package
-pdpp collector run --base-url https://<reference-host> --connector claude_code
+pdpp collector run --base-url https://<reference-host> --connector claude-code
 ```
 
 Prefer the direct `@pdpp/local-collector` command in onboarding because it
@@ -401,7 +404,7 @@ state/cache dir rather than a raw `/tmp` file:
 # Capture a run summary on a disk-backed path (not /tmp on a tmpfs host).
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/pdpp"
 mkdir -p "$STATE_DIR"
-pdpp-local-collector run --connector claude_code > "$STATE_DIR/last-run.json"
+pdpp-local-collector run --connector claude-code > "$STATE_DIR/last-run.json"
 ```
 
 The optional connector-protocol debug dump
@@ -604,8 +607,8 @@ Commands for the installed service:
 
 ```bash
 # systemd, running the globally installed @pdpp/local-collector binary
-systemctl enable --now pdpp-local-collector@claude_code.timer
-systemctl status pdpp-local-collector@claude_code.service
+systemctl enable --now pdpp-local-collector@claude-code.timer
+systemctl status pdpp-local-collector@claude-code.service
 ```
 
 #### Optional: surface a failed run on the host with `OnFailure=`
@@ -671,11 +674,11 @@ Example LaunchAgent:
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>fish.vivid.pdpp.local-collector.claude-code</string>
+  <string>com.example.pdpp.local-collector.claude-code</string>
   <key>ProgramArguments</key>
   <array>
     <string>/Users/<you>/.local/bin/pdpp-local-collector-run</string>
-    <string>claude_code</string>
+    <string>claude-code</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -692,9 +695,9 @@ Example LaunchAgent:
 Install and inspect:
 
 ```bash
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/fish.vivid.pdpp.local-collector.claude-code.plist"
-launchctl kickstart -k "gui/$(id -u)/fish.vivid.pdpp.local-collector.claude-code"
-launchctl print "gui/$(id -u)/fish.vivid.pdpp.local-collector.claude-code"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.example.pdpp.local-collector.claude-code.plist"
+launchctl kickstart -k "gui/$(id -u)/com.example.pdpp.local-collector.claude-code"
+launchctl print "gui/$(id -u)/com.example.pdpp.local-collector.claude-code"
 ```
 
 launchd has no per-job equivalent of systemd's `MemoryMax`/`MemorySwapMax`

@@ -183,6 +183,35 @@ const envelopeFixture = {
 };
 const fixtureSource = "fixture-source";
 
+test("canonical hashing rejects a non-JSON numeric value before returning a digest", () => {
+  assert.throws(() => hashCanonicalJson({ count: 1n }), {
+    message: /BigInt/u,
+    name: "TypeError",
+  });
+  assert.match(hashCanonicalJson({ count: "1" }), /^[a-f0-9]{64}$/u);
+});
+
+test("record normalization propagates a connector data read failure and accepts a corrected retry", () => {
+  const readFailure = new Error("could not read synthetic connector data");
+  const input = { ...envelopeFixture, sourceInstanceId: fixtureSource };
+  assert.throws(
+    () =>
+      buildLocalDeviceRecordEnvelope({
+        ...input,
+        record: {
+          ...input.record,
+          data: {
+            get id(): string {
+              throw readFailure;
+            },
+          },
+        },
+      }),
+    (error: unknown) => error === readFailure
+  );
+  assert.equal(buildLocalDeviceRecordEnvelope(input).record_key, "fixture-record");
+});
+
 test("local-device builders require a nonblank source instance identity", () => {
   const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
   const batchFixture = { ...envelopeFixture, records: [envelope] };
@@ -213,11 +242,15 @@ test("local-device batch identity agrees with every envelope", () => {
   assert.equal(valid.batch_seq, envelopeFixture.batchSeq);
   assert.equal(valid.connector_id, envelopeFixture.connectorId);
   assert.equal(valid.device_id, envelopeFixture.deviceId);
-  for (const mismatch of [{ batchId: "different-batch" }, { batchSeq: 2 }]) {
-    assert.throws(
-      () => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }),
-      /batch (?:batchId|batchSeq) must match every record envelope/u
-    );
+  for (const [mismatch, field] of [
+    [{ batchId: "different-batch" }, "batchId"],
+    [{ batchSeq: 2 }, "batchSeq"],
+    [{ connectorId: "different-connector" }, "connectorId"],
+    [{ deviceId: "different-device" }, "deviceId"],
+  ] as const) {
+    assert.throws(() => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }), {
+      message: `batch ${field} must match every record envelope`,
+    });
   }
   assert.equal(valid.body_hash, hashCanonicalJson([first]));
   assert.throws(
@@ -242,6 +275,65 @@ test("local-device builders keep a valid source identity byte-for-byte, includin
   });
   assert.equal(batch.source_instance_id, spaced);
   assert.equal(batch.body_hash, hashCanonicalJson([{ ...plain, source_instance_id: spaced }]));
+});
+
+test("local-device batch commits to envelope order and preserves that order on the wire", () => {
+  const first = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const second = buildLocalDeviceRecordEnvelope({
+    ...envelopeFixture,
+    record: { ...envelopeFixture.record, key: "second" },
+    sourceInstanceId: fixtureSource,
+  });
+  const build = (records: readonly (typeof first)[]) =>
+    buildLocalDeviceIngestBatchRequest({ ...envelopeFixture, records, sourceInstanceId: fixtureSource });
+  const forward = build([first, second]);
+  const reverse = build([second, first]);
+  assert.deepEqual(
+    forward.records.map((record) => record.record_key),
+    [first.record_key, "second"]
+  );
+  assert.deepEqual(
+    reverse.records.map((record) => record.record_key),
+    ["second", first.record_key]
+  );
+  assert.notEqual(forward.body_hash, reverse.body_hash);
+});
+
+test("envelope-only metadata changes the batch hash without leaking into records", () => {
+  const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const original = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [envelope],
+    sourceInstanceId: fixtureSource,
+  });
+  const changed = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [{ ...envelope, body_hash: `${envelope.body_hash}-changed` }],
+    sourceInstanceId: fixtureSource,
+  });
+  assert.deepEqual(changed.records, original.records);
+  assert.notEqual(changed.body_hash, original.body_hash);
+});
+
+test("an empty local-device batch has a stable hash and a real empty wire list", () => {
+  const batch = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [],
+    sourceInstanceId: fixtureSource,
+  });
+  assert.deepEqual(batch.records, []);
+  assert.equal(batch.body_hash, hashCanonicalJson([]));
+  assert.equal(batch.source_instance_id, fixtureSource);
+});
+
+test("canonical JSON keeps array order and serializes undefined array slots as null", () => {
+  // Built from entries so the keys stay out of order; canonicalJson must sort them.
+  const unsorted = Object.fromEntries([
+    ["z", 1],
+    ["a", 2],
+  ]);
+  assert.equal(canonicalJson([undefined, unsorted, null]), '[null,{"a":2,"z":1},null]');
+  assert.notEqual(hashCanonicalJson(["a", "b"]), hashCanonicalJson(["b", "a"]));
 });
 
 const localeEnvelope = {
@@ -282,6 +374,42 @@ for (const locale of ["da_DK.UTF-8", "cs_CZ.UTF-8"]) {
     assert.deepEqual(
       JSON.parse(english).terminal_facts.map((fact: { stream: string }) => fact.stream),
       ["aab", "b", "channels", "chats", "data"]
+    );
+  });
+}
+
+for (const locale of ["da_DK.UTF-8", "cs_CZ.UTF-8"]) {
+  test(`coverage fact (v2) bytes use code-unit order on ${locale} hosts`, () => {
+    const moduleUrl = new URL("./local-device-envelope.ts", import.meta.url).href;
+    const input = {
+      ...localeEnvelope,
+      terminal_facts: ["data", "chats", "b", "aab"].map((stream) => ({
+        scoped: false,
+        stores: ["data", "chats", "b", "aab"].map((store) => ({ status: "collected", store })),
+        stream,
+      })),
+      version: 2,
+    };
+    const run = (lang: string) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { canonicalTerminalRunCommitEnvelope } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(canonicalTerminalRunCommitEnvelope(${JSON.stringify(input)})));`,
+        ],
+        { encoding: "utf8", env: { ...process.env, LANG: lang, LC_ALL: lang } }
+      );
+    const english = run("en_US.UTF-8");
+    assert.equal(run(locale), english);
+    const facts = JSON.parse(english).terminal_facts;
+    assert.deepEqual(
+      facts.map((fact: { stream: string }) => fact.stream),
+      ["aab", "b", "chats", "data"]
+    );
+    assert.deepEqual(
+      facts[0].stores.map((entry: { store: string }) => entry.store),
+      ["aab", "b", "chats", "data"]
     );
   });
 }

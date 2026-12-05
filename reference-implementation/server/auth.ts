@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import {
@@ -38,8 +39,10 @@ import {
   clientAssertionIssuer,
   verifyPrivateKeyJwtClientAssertion,
 } from "./oauth-client-auth.ts";
+import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
-import { canonicalConnectorKey, canonicalConnectorKeyFromManifest, legacyLocalAliasMap } from "./connector-key.ts";
+import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
+import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
   resolveManifestSensitivity,
@@ -58,8 +61,11 @@ import {
 } from "./core-source-authorization.ts";
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
+  classifyGrantDeadline,
   derivePackageLifecycle,
+  hasLivePackageMember,
   deriveGrantLifecycle,
+  isGrantLive,
   type PackageMemberLifecycleInput,
 } from "./grant-lifecycle.ts";
 import {
@@ -71,15 +77,23 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
-import { REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
 import { buildGrantedAuthorizationDetail } from "./source-approved-authorization.ts";
-import { snapshotSourceDeclaration } from "./source-declaration.ts";
-import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "./source-declaration-legacy-collection.ts";
+import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
+import {
+  COLLECTION_PROFILE_URI,
+  retainDeclaredCollectionSourceIdentity,
+  snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest,
+} from "./source-declaration-legacy-collection.ts";
 import {
   type AcceptedSourceDeclarationRevisionStore,
   acceptedRevisionEvidenceReference,
@@ -108,6 +122,8 @@ import {
 
 interface AuthError extends Error {
   code?: string;
+  /** Set when the stored pending request cannot be read; the request can be denied but never approved. */
+  pending_request_damaged?: true;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -172,6 +188,7 @@ interface RawStreamSelection {
 }
 
 interface GrantSelection {
+  grant_version?: "0.1.0" | "0.2.0" | undefined;
   access_mode: string;
   client_claims?: unknown | undefined;
   purpose_code: string;
@@ -485,9 +502,11 @@ interface OwnerDeviceAuthRow extends DbRow {
   token_id: string | null;
   trace_id: string | null;
   user_code: string;
+  /** Wrong user codes typed against this request; the limit-th closes it. */
+  wrong_attempts?: number;
 }
 
-export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void;
+export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void | Promise<void>;
 
 export type AuthorizationDecisionFaultStage = "after_cas_before_event" | "after_event_before_commit";
 export type AuthorizationDecisionFaultHook = (stage: AuthorizationDecisionFaultStage) => void;
@@ -502,6 +521,12 @@ interface OwnerDeviceApprovalInput {
   deviceCode: string;
   expiresAt: string;
   faultHook?: OwnerDeviceApprovalFaultHook | undefined;
+  /**
+   * Insert `pendingSnapshot` as the pending row inside the approval
+   * transaction, so the request is never visible as pending.
+   */
+  insertPending?: boolean | undefined;
+  ownerSessionIdHash: string | null;
   pendingSnapshot: OwnerDeviceAuthRow;
   /**
    * Set for `REUSED_OWNER_BEARER_CLIENT_IDS`: approve with the subject's live
@@ -562,6 +587,8 @@ interface GrantIssuanceRow extends DbRow {
   client_id: string;
   consumed: boolean | number;
   expires_at: string | null;
+  /** `grants.expires_at` under the alias the issuance queries select. */
+  grant_expires_at?: string | null;
   grant_id: string;
   grant_json: string;
   scenario_id: string | null;
@@ -586,9 +613,13 @@ interface GrantRevocationRow extends DbRow {
 interface TokenIntrospectionRow extends DbRow {
   client_id: string | null;
   expires_at: string | null;
+  /** `grants.expires_at`; null means no expiry. */
+  grant_expires_at: string | null;
   grant_id: string | null;
   grant_json: string | null;
   grant_status: string | null;
+  owner_session_expires_at: number | string | null;
+  owner_session_id_hash: string | null;
   package_id: string | null;
   package_json: string | null;
   package_scenario_id: string | null;
@@ -696,7 +727,33 @@ interface OwnerDeviceAuthStore {
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
+  /**
+   * Count one wrong user code against a request, in one conditional update: it changes the row only while
+   * the row is pending, unexpired (by the server's clock, read after the row is locked) and under `limit`, and the `limit`-th wrong code moves it to expired in
+   * the same statement. Returns null when the row did not change (unknown, no longer pending, expired, or
+   * already out of attempts); otherwise whether this code closed the request.
+   */
+  recordWrongCode: (input: { approvalId: string; limit: number }) => MaybePromise<{ closed: boolean } | null>;
   updateLastPolled: (input: { deviceCode: string; polledAt: string }) => MaybePromise<StoreWriteResult>;
+}
+
+/**
+ * One window per owner for device user codes typed with no approval_id. Such a code names no request when it is
+ * wrong, so there is no request row to count it on; the owner's own row carries the count, in the database, so
+ * the bound holds across restarts and across every server process on the same database.
+ */
+interface OwnerDeviceCodeGuessStore {
+  /** Give back a place taken in the window that began at `windowStartedAt` (epoch seconds), if one is held. */
+  refund: (input: { ownerSubjectId: string; windowStartedAt: number }) => MaybePromise<void>;
+  /**
+   * Take one place with a single conditional upsert whose WHERE clause is the limit: the row changes only when
+   * the window has ended (a new window starts at one place) or fewer than `limit` places are taken. When
+   * refused, how many seconds remain in the window; otherwise the start of the window the place was taken in.
+   * Time is the database's own clock.
+   */
+  reserve: (input: { limit: number; ownerSubjectId: string; windowSeconds: number }) => MaybePromise<
+    { windowStartedAt: number } | { retryAfterSeconds: number }
+  >;
 }
 
 interface RegisteredClientStore {
@@ -910,11 +967,6 @@ async function pgExec(sql: string, params: unknown[] = []): Promise<{ changes: n
 }
 
 let configuredNativeManifest: DbRow | null = null;
-// Source of truth: connector-key.ts's legacyLocalAliasMap(). This used to be a
-// second, independently-maintained table here and had drifted (missing
-// google_takeout/apple_photos/google_messages) — see
-// docs/inbox/report-connector-knowledge-clusters-bc.md.
-const LEGACY_LOCAL_CONNECTOR_MANIFEST_ALIASES = new Map(Object.entries(legacyLocalAliasMap()));
 const PENDING_CONSENT_REQUEST_URI_PREFIX = "urn:pdpp:pending-consent:";
 const LEADING_SLASH_RE = /^\//;
 const TRAILING_SLASHES_RE = /\/+$/;
@@ -969,6 +1021,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
 ]);
 const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode"]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
+  "grant_version",
   "access_mode",
   "client_claims",
   "purpose_code",
@@ -1350,16 +1403,7 @@ export function parsePendingConsentRequestUri(requestUri: unknown): string | nul
   return deviceCode || null;
 }
 
-export function buildPendingConsentAuthorizationUrl(requestUri: string, opts: { baseUrl?: string } = {}): string {
-  const baseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
-  return `${baseUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`;
-}
-
-function defaultAsBaseUrl(): string {
-  const bindHost = process.env.PDPP_BIND_HOST?.trim() || "127.0.0.1";
-  const urlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
-  return `http://${urlHost}:${process.env.AS_PORT || "7662"}`;
-}
+export { buildPendingConsentAuthorizationUrl };
 
 export function configureNativeManifest(manifest: DbRow | null = null): void {
   configuredNativeManifest = manifest ? cloneJson(manifest) : null;
@@ -1595,6 +1639,19 @@ function buildClientDisplayFromRegistration(metadata: Partial<ClientMetadata> = 
   });
 }
 
+function retainCimdClientDisplay(grant: GrantEnvelope, registeredClient: RegisteredClient): void {
+  if (registeredClient.registration_mode !== "client_id_metadata_document") {
+    return;
+  }
+  const display = buildClientDisplayFromRegistration(registeredClient.metadata);
+  if (display) {
+    grant.client = {
+      ...grant.client,
+      client_display: Object.fromEntries(Object.entries(display).filter(([, value]) => value !== null)),
+    };
+  }
+}
+
 function applyRegisteredClientToPendingRequestClient(
   request: { client: PendingRequestClient },
   registeredClient: RegisteredClient
@@ -1675,6 +1732,7 @@ function isAbsoluteUriPurposeCode(value: unknown): boolean {
 }
 
 interface AuthorizationDetailInput extends Record<string, unknown> {
+  grant_version?: "0.1.0" | "0.2.0";
   access_mode: string;
   selection_preset?: string;
   streams?: RawStreamSelection[];
@@ -1834,6 +1892,7 @@ async function normalizeAuthorizationDetail(
   return {
     selection: {
       access_mode: detail.access_mode,
+      ...(detail.grant_version ? { grant_version: detail.grant_version } : {}),
       client_claims: detail.client_claims || undefined,
       purpose_code: detail.purpose_code as string,
       purpose_description: isNonEmptyString(detail.purpose_description) ? detail.purpose_description : undefined,
@@ -1949,6 +2008,50 @@ function normalizeParentPackageIdInput(value: unknown): string | null {
     invalidGrantInitiationRequest("parent_package_id must be a non-empty string when provided");
   }
   return value.trim();
+}
+
+/**
+ * The stored pending request as an object. Anything else is an `invalid_request` error flagged
+ * `pending_request_damaged`, so the consent route can still let the owner deny it.
+ */
+function parsePendingConsentRequest(paramsJson: unknown): Record<string, unknown> {
+  const damaged = (message: string): AuthError => {
+    const err = bindingError("invalid_request", message);
+    err.pending_request_damaged = true;
+    return err;
+  };
+  if (!isNonEmptyString(paramsJson)) {
+    throw damaged("Pending consent request payload is missing");
+  }
+  let request: unknown;
+  try {
+    request = JSON.parse(paramsJson);
+  } catch {
+    throw damaged("Pending consent request payload is not valid JSON");
+  }
+  if (!isRecord(request)) {
+    throw damaged("Pending consent request payload must be an object");
+  }
+  return request;
+}
+
+/**
+ * The stored pending request, or null when it is damaged: unreadable, or failing the same shape and
+ * binding checks that display, approve and deny apply (`describeStoredPendingRequest`). One
+ * definition of "damaged" for every reader of `pending_consents.params_json`.
+ */
+export function readPendingConsentRequest(paramsJson: unknown): Record<string, unknown> | null {
+  try {
+    const request = parsePendingConsentRequest(paramsJson);
+    describeStoredPendingRequest(request);
+    return request;
+  } catch {
+    return null;
+  }
+}
+
+export function isDamagedPendingRequestError(err: unknown): boolean {
+  return err instanceof Error && (err as AuthError).pending_request_damaged === true;
 }
 
 function isStagedBatchRequest(request: unknown): request is StagedBatchRequest {
@@ -2149,7 +2252,10 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   if (!isNonEmptyString(request.selection.access_mode)) {
     throw bindingError("invalid_request", "selection.access_mode is required");
   }
-  const selectedStreams = Array.isArray(request.selection.streams) ? request.selection.streams : [];
+  if (request.selection.streams !== undefined && !Array.isArray(request.selection.streams)) {
+    throw bindingError("invalid_request", "selection.streams must be an array");
+  }
+  const selectedStreams = request.selection.streams ?? [];
   for (const stream of selectedStreams) {
     if (!stream || typeof stream !== "object") {
       throw bindingError("invalid_request", "selection.streams entries must be objects");
@@ -2417,7 +2523,11 @@ function buildUnsupportedLegacyAuthorizationStateError(): AuthError {
 }
 
 function isUnsupportedLegacyGrantShape(grant: DbRow): boolean {
-  if (grant.version !== "0.1.0" || !isRecord(grant.source_declaration) || !Array.isArray(grant.streams)) {
+  if (
+    (grant.version !== "0.1.0" && grant.version !== "0.2.0") ||
+    !isRecord(grant.source_declaration) ||
+    !Array.isArray(grant.streams)
+  ) {
     return true;
   }
   return grant.streams.some(
@@ -2431,7 +2541,7 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
     throw bindingError(code, `Resolved grant is invalid: ${contractValidationMessage(validateResolvedGrantContract)}`);
   }
   const resolved = candidate as DbRow;
-  if (resolved.version !== "0.1.0") {
+  if (resolved.version !== "0.1.0" && resolved.version !== "0.2.0") {
     throw bindingError(code, "Resolved grant version is unsupported; fresh consent is required");
   }
   const streams = resolved.streams ?? [];
@@ -2440,6 +2550,10 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
     throw bindingError(code, "Resolved grant stream names must be unique");
   }
   for (const stream of streams) {
+    const fields = new Set(Array.isArray(stream.fields) ? stream.fields : []);
+    if (Object.keys(stream.filter_fields ?? {}).some((field) => !fields.has(field))) {
+      throw bindingError(code, "Filter fields must be granted");
+    }
     const constraint = isRecord(stream.time_constraint) ? stream.time_constraint : null;
     if (
       constraint &&
@@ -2804,6 +2918,10 @@ function buildOwnerDeviceApprovalSessionConflictError(): AuthError {
   });
 }
 
+function limitOwnerBearerExpiry(expiresAt: string, sessionExpiresAt: number | string): string {
+  return new Date(Math.min(Date.parse(expiresAt), Number(sessionExpiresAt) * 1000)).toISOString();
+}
+
 function requireOwnerDeviceApprovedSubject(row: OwnerDeviceAuthRow, subjectId: string): void {
   if (row.subject_id === subjectId) {
     return;
@@ -2846,9 +2964,13 @@ function requireDynamicClientSubject(registeredClient: RegisteredClient, subject
   return registeredClient;
 }
 
+/** Thrown inside the transaction to roll back a wrong-code count that arrived after the request's lifetime. */
+const EXPIRED_BEFORE_COUNT = Symbol("owner-device-expired-before-count");
+
 const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     withPostgresTransaction(async (client) => {
+      let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         await lockOwnerPasswordVerifierRevision(client);
         const verifier = (
@@ -2863,16 +2985,39 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         }
         if (input.authorizationFence.sessionIdHash !== undefined) {
           const session = (
-            await client.query<{ id_hash: string }>(
-              `SELECT id_hash FROM owner_sessions
-               WHERE id_hash = $1 AND subject_id = $2 AND revoked_at IS NULL AND expires_at > $3`,
+            await client.query<{ expires_at: number | string }>(
+              `SELECT expires_at FROM owner_sessions
+               WHERE id_hash = $1 AND subject_id = $2 AND revoked_at IS NULL AND expires_at > $3
+               FOR SHARE`,
               [input.authorizationFence.sessionIdHash, input.subjectId, Math.floor(Date.now() / 1000)]
             )
           ).rows[0];
           if (!session) throw buildOwnerDeviceApprovalSessionConflictError();
+          if (input.ownerSessionIdHash !== null) expiresAt = limitOwnerBearerExpiry(expiresAt, session.expires_at);
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
+      }
+      if (input.insertPending) {
+        const p = input.pendingSnapshot;
+        await client.query(
+          `INSERT INTO owner_device_auth(
+             device_code, user_code, client_id, status, interval_seconds,
+             created_at, expires_at, request_id, trace_id, scenario_id, approval_id
+           ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            p.device_code,
+            p.user_code,
+            p.client_id,
+            p.interval_seconds,
+            p.created_at,
+            p.expires_at,
+            p.request_id,
+            p.trace_id,
+            p.scenario_id,
+            p.approval_id,
+          ]
+        );
       }
       const existing = await client.query<OwnerDeviceAuthRow>(
         `SELECT *
@@ -2928,27 +3073,41 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         );
       }
       // The oauth_clients row lock above serializes approvals for this client.
+      if (input.ownerSessionIdHash !== null) {
+        await client.query(
+          `DELETE FROM tokens t
+           WHERE t.token_kind = 'owner' AND t.subject_id = $1 AND t.client_id = $2
+             AND t.owner_session_id_hash IS NOT NULL
+             AND (t.revoked OR t.expires_at <= $3 OR NOT EXISTS (
+               SELECT 1 FROM owner_sessions s
+               WHERE s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id
+                 AND s.revoked_at IS NULL AND s.expires_at > $4
+             ))`,
+          [input.subjectId, input.clientId, nowIso(), Math.floor(Date.now() / 1000)]
+        );
+      }
       const reusedTokenId = input.reuseLiveTokenExpiringAfter
         ? ((
             await client.query<{ token_id: string }>(
               `SELECT token_id FROM tokens
                WHERE token_kind = 'owner' AND subject_id = $1 AND client_id = $2
                  AND revoked = FALSE AND expires_at > $3
+                 AND owner_session_id_hash IS NOT DISTINCT FROM $4::text
                ORDER BY expires_at DESC
                LIMIT 1`,
-              [input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter]
+              [input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter, input.ownerSessionIdHash]
             )
           ).rows[0]?.token_id ?? null)
         : null;
       const tokenId = reusedTokenId ?? input.tokenId;
       if (!reusedTokenId) {
-        input.faultHook?.("before_token_insert");
+        await input.faultHook?.("before_token_insert");
         await client.query(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-           VALUES($1, NULL, $2, $3, 'owner', $4)`,
-          [input.tokenId, input.subjectId, input.clientId, input.expiresAt]
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
+           VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
+          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash]
         );
-        input.faultHook?.("after_token_insert");
+        await input.faultHook?.("after_token_insert");
       }
       await postgresEmitSpineEventInTransaction(
         client,
@@ -2957,6 +3116,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await postgresEmitSpineEventInTransaction(client, input.tokenIssuedEvent as SpineEventInput);
       }
+      // The row was locked (FOR UPDATE) above, so the clock is read after the lock, as SQLite reads it inside its
+      // write transaction. It is the server's clock, the one that wrote expires_at.
       const approved = await client.query<OwnerDeviceAuthRow>(
         `UPDATE owner_device_auth
          SET status = 'approved',
@@ -2965,11 +3126,16 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
              approved_at = $4
          WHERE device_code = $1
            AND status = 'pending'
+           AND expires_at > $4
         RETURNING *`,
         [input.deviceCode, input.subjectId, tokenId, nowIso()]
       );
       const [approvedRow] = approved.rows;
-      return approvedRow as OwnerDeviceAuthRow;
+      if (!approvedRow) {
+        // The row was locked and pending above, so only its own expiry can have passed since.
+        throw buildOwnerDeviceExpiredError(row);
+      }
+      return approvedRow;
     }),
   getByApprovalId: (approvalId) =>
     pgOne<OwnerDeviceAuthRow>(
@@ -3055,13 +3221,116 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     pgExec("UPDATE owner_device_auth SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
+  recordWrongCode: async ({ approvalId, limit }) => {
+    try {
+      return await withPostgresTransaction(async (client) => {
+        // One statement. The UPDATE takes the row lock, so a wrong code that waited behind another writer reads the
+        // clock only after the wait. The clock is the server's, the one that wrote expires_at. A code past its
+        // lifetime counts nothing: the transaction is rolled back and the caller sees "no longer open".
+        const counted = await client.query<{ status: string; expires_at: string }>(
+          `UPDATE owner_device_auth
+           SET wrong_attempts = wrong_attempts + 1,
+               status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
+           WHERE approval_id = $1
+             AND status = 'pending'
+             AND wrong_attempts < $2
+           RETURNING status, expires_at`,
+          [approvalId, limit]
+        );
+        const [row] = counted.rows;
+        if (!row) {
+          return null;
+        }
+        if (row.expires_at <= nowIso()) {
+          throw EXPIRED_BEFORE_COUNT;
+        }
+        return { closed: row.status !== "pending" };
+      });
+    } catch (err) {
+      if (err === EXPIRED_BEFORE_COUNT) {
+        return null;
+      }
+      throw err;
+    }
+  },
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE owner_device_auth SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
 
+const postgresOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
+  refund: async ({ ownerSubjectId, windowStartedAt }) => {
+    await pgExec(
+      `UPDATE owner_device_code_guesses
+       SET reserved = reserved - 1
+       WHERE owner_subject_id = $1 AND window_started_at = $2 AND reserved > 0`,
+      [ownerSubjectId, windowStartedAt]
+    );
+  },
+  reserve: async ({ limit, ownerSubjectId, windowSeconds }) => {
+    const row = await pgOne<{ window_started_at: number | string }>(
+      `INSERT INTO owner_device_code_guesses AS g (owner_subject_id, window_started_at, reserved)
+       VALUES ($1, floor(extract(epoch FROM clock_timestamp()))::bigint, 1)
+       ON CONFLICT (owner_subject_id) DO UPDATE SET
+         reserved = CASE WHEN g.window_started_at <= EXCLUDED.window_started_at - $2 THEN 1 ELSE g.reserved + 1 END,
+         window_started_at = CASE WHEN g.window_started_at <= EXCLUDED.window_started_at - $2
+                                  THEN EXCLUDED.window_started_at ELSE g.window_started_at END
+       WHERE g.window_started_at <= EXCLUDED.window_started_at - $2 OR g.reserved < $3
+       RETURNING window_started_at`,
+      [ownerSubjectId, windowSeconds, limit]
+    );
+    if (row) {
+      return { windowStartedAt: Number(row.window_started_at) };
+    }
+    const window = await pgOne<{ now: number | string; window_started_at: number | string }>(
+      `SELECT window_started_at, floor(extract(epoch FROM clock_timestamp()))::bigint AS now
+       FROM owner_device_code_guesses WHERE owner_subject_id = $1`,
+      [ownerSubjectId]
+    );
+    return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
+  },
+};
+
+/** Seconds left in a window, from its start and the database's clock; at least one, since it was just full. */
+function retryAfterSeconds(
+  window: { now: number | string; window_started_at: number | string } | null | undefined,
+  windowSeconds: number
+): number {
+  if (!window) return 1;
+  return Math.max(1, Number(window.window_started_at) + windowSeconds - Number(window.now));
+}
+
+const sqliteOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
+  refund: ({ ownerSubjectId, windowStartedAt }) => {
+    exec(referenceQueries.authOwnerDeviceCodeGuessesRefund, [ownerSubjectId, windowStartedAt]);
+  },
+  reserve: ({ limit, ownerSubjectId, windowSeconds }) =>
+    writeTransaction(() => {
+      const taken = exec(referenceQueries.authOwnerDeviceCodeGuessesReserve, [
+        ownerSubjectId,
+        windowSeconds,
+        windowSeconds,
+        windowSeconds,
+        limit,
+      ]);
+      const window = getOne<{ now: number; window_started_at: number }>(
+        referenceQueries.authOwnerDeviceCodeGuessesGetWindow,
+        [ownerSubjectId]
+      );
+      if (taken.changes !== 1 || !window) {
+        return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
+      }
+      return { windowStartedAt: window.window_started_at };
+    }),
+};
+
+function getOwnerDeviceCodeGuessStore() {
+  return isPostgresStorageBackend() ? postgresOwnerDeviceCodeGuessStore : sqliteOwnerDeviceCodeGuessStore;
+}
+
 const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     writeTransaction(() => {
+      let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         const verifier = getDb()
           .prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1")
@@ -3074,18 +3343,34 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         if (input.authorizationFence.sessionIdHash !== undefined) {
           const session = getDb()
             .prepare(
-              `SELECT id_hash FROM owner_sessions
+              `SELECT expires_at FROM owner_sessions
                WHERE id_hash = ? AND subject_id = ? AND revoked_at IS NULL AND expires_at > ?`
             )
-            .get<{ id_hash: string }>(
+            .get<{ expires_at: number }>(
               input.authorizationFence.sessionIdHash,
               input.subjectId,
               Math.floor(Date.now() / 1000)
             );
           if (!session) throw buildOwnerDeviceApprovalSessionConflictError();
+          if (input.ownerSessionIdHash !== null) expiresAt = limitOwnerBearerExpiry(expiresAt, session.expires_at);
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
+      }
+      if (input.insertPending) {
+        const p = input.pendingSnapshot;
+        exec(referenceQueries.authOwnerDeviceAuthInsert, [
+          p.device_code,
+          p.user_code,
+          p.client_id,
+          p.interval_seconds,
+          p.created_at,
+          p.expires_at,
+          p.request_id,
+          p.trace_id,
+          p.scenario_id,
+          p.approval_id ?? null,
+        ]);
       }
       const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByDeviceCode, [input.deviceCode]);
       if (!row) {
@@ -3125,29 +3410,57 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
           nowIso(),
         ]);
       }
+      if (input.ownerSessionIdHash !== null) {
+        getDb().prepare(
+          `DELETE FROM tokens AS t
+           WHERE t.token_kind = 'owner' AND t.subject_id = ? AND t.client_id = ?
+             AND t.owner_session_id_hash IS NOT NULL
+             AND (t.revoked = 1 OR t.expires_at <= ? OR NOT EXISTS (
+               SELECT 1 FROM owner_sessions s
+               WHERE s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id
+                 AND s.revoked_at IS NULL AND s.expires_at > ?
+             ))`
+        ).run(input.subjectId, input.clientId, nowIso(), Math.floor(Date.now() / 1000));
+      }
       const reusedTokenId = input.reuseLiveTokenExpiringAfter
         ? (getDb()
             .prepare(
               `SELECT token_id FROM tokens
                WHERE token_kind = 'owner' AND subject_id = ? AND client_id = ?
                  AND revoked = 0 AND expires_at > ?
+                 AND owner_session_id_hash IS ?
                ORDER BY expires_at DESC
                LIMIT 1`
             )
-            .get<{ token_id: string }>(input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter)?.token_id ??
+            .get<{ token_id: string }>(
+              input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter, input.ownerSessionIdHash
+            )?.token_id ??
           null)
         : null;
       const tokenId = reusedTokenId ?? input.tokenId;
       if (!reusedTokenId) {
         input.faultHook?.("before_token_insert");
-        exec(referenceQueries.authTokensInsertOwner, [input.tokenId, input.subjectId, input.clientId, input.expiresAt]);
+        getDb().prepare(
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
+           VALUES(?, NULL, ?, ?, 'owner', ?, ?)`
+        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash);
         input.faultHook?.("after_token_insert");
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
       if (!reusedTokenId) {
         emitRawSpineEvent(input.tokenIssuedEvent as SpineEventInput, getDb());
       }
-      exec(referenceQueries.authOwnerDeviceAuthMarkApproved, [input.subjectId, tokenId, nowIso(), input.deviceCode]);
+      const approvedNow = exec(referenceQueries.authOwnerDeviceAuthApproveIfPending, [
+        input.subjectId,
+        tokenId,
+        nowIso(),
+        input.deviceCode,
+        nowIso(),
+      ]);
+      if (approvedNow.changes !== 1) {
+        // The row was pending above, inside this same write transaction, so only its own expiry can have passed.
+        throw buildOwnerDeviceExpiredError(row);
+      }
       return {
         ...row,
         status: "approved",
@@ -3201,6 +3514,15 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       return result;
     }),
   markExpired: ({ deviceCode }) => exec(referenceQueries.authOwnerDeviceAuthMarkExpired, [deviceCode]),
+  recordWrongCode: ({ approvalId, limit }) =>
+    writeTransaction(() => {
+      const counted = exec(referenceQueries.authOwnerDeviceAuthRecordWrongCode, [limit, approvalId, limit, nowIso()]);
+      if (counted.changes !== 1) {
+        return null;
+      }
+      const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByApprovalId, [approvalId]);
+      return { closed: row?.status !== "pending" };
+    }),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     exec(referenceQueries.authOwnerDeviceAuthUpdateLastPolled, [polledAt, deviceCode]),
 };
@@ -3455,63 +3777,170 @@ export async function getAcceptedDeclarationDigest(connectorId: string, version:
   return row?.content_digest ?? null;
 }
 
-/** Streams whose lexical or semantic index a manifest change can invalidate. */
-function retrievalIndexedStreamNames(manifest: unknown): string[] {
-  const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
-  const streams = (parsed as { streams?: unknown } | null)?.streams;
-  if (!Array.isArray(streams)) {
-    return [];
-  }
-  return streams.flatMap((stream: unknown) => {
-    const search = (stream as { query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } } })?.query
-      ?.search;
-    const declares = (fields: unknown) => Array.isArray(fields) && fields.length > 0;
-    const name = (stream as { name?: unknown })?.name;
-    return typeof name === "string" && (declares(search?.lexical_fields) || declares(search?.semantic_fields))
-      ? [name]
-      : [];
-  });
+interface DerivedInputs {
+  /** Inputs of the record columns: cursor_value, semantic_time, primary_key_text. */
+  readonly columns: string;
+  /** Inputs of the lexical and semantic indexes: the stored field fingerprints. */
+  readonly search: string;
+  readonly searchDeclared: boolean;
+  /** Fingerprint of the declared lexical fields, or null when the stream declares none. */
+  readonly lexicalFingerprint: string | null;
+  /** Fingerprint of the declared semantic fields, or null when the stream declares none. */
+  readonly semanticFingerprint: string | null;
 }
 
-function manifestStreamNames(manifest: unknown): string[] {
+/** Streams of a manifest by name, with the inputs that feed each stream's derived record state. */
+function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
   const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
   const streams = (parsed as { streams?: unknown } | null)?.streams;
-  return Array.isArray(streams)
-    ? streams.flatMap((stream: unknown) => {
-        const name = (stream as { name?: unknown } | null)?.name;
-        return typeof name === "string" && name ? [name] : [];
-      })
-    : [];
+  const byName = new Map<string, DerivedInputs>();
+  if (!Array.isArray(streams)) {
+    return byName;
+  }
+  for (const stream of streams as unknown[]) {
+    const entry = stream as {
+      consent_time_field?: unknown;
+      cursor_field?: unknown;
+      name?: unknown;
+      primary_key?: unknown;
+      query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } };
+    } | null;
+    if (typeof entry?.name !== "string" || !entry.name) {
+      continue;
+    }
+    const fields = (value: unknown): string[] => (Array.isArray(value) ? value.filter((f): f is string => typeof f === "string") : []);
+    const lexical = fields(entry.query?.search?.lexical_fields);
+    const semantic = fields(entry.query?.search?.semantic_fields);
+    // A manifest cannot declare one stream name twice: the registry refuses it (source.declaration.duplicate_stream_name).
+    byName.set(entry.name, {
+      columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
+      search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
+      searchDeclared: lexical.length > 0 || semantic.length > 0,
+      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
+      semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
+    });
+  }
+  return byName;
+}
+
+/**
+ * Streams of the new manifest whose declared search fields have no matching stored index metadata: a lexical or
+ * semantic metadata row is missing, or its `fields_fingerprint` differs from the declared fields. That is the state
+ * a failed or lost index build leaves, and the state the search repairs act on (they rebuild when the row is missing
+ * or its fingerprint differs). A version-only publication must not skip such a stream. Semantic metadata is only
+ * expected when a semantic backend is configured. Reads no records; the caller drops streams with no records.
+ */
+function streamsMissingSearchMeta(
+  manifestJson: string,
+  stored: {
+    readonly lexical: ReadonlyMap<string, string>;
+    readonly semantic: ReadonlyMap<string, string>;
+    readonly semanticConfigured: boolean;
+  }
+): string[] {
+  return [...derivedInputsByStream(manifestJson)].flatMap(([name, inputs]) => {
+    const lexicalGap = inputs.lexicalFingerprint !== null && stored.lexical.get(name) !== inputs.lexicalFingerprint;
+    const semanticGap =
+      stored.semanticConfigured && inputs.semanticFingerprint !== null && stored.semantic.get(name) !== inputs.semanticFingerprint;
+    return lexicalGap || semanticGap ? [name] : [];
+  });
 }
 
 /**
  * The durable repair a publication queues, in the same transaction as the
- * manifest. Search-index scopes: every stream indexed by the old OR the new
- * manifest, so a stream that lost its last search field still gets its stale
- * index removed. Record-column repair: every stream of the new manifest.
- * Queued even when the manifest is unchanged, because an earlier attempt may
- * have persisted it and then failed its repair.
+ * manifest, for the streams whose derived inputs the publication changes.
+ *
+ * Record-column repair: a stream of the new manifest that is new, or whose
+ * cursor, consent-time or primary-key declaration differs from the previous
+ * manifest's. Search-index scopes: a stream that is new, gone, or whose lexical
+ * or semantic field fingerprint differs, and that either manifest indexes (so a
+ * stream that lost its last search field still gets its stale index removed).
+ *
+ * A stream whose inputs are all unchanged queues nothing: its columns and
+ * indexes were derived from those same inputs, so the repair would read every
+ * record and write none. Two facts defeat that, per connection, because the
+ * manifest comparison cannot see them:
+ *   - `lagging`: the connection's summary evidence is behind its manifest
+ *     generation (see `evidence-generation-lag.ts`), so an earlier publication
+ *     was not absorbed and its repair may have been lost. Every stream queues,
+ *     as before this skip existed.
+ *   - `semanticBehind`: a stream's stored semantic index identity (model,
+ *     dimensions, metric, profile, dtype) differs from the configured backend.
+ *     It is read from the index meta rows, never from records.
+ *   - `searchMetaGaps`: a stream with records declares search fields but its
+ *     lexical or semantic index metadata is missing or carries another fields
+ *     fingerprint (see `streamsMissingSearchMeta`): an index build failed or was
+ *     lost, and only a queued repair would rebuild it.
+ * An earlier failed repair is not lost by the skip: its queue rows were written
+ * in the manifest transaction and stay until done.
  */
-function derivedRepairPlan(
+function derivedRepairPlanner(
   previousManifest: unknown,
   manifestJson: string
-): { readonly columnStreams: string[]; readonly searchStreams: string[] } {
-  return {
-    columnStreams: manifestStreamNames(manifestJson),
-    searchStreams: [
-      ...new Set([...retrievalIndexedStreamNames(previousManifest), ...retrievalIndexedStreamNames(manifestJson)]),
-    ],
+): (state: {
+  readonly lagging: boolean;
+  readonly searchMetaGaps: readonly string[];
+  readonly semanticBehind: readonly string[];
+}) => {
+  readonly columnStreams: string[];
+  readonly searchStreams: string[];
+} {
+  const before = derivedInputsByStream(previousManifest);
+  const after = derivedInputsByStream(manifestJson);
+  return ({ lagging, searchMetaGaps, semanticBehind }) => {
+    const columnStreams = [...after].flatMap(([name, inputs]) =>
+      lagging || before.get(name)?.columns !== inputs.columns ? [name] : []
+    );
+    const searchStreams = [...new Set([...before.keys(), ...after.keys()])].flatMap((name) => {
+      const previous = before.get(name);
+      const next = after.get(name);
+      const changed =
+        lagging ||
+        previous?.search !== next?.search ||
+        (next?.searchDeclared === true && (semanticBehind.includes(name) || searchMetaGaps.includes(name)));
+      return changed && (previous?.searchDeclared || next?.searchDeclared) ? [name] : [];
+    });
+    return { columnStreams, searchStreams };
   };
+}
+
+/** Retain a previously explicit source identity when an update omits source.id. */
+export function retainDeclaredSourceIdentity(manifestJson: string, previousManifest: unknown): string {
+  const manifest = manifestRecordOf(manifestJson);
+  const declaration = sourceDeclarationOf(manifest);
+  if (!manifest || !declaration) {
+    return manifestJson;
+  }
+  const retainedDeclaredId = declaredCurrentSourceIdOf(manifestRecordOf(previousManifest));
+  const declaredSourceId = retainedDeclaredId === sourceIdOfDeclaration(declaration) ? retainedDeclaredId : undefined;
+  const previousDeclaration = sourceDeclarationOf(previousManifest);
+  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
+  const previousCollection = previousExtensions?.[COLLECTION_PROFILE_URI];
+  if (declaredSourceId === undefined || (
+    isRecord(manifest.source) && manifest.source.id === declaredSourceId &&
+    !(isRecord(previousCollection) && previousCollection.declared_source_id === declaredSourceId)
+  )) {
+    return manifestJson;
+  }
+  manifest.source_declaration = retainDeclaredCollectionSourceIdentity(declaration, declaredSourceId);
+  return JSON.stringify(manifest);
 }
 
 async function persistManifestAndAdvanceGenerations(
   connectorId: string,
   manifestJson: string,
-  options: { queueDerivedRepair?: boolean; replaceAcceptedDigest?: boolean } = {}
+  options: {
+    queueDerivedRepair?: boolean;
+    replaceAcceptedDigest?: boolean;
+    skipIfAlreadyRegistered?: boolean;
+    verifiedSourceDeclaration?: boolean;
+  } = {}
 ): Promise<boolean> {
   const markedAt = new Date().toISOString();
+  const identityOptions = { verifiedSourceDeclaration: options.verifiedSourceDeclaration === true };
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
       await lockConnectorManifestPublication(client, connectorId);
       const activation = await client.query<{ state: string; canonical_manifest_json: string }>(
         "SELECT state, canonical_manifest_json FROM connector_activations WHERE connector_id=$1 FOR SHARE",
@@ -3525,6 +3954,18 @@ async function persistManifestAndAdvanceGenerations(
           connectorId,
         ])
       ).rows[0]?.manifest;
+      const identityMove = retainedSourceIdentityChange(connectorId, previous, manifestJson, identityOptions);
+      const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, previous);
+      if (
+        options.skipIfAlreadyRegistered &&
+        previous &&
+        canonicalManifestJson(JSON.stringify(previous)) === canonicalManifestJson(persistedManifestJson)
+      ) {
+        return false;
+      }
+      if (identityMove) {
+        await moveSourceIdentityPostgres(client, identityMove);
+      }
       // A manifest stored before digests were retained is the only record of
       // its version's accepted content: keep it before it is replaced.
       const previousDigest = previous ? declarationDigestOf(previous) : null;
@@ -3535,13 +3976,13 @@ async function persistManifestAndAdvanceGenerations(
           [connectorId, previousDigest.version, previousDigest.digest]
         );
       }
-      const acceptedVersion = declarationVersionOf(manifestJson);
+      const acceptedVersion = declarationVersionOf(persistedManifestJson);
       if (acceptedVersion) {
         await client.query(
           `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
            VALUES($1, $2, $3)
            ON CONFLICT ${options.replaceAcceptedDigest ? "(connector_id, declaration_version) DO UPDATE SET content_digest = EXCLUDED.content_digest" : "DO NOTHING"}`,
-          [connectorId, acceptedVersion, connectorDeclarationDigest(JSON.parse(manifestJson))]
+          [connectorId, acceptedVersion, connectorDeclarationDigest(JSON.parse(persistedManifestJson))]
         );
       }
       const changed = await client.query(
@@ -3550,17 +3991,48 @@ async function persistManifestAndAdvanceGenerations(
          ON CONFLICT (connector_id) DO UPDATE SET manifest = EXCLUDED.manifest
            WHERE connectors.manifest IS DISTINCT FROM EXCLUDED.manifest
          RETURNING connector_id`,
-        [connectorId, manifestJson]
+        [connectorId, persistedManifestJson]
       );
       if (options.queueDerivedRepair) {
-        const plan = derivedRepairPlan(previous, manifestJson);
+        const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         const instances = await client.query<{ connector_instance_id: string }>(
           "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
           [connectorId]
         );
         for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+          const meta = await client.query<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const lexicalMeta = await client.query<{ stream: string; fields_fingerprint: string }>(
+            "SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const gaps = [];
+          for (const stream of streamsMissingSearchMeta(persistedManifestJson, {
+            lexical: new Map(lexicalMeta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semantic: new Map(meta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semanticConfigured: getSemanticBackend() !== null,
+          })) {
+            const any = await client.query(
+              "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = $2 LIMIT 1",
+              [connectorInstanceId, stream]
+            );
+            if ((any.rowCount ?? 0) > 0) gaps.push(stream);
+          }
+          const plan = planFor({
+            lagging: await connectionEvidenceLagsPostgres(client, connectorInstanceId),
+            searchMetaGaps: gaps,
+            semanticBehind: semanticStreamsBehindBackend(meta.rows),
+          });
           for (const stream of plan.searchStreams) {
-            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
+            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt, true);
           }
           for (const stream of plan.columnStreams) {
             await markRecordDerivedRepairPendingPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
@@ -3596,14 +4068,54 @@ async function persistManifestAndAdvanceGenerations(
     const existing = db
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get<{ manifest?: string }>(connectorId);
+    const identityMove = retainedSourceIdentityChange(connectorId, existing?.manifest, manifestJson, identityOptions);
+    const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, existing?.manifest);
+    if (
+      options.skipIfAlreadyRegistered &&
+      existing?.manifest &&
+      canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)
+    ) {
+      return false;
+    }
+    if (identityMove) {
+      moveSourceIdentitySqlite(identityMove);
+    }
     if (options.queueDerivedRepair) {
-      const plan = derivedRepairPlan(existing?.manifest ?? null, manifestJson);
+      const planFor = derivedRepairPlanner(existing?.manifest ?? null, persistedManifestJson);
       const instances = db
         .prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id")
         .all<{ connector_instance_id: string }>(connectorId);
       for (const { connector_instance_id: connectorInstanceId } of instances) {
+        const meta = db
+          .prepare(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = ?"
+          )
+          .all<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(connectorInstanceId);
+        const lexicalMeta = db
+          .prepare("SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = ?")
+          .all<{ stream: string; fields_fingerprint: string }>(connectorInstanceId);
+        const gaps = streamsMissingSearchMeta(persistedManifestJson, {
+          lexical: new Map(lexicalMeta.map((row) => [row.stream, row.fields_fingerprint])),
+          semantic: new Map(meta.map((row) => [row.stream, row.fields_fingerprint])),
+          semanticConfigured: getSemanticBackend() !== null,
+        }).filter(
+          (stream) =>
+            db.prepare("SELECT 1 FROM records WHERE connector_instance_id = ? AND stream = ? LIMIT 1").get(connectorInstanceId, stream) !==
+            undefined
+        );
+        const plan = planFor({
+          lagging: connectionEvidenceLagsSqlite(db, connectorInstanceId),
+          searchMetaGaps: gaps,
+          semanticBehind: semanticStreamsBehindBackend(meta),
+        });
         for (const stream of plan.searchStreams) {
-          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt);
+          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt, true);
         }
         for (const stream of plan.columnStreams) {
           markRecordDerivedRepairPendingSqlite({ connectorId, connectorInstanceId, stream }, markedAt);
@@ -3618,22 +4130,22 @@ async function persistManifestAndAdvanceGenerations(
         [connectorId, previousDigest.version, previousDigest.digest]
       );
     }
-    const acceptedVersion = declarationVersionOf(manifestJson);
+    const acceptedVersion = declarationVersionOf(persistedManifestJson);
     if (acceptedVersion) {
       execDynamicSqlAcknowledged(
         `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
          VALUES(?, ?, ?)
          ON CONFLICT ${options.replaceAcceptedDigest ? "(connector_id, declaration_version) DO UPDATE SET content_digest = excluded.content_digest" : "DO NOTHING"}`,
-        [connectorId, acceptedVersion, connectorDeclarationDigest(JSON.parse(manifestJson))]
+        [connectorId, acceptedVersion, connectorDeclarationDigest(JSON.parse(persistedManifestJson))]
       );
     }
-    if (existing?.manifest && canonicalManifestJson(existing.manifest) === canonicalManifestJson(manifestJson)) {
+    if (existing?.manifest && canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)) {
       return false;
     }
     execDynamicSqlAcknowledged(
       `INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
-      [connectorId, manifestJson]
+      [connectorId, persistedManifestJson]
     );
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
@@ -3890,6 +4402,48 @@ function buildApprovalReviewArtifact(input: {
   return { artifactJson, digest, revision: `reference.approval-review.v1:${digest}` };
 }
 
+function buildConsentDeclarationDisplay(
+  request: Partial<PendingRequest>,
+  streams: { name: string }[],
+  reviewed?: Record<string, unknown>
+): Record<string, unknown> {
+  try {
+    if (!request.selection) throw new Error("Pending consent selection is missing");
+    const retained = request.source_declaration_snapshot;
+    const snapshot = readRetainedSourceDeclarationSnapshot(reviewed && retained ? {
+      ...request,
+      source_binding: retained.source,
+    } : request);
+    if (reviewed && buildApprovalReviewSourceDeclaration(snapshot).digest !== reviewed.digest) {
+      throw new Error("Declaration digest differs from the reviewed declaration");
+    }
+    const declaration = snapshot.declaration;
+    const declared = declaration.streams as {
+      name: string;
+      description?: string;
+      display?: { label?: string };
+      schema?: { properties?: Record<string, unknown> };
+    }[];
+    const selected = new Set(streams.map(stream => stream.name));
+    return {
+      sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
+      streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
+        approvalTypeLabel(stream.name, stream.display?.label, stream.description),
+      ])),
+      fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
+        ? [[stream.name, Object.keys(stream.schema.properties).length]]
+        : [])),
+      requiredFields: Object.fromEntries(declared.map(stream => [
+        stream.name,
+        coreSchemaRequiredFields(stream as import("@pdpp/reference-contract/public/source").SourceDeclarationStream),
+      ])),
+      allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
+    };
+  } catch {
+    throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
+  }
+}
+
 function buildApprovalReviewSourceDeclaration(snapshot: SourceDeclarationSnapshot): Record<string, unknown> {
   return {
     ...(snapshot.accepted_revision_reference
@@ -4004,6 +4558,13 @@ function requireMatchingApprovalReview(
     throw bindingError("invalid_request", "Pending consent review is stale");
   }
   const parsed = parsePersistedApprovalReviewRow(row);
+  const request = JSON.parse(row.params_json as string);
+  if (parsed.version === "reference.batch-approval-review.v1") {
+    if (!isStagedBatchRequest(request)) throw bindingError("invalid_request", "Pending consent review is stale");
+    buildBatchConsentCardsFromReviewArtifact(parsed, request);
+  } else {
+    buildConsentDeclarationDisplay(request, parsed.resolved_streams as StreamSelection[], parsed.source_declaration as Record<string, unknown>);
+  }
   if (!(isRecord(parsed.subject) && isNonEmptyString(parsed.subject.id))) {
     throw bindingError("invalid_request", "Pending consent review subject is malformed; review the request again");
   }
@@ -4267,11 +4828,11 @@ function coerceAiTrainingConsent(value: unknown): boolean | null {
   throw err;
 }
 
-function requireReviewedAiTrainingConsent(selection: GrantSelection, aiTrainingConsented: boolean | null): void {
-  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training" && aiTrainingConsented !== true) {
-    const err: AuthError = new Error("Explicit affirmative consent required for ai_training purpose");
+function rejectWithdrawnTrainingPurpose(selection: GrantSelection): void {
+  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training") {
+    const err: AuthError = new Error("AI training is not supported by this server");
     err.code = "invalid_request";
-    err.param = "ai_training_consented";
+    err.param = "purpose_code";
     throw err;
   }
 }
@@ -4608,6 +5169,49 @@ export async function getOwnerDeviceAuthRowByApprovalId(approvalId: unknown): Pr
 
 async function markOwnerDeviceAuthExpired(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().markExpired({ deviceCode });
+}
+
+/** Wrong user codes one owner-device request tolerates; the fifth closes it (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_MAX_WRONG_CODES = 5;
+
+/**
+ * Count one wrong user code against the request with this approval id, in a single conditional update
+ * (see `OwnerDeviceAuthStore.recordWrongCode`). Null: the request is no longer open to codes.
+ */
+export async function recordOwnerDeviceWrongCode(approvalId: string): Promise<{ closed: boolean } | null> {
+  return await getOwnerDeviceAuthStore().recordWrongCode({ approvalId, limit: OWNER_DEVICE_MAX_WRONG_CODES });
+}
+
+/** Places an owner has per window for device user codes typed with no approval_id (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_CODE_GUESS_MAX = 5;
+export const OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS = 10 * 60;
+
+/**
+ * Take one place in the owner's code-guess window, in one conditional upsert in the database (see
+ * `OwnerDeviceCodeGuessStore.reserve`). Call it before the typed code is looked up. `refund` gives the place
+ * back, once, when the code was right; a refused reservation has nothing to refund.
+ */
+export async function reserveOwnerDeviceCodeGuess(
+  ownerSubjectId: string
+): Promise<{ admitted: boolean; refund: () => Promise<void>; retryAfterSeconds?: number }> {
+  const store = getOwnerDeviceCodeGuessStore();
+  const taken = await store.reserve({
+    limit: OWNER_DEVICE_CODE_GUESS_MAX,
+    ownerSubjectId,
+    windowSeconds: OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS,
+  });
+  if ("retryAfterSeconds" in taken) {
+    return { admitted: false, refund: async () => undefined, retryAfterSeconds: taken.retryAfterSeconds };
+  }
+  let refunded = false;
+  return {
+    admitted: true,
+    refund: async () => {
+      if (refunded) return;
+      refunded = true;
+      await store.refund({ ownerSubjectId, windowStartedAt: taken.windowStartedAt });
+    },
+  };
 }
 
 async function updateOwnerDeviceAuthLastPolled(deviceCode: string): Promise<void> {
@@ -5538,7 +6142,7 @@ export async function registerConnector(
   manifest: Record<string, unknown>,
   options: {
     backfillRetrievalIndexes?: boolean;
-    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlan). */
+    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlanner). */
     queueDerivedRepair?: boolean;
     /**
      * Trusted internal publication (startup reconcile, installer): replace the
@@ -5547,15 +6151,29 @@ export async function registerConnector(
      */
     replaceAcceptedDigest?: boolean;
     skipDerivedRepair?: boolean;
+    /** Keep existing derived-repair work when this exact manifest is already registered. */
+    skipIfAlreadyRegistered?: boolean;
     skipManifestPersistence?: boolean;
+    /**
+     * The installer verified the manifest's `source_declaration` against the package it installed.
+     * Only such a declaration may retire the server's synthetic connector source identity.
+     */
+    verifiedSourceDeclaration?: boolean;
   } = {}
 ): Promise<string> {
-  validateConnectorManifest(manifest);
-  const { connectorId, storedManifest } = normalizeConnectorManifestForStorage(manifest);
+  manifest = await normalizeIncomingConnectorManifest(manifest);
+  validateConnectorManifest(manifest, "invalid_request", { installedConnectorKeys: await listInstalledConnectorKeys() });
+  // The retained identity is read here and re-checked under the publication lock in
+  // persistManifestAndAdvanceGenerations, which is what makes the choice atomic.
+  const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest));
+  const { connectorId, storedManifest } = normalizeConnectorManifestForStorage(manifest, storageContext);
   if (!options.skipManifestPersistence) {
+    await maybeRegisterConnectorPhaseForTest("before-manifest-persisted", { connectorId, manifest: storedManifest });
     await persistManifestAndAdvanceGenerations(connectorId, JSON.stringify(storedManifest), {
       queueDerivedRepair: options.queueDerivedRepair === true,
       replaceAcceptedDigest: options.replaceAcceptedDigest === true,
+      skipIfAlreadyRegistered: options.skipIfAlreadyRegistered === true,
+      verifiedSourceDeclaration: options.verifiedSourceDeclaration === true,
     });
   }
   await maybeRegisterConnectorPhaseForTest("after-manifest-persisted", { connectorId, manifest: storedManifest });
@@ -5643,13 +6261,415 @@ export async function registerConnector(
  * authority. In particular, legacy manifest projection adds a durable source
  * declaration that is not present in the shipped JSON.
  */
-export function normalizeConnectorManifestForStorage(manifest: Record<string, unknown>): {
+/**
+ * Facts a caller reads under the same authority that will persist the result.
+ * Normalization stays a pure function of its arguments: it never looks anything up.
+ */
+export interface ConnectorManifestStorageContext {
+  /**
+   * The SourceDeclaration an earlier accepted registration retained under this
+   * connector key. When the incoming manifest carries no explicit declaration,
+   * the retained `source.id` is kept. Its projection is re-derived from the
+   * incoming content, so a legitimate content update yields a new
+   * `declaration_version` under the same source identity.
+   */
+  readonly retainedSourceDeclaration?: unknown;
+  readonly retainedConnectorId?: string;
+  /** A current source.id already admitted for this registration, retained in its declaration extension. */
+  readonly retainedDeclaredSourceId?: string;
+}
+
+function storageConnectorIdOf(manifest: Record<string, unknown>): unknown {
+  return canonicalConnectorKeyFromManifest(manifest) ?? manifest.connector_id;
+}
+
+/** The `source_declaration` of a stored or incoming manifest; undefined when absent or unparseable. */
+function sourceDeclarationOf(manifest: unknown): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
+    return isRecord(parsed) && isRecord(parsed.source_declaration) ? parsed.source_declaration : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sourceIdOfDeclaration(declaration: Record<string, unknown> | undefined): string | undefined {
+  const source = declaration?.source;
+  return isRecord(source) && typeof source.id === "string" && source.id.length > 0 ? source.id : undefined;
+}
+
+/**
+ * Storage context for a writer that replaces `previousManifest`. Call it with the row read under the same
+ * lock or transaction that persists the result. A pre-projection row keeps its connector key,
+ * so an update without a declaration preserves the absence of a retained source identity.
+ */
+export function retainedStorageContext(previousManifest: unknown): ConnectorManifestStorageContext {
+  const declaration = sourceDeclarationOf(previousManifest);
+  const previous = manifestRecordOf(previousManifest);
+  const id = previous && storageConnectorIdOf(previous);
+  const declaredSourceId = declaredCurrentSourceIdOf(previous);
+  return {
+    ...(declaration === undefined ? {} : { retainedSourceDeclaration: declaration }),
+    ...(typeof id === "string" ? { retainedConnectorId: id } : {}),
+    ...(declaredSourceId === undefined ? {} : { retainedDeclaredSourceId: declaredSourceId }),
+  };
+}
+
+/** The declaration currently retained under a connector key, read before the registration transaction. */
+async function retainedStorageContextForConnector(connectorId: unknown): Promise<ConnectorManifestStorageContext> {
+  if (!isNonEmptyString(connectorId)) {
+    return {};
+  }
+  const row = await getConnectorCatalogStore().getManifestById(connectorId);
+  return retainedStorageContext(row?.manifest);
+}
+
+/** A retained source identity that a registration moves to the identity its verified declaration names. */
+export interface SourceIdentityMove {
+  readonly connectorId: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+function manifestRecordOf(manifest: unknown): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The current-id fact is separate from document provenance and historical aliases. */
+function declaredCurrentSourceIdOf(manifest: Record<string, unknown> | undefined): string | undefined {
+  const declaration = sourceDeclarationOf(manifest);
+  const current = sourceIdOfDeclaration(declaration);
+  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
+  const collection = extensions && isRecord(extensions[COLLECTION_PROFILE_URI])
+    ? extensions[COLLECTION_PROFILE_URI]
+    : undefined;
+  const stated = isRecord(manifest?.source) ? manifest.source.id : undefined;
+  return current !== undefined && (collection?.declared_source_id === current || stated === current) ? current : undefined;
+}
+
+/** Recognize the server's historical projection from its retained declaration, never document provenance. */
+function isSyntheticConnectorProjection(manifest: Record<string, unknown> | undefined): boolean {
+  const declaration = sourceDeclarationOf(manifest);
+  const connectorId = manifest ? storageConnectorIdOf(manifest) : undefined;
+  const sourceId = sourceIdOfDeclaration(declaration);
+  let hasSyntheticConnectorPath = false;
+  if (typeof connectorId === "string" && sourceId !== undefined) {
+    try {
+      hasSyntheticConnectorPath =
+        new URL(sourceId).href === `https://registry.pdpp.dev/connectors/${encodeURIComponent(connectorId)}`;
+    } catch {
+      hasSyntheticConnectorPath = false;
+    }
+  }
+  return (
+    isRecord(declaration?.publisher) &&
+    declaration.publisher.id === LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID &&
+    isRecord(declaration.source) && declaration.source.kind === "connector" &&
+    declaredCurrentSourceIdOf(manifest) === undefined &&
+    hasSyntheticConnectorPath
+  );
+}
+
+/** A historical projection may move once under the same registration's admitted identity authority. */
+function syntheticConnectorSourceMove(
+  connectorId: string,
+  previousManifest: unknown,
+  incomingManifestJson: string,
+  verifiedSourceDeclaration: boolean
+): SourceIdentityMove | null {
+  const previous = manifestRecordOf(previousManifest);
+  const incoming = manifestRecordOf(incomingManifestJson);
+  const retained = sourceDeclarationOf(previous);
+  const declared = sourceDeclarationOf(incoming);
+  const from = sourceIdOfDeclaration(retained);
+  const to = sourceIdOfDeclaration(declared);
+  if (
+    from === undefined ||
+    to === undefined ||
+    !isSyntheticConnectorProjection(previous) ||
+    !incoming ||
+    storageConnectorIdOf(incoming) !== connectorId
+  ) {
+    return null;
+  }
+  const isPublishedDeclaration =
+    isRecord(declared?.publisher) &&
+    declared.publisher.id !== LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID &&
+    isRecord(declared.source) &&
+    declared.source.kind === "connector";
+  return verifiedSourceDeclaration && isPublishedDeclaration ? { connectorId, from, to } : null;
+}
+
+/**
+ * Core Section 5: a retained source identity is never replaced by a registration that names another one,
+ * except for a verified install replacing the server's synthetic connector identity.
+ * Returns that move, or null when the identity is unchanged.
+ */
+export function retainedSourceIdentityChange(
+  connectorId: string,
+  previousManifest: unknown,
+  incomingManifestJson: string,
+  options: { verifiedSourceDeclaration?: boolean } = {}
+): SourceIdentityMove | null {
+  const retained = sourceIdOfDeclaration(sourceDeclarationOf(previousManifest));
+  if (retained === undefined) {
+    return null;
+  }
+  const incoming = sourceIdOfDeclaration(sourceDeclarationOf(incomingManifestJson));
+  if (incoming === retained) {
+    return null;
+  }
+  const move = syntheticConnectorSourceMove(
+    connectorId,
+    previousManifest,
+    incomingManifestJson,
+    options.verifiedSourceDeclaration === true
+  );
+  if (move) {
+    return move;
+  }
+  // Only a retained identity that is still the server's synthetic projection can be called an older
+  // setup. A current identity (declared, or moved by an earlier verified install) is a conflict.
+  throw invalidConnectorManifest(
+    `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`,
+    isSyntheticConnectorProjection(manifestRecordOf(previousManifest)) ? SOURCE_IDENTITY_REFUSED : SOURCE_IDENTITY_COLLISION
+  );
+}
+
+// Rows that name a connector source by id. Grants and grant package members keep the source a
+// consent was given for; pairwise instance handles keep the source a handle was issued under (the
+// handle value does not depend on it). They move with the retained identity in the same transaction.
+// The rows carry no connector key, so the move is refused when another connector retains the old id.
+// A handle already issued under the new id for the same instance is refused rather than overwritten.
+export async function moveSourceIdentityPostgres(client: PostgresTransactionClient, move: SourceIdentityMove) {
+  const sharing = await client.query<{ connector_id: string }>(
+    `SELECT connector_id FROM connectors
+      WHERE connector_id <> $1 AND manifest->'source_declaration'->'source'->>'id' = $2 LIMIT 1`,
+    [move.connectorId, move.from]
+  );
+  const collision = await client.query(`${HANDLE_COLLISION_SQL} WHERE a.source_id = $1 AND b.source_id = $2 LIMIT 1`, [
+    move.from,
+    move.to,
+  ]);
+  const webhookCollision = await client.query(
+    `SELECT 1 FROM source_webhook_run_receipts old
+      JOIN source_webhook_run_receipts current USING(event_id)
+     WHERE old.source_id = $1 AND current.source_id = $2 LIMIT 1`,
+    [move.from, move.to]
+  );
+  const webhookEventCollision = await client.query(
+    `SELECT 1 FROM source_webhook_events old JOIN source_webhook_events current USING(event_id)
+      WHERE old.source_id = $1 AND current.source_id = $2 AND old.body_hash <> current.body_hash LIMIT 1`,
+    [move.from, move.to]
+  );
+  assertSourceIdentityMovable(
+    move,
+    sharing.rows[0]?.connector_id,
+    collision.rows.length > 0,
+    webhookCollision.rows.length > 0 || webhookEventCollision.rows.length > 0
+  );
+  await client.query(
+    `UPDATE grants SET grant_json = jsonb_set(grant_json, '{source,id}', to_jsonb($2::text))
+      WHERE grant_json->'source'->>'id' = $1 AND grant_json->'source'->>'kind' = 'connector'`,
+    [move.from, move.to]
+  );
+  await client.query(
+    `UPDATE grant_package_members SET source_json = jsonb_set(source_json, '{id}', to_jsonb($2::text))
+      WHERE source_json->>'id' = $1 AND source_json->>'kind' = 'connector'`,
+    [move.from, move.to]
+  );
+  await client.query("UPDATE pairwise_identity_handles SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+  // The current authority follows the live source; version rows retain the accepted historical declarations.
+  await client.query("UPDATE pairwise_as_instance_authority SET canonical_source_id = $2 WHERE canonical_source_id = $1", [move.from, move.to]);
+  await client.query(
+    `DELETE FROM source_webhook_events old USING source_webhook_events current
+      WHERE old.source_id = $1 AND current.source_id = $2 AND old.event_id = current.event_id
+        AND old.body_hash = current.body_hash`,
+    [move.from, move.to]
+  );
+  await client.query("UPDATE source_webhook_events SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+  await client.query("UPDATE source_webhook_run_receipts SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+}
+
+export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
+  const db = getDb();
+  const sharing = db
+    .prepare(
+      `SELECT connector_id FROM connectors
+        WHERE connector_id <> ? AND json_extract(manifest, '$.source_declaration.source.id') = ? LIMIT 1`
+    )
+    .get<{ connector_id: string }>(move.connectorId, move.from);
+  const collision = db
+    .prepare(`${HANDLE_COLLISION_SQL} WHERE a.source_id = ? AND b.source_id = ? LIMIT 1`)
+    .get(move.from, move.to);
+  const webhookCollision = db.prepare(
+    `SELECT 1 FROM source_webhook_run_receipts old
+      JOIN source_webhook_run_receipts current ON old.event_id = current.event_id
+     WHERE old.source_id = ? AND current.source_id = ? LIMIT 1`
+  ).get(move.from, move.to);
+  const webhookEventCollision = db.prepare(
+    `SELECT 1 FROM source_webhook_events old
+      JOIN source_webhook_events current ON old.event_id = current.event_id
+     WHERE old.source_id = ? AND current.source_id = ? AND old.body_hash <> current.body_hash LIMIT 1`
+  ).get(move.from, move.to);
+  assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined, webhookCollision !== undefined || webhookEventCollision !== undefined);
+  db.prepare(
+    `UPDATE grants SET grant_json = json_set(grant_json, '$.source.id', ?)
+      WHERE json_extract(grant_json, '$.source.id') = ? AND json_extract(grant_json, '$.source.kind') = 'connector'`
+  ).run(move.to, move.from);
+  db.prepare(
+    `UPDATE grant_package_members SET source_json = json_set(source_json, '$.id', ?)
+      WHERE json_extract(source_json, '$.id') = ? AND json_extract(source_json, '$.kind') = 'connector'`
+  ).run(move.to, move.from);
+  db.prepare("UPDATE pairwise_identity_handles SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+  // The current authority follows the live source; version rows retain the accepted historical declarations.
+  db.prepare("UPDATE pairwise_as_instance_authority SET canonical_source_id = ? WHERE canonical_source_id = ?").run(move.to, move.from);
+  db.prepare(
+    `DELETE FROM source_webhook_events AS old
+      WHERE old.source_id = ? AND EXISTS (
+        SELECT 1 FROM source_webhook_events AS current
+         WHERE current.source_id = ? AND current.event_id = old.event_id AND current.body_hash = old.body_hash
+      )`
+  ).run(move.from, move.to);
+  db.prepare("UPDATE source_webhook_events SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+  db.prepare("UPDATE source_webhook_run_receipts SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+}
+
+const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pairwise_identity_handles b
+  ON b.issuer = a.issuer AND b.subject_id = a.subject_id AND b.client_id = a.client_id AND b.kind = a.kind
+  AND b.internal_id = a.internal_id AND b.scheme = a.scheme`;
+
+function assertSourceIdentityMovable(
+  move: SourceIdentityMove,
+  sharedWith: string | undefined,
+  handleCollision: boolean,
+  webhookCollision: boolean
+) {
+  if (sharedWith !== undefined) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: connector ${sharedWith} also retains ${move.from}, so the grants and handles that name it cannot be attributed to one connector.`,
+      SOURCE_IDENTITY_COLLISION
+    );
+  }
+  if (handleCollision) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`,
+      SOURCE_IDENTITY_COLLISION
+    );
+  }
+  if (webhookCollision) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`,
+      SOURCE_IDENTITY_COLLISION
+    );
+  }
+}
+
+/** A returned server projection is writeable only when omitting it regenerates the same declaration. */
+export async function normalizeIncomingConnectorManifest(
+  manifest: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const declaration = sourceDeclarationOf(manifest);
+  if (isRecord(declaration?.publisher) && declaration.publisher.id === LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID) {
+    const incoming = { ...manifest };
+    delete incoming.source_declaration;
+    const connectorId = storageConnectorIdOf(incoming);
+    const previous = isNonEmptyString(connectorId)
+      ? (await getConnectorCatalogStore().getManifestById(connectorId))?.manifest
+      : undefined;
+    const { storedManifest } = normalizeConnectorManifestForStorage(incoming, retainedStorageContext(previous));
+    // Use the same normalization and durable-history retention as both publication paths.
+    const regenerated = sourceDeclarationOf(retainDeclaredSourceIdentity(JSON.stringify(storedManifest), previous));
+    if (
+      regenerated !== undefined &&
+      canonicalManifestJson(JSON.stringify(declaration)) === canonicalManifestJson(JSON.stringify(regenerated))
+    ) {
+      return incoming;
+    }
+    throw invalidConnectorManifest(
+      "source_declaration publisher is reserved for server-generated projections; remove source_declaration, because the server generates it for this publisher"
+    );
+  }
+  return manifest;
+}
+
+/** Validate an explicit declaration through the Core boundary before it is retained. */
+function acceptedSourceDeclaration(value: unknown): Record<string, unknown> {
+  try {
+    const collection = isRecord(value) && isRecord(value.extensions)
+      ? value.extensions[COLLECTION_PROFILE_URI]
+      : undefined;
+    if (isRecord(collection) && Object.hasOwn(collection, "legacy_source_ids")) {
+      throw new InvalidSourceDeclarationError("collection legacy_source_ids is retired; omit it");
+    }
+    return snapshotSourceDeclaration(value) as unknown as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof InvalidSourceDeclarationError) {
+      throw invalidConnectorManifest(error.message);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Project the legacy manifest under the source identity a retained declaration
+ * already holds. The projection's content is the incoming manifest's; the
+ * identity is the retained one, never the manifest's provenance.
+ */
+function projectRetainedSourceDeclaration(
+  storedManifest: Record<string, unknown>,
+  retainedValue: unknown
+): Record<string, unknown> {
+  const retained = acceptedSourceDeclaration(retainedValue);
+  const source = retained.source as { id: string; kind: string };
+  const publisher = retained.publisher as { id: string };
+  if (source.kind !== "connector") {
+    throw invalidConnectorManifest(
+      `Connector ${String(storedManifest.connector_key)} is bound to a ${source.kind} source; a connector registration cannot change its source kind`
+    );
+  }
+  return snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(storedManifest, {
+    connectorImplementationId: implementationIdOf(storedManifest, source.id),
+    publisherId: publisher.id,
+    sourceId: source.id,
+  }) as unknown as Record<string, unknown>;
+}
+
+/**
+ * The implementation id a legacy projection records: the manifest document's provenance URI when it
+ * is absolute, else the source id. The alias stamp in `normalizeConnectorManifestForStorage` can put a
+ * non-URI alias in `manifest_uri`; that value is not a provenance URI.
+ */
+function implementationIdOf(storedManifest: Record<string, unknown>, sourceId: string): string {
+  const provenance = storedManifest.manifest_uri;
+  return isNonEmptyString(provenance) && URL.canParse(provenance) ? provenance : sourceId;
+}
+
+export function normalizeConnectorManifestForStorage(
+  manifest: Record<string, unknown>,
+  context: ConnectorManifestStorageContext = {}
+): {
   connectorId: string;
   storedManifest: Record<string, unknown>;
 } {
-  const connectorId = canonicalConnectorKeyFromManifest(manifest) ?? manifest.connector_id;
+  const connectorId = storageConnectorIdOf(manifest);
   if (!isNonEmptyString(connectorId)) {
     throw invalidConnectorManifest("connector_id is required");
+  }
+  if (URL.canParse(connectorId)) {
+    // Known aliases have already resolved to slugs. Any remaining URL is unsupported as an operational
+    // key, whether or not the manifest carries a source declaration.
+    throw invalidConnectorManifest(
+      `connector_id ${connectorId} is a URL with no connector_key; register a connector key, and keep the URL as manifest_uri`
+    );
+  }
+  if (context.retainedConnectorId !== undefined && context.retainedConnectorId !== connectorId) {
+    throw invalidConnectorManifest("Declared legacy identity does not match the retained connector key");
   }
   const storedManifest: Record<string, unknown> = {
     ...cloneJson(manifest),
@@ -5662,26 +6682,26 @@ export function normalizeConnectorManifestForStorage(manifest: Record<string, un
       storedManifest.manifest_uri = originalConnectorId;
     }
   }
-  if (!isRecord(storedManifest.source_declaration) && isNonEmptyString(manifest.connector_id)) {
-    // `connector_id` is the local storage key after canonicalization. When a
-    // legacy manifest carried a URL-shaped identity in `manifest_uri`, retain
-    // that explicit URI as the SourceDeclaration identity instead of asking
-    // the projection to materialize a non-URI storage key (for example the
-    // local `codex` catalog entry).
-    const sourceId = isNonEmptyString(manifest.manifest_uri)
-      ? manifest.manifest_uri.trim()
-      : manifest.connector_id.trim();
-    storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(
-      storedManifest,
-      {
-        connectorImplementationId: isNonEmptyString(storedManifest.manifest_uri)
-          ? storedManifest.manifest_uri
-          : sourceId,
-        publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
-        sourceId,
-      }
-    );
+  // This optional Core extension treats an absent or null declaration as unspecified. Any nonnull
+  // declaration must validate; it cannot fall back to a retained declaration or compatibility mapping.
+  if (storedManifest.source_declaration !== undefined && storedManifest.source_declaration !== null) {
+    storedManifest.source_declaration = acceptedSourceDeclaration(storedManifest.source_declaration);
+  } else if (isRecord(storedManifest.source) && storedManifest.source.id !== undefined) {
+    const sourceId = storedManifest.source.id;
+    if (typeof sourceId !== "string" || /\s/.test(sourceId) || !URL.canParse(sourceId)) {
+      throw invalidConnectorManifest("source.id must be an absolute URI");
+    }
+    storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(storedManifest, {
+      connectorImplementationId: implementationIdOf(storedManifest, sourceId),
+      publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
+      sourceId,
+    });
+  } else if (context.retainedSourceDeclaration !== undefined) {
+    storedManifest.source_declaration = projectRetainedSourceDeclaration(storedManifest, context.retainedSourceDeclaration);
+  } else {
+    return { connectorId, storedManifest };
   }
+  // Old declaration fields are rewritten once during boot; normal publication has no compatibility rewrite.
   return { connectorId, storedManifest };
 }
 
@@ -5696,6 +6716,16 @@ export async function listRegisteredConnectorIds(): Promise<string[]> {
 }
 
 /**
+ * Canonical keys of every installed connector (vendored, signed-catalog and
+ * local sources; all are registered in the connector catalog). Tuning-namespace
+ * ownership uses it to give a key to the connector with the longest namespace.
+ */
+export async function listInstalledConnectorKeys(): Promise<string[]> {
+  const ids = await listRegisteredConnectorIds();
+  return [...new Set(ids.map((id) => canonicalConnectorKey(id) ?? id))];
+}
+
+/**
  * Get manifest by connector_id
  */
 export async function getConnectorManifest(connectorId: unknown): Promise<DbRow | null> {
@@ -5707,15 +6737,7 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
   if (!row) {
     return null;
   }
-  try {
-    return parseAndValidateConnectorManifestRow(row, connectorId);
-  } catch (err) {
-    const legacyAlias = await getLegacyLocalConnectorAliasManifest(connectorId);
-    if (legacyAlias) {
-      return legacyAlias;
-    }
-    throw err;
-  }
+  return parseAndValidateConnectorManifestRow(row, connectorId);
 }
 
 async function getConnectorManifestRow(connectorId: string): Promise<DbRow | null> {
@@ -5736,7 +6758,7 @@ function parseAndValidateConnectorManifestRow(row: DbRow, connectorId: unknown):
     if (!isNonEmptyString(row.manifest)) {
       throw invalidConnectorManifest("Stored connector manifest is missing");
     }
-    const manifest: unknown = JSON.parse(row.manifest);
+    const manifest: unknown = parseManifestJsonText(row.manifest);
     if (!isRecord(manifest)) {
       throw invalidConnectorManifest("Stored connector manifest must be an object");
     }
@@ -5760,19 +6782,6 @@ function parseAndValidateConnectorManifestRow(row: DbRow, connectorId: unknown):
     err.cause = cause;
     throw err;
   }
-}
-
-async function getLegacyLocalConnectorAliasManifest(connectorId: string): Promise<DbRow | null> {
-  const canonicalConnectorId = LEGACY_LOCAL_CONNECTOR_MANIFEST_ALIASES.get(connectorId);
-  if (!canonicalConnectorId) {
-    return null;
-  }
-  const canonicalRow = await getConnectorManifestRow(canonicalConnectorId);
-  if (!canonicalRow) {
-    return null;
-  }
-  const manifest = parseAndValidateConnectorManifestRow(canonicalRow, canonicalConnectorId);
-  return cloneJson(manifest);
 }
 
 export async function getManifestForStorageBinding(
@@ -6359,6 +7368,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
     const snapshot = readRetainedSourceDeclarationSnapshot(slice);
     const resolvedStreams = resolvePendingRequestAgainstSnapshot(slice);
     return {
+      consentDisplay: buildConsentDeclarationDisplay(slice, resolvedStreams),
       access_mode: entry.selection?.access_mode || null,
       client_claims: entry.selection?.client_claims ?? null,
       index,
@@ -6366,6 +7376,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
         ? snapshot.declaration.streams.map((stream) => stream.name).filter((name) => typeof name === "string")
         : null,
       purpose_code: entry.selection?.purpose_code || null,
+      purpose_description: entry.selection?.purpose_description || null,
       resolvedStreams,
       retention: entry.selection?.retention ?? null,
       sensitivity: snapshot.source_sensitivity,
@@ -6375,19 +7386,24 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
 }
 
 function buildBatchConsentCardsFromReviewArtifact(
-  artifact: Record<string, unknown> & { subject?: { id?: unknown } }
+  artifact: Record<string, unknown> & { subject?: { id?: unknown } },
+  request: StagedBatchRequest
 ): Record<string, unknown>[] {
   requireBatchApprovalReviewArtifact(artifact);
   return artifact.sources.map((source) => {
     if (!isRecord(source)) {
       throw bindingError("invalid_request", "Pending batch review has invalid source facts; review the request again");
     }
+    const entry = request.entries[Number(source.index)];
+    if (!entry) throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
     return {
+      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), source.resolved_streams as StreamSelection[], source.source_declaration as Record<string, unknown>),
       access_mode: source.access_mode || null,
       client_claims: normalizeApprovalReviewClientClaims(source.client_claims),
       index: source.index,
       manifestStreamNames: null,
       purpose_code: source.purpose_code || null,
+      purpose_description: source.purpose_description || null,
       resolvedStreams: source.resolved_streams,
       retention: source.retention ?? null,
       sensitivity: null,
@@ -6627,6 +7643,16 @@ function narrowResolvedStream(
   return narrowed;
 }
 
+function requiredReviewedStreamNames(selection: GrantSelection, resolved: readonly StreamSelection[]): string[] {
+  const streams = selection.streams ?? [];
+  if (streams.some((stream) => stream.name === "*" && stream.necessity === "required")) {
+    return resolved.map((stream) => stream.name);
+  }
+  // A named type is required unless explicitly optional, matching the review page.
+  const required = streams.filter((stream) => stream.name !== "*" && stream.necessity !== "optional");
+  return required.filter((stream) => isNonEmptyString(stream.name)).map((stream) => stream.name as string);
+}
+
 function narrowResolvedSelectionForSource(
   baselineResolved: StreamSelection[],
   narrowing: Record<string, unknown> | null | undefined,
@@ -6644,7 +7670,7 @@ function narrowResolvedSelectionForSource(
   if (droppedRequired.length > 0) {
     throw bindingError(
       "invalid_request",
-      `Cannot drop required streams for '${sourceLabel}': ${droppedRequired.join(", ")}`
+      "This app requires the kinds of records you left out. Keep them selected, or choose Don’t allow."
     );
   }
   const fieldsNarrowing = isRecord(narrowing.fields) ? narrowing.fields : {};
@@ -6709,14 +7735,14 @@ async function getPendingConsentBatch(
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
       reviewRevision = persisted.revision;
-      cards = buildBatchConsentCardsFromReviewArtifact(review);
+      cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else if (hasPersistedApprovalReview(row)) {
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
       reviewRevision = persisted.revision;
-      cards = buildBatchConsentCardsFromReviewArtifact(review);
+      cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else {
       await requirePendingRequestClientRegistration(request, opts);
       cards = await buildBatchConsentCards(request);
@@ -6872,6 +7898,8 @@ async function resolveApprovedBatchEntries(
   opts: ApproveStagedGrantBatchOptions
 ): Promise<{ approvedEntries: BatchEntry[]; approvedIndexes: number[] }> {
   try {
+    // A damaged entry the owner did not pick still makes the request damaged: it cannot be approved.
+    describeBatchRequest(request);
     const approvedIndexes = resolveApprovedEntryIndexes(request, opts);
     const isApproveAll = opts.approvedSourceIndexes === undefined || opts.approvedSourceIndexes === null;
     if (isApproveAll) {
@@ -7008,7 +8036,8 @@ async function buildReviewedBatchApprovalState(
         baselineStreams,
         isRecord(sourceNarrowing[stagedIndex]) ? sourceNarrowing[stagedIndex] : null,
         sourceBinding.id || `source ${stagedIndex + 1}`,
-        retainedDeclaration
+        retainedDeclaration,
+        requiredReviewedStreamNames(slice.selection, baselineStreams)
       );
       // biome-ignore lint/performance/noAwaitInLoops: Per-source eligibility is intentionally resolved in stable approval order before any package write.
       const resolvedStreams = await resolveSnapshotStreamsForApproval(
@@ -7047,7 +8076,7 @@ async function buildReviewedBatchApprovalState(
   }
   const expiresAt =
     firstResolvedEntry.entry.selection.access_mode === "single_use"
-      ? (opts.reviewExpiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
+      ? (opts.reviewExpiresAt ?? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString())
       : null;
   const review = buildBatchApprovalReviewArtifact({
     approvedIndexes,
@@ -7111,6 +8140,7 @@ async function persistApprovedBatchGrantAtomically({
     const expiresAt = resolved.entry.selection.access_mode === "single_use" ? (reviewPayload.expires_at ?? null) : null;
     const grant = materializeCoreResolvedGrant({
       accessMode: resolved.entry.selection.access_mode,
+      grantVersion: resolved.entry.selection.grant_version,
       clientId: registeredClient.client_id,
       expiresAt,
       grantId,
@@ -7125,6 +8155,7 @@ async function persistApprovedBatchGrantAtomically({
       ) as unknown as import("./core-source-authorization.ts").RetainedCoreConsentSnapshot,
       subjectId,
     }) as GrantEnvelope;
+    retainCimdClientDisplay(grant, registeredClient);
     const source = describePackageMemberSource(grant);
     if (!isNonEmptyString(grant.grant_id)) {
       throw bindingError("grant_invalid", "Issued child grant is missing grant_id");
@@ -7545,6 +8576,7 @@ async function getReviewedPendingConsentProjection(
     ? (persisted.artifact.resolved_streams as StreamSelection[])
     : [];
   return {
+    consentDisplay: buildConsentDeclarationDisplay(request, artifactStreams, persisted.artifact.source_declaration as Record<string, unknown>),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames: null,
@@ -7568,9 +8600,7 @@ async function resolveSingleConsentReviewStreams(
   const sourceNarrowing = opts.sourceNarrowing && typeof opts.sourceNarrowing === "object" ? opts.sourceNarrowing : {};
   requireNumericObjectKeys(sourceNarrowing, "source_narrowing");
   requireApprovedSourceNarrowings(sourceNarrowing, [0]);
-  const requiredStreamNames = (request.selection.streams ?? [])
-    .filter((stream) => stream.necessity !== "optional" && isNonEmptyString(stream.name) && stream.name !== "*")
-    .map((stream) => stream.name as string);
+  const requiredStreamNames = requiredReviewedStreamNames(request.selection, baselineStreams);
   const narrowedStreams = narrowResolvedSelectionForSource(
     baselineStreams,
     isRecord(sourceNarrowing["0"]) ? sourceNarrowing["0"] : null,
@@ -7598,13 +8628,23 @@ export async function getPendingConsent(
     await markPendingConsentExpired(deviceCode);
     return null;
   }
-  if (!isNonEmptyString(row.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
+  try {
+    return await displayPendingConsent(deviceCode, row, opts);
+  } catch (err) {
+    // Whatever refuses display, a request that fails the damaged check can still be denied.
+    if (err instanceof Error && readPendingConsentRequest(row.params_json) === null) {
+      (err as AuthError).pending_request_damaged = true;
+    }
+    throw err;
   }
-  const request: unknown = JSON.parse(row.params_json);
-  if (!isRecord(request)) {
-    throw bindingError("invalid_request", "Pending consent request payload must be an object");
-  }
+}
+
+async function displayPendingConsent(
+  deviceCode: string,
+  row: PendingConsentRow,
+  opts: PendingConsentDisplayOptions
+): Promise<Record<string, unknown> | null> {
+  const request = parsePendingConsentRequest(row.params_json);
   request.trace_context = requirePersistedPendingTraceContext(row);
   if (hasPersistedApprovalReview(row)) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
@@ -7628,13 +8668,13 @@ export async function getPendingConsent(
       : null;
     if (opts.finalizeReview && opts.subjectId) {
       const aiTrainingConsented = coerceAiTrainingConsent(opts.ai_training_consented);
-      requireReviewedAiTrainingConsent(request.selection, aiTrainingConsented);
+      rejectWithdrawnTrainingPurpose(request.selection);
       const artifact = buildApprovalReviewArtifact({
         aiTrainingConsented,
         client: request.client,
         expiresAt:
           request.selection.access_mode === "single_use"
-            ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+            ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
             : null,
         request,
         resolvedStreams: resolvedStreams ?? [],
@@ -7658,6 +8698,7 @@ export async function getPendingConsent(
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames,
+    consentDisplay: buildConsentDeclarationDisplay(request, resolvedStreams ?? []),
     request,
     resolvedStreams,
     review,
@@ -7717,10 +8758,7 @@ export async function approveGrant(
     throw err;
   }
 
-  if (!isNonEmptyString(pending.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
-  }
-  const request: unknown = JSON.parse(pending.params_json);
+  const request = parsePendingConsentRequest(pending.params_json);
   if (isStagedBatchRequest(request)) {
     return approveStagedGrantBatch(deviceCode, pending, request, opts);
   }
@@ -7754,7 +8792,7 @@ export async function approveGrant(
   // A missing affirmation is a consent-policy rejection, not an internal failure;
   // surface it as a typed PDPP error envelope (status 400, code `invalid_request`)
   // so callers do not see it as a generic 500.
-  requireReviewedAiTrainingConsent(selection, aiTrainingConsented);
+  rejectWithdrawnTrainingPurpose(selection);
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
@@ -7778,6 +8816,7 @@ export async function approveGrant(
 
   const grant = materializeCoreResolvedGrant({
     accessMode: selection.access_mode,
+    grantVersion: selection.grant_version,
     clientId: registeredClient.client_id,
     expiresAt,
     grantId,
@@ -7793,6 +8832,7 @@ export async function approveGrant(
     subjectId,
   }) as GrantEnvelope;
 
+  retainCimdClientDisplay(grant, registeredClient);
   const token = await persistApprovedSingleGrantAtomically({
     accessMode: selection.access_mode,
     aiTrainingConsented,
@@ -7877,7 +8917,10 @@ async function resumeApprovedGrant(
       err.code = "not_found";
       throw err;
     }
-    const members = await getGrantPackageStore().listAllMembers(pending.grant_id);
+    const members = liveAuthorizationPackageMembers(
+      await getGrantPackageStore().listActiveMembers(pending.grant_id),
+      Date.now()
+    );
     return {
       grant: buildConsentPackageGrant(pending.grant_id, members),
       package: true,
@@ -8243,7 +9286,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
               t.expires_at AS token_expires_at
        FROM grant_package_members gm
        JOIN grants g ON gm.grant_id = g.grant_id
-       JOIN tokens t ON gm.token_id = t.token_id
+       JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
        WHERE gm.package_id = $1
          AND gm.status = 'active'
        ORDER BY gm.added_at, gm.grant_id`,
@@ -8639,6 +9682,7 @@ const postgresTokenStore: TokenStore = {
                   )
                 END AS refresh_family_active,
                 t.subject_id, t.client_id, t.token_kind, t.expires_at, t.revoked,
+                t.owner_session_id_hash, s.expires_at AS owner_session_expires_at,
                 g.status AS grant_status,
                 g.grant_id AS persisted_grant_id,
                 g.subject_id AS grant_subject_id,
@@ -8660,6 +9704,8 @@ const postgresTokenStore: TokenStore = {
          FROM tokens t
          LEFT JOIN grants g ON t.grant_id = g.grant_id
          LEFT JOIN grant_packages gp ON t.package_id = gp.package_id
+         LEFT JOIN owner_sessions s
+           ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL
          WHERE t.token_id = $1`,
       [token]
     ),
@@ -8914,8 +9960,8 @@ function prepareChildGrantForPackage({
    * date, or the surface offered no choice — both resolve to a grant with no
    * expiry, which is the pre-existing behavior for `continuous`.
    *
-   * Only consulted for `continuous`: a `single_use` grant is consumed at first
-   * token issuance (spec-core.md:920), and keeps its existing 24h backstop.
+   * Only consulted for `continuous`: a `single_use` grant ends 24 hours after
+   * approval (HOSTED_SINGLE_USE_TTL_MS), whatever the owner chose.
    */
   grantExpiresAt?: string | null;
   /**
@@ -8940,20 +9986,22 @@ function prepareChildGrantForPackage({
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
-  // single_use keeps its 24h backstop: the grant is consumed at first token
-  // issuance (spec-core.md:920), so a longer window would only widen the
-  // period in which an unused code stays live. continuous now honors the
-  // owner's choice, defaulting to no expiry when none was made — which is
-  // what this flow always did before the control existed.
+  // single_use ends 24 hours after approval. Its one token is inserted in this
+  // same approval for a hosted package (persistHostedPackageAtomically), so the
+  // grant is marked consumed now, and the 24 hours bound how long that one
+  // token can read. continuous honors the owner's choice, defaulting to no
+  // expiry when none was made — which is what this flow always did before the
+  // control existed.
   const expiresAt =
     selection.access_mode === "single_use"
-      ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
       : grantExpiresAt;
 
   const snapshot = readRetainedSourceDeclarationSnapshot(request);
 
   const grant = materializeCoreResolvedGrant({
     accessMode: selection.access_mode,
+    grantVersion: selection.grant_version,
     clientId: registeredClient.client_id,
     expiresAt,
     grantId,
@@ -8966,6 +10014,8 @@ function prepareChildGrantForPackage({
     snapshot: snapshot as unknown as import("./core-source-authorization.ts").RetainedCoreConsentSnapshot,
     subjectId,
   }) as GrantEnvelope;
+
+  retainCimdClientDisplay(grant, registeredClient);
 
   const grantIssuedEvent: AuthSpineEventInput = {
     actor_id: "pdpp_as",
@@ -9373,7 +10423,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
 
   const activeMembers: Record<string, unknown>[] = [];
   await forEachSequential(memberRows, async (row) => {
-    if (row.grant_status !== "active" || row.token_revoked) {
+    if (!isGrantLive(row.grant_status, row.grant_expires_at, Date.now()) || row.token_revoked) {
       return;
     }
     if (row.token_expires_at && new Date(row.token_expires_at).getTime() <= Date.now()) {
@@ -10519,6 +11569,14 @@ function hasRefreshAuthorizationBinding(row: RefreshTokenRow): boolean {
   return isNonEmptyString(row.package_id) !== isNonEmptyString(row.grant_id);
 }
 
+class RefreshGrantExpiredError extends Error {
+  readonly code = "invalid_grant";
+
+  constructor() {
+    super("Refresh token grant has expired");
+  }
+}
+
 function refreshGrantUnavailable(message: string): AuthError {
   return buildOAuthRefreshTokenError("invalid_grant", message);
 }
@@ -10589,6 +11647,13 @@ function requireRefreshGrantRow(
   if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
+  const lifecycle = deriveGrantLifecycle(candidate.status, candidate.grant_expires_at, Date.now());
+  if (lifecycle === "expired") {
+    throw new RefreshGrantExpiredError();
+  }
+  if (lifecycle !== "active") {
+    throw refreshGrantUnavailable("Refresh token grant is no longer active");
+  }
   return candidate;
 }
 
@@ -10656,6 +11721,56 @@ async function issuePostgresRefreshGrantAccessToken(
   return tokenId;
 }
 
+function liveAuthorizationPackageMembers(
+  rows: readonly GrantPackageMemberRow[],
+  nowMs: number
+): readonly GrantPackageMemberRow[] {
+  const boundRows = rows.filter((row) =>
+    typeof row.grant_subject_id === "string" && typeof row.grant_client_id === "string" &&
+    row.token_grant_id === row.grant_id && row.token_subject_id === row.grant_subject_id &&
+    row.token_client_id === row.grant_client_id
+  );
+  return boundRows.filter((row) =>
+    hasLivePackageMember(
+      [
+        {
+          expiresAt: row.grant_expires_at,
+          grantStatus: row.grant_status,
+          memberStatus: row.member_status ?? (typeof row.status === "string" ? row.status : ""),
+          tokenRevoked: row.token_revoked !== false && row.token_revoked !== 0,
+          tokenExpiresAt: row.token_expires_at,
+        },
+      ],
+      nowMs
+    )
+  );
+}
+
+function hasLiveAuthorizationPackageMember(rows: readonly GrantPackageMemberRow[], nowMs: number): boolean {
+  return liveAuthorizationPackageMembers(rows, nowMs).length > 0;
+}
+
+async function readPostgresPackageAuthorizationMembers(
+  client: PostgresTransactionClient,
+  packageId: string
+): Promise<readonly GrantPackageMemberRow[]> {
+  const result = await client.query<GrantPackageMemberRow>(
+    `SELECT gm.grant_id, gm.status AS member_status, gm.source_json::text AS source_json,
+            gm.added_at, g.status AS grant_status, g.expires_at AS grant_expires_at,
+            g.access_mode AS grant_access_mode, g.subject_id AS grant_subject_id, g.client_id AS grant_client_id,
+            t.grant_id AS token_grant_id, t.subject_id AS token_subject_id, t.client_id AS token_client_id,
+            t.revoked AS token_revoked, t.expires_at AS token_expires_at
+       FROM grant_package_members gm
+       JOIN grants g ON g.grant_id = gm.grant_id
+       LEFT JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
+                         AND t.subject_id = g.subject_id AND t.client_id = g.client_id
+      WHERE gm.package_id = $1
+      ORDER BY gm.added_at, gm.grant_id`,
+    [packageId]
+  );
+  return result.rows;
+}
+
 async function issuePostgresRefreshPackageAccessToken(
   client: PostgresTransactionClient,
   row: RefreshTokenRow,
@@ -10672,15 +11787,12 @@ async function issuePostgresRefreshPackageAccessToken(
     [packageId]
   );
   const packageRow = requireRefreshPackageRow(packageResult.rows[0], row);
-  const members = await client.query<{ access_mode: string }>(
-    `SELECT g.access_mode
-       FROM grant_package_members gm
-       JOIN grants g ON g.grant_id = gm.grant_id
-      WHERE gm.package_id = $1`,
-    [packageId]
-  );
-  if (members.rows.length === 0 || members.rows.some((member) => member.access_mode !== "continuous")) {
+  const members = await readPostgresPackageAuthorizationMembers(client, packageId);
+  if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) {
     throw refreshGrantUnavailable("Refresh token package contains a non-continuous grant");
+  }
+  if (!hasLiveAuthorizationPackageMember(members, Date.now())) {
+    throw refreshGrantUnavailable("Refresh token package has no live grant");
   }
   await client.query(
     `INSERT INTO tokens(
@@ -10769,6 +11881,9 @@ function issueSqliteRefreshPackageAccessToken(
   const members = readAllMemberPages(referenceQueries.authGrantPackageMembersListAllByPackage, packageId);
   if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) {
     throw refreshGrantUnavailable("Refresh token package contains a non-continuous grant");
+  }
+  if (!hasLiveAuthorizationPackageMember(readAllMemberPages(referenceQueries.authGrantPackageMembersListActiveByPackage, packageId), Date.now())) {
+    throw refreshGrantUnavailable("Refresh token package has no live grant");
   }
   exec(referenceQueries.authTokensInsertRefreshMcpPackage, [
     tokenId,
@@ -10868,7 +11983,7 @@ async function rotatePostgresOAuthRefreshToken({
     try {
       accessToken = await issuePostgresOAuthRefreshAccessToken(client, row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       await client.query(
@@ -10952,7 +12067,7 @@ function rotateSqliteOAuthRefreshToken({
     try {
       accessToken = issueSqliteOAuthRefreshAccessToken(row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       exec(referenceQueries.authOauthRefreshTokensRevokeFamily, [rotatedAt, row.family_id]);
@@ -11086,11 +12201,12 @@ interface BoundConsentExchangeRow extends ConsentExchangeRow {
 // A persisted token expiry is TEXT on both backends. Anything that is not a
 // parseable timestamp, including "", fails closed instead of comparing as NaN.
 function tokenExpiryIsActive(expiresAt: string | null): boolean {
+  // One end-time rule for grants and tokens: valid strictly before expires_at.
+  // An unreadable or empty value is not active.
   if (expiresAt === null) {
     return true;
   }
-  const expiresAtMs = Date.parse(expiresAt);
-  return Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+  return expiresAt !== "" && classifyGrantDeadline(expiresAt, Date.now()) === "active";
 }
 
 function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: DbRow): DbRow | null {
@@ -11112,6 +12228,22 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
     }
     throw error;
   }
+}
+
+/**
+ * `grants.expires_at` is TEXT on both backends, so the pg codec and SQLite both
+ * hand back a string (or null). Any other type is a schema drift: refuse to
+ * guess. Reading it as "" would mean "no end date" and keep the grant live.
+ */
+export function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+  const status = typeof grantRow.status === "string" ? grantRow.status : "";
+  const expiresAt = grantRow.grant_expires_at;
+  if (typeof expiresAt !== "string" && expiresAt !== null && expiresAt !== undefined) {
+    throw new TypeError(
+      `grants.expires_at must be text or null, got ${expiresAt instanceof Date ? "Date" : typeof expiresAt}`
+    );
+  }
+  return isGrantLive(status, expiresAt, Date.now());
 }
 
 function consentExchangePackageBindingMatches(row: BoundConsentExchangeRow, packageRow: DbRow): boolean {
@@ -11213,14 +12345,14 @@ async function loadPostgresConsentExchangeGrant(
   client: PostgresTransactionClient,
   row: BoundConsentExchangeRow
 ): Promise<
-  | { ok: false; reason: "revoked" | "unknown" }
+  | { ok: false; reason: "expired" | "revoked" | "unknown" }
   | { grant: Record<string, unknown>; grantId?: string; ok: true; packageId?: string }
 > {
   if (row.grant_id) {
     const grantResult = await client.query<DbRow>(
       `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
               client_id AS grant_client_id, access_mode AS grant_access_mode,
-              expires_at AS grant_expires_at, grant_json::text AS grant_json,
+              expires_at AS grant_expires_at, status, grant_json::text AS grant_json,
               storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1 AND status = 'active'
@@ -11230,6 +12362,9 @@ async function loadPostgresConsentExchangeGrant(
     const grantRow = grantResult.rows[0] || null;
     if (!(grantRow && isNonEmptyString(grantRow.grant_json))) {
       return { ok: false, reason: "revoked" };
+    }
+    if (!consentExchangeGrantIsLive(grantRow)) {
+      return { ok: false, reason: "expired" };
     }
     const parsed = loadConsentExchangeBoundGrant(row, grantRow);
     if (!parsed) {
@@ -11247,18 +12382,16 @@ async function loadPostgresConsentExchangeGrant(
   if (!packageResult.rows[0] || !consentExchangePackageBindingMatches(row, packageResult.rows[0])) {
     return { ok: false, reason: "revoked" };
   }
-  const members = await client.query<GrantPackageMemberRow>(
-    `SELECT gm.grant_id, gm.source_json::text AS source_json
-     FROM grant_package_members gm
-    WHERE gm.package_id = $1
-    ORDER BY gm.added_at, gm.grant_id`,
-    [row.package_id]
-  );
   if (!row.package_id) {
     return { ok: false, reason: "unknown" };
   }
+  const members = await readPostgresPackageAuthorizationMembers(client, row.package_id);
+  const liveMembers = liveAuthorizationPackageMembers(members, Date.now());
+  if (liveMembers.length === 0) {
+    return { ok: false, reason: "revoked" };
+  }
   return {
-    grant: buildConsentPackageGrant(row.package_id, members.rows),
+    grant: buildConsentPackageGrant(row.package_id, liveMembers),
     ok: true,
     packageId: row.package_id,
   };
@@ -11367,6 +12500,9 @@ export async function consumeConsentExchangeCode(
             if (!(grantRow && grantRow.status === "active" && isNonEmptyString(grantRow.grant_json))) {
               return { ok: false as const, reason: "revoked" };
             }
+            if (!consentExchangeGrantIsLive(grantRow)) {
+              return { ok: false as const, reason: "expired" };
+            }
             const parsed = loadConsentExchangeBoundGrant(row, grantRow);
             if (!parsed) {
               return { ok: false as const, reason: "unknown" };
@@ -11385,9 +12521,16 @@ export async function consumeConsentExchangeCode(
             ) {
               return { ok: false as const, reason: "revoked" };
             }
-            const members = sqliteGrantPackageStore.listAllMembers(row.package_id) as readonly GrantPackageMemberRow[];
+            const activeMembers = readAllMemberPages(
+              referenceQueries.authGrantPackageMembersListActiveByPackage,
+              row.package_id
+            );
+            const liveMembers = liveAuthorizationPackageMembers(activeMembers, Date.now());
+            if (liveMembers.length === 0) {
+              return { ok: false as const, reason: "revoked" };
+            }
             packageId = row.package_id;
-            grant = buildConsentPackageGrant(packageId, members);
+            grant = buildConsentPackageGrant(packageId, liveMembers);
           }
           if (!row.redeemed_at) {
             exec(referenceQueries.authConsentExchangeCodesMarkRedeemed, [redeemedAt, codeHash]);
@@ -11408,31 +12551,30 @@ export async function consumeConsentExchangeCode(
 /**
  * Deny and clear a pending grant request
  */
-function buildPendingConsentDeniedEventContext(
-  request: unknown,
-  userCode: string | null | undefined
-): { clientId: string; data: Record<string, unknown> } {
+/**
+ * The one check of a staged batch request: a named client and, for every entry (approved or not),
+ * a valid slice and bindings. Listing, deny and approval all use it, so they cannot disagree.
+ */
+function describeBatchRequest(request: StagedBatchRequest): { clientId: string; data: Record<string, unknown> } {
+  if (!(isRecord(request.client) && isNonEmptyString(request.client.client_id)) || request.entries.length === 0) {
+    throw bindingError("invalid_request", "Batch pending request is malformed");
+  }
+  const sources = request.entries.map((entry) => {
+    const slice = asSingleEntryRequestSlice(request, entry);
+    requireStructuredPendingRequestShape(slice);
+    return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
+  });
+  return { clientId: request.client.client_id, data: { sources } };
+}
+
+function describeStoredPendingRequest(request: unknown): { clientId: string; data: Record<string, unknown> } {
   if (isStagedBatchRequest(request)) {
-    if (!isNonEmptyString(request.client.client_id) || request.entries.length === 0) {
-      throw bindingError("invalid_request", "Batch pending request is malformed");
-    }
-    const sources = request.entries.map((entry) => {
-      const slice = asSingleEntryRequestSlice(request, entry);
-      requireStructuredPendingRequestShape(slice);
-      return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
-    });
-    return {
-      clientId: request.client.client_id,
-      data: { sources, user_code: userCode },
-    };
+    return describeBatchRequest(request);
   }
   requireStructuredPendingRequestShape(request);
   return {
     clientId: request.client.client_id,
-    data: {
-      source: describeSourceBinding(requireStructuredPendingRequestBindings(request).sourceBinding),
-      user_code: userCode,
-    },
+    data: { source: describeSourceBinding(requireStructuredPendingRequestBindings(request).sourceBinding) },
   };
 }
 
@@ -11448,9 +12590,16 @@ export async function denyGrant(
     await markPendingConsentExpired(deviceCode);
     return false;
   }
-  const request: unknown = JSON.parse(pending.params_json);
-  const traceContext = requirePersistedPendingTraceContext(pending);
-  const deniedContext = buildPendingConsentDeniedEventContext(request, pending.user_code);
+  // Denying needs nothing from the request body. A damaged request is denied with what is known:
+  // the client is "unknown" and the record carries no request data.
+  const request = readPendingConsentRequest(pending.params_json);
+  const traceContext = request
+    ? requirePersistedPendingTraceContext(pending)
+    : (getPersistedPendingTraceContext(pending) ?? createTraceContext({}));
+  const described = request ? describeStoredPendingRequest(request) : null;
+  const deniedContext = described
+    ? { clientId: described.clientId, data: { ...described.data, user_code: pending.user_code } }
+    : { clientId: "unknown", data: {} };
   const deniedEvent: AuthSpineEventInput = {
     actor_id: pending.subject_id || "owner_local",
     actor_type: "subject",
@@ -11615,34 +12764,94 @@ export async function getOwnerDeviceAuthorizationByUserCode(
   };
 }
 
+interface OwnerDeviceApprovalOptions {
+  /** Approve this exact pending request: it must exist and hold the given user code. */
+  approvalId?: string;
+  authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
+  faultHook?: OwnerDeviceApprovalFaultHook;
+}
+
 /**
  * Approve an owner-device authorization and mint an owner token.
  */
 export async function approveOwnerDeviceAuthorization(
   userCode: unknown,
   subjectId = "owner_local",
-  opts: {
-    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
-    faultHook?: OwnerDeviceApprovalFaultHook;
-  } = {}
+  opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
-  const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
-  if (!pending) {
+  const pending = opts.approvalId
+    ? await getOwnerDeviceAuthRowByApprovalId(opts.approvalId)
+    : await getOwnerDeviceAuthRowByUserCode(userCode);
+  if (!pending || (opts.approvalId && pending.user_code !== userCode)) {
     const err: AuthError = new Error("Unknown user code");
     err.code = "not_found";
     throw err;
   }
+  return await approveOwnerDevicePending(pending, subjectId, opts, false);
+}
 
+/**
+ * Issue the subject's owner bearer to the console, the owner's own first-party
+ * client, in one step. The device request is created
+ * already approved, inside the approval transaction, so no pending request
+ * exists for the owner to see; a failure rolls the request back with it.
+ */
+export async function issueFirstPartyOwnerBearer(
+  clientId: unknown,
+  subjectId = "owner_local",
+  opts: OwnerDeviceApprovalOptions = {}
+): Promise<Record<string, unknown>> {
+  if (clientId !== CONSOLE_OWNER_CLIENT_ID) {
+    const err: AuthError = new Error("client_id cannot be issued an owner bearer this way");
+    err.code = "invalid_client";
+    throw err;
+  }
+  const traceContext = createTraceContext({});
+  const created = nowIso();
+  const pending: OwnerDeviceAuthRow = {
+    approval_id: generateId("appr"),
+    client_id: clientId,
+    created_at: created,
+    device_code: generateId("dc_owner"),
+    expires_at: expiresInIso(300),
+    interval_seconds: 1,
+    last_polled_at: null,
+    request_id: traceContext.request_id,
+    scenario_id: traceContext.scenario_id ?? null,
+    status: "pending",
+    subject_id: null,
+    token_id: null,
+    trace_id: traceContext.trace_id,
+    user_code: randomBytes(3).toString("hex").toUpperCase(),
+  };
+  return await approveOwnerDevicePending(pending, subjectId, opts, true);
+}
+
+async function approveOwnerDevicePending(
+  pending: OwnerDeviceAuthRow,
+  subjectId: string,
+  opts: OwnerDeviceApprovalOptions,
+  insertPending: boolean
+): Promise<Record<string, unknown>> {
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
+  // Console bearers follow the approving session for both self-issued and
+  // device-flow approvals. Other client families stay independently usable,
+  // and local-open approval has no session fence to bind.
+  const ownerSessionIdHash =
+    pending.client_id === CONSOLE_OWNER_CLIENT_ID
+      ? (opts.authorizationFence?.sessionIdHash ?? null)
+      : null;
   const tokenExpiresAt = new Date(now + OWNER_TOKEN_TTL_MS).toISOString();
-  // Reuse a bearer only while it has at least half its life left, so a
-  // reused bearer never lives past a fresh one and a long-lived consumer is
-  // not handed one that is about to expire.
-  const reuseLiveTokenExpiringAfter = REUSED_OWNER_BEARER_CLIENT_IDS.includes(pending.client_id)
-    ? new Date(now + OWNER_TOKEN_TTL_MS / 2).toISOString()
-    : undefined;
+  // An independent credential must have at least half its lifetime left to
+  // be reused. A console credential shares its session's earlier end, so it
+  // can be reused for the same live session up to that end.
+  const reuseLiveTokenExpiringAfter = ownerSessionIdHash !== null
+    ? new Date(now).toISOString()
+    : REUSED_OWNER_BEARER_CLIENT_IDS.includes(pending.client_id)
+      ? new Date(now + OWNER_TOKEN_TTL_MS / 2).toISOString()
+      : undefined;
   let approved: OwnerDeviceAuthRow;
   try {
     approved = await getOwnerDeviceAuthStore().approveAtomically({
@@ -11650,12 +12859,15 @@ export async function approveOwnerDeviceAuthorization(
       consentApprovedEvent: buildOwnerDeviceConsentApprovedEvent({
         clientId: pending.client_id,
         pending,
+        selfIssued: insertPending,
         subjectId,
         traceContext,
       }),
       deviceCode: pending.device_code,
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
+      insertPending,
+      ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,
       subjectId,
@@ -11663,6 +12875,7 @@ export async function approveOwnerDeviceAuthorization(
       tokenIssuedEvent: buildOwnerDeviceTokenIssuedEvent({
         clientId: pending.client_id,
         pending,
+        selfIssued: insertPending,
         subjectId,
         token,
         traceContext,
@@ -11679,7 +12892,7 @@ export async function approveOwnerDeviceAuthorization(
   // A reused bearer, or one an earlier approval of this code issued, has less
   // than a full lifetime left.
   const expiresInSeconds =
-    approved.token_id === token
+    approved.token_id === token && ownerSessionIdHash === null
       ? OWNER_TOKEN_TTL_MS / 1000
       : Math.max(((await introspect(approved.token_id)).exp ?? 0) - Math.floor(Date.now() / 1000), 0);
   return ownerDeviceApprovalResponse(approved, subjectId, expiresInSeconds);
@@ -11808,25 +13021,31 @@ function consentApprovedEventFor(event: AuthSpineEventInput, reusedTokenId: stri
   return reusedTokenId ? { ...event, data: { ...(event.data as Record<string, unknown>), reused: true } } : event;
 }
 
+/** `issuance_path` and `reason` of a bearer the app issued to itself; no person was asked to approve it. */
+const FIRST_PARTY_SELF_ISSUE = "first_party_self_issue";
+
 function buildOwnerDeviceConsentApprovedEvent({
   clientId,
   pending,
+  selfIssued,
   subjectId,
   traceContext,
 }: {
   clientId: string;
   pending: OwnerDeviceAuthRow;
+  selfIssued: boolean;
   subjectId: string;
   traceContext: TraceContext | null;
 }): AuthSpineEventInput {
   return {
-    actor_id: subjectId,
-    actor_type: "subject",
+    // A self-issued bearer is the app's own act for the signed-in owner, so the
+    // actor is the client, not the person.
+    actor_id: selfIssued ? clientId : subjectId,
+    actor_type: selfIssued ? "client" : "subject",
     client_id: clientId,
-    data: {
-      issuance_path: "owner_device_flow",
-      user_code: pending.user_code,
-    },
+    data: selfIssued
+      ? { issuance_path: FIRST_PARTY_SELF_ISSUE, reason: FIRST_PARTY_SELF_ISSUE }
+      : { issuance_path: "owner_device_flow", user_code: pending.user_code },
     event_type: "consent.approved",
     object_id: pending.device_code,
     object_type: "owner_device_auth",
@@ -11839,12 +13058,14 @@ function buildOwnerDeviceConsentApprovedEvent({
 
 function buildOwnerDeviceTokenIssuedEvent({
   clientId,
+  selfIssued,
   subjectId,
   token,
   traceContext,
 }: {
   clientId: string;
   pending: OwnerDeviceAuthRow;
+  selfIssued: boolean;
   subjectId: string;
   token: string;
   traceContext: TraceContext | null;
@@ -11854,7 +13075,7 @@ function buildOwnerDeviceTokenIssuedEvent({
     actor_type: "authorization_server",
     client_id: clientId,
     data: {
-      issuance_path: "owner_device_flow",
+      issuance_path: selfIssued ? FIRST_PARTY_SELF_ISSUE : "owner_device_flow",
       token_kind: "owner",
     },
     event_type: "token.issued",
@@ -11914,9 +13135,11 @@ async function requireApprovedOwnerDeviceCode(row: OwnerDeviceAuthRow, deviceCod
 export async function exchangeOwnerDeviceCode({
   clientId,
   deviceCode,
+  requireConsoleOwnerSessionBinding = false,
 }: {
   clientId: unknown;
   deviceCode: unknown;
+  requireConsoleOwnerSessionBinding?: boolean;
 }): Promise<Record<string, unknown>> {
   if (!(isNonEmptyString(clientId) && isNonEmptyString(deviceCode))) {
     const err: AuthError = new Error("client_id and device_code are required");
@@ -11932,7 +13155,7 @@ export async function exchangeOwnerDeviceCode({
   }
   await requireOwnerDeviceClient(row, clientId);
   await requireApprovedOwnerDeviceCode(row, deviceCode);
-  const tokenInfo = await introspect(row.token_id);
+  const tokenInfo = await introspect(row.token_id, { requireConsoleOwnerSessionBinding });
   if (!(tokenInfo.active && tokenInfo.exp)) {
     throw attachOwnerDeviceTraceContext(
       Object.assign(new Error("Owner token is no longer active"), {
@@ -11960,6 +13183,21 @@ export async function exchangeOwnerDeviceCode({
  * Issue an access token bound to a grant
  */
 type PostgresTransactionClient = Parameters<Parameters<typeof withPostgresTransaction>[0]>[0];
+
+function requireGrantLiveForIssuance(row: GrantIssuanceRow): void {
+  if (isGrantLive(row.status, row.grant_expires_at, Date.now())) {
+    return;
+  }
+  const err: AuthError = new Error(
+    row.status === "revoked"
+      ? "Grant has been revoked"
+      : row.status === "active"
+        ? "Grant has expired"
+        : `Grant is not active: ${row.status}`
+  );
+  err.code = row.status === "revoked" ? "grant_revoked" : "grant_invalid";
+  throw err;
+}
 
 async function insertPostgresGrantToken(
   client: PostgresTransactionClient,
@@ -11989,13 +13227,7 @@ async function insertPostgresGrantToken(
     err.code = "grant_invalid";
     throw err;
   }
-  if (row.status !== "active") {
-    const err: AuthError = new Error(
-      row.status === "revoked" ? "Grant has been revoked" : `Grant is not active: ${row.status}`
-    );
-    err.code = row.status === "revoked" ? "grant_revoked" : "grant_invalid";
-    throw err;
-  }
+  requireGrantLiveForIssuance(row);
   const persistedGrant = requirePersistedGrantState(row).grant;
   requirePersistedGrantColumnBindings(persistedGrant, row, "grant_invalid", {
     clientId,
@@ -12041,13 +13273,7 @@ function insertSqliteGrantTokenInCurrentTransaction({
     err.code = "grant_invalid";
     throw err;
   }
-  if (grantRow.status !== "active") {
-    const err: AuthError = new Error(
-      grantRow.status === "revoked" ? "Grant has been revoked" : `Grant is not active: ${grantRow.status}`
-    );
-    err.code = grantRow.status === "revoked" ? "grant_revoked" : "grant_invalid";
-    throw err;
-  }
+  requireGrantLiveForIssuance(grantRow);
   const { grant: persistedGrant } = requirePersistedGrantState(grantRow);
   requirePersistedGrantColumnBindings(persistedGrant, grantRow, "grant_invalid", {
     clientId,
@@ -12238,16 +13464,18 @@ function inactiveUnsupportedLegacyGrantToken(row: TokenIntrospectionRow): TokenI
   };
 }
 
-function enrichPackageTokenIntrospection(
+async function enrichPackageTokenIntrospection(
   row: TokenIntrospectionRow,
   result: TokenIntrospectionResult
-): TokenIntrospectionResult {
+): Promise<TokenIntrospectionResult> {
   const packageEnvelope = requireCurrentPackageEnvelope(row);
   if (
     !packageEnvelope ||
     row.package_id !== row.persisted_package_id ||
     row.subject_id !== row.package_subject_id ||
-    row.client_id !== row.package_client_id
+    row.client_id !== row.package_client_id ||
+    !row.package_id ||
+    !hasLiveAuthorizationPackageMember(await getGrantPackageStore().listActiveMembers(row.package_id), Date.now())
   ) {
     return {
       active: false,
@@ -12300,7 +13528,10 @@ function enrichClientTokenIntrospection(
 /**
  * RFC 7662-style introspection with PDPP extensions
  */
-export async function introspect(token: unknown): Promise<TokenIntrospectionResult> {
+export async function introspect(
+  token: unknown,
+  opts: { requireConsoleOwnerSessionBinding?: boolean } = {}
+): Promise<TokenIntrospectionResult> {
   if (!isNonEmptyString(token)) {
     return { active: false };
   }
@@ -12326,6 +13557,28 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     };
   }
 
+  if (
+    opts.requireConsoleOwnerSessionBinding &&
+    row.token_kind === "owner" &&
+    row.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    row.owner_session_id_hash === null
+  ) {
+    return {
+      active: false,
+      inactive_reason: "token_revoked",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
+  const ownerSessionExpiry = row.owner_session_id_hash === null ? null : Number(row.owner_session_expires_at);
+  if (ownerSessionExpiry !== null && !(ownerSessionExpiry > Math.floor(Date.now() / 1000))) {
+    return {
+      active: false,
+      inactive_reason: row.owner_session_expires_at === null ? "token_revoked" : "token_expired",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
   // Check expiry
   if (!tokenExpiryIsActive(row.expires_at)) {
     return {
@@ -12335,13 +13588,18 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     };
   }
 
-  // Check grant still active (for client tokens)
-  if (row.token_kind === "client" && row.grant_status !== "active") {
+  // Check grant still live (for client tokens). A grant past its end date is
+  // inactive even though its stored status still says 'active'.
+  const grantLifecycle =
+    row.token_kind === "client"
+      ? deriveGrantLifecycle(row.grant_status ?? "", row.grant_expires_at, Date.now())
+      : "active";
+  if (grantLifecycle !== "active") {
     return {
       active: false,
       client_id: row.client_id,
       grant_id: row.grant_id,
-      inactive_reason: "grant_revoked",
+      inactive_reason: grantLifecycle === "expired" ? "grant_expired" : "grant_revoked",
       scenario_id: row.scenario_id,
       subject_id: row.subject_id,
       trace_id: row.trace_id,
@@ -12368,6 +13626,9 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
   if (row.expires_at) {
     result.exp = Math.floor(new Date(row.expires_at).getTime() / 1000);
   }
+  if (ownerSessionExpiry !== null) {
+    result.exp = Math.min(result.exp ?? ownerSessionExpiry, ownerSessionExpiry);
+  }
 
   if (row.token_kind === "owner" && row.client_id) {
     result.client_id = row.client_id;
@@ -12391,53 +13652,6 @@ interface GrantRevocationContext {
   request_id?: string | null;
   scenario_id?: string | null;
   trace_id?: string | null;
-}
-
-const REVOCATION_INVALID_GRANT_ERROR_CODES = new Set<string | undefined>([
-  "authorization_state.unsupported_legacy_shape",
-  "grant_invalid",
-]);
-
-async function requireRevocablePersistedGrant(
-  row: GrantRevocationRow,
-  grantId: string,
-  context: GrantRevocationContext
-): Promise<DbRow> {
-  try {
-    const { grant } = requirePersistedGrantState(row);
-    return grant;
-  } catch (err: unknown) {
-    if (!(isAuthError(err) && REVOCATION_INVALID_GRANT_ERROR_CODES.has(err.code))) {
-      throw err;
-    }
-    const sourceDescriptor = describePersistedGrantSource(row);
-    await emitSpineEvent({
-      actor_id: "pdpp_as",
-      actor_type: "authorization_server",
-      client_id: row.client_id,
-      data: {
-        ...(sourceDescriptor ? { source: sourceDescriptor } : {}),
-        error: {
-          code: "grant_invalid",
-          message: "Grant is malformed or no longer valid",
-        },
-      },
-      event_type: "grant.revoke_rejected",
-      grant_id: grantId,
-      object_id: grantId,
-      object_type: "grant",
-      request_id: context.request_id || undefined,
-      scenario_id: row.scenario_id || undefined,
-      status: "rejected",
-      subject_id: row.subject_id,
-      subject_type: "subject",
-      trace_id: row.trace_id || undefined,
-    });
-    throw buildGrantInvalidError({
-      ...(context.request_id === undefined ? {} : { request_id: context.request_id }),
-      ...(row.trace_id === undefined ? {} : { trace_id: row.trace_id }),
-    });
-  }
 }
 
 async function revokeGrantStorage(grantId: string): Promise<void> {
@@ -12465,7 +13679,7 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
 
 async function emitGrantRevoked(
   row: GrantRevocationRow,
-  parsedGrant: DbRow,
+  source: SourceBinding | null,
   grantId: string,
   context: GrantRevocationContext
 ): Promise<void> {
@@ -12474,7 +13688,7 @@ async function emitGrantRevoked(
     actor_type: "authorization_server",
     client_id: row.client_id,
     data: {
-      source: describeGrantSource(parsedGrant),
+      source,
     },
     event_type: "grant.revoked",
     grant_id: grantId,
@@ -12508,10 +13722,9 @@ export async function revokeGrant(
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
 
-  const parsedGrant = row0 ? await requireRevocablePersistedGrant(row0, grantId, context) : null;
   await revokeGrantStorage(grantId);
-  if (row0 && parsedGrant) {
-    await emitGrantRevoked(row0, parsedGrant, grantId, context);
+  if (row0) {
+    await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);
   }
 
   return {

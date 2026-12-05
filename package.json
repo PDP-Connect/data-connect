@@ -14,9 +14,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:app": "vite --port 5173 --strictPort",
-    "legacy:ui": "vite --mode legacy --open /legacy.html",
-    "build": "tsc -b && vite build",
+    "dev:app": "npm run dev --workspace=apps/console",
+    "build": "tsc -b && vite build && node scripts/check-startup-asset.mjs",
     "prebuild:all": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-playwright-runner.js && node scripts/ensure-personal-server.js",
     "connectors:resolve": "node scripts/resolve-connectors.js",
     "connectors:install": "npm run connectors:resolve",
@@ -83,7 +82,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.82.0",
     "motion": "^14.14.0",
-    "patchright": "1.64.3",
+    "patchright": "1.63.0",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -97,7 +96,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@opendatalabs/data-connectors-tools": "github:PDP-Connect/data-connectors#6c71697a1523926fe8d475cd243a8219ea21aa5b",
+    "@opendatalabs/data-connectors-tools": "github:PDP-Connect/data-connectors#708a6cc17d6821fad222a652084f2bc270c40052",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@tailwindcss/postcss": "^4.3.5",
@@ -109,6 +108,7 @@
     "@typescript/native": "npm:typescript@~7.0.2",
     "@vitejs/plugin-react": "^6.3.0",
     "autoprefixer": "^10.7.1",
+    "data-connectors-legacy-installer": "file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -121,7 +121,7 @@
     "prettier": "^3.10.1",
     "shadcn": "^4.23.1",
     "sharp": "^0.35.5",
-    "tailwindcss": "^4.1.18",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "8.72.0",
@@ -132,6 +132,6 @@
     "@huggingface/transformers": {
       "sharp": "^0.35.4"
     },
-    "qs": "^6.15.2"
+    "qs": "^6.16.1"
   }
 }

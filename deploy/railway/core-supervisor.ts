@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import process from "node:process";
 
@@ -20,6 +21,8 @@ const DISPLAY_RE = /^:\d+$/u;
 const SCREEN_RE = /^\d+x\d+x(?:8|16|24|32)$/u;
 const REFERENCE_READY_POLL_MS = 100;
 const DEFAULT_REFERENCE_READY_FILE = "/tmp/pdpp-reference-ready";
+const DEFAULT_REFERENCE_START_FILE = "/tmp/pdpp-reference-start";
+const DEFAULT_REFERENCE_PREPARING_FILE = "/tmp/pdpp-reference-preparing";
 
 function configuredDisplay(): string {
   const display = process.env.PDPP_XVFB_DISPLAY?.trim() || DEFAULT_XVFB_DISPLAY;
@@ -47,7 +50,15 @@ function start(name: string, command: string, args: string[], options: SpawnOpti
     stdio: "inherit",
   });
   children.set(name, child);
-  child.on("exit", (code, signal) => {
+  // A child ends once: by exiting, or by failing to spawn, which emits "error"
+  // and may never emit "exit". Both paths share this handler, and the guard
+  // keeps a later duplicate event from counting the child twice.
+  let ended = false;
+  const onEnd = (code: number | null, signal: NodeJS.Signals | null) => {
+    if (ended) {
+      return;
+    }
+    ended = true;
     children.delete(name);
     if (code !== 0 || signal) {
       exitCode = code ?? 1;
@@ -65,6 +76,15 @@ function start(name: string, command: string, args: string[], options: SpawnOpti
     }
     if (children.size === 0) {
       process.exit(exitCode);
+    }
+  };
+  child.on("exit", onEnd);
+  child.on("error", (error) => {
+    console.error(`[core] ${name} error: ${error.message}`);
+    // "error" also reports a failed kill or IPC send on a running child; only a
+    // child that never got a pid has ended here. A running child ends on "exit".
+    if (child.pid === undefined) {
+      onEnd(1, null);
     }
   });
   return child;
@@ -107,6 +127,49 @@ function referenceReadyFile(): string {
   return process.env.PDPP_REFERENCE_READY_FILE?.trim() || DEFAULT_REFERENCE_READY_FILE;
 }
 
+/** Where the server leaves its "preparing your records" note while it builds a large store before it listens. */
+function referencePreparingFile(): string {
+  return process.env.PDPP_REFERENCE_PREPARING_FILE?.trim() || DEFAULT_REFERENCE_PREPARING_FILE;
+}
+
+function referenceStartFile(): string {
+  return process.env.PDPP_REFERENCE_START_FILE?.trim() || DEFAULT_REFERENCE_START_FILE;
+}
+
+/**
+ * Record this start attempt for the console: an id and the time it began. The console
+ * shows "starting" only for a recorded attempt younger than its deadline whose ready
+ * file (written below with the same id) is missing. A ready file from an earlier
+ * attempt carries another id, so it does not count. Written after the old ready file
+ * is cleared, before any child starts.
+ */
+function recordReferenceStartAttempt(startFile: string): string {
+  const attempt = randomUUID();
+  const record = { attempt, started_at: new Date().toISOString(), startup_deadline_seconds: referenceStartupDeadlineSeconds() };
+  writeFileSync(startFile, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  return attempt;
+}
+
+/**
+ * How long this start may take before the console stops calling it "starting". A SQLite store of more than 200,000
+ * records builds its record lookups once before the server listens (about 45 s for 8 million records, in a file of about
+ * 2.6 GiB), so the allowance grows with the database file: 120 s plus 120 s per GiB, at most 30 minutes more.
+ * PostgreSQL has no such build and no database file here, so it keeps the 120 s base.
+ */
+export function referenceStartupDeadlineSeconds(env: NodeJS.ProcessEnv = process.env): number {
+  const base = 120;
+  const dbPath = env.PDPP_DB_PATH?.trim();
+  let bytes = 0;
+  if (dbPath && dbPath !== ":memory:") {
+    try {
+      bytes = statSync(dbPath).size;
+    } catch {
+      bytes = 0;
+    }
+  }
+  return base + Math.min(30 * 60, Math.floor((bytes / 1024 ** 3) * 120));
+}
+
 function clearReferenceReadyFile(file: string): void {
   try {
     unlinkSync(file);
@@ -140,9 +203,9 @@ async function waitForTcpPort(child: ChildProcess, port: number): Promise<void> 
   }
 }
 
-async function publishReferenceReadiness(child: ChildProcess, readyFile: string): Promise<void> {
+async function publishReferenceReadiness(child: ChildProcess, readyFile: string, attempt: string): Promise<void> {
   await Promise.all([waitForTcpPort(child, 7662), waitForTcpPort(child, 7663)]);
-  writeFileSync(readyFile, "ready\n", { mode: 0o600 });
+  writeFileSync(readyFile, `${JSON.stringify({ attempt })}\n`, { mode: 0o600 });
   console.log("[core] reference services ready; dashboard requests can now be served");
 }
 
@@ -168,7 +231,9 @@ async function main(): Promise<void> {
   // do not create or log a fallback password here.
   const firstBoot = prepareFirstBoot();
   const readyFile = referenceReadyFile();
+  const startFile = referenceStartFile();
   clearReferenceReadyFile(readyFile);
+  const startAttempt = recordReferenceStartAttempt(startFile);
   const display = await startManagedDisplay();
   const childBaseEnv = { ...process.env };
   if (display) {
@@ -184,6 +249,7 @@ async function main(): Promise<void> {
     RS_PORT: "7663",
     PDPP_AS_URL: "http://127.0.0.1:7662",
     PDPP_RS_URL: "http://127.0.0.1:7663",
+    PDPP_REFERENCE_PREPARING_FILE: referencePreparingFile(),
     PDPP_REFERENCE_READY_FILE: readyFile,
   };
 
@@ -194,7 +260,9 @@ async function main(): Promise<void> {
     PORT: process.env.PORT || "3000",
     PDPP_AS_URL: "http://127.0.0.1:7662",
     PDPP_RS_URL: "http://127.0.0.1:7663",
+    PDPP_REFERENCE_PREPARING_FILE: referencePreparingFile(),
     PDPP_REFERENCE_READY_FILE: readyFile,
+    PDPP_REFERENCE_START_FILE: startFile,
   };
 
   if (process.env.PDPP_CORE_RUNTIME_ORACLE === "1") {
@@ -218,7 +286,7 @@ async function main(): Promise<void> {
     cwd: "/console",
     env: consoleEnv,
   });
-  publishReferenceReadiness(reference, readyFile).catch((error: unknown) => {
+  publishReferenceReadiness(reference, readyFile, startAttempt).catch((error: unknown) => {
     if (shuttingDown) {
       return;
     }
