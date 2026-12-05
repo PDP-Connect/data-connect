@@ -1801,10 +1801,11 @@ function FeedRow({
 /** A run of records that would all read the same date fallback, drawn as one row. */
 function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly ExplorerFeedEntry[]; label: string; selectedPeekParam: string | null; children: ReactNode }) {
   const { singleSource } = useContext(ExploreRowContext);
+  const now = useExploreNow();
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={useExploreNow()} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={now} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
       {children}
     </RecordRunRow>
   );

@@ -52,18 +52,27 @@ const conversations = { name: "conversations", schema: { properties: { id: prop(
 const chatMessages = {
   name: "messages",
   cursor_field: "create_time",
-  relationships: [{ name: "conversation", stream: "conversations", foreign_key: "conversation_id", cardinality: "has_one" }],
+  relationships: [
+    { name: "conversation", stream: "conversations", foreign_key: "conversation_id", cardinality: "has_one" },
+  ],
   schema: { properties: { id: prop(), conversation_id: prop(), content: prop("primary-title"), role: prop("actor") } },
 };
-const mailBodies = { name: "message_bodies", schema: { properties: { message_id: prop(), body_text: prop("primary-title") } } };
+const mailBodies = {
+  name: "message_bodies",
+  schema: { properties: { message_id: prop(), body_text: prop("primary-title") } },
+};
 const mailMessages = {
   name: "messages",
-  relationships: [{ name: "message_bodies", stream: "message_bodies", foreign_key: "message_id", cardinality: "has_one" }],
+  relationships: [
+    { name: "message_bodies", stream: "message_bodies", foreign_key: "message_id", cardinality: "has_one" },
+  ],
   schema: { properties: { id: prop(), thread_id: prop(), subject: prop("primary-title") } },
 };
 
 test("a stream belongs to a parent only when its own key points at it", () => {
-  assert.deepEqual(streamBelongsTo(chatMessages, [conversations, chatMessages]), [{ foreignKey: "conversation_id", parent: "conversations" }]);
+  assert.deepEqual(streamBelongsTo(chatMessages, [conversations, chatMessages]), [
+    { foreignKey: "conversation_id", parent: "conversations" },
+  ]);
   // The key is on the target, so the target is the child, not the parent.
   assert.deepEqual(streamBelongsTo(mailMessages, [mailMessages, mailBodies]), []);
   // A key on both sides says nothing about direction.
@@ -75,7 +84,12 @@ test("a stream belongs to a parent only when its own key points at it", () => {
 });
 
 test("a titled stream takes an empty title from its first titled child, through a declared relationship", () => {
-  assert.deepEqual(streamTitleFromChild(conversations, [conversations, chatMessages]), { foreignKey: "conversation_id", orderField: "create_time", stream: "messages", titleField: "content" });
+  assert.deepEqual(streamTitleFromChild(conversations, [conversations, chatMessages]), {
+    foreignKey: "conversation_id",
+    orderField: "create_time",
+    stream: "messages",
+    titleField: "content",
+  });
   assert.equal(streamTitleFromChild(conversations, [conversations]), undefined);
   // The parent must declare a title of its own, or there is no gap to fill.
   const untitled = { name: "conversations", schema: { properties: { id: prop() } } };
@@ -83,6 +97,16 @@ test("a titled stream takes an empty title from its first titled child, through 
   // Gmail today: messages declare no thread relationship, so a thread has no child to borrow from.
   const threads = { name: "threads", schema: { properties: { id: prop(), subject: prop("primary-title") } } };
   assert.equal(streamTitleFromChild(threads, [threads, mailMessages, mailBodies]), undefined);
-  const withThread = { ...mailMessages, relationships: [...mailMessages.relationships, { name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" }] };
-  assert.deepEqual(streamTitleFromChild(threads, [threads, withThread, mailBodies]), { foreignKey: "thread_id", stream: "messages", titleField: "subject" });
+  const withThread = {
+    ...mailMessages,
+    relationships: [
+      ...mailMessages.relationships,
+      { name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" },
+    ],
+  };
+  assert.deepEqual(streamTitleFromChild(threads, [threads, withThread, mailBodies]), {
+    foreignKey: "thread_id",
+    stream: "messages",
+    titleField: "subject",
+  });
 });

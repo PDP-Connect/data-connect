@@ -129,7 +129,10 @@ function declaredTitleField(stream: FeedStream | undefined): string | undefined 
  * declares a title and belongs to it. A record of the stream whose own title is empty is named
  * from that child's earliest record. Nothing is returned when either side declares no title.
  */
-export function streamTitleFromChild(stream: FeedStream, streams: readonly FeedStream[] = []): ChildTitleSource | undefined {
+export function streamTitleFromChild(
+  stream: FeedStream,
+  streams: readonly FeedStream[] = []
+): ChildTitleSource | undefined {
   if (!declaredTitleField(stream)) {
     return undefined;
   }
