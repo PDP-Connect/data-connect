@@ -3,31 +3,36 @@
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatConnectorKeyForDisplay, humanizeFieldLabel, streamDisplayLabel } from "@pdpp/display";
 import { connectionDisplayName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
-export interface HistorySource { interruptedRunId?: string; /** The source has a schedule that will run it again by itself. */ retryArmed?: boolean; /** The newest run of the source: only its row may promise a retry. */ lastRunId?: string | null; /** The person reading is the owner of the runs listed. False for anyone else, such as an admin reading a member's history. Absent means not the owner: the words stay neutral until the page says it is. */ viewerIsRunOwner?: boolean; setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; serviceName?:string; kinds?: { name:string; display?: {label?:string} }[] }
+export interface HistorySource { interruptedRunId?: string; /** The source has a schedule that will run it again by itself. */ retryArmed?: boolean; /** The newest run of the source: only its row may promise a retry. */ lastRunId?: string | null; /** The person reading is the owner of the runs listed. False for anyone else, such as an admin reading a member's history. Absent means not the owner: the words stay neutral until the page says it is. */ viewerIsRunOwner?: boolean; setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; serviceName?:string; /** The source address the connector's manifest declares in the registry (`manifest.source.id`), such as "https://registry.pdpp.dev/sources/whatsapp". Reads recorded under that address belong to this source. */ declaredSourceId?: string; kinds?: { name:string; display?: {label?:string} }[] }
 export function historySourceDetailHref(source?: HistorySource): string | undefined {
   return source && !source.setupFailed ? `/data-sources/${encodeURIComponent(source.id)}` : undefined;
 }
 
 /**
- * The service an id names: a connector key, a connector address or a source address.
- * "https://registry.example/sources/whatsapp" and "whatsapp" are the same service.
+ * The service an id names: a connector key, or the registry address of a connector. The rule is
+ * `canonicalConnectorKey`'s and nothing else's. Any other address stays whole, so it names only
+ * itself: two registries can both call a source "whatsapp".
  */
 export function serviceKey(id: string | null | undefined): string {
-  const key = canonicalConnectorKey(id ?? "").replaceAll("_", "-");
-  try {
-    const path = new URL(key).pathname.split("/").filter(Boolean).at(-1);
-    return (path ?? key).replaceAll("_", "-");
-  } catch {
-    return key;
-  }
+  return canonicalConnectorKey(id ?? "").replaceAll("_", "-");
+}
+
+/**
+ * Whether `id` names this source: its connector in any spelling `serviceKey` accepts, or the source
+ * address its manifest declares in the registry. A source address is an alias the registry gave
+ * the connector, resolved through `declaredSourceId`, never read off the end of an address.
+ */
+function namesSource(source: HistorySource, id: string | null | undefined): boolean {
+  if (!id) return false;
+  return serviceKey(source.connector) === serviceKey(id) || source.declaredSourceId === id;
 }
 
 export function sourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
   const known = sources.find(source => source.id === id);
   if (known?.name) { return connectionDisplayName(known.name, known.serviceName ?? known.name, known.connector); }
-  const service = connector ?? sources.find(source => serviceKey(source.connector) === serviceKey(id))?.connector;
+  const sameService = sources.find(source => namesSource(source, connector ?? id));
+  const service = sameService?.connector ?? connector;
   if (service) {
-    const sameService = sources.find(source => serviceKey(source.connector) === serviceKey(service));
     return connectionDisplayName(null, sameService?.serviceName ?? formatConnectorKeyForDisplay(formatConnectorKeyForDisplay(canonicalConnectorKey(service))), service);
   }
   return "Data source";
@@ -35,7 +40,7 @@ export function sourceName(sources: HistorySource[], id: string | null, connecto
 
 export function historyKindName(sources: HistorySource[], id: string | null, kind: string | null): string {
   if (!kind) { return "records"; }
-  const entry = sources.find(source=>source.id===id || serviceKey(source.connector)===serviceKey(id))?.kinds?.find(entry=>entry.name===kind);
+  const entry = sources.find(source=>source.id===id || namesSource(source,id))?.kinds?.find(entry=>entry.name===kind);
   const label = streamDisplayLabel(kind,entry);
   return label === kind ? humanizeFieldLabel(kind) : label;
 }

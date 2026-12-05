@@ -72,6 +72,7 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
+import { jumpToSourceList } from "./consent-jump.ts";
 import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import { PendingButton } from "../../app/(console)/components/pending-button.tsx";
@@ -709,13 +710,10 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
 }
 
-/** With nothing ticked, the hint beside Allow is the way to the list, which can sit below the fold. */
+/** With nothing ticked, the hint beside Allow is the way to the list (`consent-jump.ts`). */
 const SOURCE_LIST_ID = "consent-sources";
 function jumpToSources(event: { preventDefault(): void }) {
-  event.preventDefault();
-  const list = document.getElementById(SOURCE_LIST_ID);
-  list?.scrollIntoView({ block: "start" });
-  list?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus({ preventScroll: true });
+  jumpToSourceList(event, SOURCE_LIST_ID);
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -1171,7 +1169,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           label={model.sources.length ? approvalLabels.read : undefined}
           note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
         >
-          <section aria-labelledby={undefined} className={styles.recordsSection} id={SOURCE_LIST_ID}>
+          <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
             {model.sources.length === 0 ? (
               <div className={styles.searchEmpty}>
                 <p>You have no data sources yet, so there is nothing to share.</p>

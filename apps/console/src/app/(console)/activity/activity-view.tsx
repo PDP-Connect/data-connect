@@ -52,7 +52,7 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   const storedSources = change.sources ?? (change.source_id ? [{source_id:change.source_id,connection_id:change.connection_id,source_kind:change.source_kind}] : []);
   const rawSources = storedSources;
   const names = [...new Set(rawSources.map(raw => {
-    const matched = app.sourceAccess.find(source => sameService(source.source.connector_id ?? source.source.id,raw.source_id) || Boolean(raw.connection_id) && source.source.connection_id === raw.connection_id || source.source.connector_id === raw.source_id);
+    const matched = app.sourceAccess.find(source => sameService(source.source.connector_id ?? source.source.id,raw.source_id) || source.declaredSourceId === raw.source_id || Boolean(raw.connection_id) && source.source.connection_id === raw.connection_id || source.source.connector_id === raw.source_id);
     const name = sourceName(sources,raw.connection_id ?? raw.source_id,matched?.source.connector_id ?? raw.source_id);
     return name === "Data source" && matched ? matched.name || appSourceName(matched.source) || name : name;
   }).filter(name=>name !== "Data source"))];

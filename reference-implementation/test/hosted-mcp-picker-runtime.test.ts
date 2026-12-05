@@ -73,6 +73,7 @@ interface MinimalElement {
   closest: (selector: string) => MinimalElement | null;
   readonly dataset: Record<string, string | undefined>;
   readonly disabled: boolean;
+  getAttribute: (name: string) => string | null;
   dispatchEvent: (event: MinimalDomEvent) => boolean;
   readonly hidden: boolean;
   readonly indeterminate: boolean;
@@ -87,6 +88,8 @@ interface MinimalElement {
 }
 
 interface MinimalDocument {
+  readonly activeElement: MinimalElement | null;
+  getElementById: (id: string) => MinimalElement | null;
   querySelector: (selector: string) => MinimalElement | null;
   querySelectorAll: (selector: string) => Iterable<MinimalElement>;
 }
@@ -334,6 +337,38 @@ test("picker runtime: all sources render collapsed by default (no auto-expand)",
       p.sources().every((s) => !s.open),
       "no <details> source may start open"
     );
+  } finally {
+    await p.close();
+  }
+});
+
+test("picker runtime: the hint jumps to the first source that can be ticked, else the list heading, and never swallows the link", async () => {
+  const p = await openPickerDom();
+  try {
+    const window = p.dom.window as MinimalWindow;
+    const hint = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note] a"), "the hint is a link");
+    // `dispatchEvent` is false when the page cancelled the click: the browser then does not follow the link.
+    const click = () => hint.dispatchEvent(new window.Event("click", { bubbles: true, cancelable: true }));
+    const boxes = p.sourceBoxes();
+    assert.ok(boxes.length >= 2, "fixture should render at least two sources");
+    const disable = (box: MinimalElement) => { (box as unknown as { disabled: boolean }).disabled = true; };
+
+    // The first source cannot be ticked: focus goes to the next one that can.
+    disable(mustExist(boxes[0], "first source"));
+    assert.equal(click(), false, "the page handled the click");
+    assert.equal(p.document.activeElement, boxes[1], "the first source that can be ticked");
+
+    // None can be ticked: focus goes to the list heading, which can take it.
+    for (const box of boxes) disable(box);
+    assert.equal(click(), false);
+    const list = mustExist(p.document.getElementById("hosted-mcp-sources"), "the source list");
+    const heading = mustExist(list.querySelector("h2"), "the list heading");
+    assert.equal(heading.getAttribute("tabindex"), "-1");
+    assert.equal(p.document.activeElement, heading, "the list heading");
+
+    // No list on the page: the click is left alone, so the link keeps its ordinary jump.
+    (list as unknown as { remove: () => void }).remove();
+    assert.equal(click(), true, "the click is not cancelled when there is nowhere to go");
   } finally {
     await p.close();
   }

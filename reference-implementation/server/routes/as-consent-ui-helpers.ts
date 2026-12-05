@@ -4063,13 +4063,16 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   let currentSelection = { count: 0, hasSelection: false };
 
-  // With nothing ticked the note is the way to the list: the list can sit below the fold.
+  // With nothing ticked the note is the way to the list: the list can sit below the fold. The click
+  // is cancelled only once there is a list to go to; without one the link keeps its ordinary jump.
+  // Focus goes to the first source the person can tick, or to the list heading when there is none.
   const jumpToSources = (event) => {
-    event.preventDefault();
     const list = document.getElementById("hosted-mcp-sources");
-    const first = sourceBoxes()[0];
-    (list || first)?.scrollIntoView?.({ block: "start" });
-    first?.focus?.({ preventScroll: true });
+    if (!list) return;
+    event.preventDefault();
+    list.scrollIntoView?.({ block: "start" });
+    const choice = sourceBoxes().find((box) => !box.disabled && !box.closest("[hidden]"));
+    (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
   };
   const showNeedsSource = () => {
     if (!summary) return;
@@ -4386,7 +4389,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               ${duration}
               ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
               <section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
-                <h2 class="pdpp-title">Choose data sources</h2>
+                <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
                 <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}
               </section>
