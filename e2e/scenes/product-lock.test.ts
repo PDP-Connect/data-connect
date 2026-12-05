@@ -366,7 +366,14 @@ test("a source dependency whose lock entry has no version to compare fails close
 test("a git dependency moved to another commit at the same version fails", () => {
   const moved = SOURCES_LOCK.replaceAll("abc123", "def456")
   withSources({ installedLock: moved }, root => {
-    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /git-dep@https:\/\/codeload\.github\.com\/o\/git-dep\/tar\.gz\/abc123 .*installed from a different source/.test(problem)))
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /git-dep@https:\/\/codeload\.github\.com\/o\/git-dep\/tar\.gz\/abc123 is not in the installed lock/.test(problem)))
+  })
+})
+
+test("a git dependency whose address is unchanged but whose resolved content differs fails", () => {
+  const changed = SOURCES_LOCK.replace("sha512-g", "sha512-other")
+  withSources({ installedLock: changed }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /git-dep@https:.* was installed from a different source/.test(problem)))
   })
 })
 

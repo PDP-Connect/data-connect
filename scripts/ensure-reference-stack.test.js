@@ -133,7 +133,7 @@ function tauriHookFixture() {
     join(root, "package.json"),
     JSON.stringify({ devDependencies: { tsx: "4.0.0" } })
   )
-  writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
   writeFileSync(
     join(root, "reference-implementation", "package.json"),
     JSON.stringify({ dependencies: {} })
@@ -271,7 +271,7 @@ function vendoredPackageFixture({
     }
   }
   if (transitive) writeDependency(root)
-  writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
   writeLaunchScript(root)
   const manifest = buildManifest({
     nodeBinary: process.execPath,
@@ -290,6 +290,9 @@ function writeDependency(root) {
   writeFileSync(join(path, "package.json"), '{"type":"module","exports":"./index.js"}')
   writeFileSync(join(path, "index.js"), "export default 1\n")
 }
+
+// A workspace lock with the importers the staged install is checked against, and nothing locked.
+const EMPTY_LOCK = "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  reference-implementation: {}\n"
 
 describe("reference stack staging contract", () => {
   it("rejects a transitive dependency available only outside the stage", () => {
@@ -467,7 +470,7 @@ describe("reference stack staging contract", () => {
     const first = fixtureRoot()
     const second = fixtureRoot()
     for (const root of [first, second]) {
-      writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+      writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
       writeLaunchScript(root)
     }
     const firstManifest = buildManifest({
@@ -497,7 +500,7 @@ describe("reference stack staging contract", () => {
 
   it("records the Tauri target triple when beforeBuildCommand omits --target", () => {
     const root = fixtureRoot()
-    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
     writeLaunchScript(root)
     const previous = process.env.TAURI_ENV_TARGET_TRIPLE
     process.env.TAURI_ENV_TARGET_TRIPLE = "x86_64-unknown-linux-gnu"
@@ -519,7 +522,7 @@ describe("reference stack staging contract", () => {
 
   it("rejects a changed staged file", () => {
     const root = fixtureRoot()
-    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
     writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
@@ -682,7 +685,7 @@ describe("reference stack staging contract", () => {
 
   it("reuses a valid staged root whose manifest matches the current build", () => {
     const root = fixtureRoot()
-    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
     writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
@@ -767,7 +770,7 @@ describe("reference stack staging contract", () => {
     // publish, partial disk write, external deletion of one file). Cache
     // reuse must reject it instead of trusting metadata alone.
     const root = fixtureRoot()
-    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
     writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
@@ -804,7 +807,7 @@ describe("reference stack staging contract", () => {
   for (const recipeFile of ["ensure-reference-stack.js", "stage-generations.js"]) {
     it(`invalidates the cache when ${recipeFile} changes`, () => {
       const root = fixtureRoot()
-      writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+      writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
       const before = buildManifest({
         nodeBinary: process.execPath,
         projectRoot: root,
@@ -860,9 +863,9 @@ describe("reference stack staging contract", () => {
     const project = fixtureRoot()
     const cyclePath = join(project, "reference-implementation", "node_modules")
     symlinkSync(project, cyclePath, process.platform === "win32" ? "junction" : "dir")
-    writeFileSync(join(project, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeFileSync(join(project, "pnpm-lock.yaml"), EMPTY_LOCK)
     const stage = fixtureRoot()
-    writeFileSync(join(stage, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeFileSync(join(stage, "pnpm-lock.yaml"), EMPTY_LOCK)
     writeLaunchScript(stage)
 
     const manifest = buildManifest({
@@ -921,6 +924,13 @@ describe("reference stack staging contract", () => {
     )
     const resolvedLock = [
       "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    devDependencies:",
+      "      tsx:",
+      "        specifier: ^4.23.13",
+      "        version: 4.23.13",
+      "  reference-implementation: {}",
       "packages:",
       "  tsx@4.23.13:",
       "    resolution: {integrity: sha512-fixture}",

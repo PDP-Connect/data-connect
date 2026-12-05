@@ -536,11 +536,12 @@ export function listProductionDependencyPaths({ root = ROOT } = {}) {
     const optionalPeers = Object.entries(manifest.peerDependenciesMeta ?? {})
       .filter(([, meta]) => meta?.optional)
       .map(([name]) => name);
-    const required = new Set(
-      [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})].filter(
-        name => !optional.has(name) && !optionalPeers.includes(name)
-      )
-    );
+    // An ordinary dependency is required whatever else the manifest says of the
+    // name; only a peer dependency can be marked optional as a peer.
+    const required = new Set([
+      ...Object.keys(manifest.dependencies ?? {}).filter(name => !optional.has(name)),
+      ...Object.keys(manifest.peerDependencies ?? {}).filter(name => !optionalPeers.includes(name)),
+    ]);
     const names = new Set([
       ...required,
       ...optional,

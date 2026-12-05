@@ -48,6 +48,8 @@ function linkModules(from: string, to: string) {
 interface PlatformLimits {
   /** The version the lock records for a source package (a tarball or git dependency); registry packages carry none. */
   readonly version?: string
+  /** The lock's `resolution` text: where the package came from. */
+  readonly resolution?: string
   readonly os: readonly string[]
   readonly cpu: readonly string[]
   readonly libc: readonly string[]
@@ -87,7 +89,7 @@ export function lockExpectations(lockText: string): LockExpectations {
   const snapshots = new Map<string, LockedEdge[]>()
   let table: string | null = null
   let edges: LockedEdge[] | null = null
-  let limits: { version?: string; os: string[]; cpu: string[]; libc: string[] } | null = null
+  let limits: { version?: string; resolution?: string; os: string[]; cpu: string[]; libc: string[] } | null = null
   let optionalSection = false
   let dependency: string | null = null
   // CRLF line endings must read the same as LF, or no importer or package would match.
@@ -139,6 +141,8 @@ export function lockExpectations(lockText: string): LockExpectations {
       if (field && limits) limits[field[1] as "os" | "cpu" | "libc"] = lockList(field[2]!)
       const version = /^ {4}version: (?:'((?:[^']|'')+)'|"([^"]+)"|(.+))$/.exec(line)
       if (version && limits) limits.version = unquoted(version)
+      const resolution = /^ {4}resolution: (.+)$/.exec(line)
+      if (resolution && limits) limits.resolution = resolution[1]!.trim()
     }
   }
   return { importers, packages, snapshots }
@@ -239,6 +243,10 @@ export function installProblems(source: string, lockText: string, host: HostPlat
   for (let key = queue.pop(); key !== undefined; key = queue.pop()) for (const edge of snapshots.get(key) ?? []) reach(edge)
   const store = join(source, "node_modules", ".pnpm")
   const stored = existsSync(store) ? readdirSync(store) : []
+  // pnpm leaves a copy of the lock it installed from beside the store. For a source package it is the
+  // proof of which commit or file was installed: the same version number can come from another address.
+  const installedLockFile = join(store, "lock.yaml")
+  const installedLock = existsSync(installedLockFile) ? lockExpectations(readFileSync(installedLockFile, "utf8")).packages : null
   const seen = new Set<string>()
   for (const key of reached) {
     const id = key.replace(/\(.*$/, "")
@@ -258,6 +266,19 @@ export function installProblems(source: string, lockText: string, host: HostPlat
     const lockedVersion = packages.get(id)?.version
     if (lockedVersion === undefined) {
       problems.push(`${id} is locked from a source whose installed copy cannot be checked: the lockfile records no version for it`)
+      continue
+    }
+    if (installedLock === null) {
+      problems.push(`${id} is locked from a source whose installed copy cannot be verified: node_modules/.pnpm/lock.yaml is missing`)
+      continue
+    }
+    const installedFrom = installedLock.get(id)
+    if (installedFrom === undefined) {
+      problems.push(`${id} is not in the installed lock (node_modules/.pnpm/lock.yaml)`)
+      continue
+    }
+    if (installedFrom.resolution !== packages.get(id)?.resolution) {
+      problems.push(`${id} was installed from a different source than the lockfile names`)
       continue
     }
     const located = stored.filter(entry => entry.startsWith(`${name.replace("/", "+")}@`)).some(entry => installedVersion(join(store, entry, "node_modules", name)) === lockedVersion)

@@ -573,28 +573,77 @@ function resolutionId(resolution) {
   )
 }
 
-function lockedPackages(lockPath) {
-  const documents = loadAll(readFileSync(lockPath, "utf8"))
-  const project = documents.at(-1)
+function lockProject(lockPath) {
+  return loadAll(readFileSync(lockPath, "utf8")).at(-1) ?? {}
+}
+
+function lockedPackages(project) {
   return new Map(
-    Object.entries(project?.packages ?? {}).map(([key, entry]) => [
+    Object.entries(project.packages ?? {}).map(([key, entry]) => [
       key,
       resolutionId(entry?.resolution),
     ])
   )
 }
 
+// The packages (name@version, no peer suffix) that the runtime's importers
+// reach in the workspace lock, at any depth. The workspace lock pins one
+// version of a name per importer, so a version only another importer (the
+// console, say) pins is not one the reference implementation pinned.
+function reachableKeys(project, roots) {
+  const importers = project.importers ?? {}
+  const reached = new Set()
+  const queue = []
+  const reach = (name, version) => {
+    if (typeof version !== "string" || version.startsWith("link:")) return
+    const key = /^[^()]*@/.test(version) ? version : `${name}@${version}`
+    if (!reached.has(key)) {
+      reached.add(key)
+      queue.push(key)
+    }
+  }
+  for (const [importer, names] of roots) {
+    const entry = importers[importer]
+    if (!entry) {
+      fail(`the workspace pnpm-lock.yaml has no importer named ${importer}`)
+    }
+    for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
+      for (const [name, locked] of Object.entries(entry[section] ?? {})) {
+        if (!names || names.includes(name)) reach(name, locked?.version)
+      }
+    }
+  }
+  for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
+    const snapshot = project.snapshots?.[key]
+    for (const section of ["dependencies", "optionalDependencies"]) {
+      for (const [name, version] of Object.entries(snapshot?.[section] ?? {})) {
+        reach(name, version)
+      }
+    }
+  }
+  return new Set([...reached].map(key => key.replace(/\(.*$/, "")))
+}
+
 // The stage resolves with pnpm, seeded by the workspace lockfile, so it keeps
 // the workspace's versions only as long as pnpm finds each one in that seed.
 // Check, rather than trust, that nothing came from a new resolution: every
-// registry package the stage locked must be one the workspace lock pins too,
-// at the same integrity.
+// registry package the stage locked must be one the reference implementation
+// (plus the root's tsx) reaches in the workspace lock, at the same integrity.
 export function assertStageUsesWorkspaceLock(projectRoot, stageRoot) {
-  const workspace = lockedPackages(join(projectRoot, "pnpm-lock.yaml"))
+  const workspaceProject = lockProject(join(projectRoot, "pnpm-lock.yaml"))
+  const reachable = reachableKeys(workspaceProject, [
+    ["reference-implementation", null],
+    [".", ["tsx"]],
+  ])
+  const workspace = new Map(
+    [...lockedPackages(workspaceProject)].filter(([key]) => reachable.has(key))
+  )
   const localKeys = LOCAL_PACKAGES.map(([packageName]) =>
     localPackageSpecifier(packageName)
   )
-  const unpinned = [...lockedPackages(join(stageRoot, "pnpm-lock.yaml"))]
+  const unpinned = [
+    ...lockedPackages(lockProject(join(stageRoot, "pnpm-lock.yaml"))),
+  ]
     .filter(([key]) => !localKeys.some(local => key.endsWith(`@${local}`)))
     .flatMap(([key, resolution]) => {
       if (!workspace.has(key)) return [key]

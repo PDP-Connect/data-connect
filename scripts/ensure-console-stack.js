@@ -358,6 +358,16 @@ function removeStoreSymlinks(directory, storeRoot, removed) {
         const parts = relative(storeRoot, target).split(sep)
         const modulesAt = parts.indexOf("node_modules")
         const name = modulesAt === -1 ? "" : parts.slice(modulesAt + 1).join("/")
+        // The link's own name is what code requires. Flattening puts the package
+        // at its real name, so a link under another name (an alias) would stop
+        // resolving once the link is gone.
+        const linkParts = entryPath.split(sep)
+        const linkName = linkParts.slice(linkParts.lastIndexOf("node_modules") + 1).join("/")
+        if (name && linkName !== name) {
+          fail(
+            `${entryPath} is the alias ${linkName} for ${name} in the pnpm store; flattening would leave nothing at node_modules/${linkName}`
+          )
+        }
         if (name) removed.push({ linkPath: entryPath, name })
         rmSync(entryPath, { force: true })
       }
