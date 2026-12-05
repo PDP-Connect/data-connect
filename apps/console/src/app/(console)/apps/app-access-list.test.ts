@@ -63,6 +63,16 @@ test("apps sort by last read, then by name with numbers in order", () => {
   assert.deepEqual(names,["New","Old","Reading app 4","Reading app 39"]);
 });
 
+test("apps sort by the instant of the last read, not by its text", () => {
+  const names = sortAppsByRecentReading([
+    { name: "Earlier", lastRead: "2026-12-01T10:00:00.100Z" },
+    { name: "Later", lastRead: "2026-12-01T10:00:00Z" },
+    { name: "Offset", lastRead: "2026-12-01T12:30:00+02:00" },
+  ]).map((app) => app.name);
+  // 10:00:00.100Z is after 10:00:00Z; 12:30+02:00 is 10:30Z, the newest.
+  assert.deepEqual(names, ["Offset", "Earlier", "Later"]);
+});
+
 test("the app's read time is the same on both sides of a hydration clock boundary", (context) => {
   const readAt = Date.parse("2026-11-30T12:00:00Z");
   const now = readAt + 44_000;

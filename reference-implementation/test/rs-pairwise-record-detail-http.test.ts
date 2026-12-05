@@ -172,6 +172,24 @@ test("record detail projects the pairwise handle to expanded child envelopes", a
 	assertNoInternalIds(reply.text);
 });
 
+// The projection refuses a top-level `expanded` that is not a relation map, so a stored read must never carry one
+// that is null. Both stores write `expanded` as `{}` and fill it only when a relation was requested; nothing writes
+// null at that level (the only null is one relation's own has_one-with-no-match value, inside the map).
+test("a stored record read has no top-level expanded unless one was requested, and then it is a map", async (t) => {
+	const fx = await makeFixture(t);
+	const plain = await fx.owner(
+		`/v1/streams/parents/records/parent-a?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`,
+	);
+	assert.equal(plain.status, 200, plain.text);
+	assert.equal("expanded" in plain.body, false, "no expand requested, no expanded member");
+	const asked = await fx.owner(
+		`/v1/streams/parents/records/parent-a?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}&expand=children`,
+	);
+	assert.equal(asked.status, 200, asked.text);
+	const expanded = asked.body.expanded;
+	assert.ok(expanded && typeof expanded === "object" && !Array.isArray(expanded), "expanded is a relation map");
+});
+
 test("client detail keeps the current expansion restriction", async (t) => {
 	const fx = await makeFixture(t);
 	const reply = await fx.client(

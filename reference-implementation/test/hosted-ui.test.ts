@@ -263,7 +263,8 @@ test("hosted-ui: /device empty state uses the shared hosted-UI layer", async () 
     assert.match(html, /<h1[^>]*>Connect a device<\/h1>/, "shows the device page title");
     assert.match(html, /Enter the code shown on your device\./, "explains what code to enter");
     assert.match(html, /data-console-style="true"/, "uses the shared DataConnect server-page styles");
-    assert.match(html, /<form[^>]+method="GET" action="\/device"/);
+    // The form posts to the lookup, so a GET never checks a code; the owner's click does.
+    assert.match(html, /<form[^>]+method="POST" action="\/device\/lookup"/);
     assert.match(html, /<label[^>]*for="hosted-ui-user_code"/, "has labelled input");
     assert.match(html, /name="user_code" value="" type="text" autofocus autocomplete="one-time-code"/);
   });
@@ -274,7 +275,22 @@ test("hosted-ui: /device approval page uses the shared hosted-UI layer", async (
     const pending = await initiateOwnerDeviceAuthorization("longview", { baseUrl: asUrl });
     const userCode = pending.user_code;
     assert.ok(typeof userCode === "string", "device authorization returns a user code");
-    const resp = await fetch(`${asUrl}/device?user_code=${userCode}`);
+    // Opening the link shows the code to confirm and decides nothing: the app and the Allow button come after
+    // the owner continues.
+    const landing = await fetch(`${asUrl}/device?user_code=${userCode}`);
+    assert.equal(landing.status, 200);
+    const landingHtml = await landing.text();
+    assertHostedShell(landingHtml);
+    assert.match(landingHtml, /action="\/device\/lookup"/, "continues through the lookup");
+    assert.match(landingHtml, new RegExp(`name="user_code" value="${userCode}"`), "keeps the code from the link");
+    assert.doesNotMatch(landingHtml, /action="\/device\/approve"/, "no approve control before the code is checked");
+    assert.doesNotMatch(landingHtml, /Longview/, "does not say which app the code belongs to");
+
+    const resp = await fetch(`${asUrl}/device/lookup`, {
+      body: new URLSearchParams({ user_code: userCode }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
     assert.equal(resp.status, 200);
     const html = await resp.text();
     assertHostedShell(html);
