@@ -30,6 +30,8 @@
 
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
@@ -41,9 +43,11 @@ import {
 	type Observation,
 	type RouteClass,
 	driveRoutes,
+	guarded,
 	judge,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
+import { sendActorRequest } from "./helpers/people/actors.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
 import { type HashScope, hashPersonRows, hashScope } from "./helpers/people/row-fingerprint.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -100,11 +104,16 @@ function describeProblem(key: string, entry: Entry, judged: Judgement): string |
 				return `${key}: B's answer for A's id ${judged.existence ? "differs from" : "now matches"} its answer for an id that names nothing; entry says existence ${entry.existence ?? "not disclosed"}`;
 			return null;
 		case "green":
-			return entry.result === "green_guard"
-				? null
-				: entry.result === "known_red"
-					? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
-					: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
+			if (entry.result === "green_guard") {
+				if (judged.noTwin && !entry.noTwin)
+					return `${key}: ${judged.detail}, but the request names no id of A's, so there is no unknown-id twin and a 2xx with no change to A's rows is what a route that ignores ids also gives: say in the entry's noTwin what the route acts on and why nothing of A's can be named, or make the request carry an id of A's`;
+				if (!judged.noTwin && entry.noTwin)
+					return `${key}: the entry says noTwin, but the replay request now has a twin or is a read with its own control: remove noTwin`;
+				return null;
+			}
+			return entry.result === "known_red"
+				? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
+				: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
 		case "public_clean":
 			return entry.result === "not_applicable" && entry.class === "public"
 				? null
@@ -380,3 +389,64 @@ test("a replay with anything undriven or known to leak is not reported complete"
 	assert.equal(openWork(manifest.entries).complete, false);
 });
 
+
+test("a no-twin change is green only with a stated reason, a read with its own control needs none, and a replay that stopped is not judged", () => {
+	const post = judge("person", "AS POST /example", observation({ controlMissing: true }));
+	assert.deepEqual(post, { detail: "B answered 200 with none of A's things", kind: "green", noTwin: true });
+	assert.equal(
+		(judge("person", "AS GET /example", observation({ controlMissing: true })) as { noTwin?: true }).noTwin,
+		undefined,
+		"a read whose own control saw A's data is backed by that control",
+	);
+	assert.equal((judge("person", "AS POST /example", observation({})) as { noTwin?: true }).noTwin, undefined, "a request with a twin");
+	const stopped = judge("person", "AS GET /example", { ...observation({ status: "error" as unknown as number }), observed: false, unobservedLegs: ["stopped"] });
+	assert.equal(stopped.kind, "undriven");
+	assert.match((stopped as { detail: string }).detail, /earlier request timed out/);
+	const timedOut = judge("person", "AS POST /example", { ...observation({ status: "error" as unknown as number }), observed: false, unobservedLegs: ["timeout"] });
+	assert.equal(timedOut.kind, "undriven");
+	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
+});
+
+test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", async () => {
+	let landed = 0;
+	const server = createServer((_request, response) => {
+		// A write the server takes only after a delay: it lands after the client has given up.
+		setTimeout(() => {
+			landed += 1;
+			response.end("ok");
+		}, 250);
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	try {
+		const slow = await guarded((signal) => sendActorRequest(base, "/write", {}, { method: "POST", signal }), 40);
+		assert.equal(slow.kind, "timeout");
+		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
+		assert.equal(landed, 0, "at the abort the write has not landed yet");
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
+		// A request that ignores the abort is reported as not settled, never awaited for ever.
+		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
+		assert.deepEqual(stuck, { kind: "timeout", settled: false });
+		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
+		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("after a timeout the replay sends nothing more and judges neither the route that timed out nor any later one", async () => {
+	// The limit is shorter than any real answer, so the first request times out.
+	const keys = ["AS GET /_ref/connections", "RS GET /v1/streams", "AS GET /_ref/clients"];
+	const seen = await driveRoutes(world, keys, { admin: new Set(), public: new Set(), requestGuardMs: 1, ...(seeded ? { targets: seeded } : {}) });
+	const first = seen.get(keys[0] as string);
+	assert.deepEqual(first?.unobservedLegs, ["timeout"]);
+	assert.equal(first?.observed, false);
+	for (const key of keys.slice(1)) {
+		const later = seen.get(key);
+		assert.deepEqual(later?.unobservedLegs, ["stopped"], key);
+		assert.equal(later?.status, "error", key);
+		assert.equal(later?.changedRows, undefined, `${key}: no row comparison was made against a dirty baseline`);
+	}
+	for (const key of keys) assert.equal(judge("person", key, seen.get(key) as Observation).kind, "undriven", key);
+});
