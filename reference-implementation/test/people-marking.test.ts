@@ -18,7 +18,7 @@ import { after, before, test } from "node:test";
 
 import { seedAndMark, type Targets } from "./helpers/people/generic-replay.ts";
 import { hasShape, SKIP_RULES } from "./helpers/people/marking-rules.ts";
-import { markJson, markPerson, markValue, RuleBook } from "./helpers/people/marking.ts";
+import { exercise, markJson, markPerson, markValue, RuleBook } from "./helpers/people/marking.ts";
 import {
 	openPersonalDb,
 	ownedRows,
@@ -28,7 +28,14 @@ import {
 	type TableInfo,
 	WRITTEN_THROUGH,
 } from "./helpers/people/personal-data.ts";
-import { STRUCTURAL_ONLY, UNEXERCISED_COLUMNS, UNSEEDED_ON_SQLITE_ONLY, UNSEEDED_TABLES } from "./helpers/people/world-gaps.ts";
+import {
+	STRUCTURAL_ONLY,
+	STRUCTURAL_ONLY_ON_POSTGRES_ONLY,
+	STRUCTURAL_ONLY_ON_SQLITE_ONLY,
+	UNEXERCISED_COLUMNS,
+	UNSEEDED_ON_SQLITE_ONLY,
+	UNSEEDED_TABLES,
+} from "./helpers/people/world-gaps.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
@@ -104,9 +111,10 @@ test("every text column of a table A holds rows in is marked, kept as an id, ski
 				problems.push(`${key}: skipped with no reason`);
 			continue;
 		}
-		if (column.present === 0) unexercised.add(key);
-		// A value is there but nothing in it could take a marker (an empty object, only numbers): untested, not clean.
-		else if (column.rewritten === 0 && column.kept === 0) structural.add(key);
+		// A value is there but no marker was written (an empty object, only numbers, only fixed values or ids kept as they are): untested, not clean.
+		const seen = exercise(column);
+		if (seen === "unexercised") unexercised.add(key);
+		else if (seen === "structural") structural.add(key);
 	}
 	// A column in a table the world gives A no row in is covered by the table's entry.
 	const unseeded = new Set([
@@ -125,12 +133,16 @@ test("every text column of a table A holds rows in is marked, kept as an id, ski
 		if (!unexercised.has(key))
 			problems.push(`${key}: in UNEXERCISED_COLUMNS, but the world fills it now: remove the entry`);
 	}
+	const structuralListed: Record<string, string> = {
+		...STRUCTURAL_ONLY,
+		...(world.backend === "sqlite" ? STRUCTURAL_ONLY_ON_SQLITE_ONLY : STRUCTURAL_ONLY_ON_POSTGRES_ONLY),
+	};
 	for (const key of structural)
-		if (!(key in STRUCTURAL_ONLY))
+		if (!(key in structuralListed))
 			problems.push(
 				`${key}: A's value holds structure only (nothing in it took a marker), and it is not in STRUCTURAL_ONLY: put text in it through a real path, or list it with the reason`,
 			);
-	for (const key of Object.keys(STRUCTURAL_ONLY)) {
+	for (const key of Object.keys(structuralListed)) {
 		const [table, column] = key.split(".") as [string, string];
 		if (!schema.get(table)?.columns.some((c) => c.name === column)) continue;
 		if (!structural.has(key))
@@ -185,6 +197,33 @@ test("a JSON value is counted the same whether the database hands it back as tex
 	assert.deepEqual(fromObject && { ...fromObject, text: JSON.parse(fromObject.text) }, fromText && { ...fromText, text: JSON.parse(fromText.text) });
 	assert.equal(fromObject?.rewritten, 2, "id and note are text; the time has the shape its rule names and is kept");
 	assert.equal(fromObject?.kept, 1, "a known id is kept");
+});
+
+test("a column counts as exercised only when a marker was written into it: a marker-free JSON value does not, and adds no stem", () => {
+	const work = { column: "c", knownIds: new Set(["grant_abc12345"]), rules: new RuleBook(SKIP_RULES), skipped: [], table: "t" };
+	const json = { declared: "jsonb", identity: null, kind: "json", name: "c" } as const;
+	const text = { declared: "TEXT", identity: null, kind: "text", name: "c" } as const;
+	const markerFree: unknown[] = [
+		{ count: 3, ok: true },
+		{ access_mode: "continuous", status: "active", created_at: "2026-01-01T00:00:00Z" }, // only keys the rules keep, with their shape
+		{ ref: "grant_abc12345" }, // only an id kept as it is
+		{},
+	];
+	for (const value of markerFree) {
+		for (const [column, form] of [[json, value], [text, JSON.stringify(value)]] as const) {
+			const marked = markValue(form, column, "MARK-A-t-c", work);
+			assert.equal(marked?.rewritten, 0, `no marker written into ${JSON.stringify(value)} as ${column.kind}`);
+			assert.equal(exercise({ present: 1, rewritten: marked?.rewritten ?? 0 }), "structural");
+			// Nothing was rewritten, so the text that would be stored back is the value as it was.
+			assert.deepEqual(marked && JSON.parse(marked.text), value);
+		}
+	}
+	assert.equal(exercise({ present: 0, rewritten: 0 }), "unexercised", "no value at all");
+	assert.equal(exercise({ present: 2, rewritten: 1 }), "exercised", "a marker went in");
+	// In A's real rows: a column that took no marker has no stem to watch for.
+	for (const column of targets.markA.columns)
+		if (column.status === "marked" && exercise(column) !== "exercised")
+			assert.ok(!targets.markA.stems.includes(`MARK-A-${column.table}-${column.column}`), `${column.table}.${column.column} took no marker but has a stem`);
 });
 
 test("a personal table A has no row in is listed as not in the world, with its reason, and no listed table has a row", async () => {
