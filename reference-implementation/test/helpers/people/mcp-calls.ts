@@ -460,5 +460,9 @@ export function needlesHeldBeyondRequest(
 					: JSON.stringify(message),
 			)
 			.join("\n");
-	return needles.filter((needle) => holds(scanned, needle));
+	// A search engine may wrap the words it matched in highlight tags (PostgreSQL does:
+	// `<mark>MARK</mark>-<mark>A</mark>`), which splits a marker. Scan the text as sent and with
+	// the tags taken out, so a highlighted snippet of A's text is still seen.
+	const untagged = scanned.replace(/<\/?mark>/g, "");
+	return needles.filter((needle) => holds(scanned, needle) || holds(untagged, needle));
 }

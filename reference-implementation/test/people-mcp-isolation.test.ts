@@ -63,7 +63,7 @@ after(async () => {
  * request and every sleep is clipped to the time left, so the wait ends at its
  * deadline and not up to a request's own limit after it.
  */
-const READY_WITHIN_MS = 90_000;
+const READY_WITHIN_MS = Number(process.env.PEOPLE_MCP_READY_MS ?? 90_000);
 async function searchIsReady(): Promise<void> {
 	const deadline = Date.now() + READY_WITHIN_MS;
 	const left = () => deadline - Date.now();
@@ -72,9 +72,11 @@ async function searchIsReady(): Promise<void> {
 			const own = thingsOf(who);
 			const mcpCase = mcpCases(own).find((entry) => entry.kind === "search" && entry.params?.arguments && (entry.params.arguments as { q?: string }).q === own.marker);
 			assert.ok(mcpCase, "the case that searches for the person's own marker");
+			let last = "no answer";
 			for (;;) {
-				assert.ok(left() > 0, `${who} ${credential}: search finds no hit holding the person's own marker ${own.marker} after ${READY_WITHIN_MS / 1000} s`);
+				assert.ok(left() > 0, `${who} ${credential}: search finds no hit holding the person's own marker ${own.marker} after ${READY_WITHIN_MS / 1000} s; last answer: ${last}`);
 				const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params, left());
+				last = `${answer.outcome} ${answer.text.slice(0, 600)}`;
 				if (answer.outcome === "success" && needlesHeldBeyondRequest(answer, mcpCase, [own.marker]).length > 0) break;
 				await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(500, left()))));
 			}
@@ -548,6 +550,12 @@ test("an answer is scanned whole except in the fields where a server repeats the
 	const deep = { code: "x", message: "ok", details: { message: `quotes ${needle}` } };
 	const refusedDeep = answerOf({ content: [{ text: JSON.stringify(deep), type: "text" }], isError: true, structuredContent: { error: deep } });
 	assert.deepEqual(needlesHeldBeyondRequest(refusedDeep, search, [needle]), [needle], "a nested message is not the error's message");
+	// A highlighted snippet splits the marker with tags; it is still A's text.
+	const highlighted = answerOf({
+		content: [{ text: "search: 1 hit(s)", type: "text" }],
+		structuredContent: { results: [{ snippet: "<mark>MARK</mark>-<mark>A</mark>-<mark>x</mark>" }] },
+	});
+	assert.deepEqual(needlesHeldBeyondRequest(highlighted, search, ["MARK-A-x"]), ["MARK-A-x"], "a snippet with highlight tags holds the marker");
 	// A reply that could not be read is scanned as raw text, nothing taken out.
 	const broken = readReply({ contentType: "text/plain", id: 1, method: "tools/call", status: 200, text: `echo ${needle}` });
 	assert.equal(broken.outcome, "inconclusive");
