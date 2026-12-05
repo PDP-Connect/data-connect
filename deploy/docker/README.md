@@ -177,6 +177,40 @@ advanced deployment-wide headless/minimal path. n.eko remains optional and
 headed: when configured, the runtime attaches to its remote CDP browser.
 `reference` and `reference-browser` remain split-runtime compatibility images.
 
+**The `reference` image keeps the server's identity on a volume.** The server's identity file,
+`instance-identity.json`, lives in `PDPP_DATA_DIR` (`/var/lib/pdpp`). Invitation links and attached
+desktops depend on it, and the database remembers it: a start that loses the file stops with a
+message that names `PDPP_DATA_DIR`. The image's `VOLUME` line alone makes an anonymous volume, which
+is gone when the container is recreated. Mount a named one:
+
+```bash
+docker run -v pdpp-data:/var/lib/pdpp ghcr.io/pdp-connect/data-connect/reference:main
+```
+
+The compose files in this repository already do this (`pdpp-data:/var/lib/pdpp`). A SQLite database
+belongs on the same volume (`PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`); the compose default
+(`/root/.pdpp/pdpp.sqlite`) is on its own named volume, `pdpp-home`, which is fine as long as that volume is kept too.
+
+**Upgrading a container that already exists.** Before this image the identity file was in the
+container's own folder, `/app/data/instance-identity.json`, and a new container made a new one. To
+keep the invitation links you have already sent, copy the file onto the volume before you remove
+the old container. It holds the server's private key: keep it private.
+
+```bash
+docker cp <old-container>:/app/data/instance-identity.json ./instance-identity.json
+docker volume create pdpp-data
+docker run --rm -v pdpp-data:/var/lib/pdpp -v "$PWD":/in:ro \
+  ghcr.io/pdp-connect/data-connect/reference:main \
+  sh -c 'cp /in/instance-identity.json /var/lib/pdpp/ && chmod 600 /var/lib/pdpp/instance-identity.json'
+rm ./instance-identity.json
+docker rm -f <old-container>   # then start the new one with -v pdpp-data:/var/lib/pdpp, or docker compose up
+```
+
+If the new container already started first, it made a new identity and the database recorded it. Put
+the old file on the volume the same way, then start once with
+`PDPP_ACCEPT_NEW_INSTANCE_IDENTITY=<the fingerprint in the refusal message>` and remove it afterwards.
+`reference-implementation/test/instance-identity-pin.test.ts` covers both orders on the server side.
+
 The image installs Chromium into `/opt/patchright-browsers` and sets
 `PLAYWRIGHT_BROWSERS_PATH` to match; do not set that variable in the
 deployment. If a deployment sets it to a path without the Chromium revision the

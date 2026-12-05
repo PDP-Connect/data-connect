@@ -147,6 +147,8 @@ RUN mkdir -p /var/lib/pdpp
 # retain that full tree rather than a manifest-only overlay.
 COPY --from=source /app /app
 
+# Declares the folder; on its own this is an anonymous volume that does not survive the container being
+# recreated. Run with a named one: docker run -v pdpp-data:/var/lib/pdpp (deploy/docker/README.md).
 VOLUME ["/var/lib/pdpp"]
 
 EXPOSE 7662 7663

@@ -39,6 +39,27 @@ for (const { file, declaresVolume } of images) {
 
 test("the Railway runbook tells the operator to attach a volume at the data folder", () => {
   const readme = readFileSync(path.join(root, "deploy/railway/README.md"), "utf8");
-  assert.match(readme, /Attach a Railway volume at\s+that path/u);
+  assert.match(readme, /attach a volume at `\/var\/lib\/pdpp`/u);
   assert.match(readme, /\/var\/lib\/pdpp/u);
+});
+
+test("the upgrade steps copy the old identity file from where the old image kept it", () => {
+  // Before this change the file sat in the container's working folder, /app/data, because PDPP_DATA_DIR was unset.
+  const railway = readFileSync(path.join(root, "deploy/railway/README.md"), "utf8");
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  assert.match(railway, /\/app\/data\/instance-identity\.json/u);
+  assert.match(docker, /docker cp <old-container>:\/app\/data\/instance-identity\.json/u);
+  assert.match(railway, /PDPP_ACCEPT_NEW_INSTANCE_IDENTITY/u);
+  assert.match(docker, /PDPP_ACCEPT_NEW_INSTANCE_IDENTITY/u);
+});
+
+test("the Docker docs show a named mount, not only the image's anonymous VOLUME", () => {
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  assert.match(docker, /docker run -v pdpp-data:\/var\/lib\/pdpp /u);
+});
+
+test("the Railway SQLite example puts the database on the volume that holds the identity", () => {
+  const example = readFileSync(path.join(root, "deploy/railway/reference.env.example"), "utf8");
+  assert.match(example, /^# PDPP_DB_PATH=\/var\/lib\/pdpp\/pdpp\.sqlite$/mu);
+  assert.doesNotMatch(example, /PDPP_DB_PATH=\/data\//u);
 });
