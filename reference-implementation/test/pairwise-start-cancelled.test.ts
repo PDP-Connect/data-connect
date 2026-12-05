@@ -209,39 +209,42 @@ test("a shutdown during the resource server bind stops the start before the next
 // check would fail this test rather than pass it for another reason.
 test("a shutdown during the last start-up await rejects the start and leaves nothing listening", async () => {
 	const handle = createPairwiseShutdownHandle();
-	// The scheduler's first read of its schedules is the start of the last early step; once it has returned the start
-	// has only microtasks left before its last early check and the wait on the reconciliation. The reconciliation
-	// waits for that read and one more turn of the event loop, so the abort lands after the check has passed, with no
-	// timer.
-	let schedulesRead: () => void = () => undefined;
-	const schedulesReadLogged = new Promise<void>((resolve) => {
-		schedulesRead = resolve;
+	// The scheduler's schedule read is the only I/O between the last early check and the wait on the reconciliation.
+	// The test gives it an empty list, so once it returns the start has only promise continuations left: they all run
+	// before the next turn of the event loop. The abort is queued for that turn (setImmediate, not a timer), so it
+	// lands after the last early check has passed and while the start waits on the reconciliation, which is held
+	// until the abort has happened. No wait depends on how fast the machine is.
+	let aborted: () => void = () => undefined;
+	const abortHappened = new Promise<void>((resolve) => {
+		aborted = resolve;
 	});
 	const store = getDefaultSchedulerStore();
 	const originalListSchedules = store.listSchedules;
-	const listSchedules = originalListSchedules.bind(store);
-	store.listSchedules = ((...args: Parameters<typeof listSchedules>) => {
-		try {
-			return listSchedules(...args);
-		} finally {
-			schedulesRead();
-		}
+	store.listSchedules = (() => {
+		setImmediate(() => {
+			handle.abort("shutdown");
+			aborted();
+		});
+		return [];
 	}) as typeof store.listSchedules;
 	const log = recordingLogger();
-	const { error, listeners } = await startCancelled({
-		logger: log.logger,
-		pairwiseShutdown: handle,
-		serverOpts: {
-			awaitStartupBackfill: true,
-			reconcilePolyfillManifestsImpl: async () => {
-				await schedulesReadLogged;
-				await new Promise((resolve) => setImmediate(resolve));
-				handle.abort("shutdown");
-				return { scanned: 0 };
+	let outcome: Awaited<ReturnType<typeof startCancelled>>;
+	try {
+		outcome = await startCancelled({
+			logger: log.logger,
+			pairwiseShutdown: handle,
+			serverOpts: {
+				awaitStartupBackfill: true,
+				reconcilePolyfillManifestsImpl: async () => {
+					await abortHappened;
+					return { scanned: 0 };
+				},
 			},
-		},
-	});
-	store.listSchedules = originalListSchedules;
+		});
+	} finally {
+		store.listSchedules = originalListSchedules;
+	}
+	const { error, listeners } = outcome;
 	assert.match(String((error as Error | undefined)?.message), /pairwise identity: start cancelled by shutdown \(start complete\)/u);
 	const { as, rs } = closedPorts(log.cancelled());
 	assert.equal(typeof as, "number");
