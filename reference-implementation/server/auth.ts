@@ -9159,13 +9159,13 @@ function prepareInitialOAuthRefreshTokenForPackage({
  */
 async function lockAccessRows(
   client: PostgresTransactionClient,
-  rows: { grantIds?: readonly string[]; packageIds?: readonly string[]; subjectId: string }
+  rows: { grantIds?: readonly string[]; packageIds?: readonly string[]; personKey: string }
 ): Promise<{
   members: { package_id: string; grant_id: string }[];
   packages: { package_id: string; status: string }[];
 }> {
   const packageIds = [...new Set(rows.packageIds ?? [])].sort();
-  const subject = rows.subjectId;
+  const subject = rows.personKey;
   const query: AccessKeyQuery = async (sql, params) => (await client.query(sql, params)).rows;
   await lockPackageKeys(query, subject, packageIds);
   const members = packageIds.length
@@ -9345,7 +9345,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
       if (!owner.rows[0]) {
         return;
       }
-      await lockAccessRows(client, { packageIds: [packageId], subjectId: owner.rows[0].subject_id });
+      await lockAccessRows(client, { packageIds: [packageId], personKey: owner.rows[0].subject_id });
       await client.query(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
         [revokedAt, packageId]
@@ -9760,7 +9760,13 @@ const postgresTokenStore: TokenStore = {
       )
     ).rows,
   revokeByClientId: (clientId) =>
-    pgExec("UPDATE tokens SET revoked = TRUE WHERE client_id = $1 AND revoked = FALSE", [clientId]),
+    // The rows are locked in token_id order, the order the cascades lock tokens in (`lockAccessRows`), so a client's
+    // tokens and a removal that holds some of them cannot wait on each other.
+    pgExec(
+      `UPDATE tokens SET revoked = TRUE
+        WHERE token_id IN (SELECT token_id FROM tokens WHERE client_id = $1 AND revoked = FALSE ORDER BY token_id FOR UPDATE)`,
+      [clientId]
+    ),
   revokeByTokenId: (tokenId, clientId) =>
     pgExec("UPDATE tokens SET revoked = TRUE WHERE token_id = $1 AND client_id = $2 AND revoked = FALSE", [
       tokenId,
@@ -11442,11 +11448,11 @@ async function consumeOAuthAuthorizationCodeAtomically({
       }
       const bindingStatus = await client.query<{ status: string }>(
         refresh.packageId
-          ? "SELECT status FROM grant_packages WHERE package_id = $1"
-          : "SELECT status FROM grants WHERE grant_id = $1",
-        [refresh.packageId ?? refresh.grantId]
+          ? "SELECT status FROM grant_packages WHERE package_id = $1 AND subject_id = $2"
+          : "SELECT status FROM grants WHERE grant_id = $1 AND subject_id = $2",
+        [refresh.packageId ?? refresh.grantId, refresh.subjectId]
       );
-      if (bindingStatus.rows[0]?.status === "revoked") {
+      if (!bindingStatus.rows[0] || bindingStatus.rows[0].status === "revoked") {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code grant was revoked");
       }
       const accessTokenExpiresAt = refreshAccessTokenExpiresAt(refresh.createdAt, refresh.expiresAt);
@@ -13798,7 +13804,7 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
       if (!owner.rows[0]) {
         return;
       }
-      await lockAccessRows(client, { grantIds: [grantId], subjectId: owner.rows[0].subject_id });
+      await lockAccessRows(client, { grantIds: [grantId], personKey: owner.rows[0].subject_id });
       await client.query(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
         [nowIso(), grantId]
@@ -13910,7 +13916,7 @@ async function endAppAccessPostgres(
     const { members, packages } = await lockAccessRows(client, {
       grantIds: requestedGrantIds,
       packageIds,
-      subjectId,
+      personKey: subjectId,
     });
     if (packages.length !== packageIds.length) {
       throw appAccessNotYoursError("Package");

@@ -42,13 +42,13 @@ async function lockInKeyOrder(
   }
 }
 
-/** Take the person's key (shared) and the keys of the packages named, in the fixed order. */
+/** Take the person's key (shared; `personKey` names the lock and decides no one's access) and the keys of the packages named, in the fixed order. */
 export async function lockPackageKeys(
   query: AccessKeyQuery,
-  subjectId: string,
+  personKey: string,
   packageIds: readonly string[]
 ): Promise<void> {
-  await lockInKeyOrder(query, "access:subject:", [subjectId], "shared");
+  await lockInKeyOrder(query, "access:subject:", [personKey], "shared");
   await lockInKeyOrder(query, "access:package:", packageIds);
 }
 
@@ -58,6 +58,6 @@ export async function lockGrantKeys(query: AccessKeyQuery, grantIds: readonly st
 }
 
 /** Ending all of a person's access: the person's key exclusive, so no writer of any of their grants runs. */
-export async function lockPersonAccessExclusive(query: AccessKeyQuery, subjectId: string): Promise<void> {
-  await lockInKeyOrder(query, "access:subject:", [subjectId]);
+export async function lockPersonAccessExclusive(query: AccessKeyQuery, personKey: string): Promise<void> {
+  await lockInKeyOrder(query, "access:subject:", [personKey]);
 }
