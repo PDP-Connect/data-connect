@@ -3,10 +3,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
+import { toSourceInstanceView, toSourcesView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
+import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, NO_UPDATE_READY, stopNeedsUpdate, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
+import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
@@ -1180,6 +1181,242 @@ test("no resolver, verdict and newest-succeeded combination ever shows a stop li
     const text = sourceAnswer(candidate, { now: NOW }).sentence.text;
     assert.doesNotMatch(text, STOP_WORDS, `${resolver} / ${label} / ${status}`);
   }
+});
+
+// Live failures, exact shapes with the source's own words (ids invented): both are sign-in problems.
+const JELLYFIN_FAILURE = { code: null, message: "jellyfin_auth_failed", retryable: false };
+const CHALLENGE_FAILURE = { message: "amazon_empty_list_page_source_auth_or_challenge", retryable: false };
+
+function failedAfterSource(connector_error: unknown, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  return source({ ...fixture(13), last_run: failedRun(connector_error), rendered_verdict: verdict("Can't collect", [maintainerAction]), owner_state: blockedByMaintainer, ...overrides });
+}
+
+test("a source that reports a refused sign-in, with its own prefix on the code, shows Sign in again", () => {
+  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: JELLYFIN_FAILURE }, "Jellyfin");
+  assert.equal(cause.sentence, "Jellyfin didn't accept the sign-in.");
+  assert.equal(cause.action, "Sign in again");
+  assert.equal(cause.credentialRejected, true);
+  const row = sourceStatusWords(failedAfterSource(JELLYFIN_FAILURE), { now: NOW });
+  assert.equal(row.action?.label, "Sign in again");
+  assert.equal(row.needsYou, true);
+});
+
+test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
+  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: CHALLENGE_FAILURE }, "Amazon");
+  assert.equal(cause.sentence, "Amazon asked for a new sign-in.");
+  assert.equal(cause.action, "Sign in again");
+  assert.equal(cause.credentialRejected, undefined);
+  assert.equal(sourceStatusWords(failedAfterSource(CHALLENGE_FAILURE), { now: NOW }).action?.label, "Sign in again");
+});
+
+test("the sign-in patterns are bounded: near-miss codes stay unrecognised", () => {
+  for (const message of ["oauth_failed", "auth_failed_twice", "xsource_auth_or_challenge", "source_auth_or_challenge_later", "author_failed"]) {
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message } }, "Example");
+    assert.equal(cause.action === "Sign in again", false, message);
+    assert.equal(cause.reasonGiven, undefined, `${message}: a message is never shown, even one that looks like an identifier`);
+    assert.equal(cause.unrecognised, true, message);
+    assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: message } }, "Example").reasonGiven, message);
+  }
+});
+
+test("a connector's declared recovery hint decides: refresh_credentials is a sign-in, manual_action_required is a step", () => {
+  const signIn = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: "refresh_credentials" } }, "Example");
+  assert.equal(signIn.action, "Sign in again");
+  // The source names the action, and the hint does not: it is a step for the person, never called a sign-in.
+  for (const hint of ["manual_action_required", { action: "manual_action_required" }]) {
+    const step = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: hint } }, "Example");
+    assert.equal(step.sentence, "Example is waiting for you to finish a step.", JSON.stringify(hint));
+    assert.equal(step.needsPerson, true);
+    assert.notEqual(step.action, "Sign in again");
+  }
+  assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "not_retriable" } }, "Example").needsPerson, false);
+});
+
+test("an explicit recovery hint that is not a sign-in beats text that names one", () => {
+  const signInWords = ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge", "auth_failed", "session_expired", "auth_blocked"];
+  for (const message of signInWords) for (const recovery_hint of ["retry_by_runtime", "not_retriable", "upstream_unblock", "update_selector"]) {
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: message, message, recovery_hint, retryable: false } }, "Example");
+    assert.notEqual(cause.action, "Sign in again", `${message} / ${recovery_hint}`);
+    assert.equal(cause.needsPerson, false, `${message} / ${recovery_hint}`);
+  }
+});
+
+test("a retryable error, or prose that merely contains a sign-in code, is not a sign-in", () => {
+  for (const message of ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge"]) {
+    const retryable = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: null, message, retryable: true } }, "Example");
+    assert.notEqual(retryable.action, "Sign in again", `retryable ${message}`);
+  }
+  for (const message of ["previous error was jellyfin_auth_failed", "the source said: amazon_empty_list_page_source_auth_or_challenge (try later)"]) {
+    const prose = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: null, message, retryable: false } }, "Example");
+    assert.notEqual(prose.action, "Sign in again", message);
+    assert.equal(prose.needsPerson, false, message);
+  }
+});
+
+test("typed recovery is the only authority: legacy prose never makes a retryable or hinted error a sign-in", () => {
+  const legacy = ["session_expired", "Your session is no longer active", "auth_blocked", "static_secret_credential_unavailable", "interaction_timeout", "venmo_login_incomplete_after_submit"];
+  for (const message of legacy) {
+    // (a) historical prose on an error the connector marks retryable
+    const retryable = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: true } }, "Example");
+    assert.notEqual(retryable.action, "Sign in again", `retryable: ${message}`);
+    assert.equal(retryable.needsPerson, false, `retryable: ${message}`);
+    // (b) a typed retry contradicted by legacy text
+    for (const recovery_hint of ["retry_by_runtime", "not_retriable"]) {
+      const typed = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: false, recovery_hint } }, "Example");
+      assert.notEqual(typed.action, "Sign in again", `${recovery_hint}: ${message}`);
+      assert.equal(typed.needsPerson, false, `${recovery_hint}: ${message}`);
+    }
+    // The same prose with nothing typed still selects its authored sentence.
+    assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: false } }, "Example").needsPerson, true, `untyped: ${message}`);
+  }
+});
+
+// A hint that rules out a retry decides the action: no filled "Try again", nothing under Needs you, whatever the text says.
+test("not_retriable and retry_by_runtime offer no step, even when the message text names one", () => {
+  const conflicting = ["interaction_timeout", "venmo_login_incomplete_after_submit", "upstream_unavailable", "stream_collection_failed", "queued_before_upgrade", "rate_limited", "session_expired", "some_unlisted_code"];
+  for (const message of conflicting) for (const recovery_hint of ["not_retriable", "retry_by_runtime"]) {
+    const label = `${recovery_hint}: ${message}`;
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message, retryable: false, recovery_hint } }, "Example");
+    assert.equal(cause.action, null, label);
+    assert.equal(cause.needsPerson, false, label);
+    const answer = sourceAnswer(failedAfterSource({ message, retryable: false, recovery_hint }), { now: NOW });
+    assert.equal(answer.action, null, label);
+    assert.equal(answer.needsYou, false, label);
+  }
+});
+
+test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
+  const given = { code: "some_new_source_code", retryable: false };
+  const answer = sourceAnswer(failedAfterSource(given), { now: NOW });
+  assert.match(answer.sentence.text, /^The last sync stopped\. DataConnect doesn’t recognise the reason this data source gave\./);
+  assert.doesNotMatch(answer.sentence.text, /know why|some_new_source_code/);
+  assert.equal(unrecognisedStopReason(failedAfterSource(given)), "some_new_source_code");
+  // An identifier-shaped message is still free text: it is a reason given, but never shown.
+  assert.equal(unrecognisedStopReason(failedAfterSource({ message: "some_new_source_code", retryable: false })), null);
+  // Free text is a reason too, so the sentence is the same, but it is never shown: only a bounded identifier is.
+  const prose = { message: "the upstream said: boom-7731 for jane@example.test", retryable: false };
+  assert.match(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, /recognise the reason/);
+  assert.equal(unrecognisedStopReason(failedAfterSource(prose)), null);
+  assert.equal(unrecognisedStopReason(failedAfterSource({ code: "Has Spaces And Caps", message: "x".repeat(200) })), null);
+  assert.equal(unrecognisedStopReason(failedAfterSource({ code: "a".repeat(81) })), null);
+  assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: given }, "Example").sentence, UNRECOGNISED_REASON_STOP);
+});
+
+test("'doesn't know why' is for a stop with no reason at all", () => {
+  for (const connector_error of [null, undefined, {}, { code: null, message: "  " }]) {
+    const answer = sourceAnswer(failedAfterSource(connector_error), { now: NOW });
+    assert.match(answer.sentence.text, /doesn’t know why/);
+    assert.equal(unrecognisedStopReason(failedAfterSource(connector_error)), null);
+  }
+});
+
+test("a sync cut off by a restart while it waited for the person says so and offers to start it again", () => {
+  const run = { ...(failedRun(null, "controller_terminated_while_awaiting_owner_interaction") as object), status: "abandoned" } as never;
+  const answer = sourceAnswer(source({ ...fixture(13), last_run: run, owner_state: { ...healthyState, resolver: "healthy" } }), { now: NOW });
+  assert.equal(answer.sentence.text, "DataConnect restarted while this sync was waiting for you. Start it again.");
+  assert.equal(answer.action?.kind, "sync_now");
+});
+
+// The three recovery hints with their own words. {Source} is the source's own display name, passed in, never in code.
+const NAME = "Example source";
+function stoppedWithHint(recovery_hint: string, run: Record<string, unknown> = {}, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const base = failedAfterSource({ message: "some_source_code", retryable: false, recovery_hint });
+  return { ...base, last_run: { ...(base.last_run as object), ...run } as never, ...overrides };
+}
+const ARMED = { ...(automaticSchedule as object), next_due_at: "2026-11-24T13:00:00Z" } as never;
+const HINT_OPTIONS = { now: NOW };
+const RETRY_BY_ITSELF = "DataConnect will try again on its own.";
+
+test("upstream_unblock says the source blocked the sync, then either the armed retry or one button, never both", () => {
+  const armed = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "scheduled" }, { schedule: ARMED }), HINT_OPTIONS);
+  assert.equal(armed.sentence.text, `${NAME} blocked this sync. ${RETRY_BY_ITSELF}`);
+  assert.equal(armed.action, null);
+  // The block lifts by waiting, so an armed retry is promised whoever started the run: no button for a manual stop either.
+  const manual = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }, { schedule: ARMED }), HINT_OPTIONS);
+  assert.equal(manual.sentence.text, `${NAME} blocked this sync. ${RETRY_BY_ITSELF}`);
+  assert.equal(manual.action, null);
+  const manualNoSchedule = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }), HINT_OPTIONS);
+  assert.equal(manualNoSchedule.action?.label, "Sync again");
+  const noSchedule = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "scheduled" }), HINT_OPTIONS);
+  assert.equal(noSchedule.sentence.text, `${NAME} blocked this sync.`);
+  assert.equal(noSchedule.action?.label, "Sync again");
+  for (const answer of [armed, manual, manualNoSchedule, noSchedule]) assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF) && answer.action !== null, false);
+});
+
+test("a history row promises the armed retry for a blocked manual run, and for no other stop", () => {
+  const resolve = resolveSyncCause;
+  const armed = { retryArmed: true, lastRunId: "run-1" };
+  const blocked = resolve({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "upstream_unblock" } }, NAME).stop;
+  const busy = resolve({ reason: "ingest_endpoint_saturated" }, NAME).stop;
+  assert.equal(retryPendingForRun(armed, "run-1", "manual", blocked), true);
+  assert.equal(retryPendingForRun(armed, "run-1", "manual", busy), false);
+  assert.equal(retryPendingForRun(armed, "run-0", "manual", blocked), false);
+  assert.equal(retryPendingForRun({ retryArmed: false, lastRunId: "run-1" }, "run-1", "manual", blocked), false);
+});
+
+test("other stops keep the trigger rule: a manual stop with a schedule armed still offers the button", () => {
+  const busy = { failure_reason: "ingest_endpoint_saturated", connector_error: null, trigger_kind: "manual" };
+  const answer = sourceAnswer(stoppedWithHint("retry_by_runtime", busy, { schedule: ARMED }), HINT_OPTIONS);
+  assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF), false);
+  assert.equal(answer.action?.label, "Sync again");
+});
+
+const UPDATE_STOPS = [
+  ["update_selector", `${NAME} changed its site, and this data source can't read it yet.`],
+  ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
+] as const;
+
+test("a stop only an update fixes, with an update ready: the sentence and one Update button, under Needs you", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    assert.equal(answer.sentence.text, head, hint);
+    assert.deepEqual(answer.action, { kind: "update_connector", label: "Update", filled: true }, hint);
+    assert.equal(answer.needsYou, true, hint);
+    assert.doesNotMatch(answer.sentence.text, /try again|Nothing for you to do/i, hint);
+  }
+});
+
+test("a stop only an update fixes, with none ready: says so, offers nothing, is not under Needs you, promises no retry", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    for (const schedule of [null, ARMED]) {
+      const answer = sourceAnswer(stoppedWithHint(hint, { trigger_kind: "scheduled" }, { schedule }), { ...HINT_OPTIONS, updateReady: false });
+      assert.equal(answer.sentence.text, `${head} ${NO_UPDATE_READY}`, hint);
+      assert.equal(answer.action, null, hint);
+      assert.equal(answer.needsYou, false, hint);
+      assert.doesNotMatch(answer.sentence.text, /try again/i, hint);
+    }
+  }
+});
+
+test("a stop only an update fixes, when the page did not read updates, says only the stop", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), HINT_OPTIONS);
+    assert.equal(answer.sentence.text, head);
+    assert.equal(answer.action, null);
+    assert.equal(answer.needsYou, false);
+  }
+});
+
+test("someone who may not update sees the ask line and no Update button, and the row is not under Needs you", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: false });
+    assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+    assert.equal(answer.sentence.text.endsWith("Ask the person who runs this server to update it."), true);
+    assert.equal(answer.action, null, hint);
+    assert.equal(answer.needsYou, false, hint);
+  }
+});
+
+test("the Data sources list puts the row under Needs you only when an update is ready and the viewer may apply it", () => {
+  const stopped = stoppedWithHint("update_selector");
+  const row = (updateReadyFor?: (id: string) => boolean | undefined) => toSourcesView([stopped], { now: NOW, updateReadyFor })[0]!.statusWords;
+  assert.equal(row(() => true).needsYou, true);
+  assert.equal(row(() => true).action?.label, "Update");
+  assert.equal(row(() => false).needsYou, false);
+  assert.equal(row().needsYou, false);
+  assert.equal(stopNeedsUpdate(stopped), true);
+  assert.equal(stopNeedsUpdate(stoppedWithHint("upstream_unblock")), false);
+  assert.equal(stopNeedsUpdate(source({ last_run: succeededRun() })), false);
 });
 
 // A finished sync with a gap that names a whole-run cause (a timeout) says what was not copied, never that a sync stopped.

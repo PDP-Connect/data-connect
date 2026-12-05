@@ -102,7 +102,7 @@ import {
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -520,6 +520,9 @@ export default async function ConnectorPage({
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
         readConnectorUpdates
       );
+  // Read only when the newest stop needs an update: the row's words and its one control depend on whether one is ready.
+  const updateRead = updates && stopNeedsUpdate(model.source) ? await updates : undefined;
+  const updateReady = updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null;
   return (
     <ConnectorPageView
       addAnotherAccountAction={addAnotherAccountAction}
@@ -533,6 +536,7 @@ export default async function ConnectorPage({
       offset={practiceModel ? 0 : await readPersonOffset()}
       updateDemo={updateDemo}
       updates={updates}
+      updateReady={updateReady}
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
@@ -771,6 +775,7 @@ export function ConnectorPageView({
   now,
   updateDemo,
   updates,
+  updateReady,
   practiceState,
   offset=0,
 }: {
@@ -786,6 +791,8 @@ export function ConnectorPageView({
   now: string;
   updateDemo: SourceUpdateModel | null;
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
+  /** An update is ready for this source's connector, when its newest stop needs one. Absent when not read. */
+  updateReady?: boolean;
   practiceState?: string;
   offset?:number;
 }) {
@@ -874,7 +881,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { now: renderedAt, offset, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // The open set-aside rows per stream, read with the source's collection report (one read for
@@ -892,7 +899,7 @@ export function ConnectorPageView({
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
-  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
+  const recoveryAction = (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   const headerActions = (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
@@ -1119,6 +1126,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   ));
   const otherKnownGaps = recordedGaps.filter((gap) => !setAside.some((item) => item === gap));
   const rawKnownGaps = otherKnownGaps.length ? otherKnownGaps : setAside;
+  const unrecognisedReason = unrecognisedStopReason(model.source);
   return <>
     <OlderSourceRecords kinds={model.source.older_record_kinds} />
     {rawKnownGaps.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
@@ -1155,10 +1163,11 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 <p className="mt-2 text-sm text-muted-foreground">Connector: {formatConnectorKeyForDisplay(connectorId)}</p>
                 {model.source.manifest_version ? <p className="mt-2 text-sm text-muted-foreground">Version {model.source.manifest_version}</p> : null}
               </RowGroup>
-              {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
+              {unrecognisedReason || recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>
                   <ul className="mt-2 flex flex-col gap-2">
+                    {unrecognisedReason ? <li className="rr-g-second" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></li> : null}
                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>

@@ -66,6 +66,7 @@ import {
   type SourcesRuntimeAdvisory,
   toSourcesView,
 } from "../sources/sources-view-model.ts";
+import { readUpdateReadyFor } from "../sources/update-ready-for.ts";
 import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "../sources/updates-ready-model.ts";
 import { buttonClass } from "../components/button.tsx";
 
@@ -179,7 +180,8 @@ export default async function RecordsIndexPage({
 
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
-  const instances = toSourcesView(summaries, { connectorIcons, manifests,offset:await readPersonOffset() });
+  const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false }));
+  const instances = toSourcesView(summaries, { connectorIcons, manifests,offset:await readPersonOffset(), updateReadyFor });
   const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
