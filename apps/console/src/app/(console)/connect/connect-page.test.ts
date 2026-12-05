@@ -72,6 +72,21 @@ test("a member whose server has no usable address is told to ask the person who 
   assert.match(admin, /Check the server address/, "the person who runs the server still gets the admin's steps");
 });
 
+// The read that says whether this person runs the server failed: it is a member's page or an admin's, nobody knows.
+test("a page that could not tell who is asking gives owner setup advice to no one, and offers a retry", () => {
+  for (const serverAddress of [
+    { kind: "unknown" as const, unread: true as const },
+    { kind: "this-computer" as const, address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp", unread: true as const },
+  ]) {
+    for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
+      const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
+      assert.match(html, /could not check how this server is reached/);
+      assert.match(html, new RegExp(`href="/connect${appId ? `\\?app=${appId}` : ""}"[^>]*>Try again<`));
+      assert.doesNotMatch(html, /Check the server address|Get an address|Server setup guide|give this server an address|Other ways|If someone else runs this server/);
+    }
+  }
+});
+
 test("a member whose server has a public address connects exactly as an admin does", () => {
   const html = render({
     apps: [],

@@ -10,6 +10,11 @@ export type ServerAddress = (
 ) & {
   /** Set when the person looking is a member of someone else's server, who cannot set its address up. */
   member?: true;
+  /**
+   * Set when the read that says whether this person runs the server failed or did not say. The page then
+   * shows owner setup advice to no one: it says it could not check, and offers a retry. Never with `member`.
+   */
+  unread?: true;
 };
 
 type AddressDiagnostics = Pick<DeploymentDiagnostics, "mcp_resource">;

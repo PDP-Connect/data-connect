@@ -29,7 +29,7 @@ const loader = import("./load-server-address.ts");
 
 test("a member is given the server's address, not told to check it", async () => {
   const { loadServerAddress } = await loader;
-  answer = async () => ({ mcp_resource: "https://data.example/mcp" });
+  answer = async () => ({ mcp_resource: "https://data.example/mcp", you_run_this_server: true });
   asked.length = 0;
   assert.deepEqual(await loadServerAddress(), { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" });
   assert.deepEqual(asked, ["server address"], "it never asks for the admin-only report");
@@ -37,16 +37,28 @@ test("a member is given the server's address, not told to check it", async () =>
 
 test("an address that works only on this computer is said to be so", async () => {
   const { loadServerAddress } = await loader;
-  answer = async () => ({ mcp_resource: "http://127.0.0.1:18700/mcp" });
+  answer = async () => ({ mcp_resource: "http://127.0.0.1:18700/mcp", you_run_this_server: true });
   assert.deepEqual(await loadServerAddress(), { kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" });
 });
 
-test("a server with no address, or an answer that cannot be read, is unknown", async () => {
+test("a server with no address is unknown, and its admin is confirmed", async () => {
   const { loadServerAddress } = await loader;
-  answer = async () => ({ mcp_resource: null });
+  answer = async () => ({ mcp_resource: null, you_run_this_server: true });
   assert.deepEqual(await loadServerAddress(), { kind: "unknown" });
+});
+
+test("a read that failed, or an answer that does not say who is asking, is unread, never taken for an admin", async () => {
+  const { loadServerAddress } = await loader;
   answer = () => Promise.reject(new Error("server unreachable"));
-  assert.deepEqual(await loadServerAddress(), { kind: "unknown" });
+  assert.deepEqual(await loadServerAddress(), { kind: "unknown", unread: true }, "the read failed");
+  answer = async () => ({ mcp_resource: null });
+  assert.deepEqual(await loadServerAddress(), { kind: "unknown", unread: true }, "the answer does not say");
+  answer = async () => ({ mcp_resource: "https://data.example/mcp" });
+  assert.deepEqual(
+    await loadServerAddress(),
+    { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp", unread: true },
+    "a usable address is kept; only the role is unknown",
+  );
 });
 
 test("a member is marked as one, so the page can ask her to ask the admin instead of setting the address up", async () => {

@@ -27,6 +27,18 @@ import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
+
+/** Shown instead of setup advice when it is not known whether this person runs the server. */
+function AddressUnread({ href }: { href: string }) {
+  return (
+    <>
+      <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p>
+      <p className="rr-g-second">
+        <Link className="underline" href={href}>Try again</Link>
+      </p>
+    </>
+  );
+}
 export function ConnectView({
   apps,
   appId,
@@ -64,6 +76,8 @@ export function ConnectView({
   const sameComputer = serverAddress.kind === "this-computer";
   const unknownServer = serverAddress.kind === "unknown";
   const member = serverAddress.member === true;
+  // The read that says whether this person runs the server did not come back: say so, and offer a retry.
+  const unread = serverAddress.unread === true;
   const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
@@ -87,7 +101,8 @@ export function ConnectView({
           <AssistantRows sameComputer={sameComputer} />
         </RowGroup>
         {unknownServer && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
-        {unknownServer && !member ? (
+        {unknownServer && unread ? <AddressUnread href="/connect" /> : null}
+        {unknownServer && !member && !unread ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
             <Row external href={keyStorageSetupGuide} name="Server setup guide" />
           </RowGroup>
@@ -244,7 +259,13 @@ export function ConnectView({
       ) : undefined,
     });
   }
-  if (blocked && member) {
+  if (blocked && unread) {
+    steps.push({
+      title: "Couldn’t check how this server is reached",
+      state: "current",
+      content: <AddressUnread href={`/connect?app=${encodeURIComponent(assistant.id)}`} />,
+    });
+  } else if (blocked && member) {
     // Setting up the server's address is the job of the person who runs it, not a member's.
     steps.push({
       title: `${assistantName ?? "The app"} can’t reach this server yet`,
