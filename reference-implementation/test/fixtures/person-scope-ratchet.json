@@ -350,6 +350,7 @@
     "server/index.ts#buildAsApp.ownerPersonScope": 1,
     "server/index.ts#getOwnerTokenSubjectId": 1,
     "server/index.ts#getVisibleStreamFreshness": 2,
+    "server/index.ts#startServerOwned": 1,
     "server/routes/rs-read.ts#buildClientSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildOwnerSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildRecordsListDeps.queryRecords": 1,
