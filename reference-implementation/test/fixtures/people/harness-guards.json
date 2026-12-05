@@ -28,7 +28,7 @@
 			"mustContain": [
 				"const before = mutating ? await snapshotA() : \"\"",
 				"changedA: mutating ? (await snapshotA()) !== before : false",
-				"response.text.includes(needle)",
+				"answerText(response).includes(needle)",
 				"differsFromUnknown",
 				"ownSawB",
 				"adminStatus",
