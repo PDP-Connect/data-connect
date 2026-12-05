@@ -60,226 +60,228 @@ if (opts.benchmark && (opts.profile || basename(opts.model) !== "LFM3-1.7B-QAD-Q
 }
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const work = mkdtempSync(join(homedir(), ".tmp", "ask-engine-e2e-"));
-mkdirSync(work, { recursive: true });
+const scratchRoot = join(homedir(), ".tmp");
+mkdirSync(scratchRoot, { recursive: true });
+const work = mkdtempSync(join(scratchRoot, "ask-engine-e2e-"));
 const cleanup: (() => void | Promise<void>)[] = [
 	() => rmSync(work, { force: true, recursive: true }),
 ];
 
-const dist = join(work, "dist");
-
-// 1. The browser bundle, with its workers, built the way the app's bundler builds them.
-await build({
-	build: {
-		emptyOutDir: true,
-		lib: {
-			entry: join(here, opts.benchmark ? "benchmark.tsx" : "page.ts"),
-			fileName: () => "page.js",
-			formats: ["es"],
-		},
-		minify: false,
-		outDir: dist,
-	},
-	configFile: false,
-	...(opts.benchmark ? {
-		define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
-		resolve: { alias: { "react-dom/client": "react-dom/profiling", "@": resolve(here, "../../src") } },
-	} : {}),
-	logLevel: "warn",
-	root: resolve(here, "../.."),
-	worker: { format: "es" },
-});
-const benchmarkCss = opts.benchmark ? benchmarkStylesheetLinks(dist) : "";
-
-// 2. A throwaway certificate: the app only accepts https model addresses.
-execFileSync(
-	"openssl",
-	[
-		"req",
-		"-x509",
-		"-newkey",
-		"rsa:2048",
-		"-nodes",
-		"-days",
-		"1",
-		"-subj",
-		"/CN=127.0.0.1",
-		"-addext",
-		"subjectAltName=IP:127.0.0.1",
-		"-keyout",
-		join(work, "key.pem"),
-		"-out",
-		join(work, "cert.pem"),
-	],
-	{ stdio: "ignore" },
-);
-
-// 3. The real MCP handler, over a record server that has two coffee-filter orders.
-const rsFetch = (async (input: string | URL | Request) => {
-	const url = new URL(input.toString());
-	const json = (body: unknown, status = 200) =>
-		new Response(JSON.stringify(body), {
-			headers: { "content-type": "application/json" },
-			status,
-		});
-	if (opts.benchmark && url.pathname === "/v1/schema") {
-		return json({ data: {
-			object: "schema", connector_count: 1, stream_count: 1,
-			connectors: [{
-				object: "connector", connector_id: "amazon", connector_key: "amazon",
-				source: { kind: "connector", id: "amazon", display_name: "Amazon" },
-				stream_count: 1, streams: [{
-					object: "stream_metadata", name: "orders", connection_id: "cin_a",
-					display_name: "Amazon", fields: { title: {}, quantity: {}, order_date: {} },
-				}],
-			}],
-		} });
-	}
-	if (url.pathname === "/v1/search") {
-		return json({
-			hits: [
-				{
-					connection_id: "cin_a",
-					connector_key: "amazon",
-					display_name: "Amazon",
-					id: "o1",
-					stream: "orders",
-					title: "Melitta cone coffee filters #4, 100 ct",
-				},
-				{
-					connection_id: "cin_a",
-					connector_key: "amazon",
-					display_name: "Amazon",
-					id: "o2",
-					stream: "orders",
-					title: "Chemex bonded filters, 100 ct",
-				},
-			],
-			object: "list",
-		});
-	}
-	const orders = [
-		{ id: "o1", title: "Melitta cone coffee filters #4, 100 ct" },
-		{ id: "o2", title: "Chemex bonded filters, 100 ct" },
-	].map(({ id, title }) => ({
-		connection_id: "cin_a", connector_key: "amazon", id, object: "record", stream: "orders",
-		data: { order_date: "2026-08-02", quantity: 1, title },
-	}));
-	if (opts.benchmark && url.pathname === "/v1/streams/orders/records" && !url.searchParams.has("filter")) {
-		return json({ object: "list", data: orders.slice(0, Number(url.searchParams.get("limit") ?? 25)), has_more: false });
-	}
-	const record = orders.find((order) => url.pathname === `/v1/streams/orders/records/${order.id}`);
-	if (record) return json(record);
-	return json({ error: { code: "not_found", type: "not_found" } }, 404);
-}) as typeof fetch;
-const mcp = realServerTransport(rsFetch);
-
-const types: Record<string, string> = {
-	".html": "text/html",
-	".css": "text/css",
-	".js": "text/javascript",
-	".mjs": "text/javascript",
-	".json": "application/json",
-};
-const server = createServer(
-	{
-		cert: readFileSync(join(work, "cert.pem")),
-		key: readFileSync(join(work, "key.pem")),
-	},
-	async (req, res) => {
-		const url = new URL(req.url ?? "/", "https://x");
-		const path = decodeURIComponent(url.pathname);
-		res.setHeader("access-control-allow-origin", "*");
-		if (path === "/mcp") {
-			const body = await new Promise<string>((ok) => {
-				let s = "";
-				req.on("data", (d) => (s += d));
-				req.on("end", () => ok(s));
-			});
-			const response = await mcp("/mcp", {
-				body,
-				headers: Object.fromEntries(
-					Object.entries(req.headers).filter(
-						(e): e is [string, string] => typeof e[1] === "string",
-					),
-				),
-				method: "POST",
-				signal: new AbortController().signal,
-			});
-			res.writeHead(response.status, Object.fromEntries(response.headers));
-			res.end(Buffer.from(await response.arrayBuffer()));
-			return;
-		}
-		const modelAsset = opts.benchmark && req.headers.host?.split(":")[0] === "huggingface.co";
-		const asset = /^\/LiquidAI\/LFM3-1\.7B(?:-GGUF)?\/resolve\/main\/([^/]+)$/.exec(path);
-		if (modelAsset && !asset) { res.writeHead(404).end(); return; }
-		const file = modelAsset && asset
-			? join(opts.models as string, dirname(opts.model as string), asset[1] as string)
-			:			path === "/"
-				? undefined
-				: path.startsWith("/m/")
-					? join(opts.models as string, path.slice(3))
-					: join(dist, path);
-		if (path === "/") {
-			res.setHeader("content-type", "text/html");
-			res.end(`<!doctype html><meta charset="utf-8">${benchmarkCss}<script type="module" src="/page.js"></script>`);
-			return;
-		}
-		let st: ReturnType<typeof statSync> | undefined;
-		try {
-			st = file ? statSync(file) : undefined;
-		} catch {
-			st = undefined;
-		}
-		if (!file || !st?.isFile() || path.includes("..")) {
-			res.statusCode = 404;
-			res.end();
-			return;
-		}
-		res.setHeader("accept-ranges", "bytes");
-		res.setHeader(
-			"content-type",
-			types[extname(file)] ?? "application/octet-stream",
-		);
-		res.setHeader("etag", `"${st.size}-${Math.floor(st.mtimeMs)}"`);
-		const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
-		const start = range ? Number(range[1]) : 0;
-		const end = range?.[2] ? Number(range[2]) : st.size - 1;
-		if (range) {
-			res.statusCode = 206;
-			res.setHeader("content-range", `bytes ${start}-${end}/${st.size}`);
-		}
-		res.setHeader("content-length", end - start + 1);
-		if (req.method === "HEAD") {
-			res.end();
-			return;
-		}
-		createReadStream(file, { end, start }).pipe(res);
-	},
-);
-await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
-cleanup.push(() => new Promise<void>((done) => server.close(() => done())));
-const port = (server.address() as { port: number }).port;
-
-// 4. Chrome, with a fresh profile unless one is named (a named profile keeps the engine's disk cache).
-const profile = opts.profile ?? join(work, "profile");
-const gpuFlags = [
-	"--enable-unsafe-webgpu",
-	"--enable-features=Vulkan",
-	...(opts.headed ? [] : ["--use-angle=vulkan", "--ignore-gpu-blocklist"]),
-];
-const context = await chromium.launchPersistentContext(profile, {
-	args: [
-		"--no-sandbox",
-		"--ignore-certificate-errors",
-		...(opts.benchmark ? [`--host-resolver-rules=MAP huggingface.co 127.0.0.1:${port}`, "--no-proxy-server"] : []),
-		...(opts["no-webgpu"] ? [] : gpuFlags),
-	],
-	executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome",
-	headless: !opts.headed,
-});
-cleanup.push(() => context.close());
+// Everything from here on can fail, so the work directory and the throwaway key in it go in the finally below.
 try {
+	const dist = join(work, "dist");
+
+	// 1. The browser bundle, with its workers, built the way the app's bundler builds them.
+	await build({
+		build: {
+			emptyOutDir: true,
+			lib: {
+				entry: join(here, opts.benchmark ? "benchmark.tsx" : "page.ts"),
+				fileName: () => "page.js",
+				formats: ["es"],
+			},
+			minify: false,
+			outDir: dist,
+		},
+		configFile: false,
+		...(opts.benchmark ? {
+			define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+			resolve: { alias: { "react-dom/client": "react-dom/profiling", "@": resolve(here, "../../src") } },
+		} : {}),
+		logLevel: "warn",
+		root: resolve(here, "../.."),
+		worker: { format: "es" },
+	});
+	const benchmarkCss = opts.benchmark ? benchmarkStylesheetLinks(dist) : "";
+
+	// 2. A throwaway certificate: the app only accepts https model addresses.
+	execFileSync(
+		"openssl",
+		[
+			"req",
+			"-x509",
+			"-newkey",
+			"rsa:2048",
+			"-nodes",
+			"-days",
+			"1",
+			"-subj",
+			"/CN=127.0.0.1",
+			"-addext",
+			"subjectAltName=IP:127.0.0.1",
+			"-keyout",
+			join(work, "key.pem"),
+			"-out",
+			join(work, "cert.pem"),
+		],
+		{ stdio: "ignore" },
+	);
+
+	// 3. The real MCP handler, over a record server that has two coffee-filter orders.
+	const rsFetch = (async (input: string | URL | Request) => {
+		const url = new URL(input.toString());
+		const json = (body: unknown, status = 200) =>
+			new Response(JSON.stringify(body), {
+				headers: { "content-type": "application/json" },
+				status,
+			});
+		if (opts.benchmark && url.pathname === "/v1/schema") {
+			return json({ data: {
+				object: "schema", connector_count: 1, stream_count: 1,
+				connectors: [{
+					object: "connector", connector_id: "amazon", connector_key: "amazon",
+					source: { kind: "connector", id: "amazon", display_name: "Amazon" },
+					stream_count: 1, streams: [{
+						object: "stream_metadata", name: "orders", connection_id: "cin_a",
+						display_name: "Amazon", fields: { title: {}, quantity: {}, order_date: {} },
+					}],
+				}],
+			} });
+		}
+		if (url.pathname === "/v1/search") {
+			return json({
+				hits: [
+					{
+						connection_id: "cin_a",
+						connector_key: "amazon",
+						display_name: "Amazon",
+						id: "o1",
+						stream: "orders",
+						title: "Melitta cone coffee filters #4, 100 ct",
+					},
+					{
+						connection_id: "cin_a",
+						connector_key: "amazon",
+						display_name: "Amazon",
+						id: "o2",
+						stream: "orders",
+						title: "Chemex bonded filters, 100 ct",
+					},
+				],
+				object: "list",
+			});
+		}
+		const orders = [
+			{ id: "o1", title: "Melitta cone coffee filters #4, 100 ct" },
+			{ id: "o2", title: "Chemex bonded filters, 100 ct" },
+		].map(({ id, title }) => ({
+			connection_id: "cin_a", connector_key: "amazon", id, object: "record", stream: "orders",
+			data: { order_date: "2026-08-02", quantity: 1, title },
+		}));
+		if (opts.benchmark && url.pathname === "/v1/streams/orders/records" && !url.searchParams.has("filter")) {
+			return json({ object: "list", data: orders.slice(0, Number(url.searchParams.get("limit") ?? 25)), has_more: false });
+		}
+		const record = orders.find((order) => url.pathname === `/v1/streams/orders/records/${order.id}`);
+		if (record) return json(record);
+		return json({ error: { code: "not_found", type: "not_found" } }, 404);
+	}) as typeof fetch;
+	const mcp = realServerTransport(rsFetch);
+
+	const types: Record<string, string> = {
+		".html": "text/html",
+		".css": "text/css",
+		".js": "text/javascript",
+		".mjs": "text/javascript",
+		".json": "application/json",
+	};
+	const server = createServer(
+		{
+			cert: readFileSync(join(work, "cert.pem")),
+			key: readFileSync(join(work, "key.pem")),
+		},
+		async (req, res) => {
+			const url = new URL(req.url ?? "/", "https://x");
+			const path = decodeURIComponent(url.pathname);
+			res.setHeader("access-control-allow-origin", "*");
+			if (path === "/mcp") {
+				const body = await new Promise<string>((ok) => {
+					let s = "";
+					req.on("data", (d) => (s += d));
+					req.on("end", () => ok(s));
+				});
+				const response = await mcp("/mcp", {
+					body,
+					headers: Object.fromEntries(
+						Object.entries(req.headers).filter(
+							(e): e is [string, string] => typeof e[1] === "string",
+						),
+					),
+					method: "POST",
+					signal: new AbortController().signal,
+				});
+				res.writeHead(response.status, Object.fromEntries(response.headers));
+				res.end(Buffer.from(await response.arrayBuffer()));
+				return;
+			}
+			const modelAsset = opts.benchmark && req.headers.host?.split(":")[0] === "huggingface.co";
+			const asset = /^\/LiquidAI\/LFM3-1\.7B(?:-GGUF)?\/resolve\/main\/([^/]+)$/.exec(path);
+			if (modelAsset && !asset) { res.writeHead(404).end(); return; }
+			const file = modelAsset && asset
+				? join(opts.models as string, dirname(opts.model as string), asset[1] as string)
+				:			path === "/"
+					? undefined
+					: path.startsWith("/m/")
+						? join(opts.models as string, path.slice(3))
+						: join(dist, path);
+			if (path === "/") {
+				res.setHeader("content-type", "text/html");
+				res.end(`<!doctype html><meta charset="utf-8">${benchmarkCss}<script type="module" src="/page.js"></script>`);
+				return;
+			}
+			let st: ReturnType<typeof statSync> | undefined;
+			try {
+				st = file ? statSync(file) : undefined;
+			} catch {
+				st = undefined;
+			}
+			if (!file || !st?.isFile() || path.includes("..")) {
+				res.statusCode = 404;
+				res.end();
+				return;
+			}
+			res.setHeader("accept-ranges", "bytes");
+			res.setHeader(
+				"content-type",
+				types[extname(file)] ?? "application/octet-stream",
+			);
+			res.setHeader("etag", `"${st.size}-${Math.floor(st.mtimeMs)}"`);
+			const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
+			const start = range ? Number(range[1]) : 0;
+			const end = range?.[2] ? Number(range[2]) : st.size - 1;
+			if (range) {
+				res.statusCode = 206;
+				res.setHeader("content-range", `bytes ${start}-${end}/${st.size}`);
+			}
+			res.setHeader("content-length", end - start + 1);
+			if (req.method === "HEAD") {
+				res.end();
+				return;
+			}
+			createReadStream(file, { end, start }).pipe(res);
+		},
+	);
+	await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+	cleanup.push(() => new Promise<void>((done) => server.close(() => done())));
+	const port = (server.address() as { port: number }).port;
+
+	// 4. Chrome, with a fresh profile unless one is named (a named profile keeps the engine's disk cache).
+	const profile = opts.profile ?? join(work, "profile");
+	const gpuFlags = [
+		"--enable-unsafe-webgpu",
+		"--enable-features=Vulkan",
+		...(opts.headed ? [] : ["--use-angle=vulkan", "--ignore-gpu-blocklist"]),
+	];
+	const context = await chromium.launchPersistentContext(profile, {
+		args: [
+			"--no-sandbox",
+			"--ignore-certificate-errors",
+			...(opts.benchmark ? [`--host-resolver-rules=MAP huggingface.co 127.0.0.1:${port}`, "--no-proxy-server"] : []),
+			...(opts["no-webgpu"] ? [] : gpuFlags),
+		],
+		executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome",
+		headless: !opts.headed,
+	});
+	cleanup.push(() => context.close());
 	const page = await context.newPage();
 	page.on("pageerror", (error) => console.error("[page error]", error));
 	page.on("console", (m) => {

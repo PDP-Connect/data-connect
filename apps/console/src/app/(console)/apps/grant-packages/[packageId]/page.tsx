@@ -57,6 +57,12 @@ interface DetailParams {
   revoked?: string;
 }
 
+/** The summaries of exactly these grants: one lookup by grant id each, so no other grant of the client can stand in. */
+async function listPackageGrantSummaries(clientId: string, grantIds: ReadonlySet<string>) {
+  const pages = await Promise.all([...grantIds].map((grantId) => listGrants({ client_id: clientId, grant_id: grantId, limit: 1 })));
+  return { data: pages.flatMap((page) => page.data).filter((grant) => grantIds.has(grant.grant_id)) };
+}
+
 export default async function GrantPackageDetailPage({
   params,
   searchParams,
@@ -96,8 +102,10 @@ export default async function GrantPackageDetailPage({
 
   // The app name and the last read come from a second lookup. A package that loaded can be removed whether or not that
   // lookup answers, so any failure of it leaves those two values marked unavailable and the page still renders.
+  // It asks for the package's own grants by id, so the answer does not depend on where they sit in the client's list.
+  const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const [summariesRead, namesRead] = await Promise.all([
-    readServerData(listGrants({ client_id: pkg.client_id, limit: 50 }), () => true),
+    readServerData(listPackageGrantSummaries(pkg.client_id, childIds), () => true),
     readServerData(optionalServerData(loadSourceNames())),
   ]);
   const summaries = summariesRead.available ? summariesRead.data : null;
@@ -109,7 +117,6 @@ export default async function GrantPackageDetailPage({
   const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
-  const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const { lastRead, now } = lastReadSnapshot(summaries?.data ?? [], childIds);
   const summariesUnavailable = !summariesRead.available;
 

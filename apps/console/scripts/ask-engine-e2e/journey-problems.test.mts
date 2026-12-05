@@ -36,3 +36,16 @@ test("the runner exits non-zero on any problem, after it has cleaned up", () => 
 	assert.match(run, /process\.exitCode = 1/);
 	assert.doesNotMatch(run, /process\.exit\(/, "exitCode, not exit, so the finally block still closes Chrome");
 });
+
+test("the runner makes its scratch parent first and cleans up after a failed setup", () => {
+	const run = readFileSync(new URL("./run.mts", import.meta.url), "utf8");
+	const parent = run.indexOf("mkdirSync(scratchRoot, { recursive: true })");
+	const work = run.indexOf('mkdtempSync(join(scratchRoot, "ask-engine-e2e-"))');
+	const guard = run.indexOf("\ntry {\n");
+	const bundle = run.indexOf("await build({");
+	const key = run.indexOf('"key.pem"');
+	assert.ok(parent !== -1 && parent < work, "~/.tmp is created before a directory is made in it");
+	assert.ok(work < guard && guard < bundle && guard < key, "the bundle build and the throwaway key are inside the try");
+	assert.equal(run.match(/\ntry \{\n/g)?.length, 1, "one try covers setup and the browser run");
+	assert.ok(run.indexOf("} finally {\n\tfor (const fn of cleanup.reverse())") > key, "the finally that removes the work directory closes it");
+});
