@@ -36,6 +36,7 @@ import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const REGEXP_1 = /access_token|refresh_token|"token"|token_hash/;
 const REGEXP_2 = /does not exist/;
@@ -296,7 +297,7 @@ interface CumulativeClientAccess {
 
 /** Typed wrapper: server/auth.ts is untyped JS, so this pins the real (call-site-verified) return shape. */
 async function cumulativeAccess(packageId: string): Promise<CumulativeClientAccess> {
-  const result = (await getCumulativeClientAccessForPackage(packageId)) as CumulativeClientAccess | null;
+  const result = (await getCumulativeClientAccessForPackage(packageId, scopeFor("owner_local"))) as CumulativeClientAccess | null;
   assert.ok(result, `expected a cumulative view for package ${packageId}`);
   return result;
 }

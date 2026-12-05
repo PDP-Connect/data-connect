@@ -7,6 +7,7 @@ import {
   removeAppAccess,
   type RemoveAppAccessInput,
 } from "../../lib/remove-app-access.ts";
+import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface Request {
@@ -25,12 +26,13 @@ interface App {
 export interface AppAccessRouteContext {
   requireOwnerSession: MiddlewareHandler;
   ownerSubjectId: (req: Request) => string;
+  ownerScope: (req: Request) => PersonScope;
   list: (subjectId: string) => AppAccess[] | Promise<AppAccess[]>;
   listRegisteredConnectorManifests: () => Promise<{ data: readonly { connector_id: string; display_name?: string | null }[] }>;
   warn: (error: unknown, message: string) => void;
   revokeGrant: (id: string, context: { request_id?: string }) => Promise<unknown>;
   revokePackage: (id: string, context: { request_id?: string }) => Promise<unknown>;
-  getPackage: (id: string) => Promise<Record<string, unknown> | null>;
+  getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
   pdppError: PdppErrorFn;
   handleError: (res: unknown, error: unknown) => void;
@@ -99,11 +101,12 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
       const requestId = req.headers["x-request-id"];
       const context = typeof requestId === "string" ? { request_id: requestId } : {};
       const subjectId = ctx.ownerSubjectId(req);
+      const personScope = ctx.ownerScope(req);
       return res.json(
         await removeAppAccess(input, {
           list: async () => ctx.list(subjectId),
           revokePackage: async (id) => {
-            const pkg = await ctx.getPackage(id);
+            const pkg = await ctx.getPackage(id, personScope);
             const ownedGrants = new Set(
               (await ctx.list(subjectId)).flatMap((entry) =>
                 entry.sources.flatMap((source) => source.grant_ids),

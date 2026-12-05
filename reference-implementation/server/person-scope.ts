@@ -135,6 +135,18 @@ export function personScopeFromReadAuthority(authority: unknown): PersonScope {
 }
 
 /**
+ * The signed-in person of a route that runs behind the read authority middleware, as a scope.
+ * Like `ownDataOwner` in read-authority.ts it throws, rather than choosing someone, on a request
+ * the middleware did not mark or on a server page.
+ */
+export function ownPersonScope(req: { readonly readAuthority?: unknown }): PersonScope {
+  if (!isMintedReadAuthority(req.readAuthority) || req.readAuthority.access !== "own_data") {
+    throw new Error("read authority missing: route is not behind readAuthorityMiddleware");
+  }
+  return personScope(req.readAuthority.dataOwner, "read_authority");
+}
+
+/**
  * A subject the request path already resolved from a checked credential
  * (session cookie, token, or the sole person of an install with sign-in off),
  * for routes that do not run the read-authority middleware. The caller must

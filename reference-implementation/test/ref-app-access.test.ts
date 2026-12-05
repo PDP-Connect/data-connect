@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mountRefAppAccess, type AppAccessRouteContext } from "../server/routes/ref-app-access.ts";
 import { type AppAccess, projectAppAccess } from "../lib/app-access.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 function mount(apps: AppAccess[] = []) {
   const routes = new Map<string, unknown[]>();
@@ -13,6 +14,7 @@ function mount(apps: AppAccess[] = []) {
   const ctx: AppAccessRouteContext = {
     requireOwnerSession: gate,
     ownerSubjectId: () => "owner",
+    ownerScope: () => scopeFor("owner"),
     list: async () => apps,
     listRegisteredConnectorManifests: async () => ({ data: [] }),
     warn: () => undefined,
@@ -170,4 +172,33 @@ test("the access list returns permissions when the manifest catalog read fails",
     has_more: false,
   });
   assert.deepEqual(warnings, [failure]);
+});
+
+test("removing an app that holds a package looks the package up as the signed-in person", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [{ grant_id: "g", package_id: "gpkg_1" }] as never, [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  const lookedUpAs: string[] = [];
+  const revoked: string[] = [];
+  ctx.getPackage = async (id, scope) => {
+    lookedUpAs.push(scope.personId);
+    return { children: [{ grant_id: "g" }], client_id: "app", package_id: id, subject_id: "owner" };
+  };
+  ctx.revokePackage = async (id) => {
+    revoked.push(id);
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined });
+  assert.deepEqual(lookedUpAs, ["owner"]);
+  assert.deepEqual(revoked, ["gpkg_1"]);
 });

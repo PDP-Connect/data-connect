@@ -5521,6 +5521,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
     ownerSubjectId: getOwnerSubjectId,
+    ownerScope: ownerPersonScope,
     list: listAppAccess,
     listRegisteredConnectorManifests,
     warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),

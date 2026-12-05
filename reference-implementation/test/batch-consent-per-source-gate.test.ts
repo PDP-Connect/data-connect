@@ -19,6 +19,7 @@ import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 // server-consent.md #1: the batch screen uses the console's plain source-choice heading.
 const REGEXP_1 = /Choose data sources/;
@@ -666,7 +667,7 @@ test("batch consent gate: approved sources become independent child grants under
     assert.equal(new Set(members.map((member) => member.token_id)).size, 2);
     assert.ok(!members.some((member) => member.token_id === unwrapBody(approved).token));
 
-    const owned = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 50 })) as {
+    const owned = (await listGrantPackagesForOwner({ scope: scopeFor("owner_local"), limit: 50 })) as {
       data: { package_id: string; member_count: number }[];
     };
     const listed = owned.data.find((entry) => entry.package_id === unwrapBody(approved).package_id);

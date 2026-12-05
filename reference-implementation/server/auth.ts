@@ -97,6 +97,7 @@ import {
   type AcceptedSourceDeclarationRevisionStore,
   acceptedRevisionEvidenceReference,
 } from "./source-declaration-trust/revision-store.ts";
+import { type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { getAcceptedProviderNativeDeclarationRevision } from "./source-declaration-trust/service.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -9750,13 +9751,24 @@ function normalizePackageRow(row: DbRow | null | undefined): GrantPackageNormali
  * Mirrors the column set used by `getGrantPackageForOwner` and includes
  * `parent_package_id` so the linkage chain can be walked.
  */
-async function getGrantPackageRow(packageId: unknown, subjectId?: string): Promise<GrantPackageNormalized | null> {
+async function getGrantPackageRow(packageId: unknown, scope: PersonScope): Promise<GrantPackageNormalized | null> {
   if (!isNonEmptyString(packageId)) {
     return null;
   }
-  const store = getGrantPackageStore();
-  const row = subjectId ? await store.getPackageById(packageId, subjectId) : await store.getPackageByIdInstanceWide(packageId);
+  const row = await getGrantPackageStore().getPackageById(packageId, requirePersonScope(scope).personId);
   return normalizePackageRow(row);
+}
+
+/**
+ * The same row without a person: the caller is checking a parent package it was handed an id for,
+ * and compares the row's owner itself (see `requireValidParentPackageLinkage`).
+ */
+async function getGrantPackageRowInstanceWide(packageId: unknown, scope: SystemScope): Promise<GrantPackageNormalized | null> {
+  if (!isNonEmptyString(packageId)) {
+    return null;
+  }
+  requireStorageScope(scope);
+  return normalizePackageRow(await getGrantPackageStore().getPackageByIdInstanceWide(packageId));
 }
 
 /**
@@ -9784,7 +9796,7 @@ async function requireValidParentPackageLinkage(
   if (!isNonEmptyString(parentPackageId)) {
     throw linkageError("parent_package_id must be a non-empty string");
   }
-  const parent = await getGrantPackageRow(parentPackageId);
+  const parent = await getGrantPackageRowInstanceWide(parentPackageId, systemScope("parent package linkage check: compares the owner itself"));
   if (!parent) {
     throw linkageError(`parent_package_id ${parentPackageId} does not exist`);
   }
@@ -10536,17 +10548,17 @@ async function listMemberLifecycleByPackage(
 }
 
 export async function listGrantPackagesForOwner(
-  opts: { limit?: number; cursor?: string; subjectId: string }
+  opts: { limit?: number; cursor?: string; scope: PersonScope }
 ): Promise<Record<string, unknown>> {
-  if (!opts.subjectId) throw new Error("Subject required");
+  const subjectId = requirePersonScope(opts.scope).personId;
   const requestedLimit = opts.limit;
   const limit =
     typeof requestedLimit === "number" && Number.isInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : 50;
   const cursor = decodeGrantPackageCursor(opts.cursor);
   let rows: GrantPackageListRow[];
   if (isPostgresStorageBackend()) {
-    const params: unknown[] = [opts.subjectId ?? null];
-    let where = "WHERE ($1::text IS NULL OR gp.subject_id = $1)";
+    const params: unknown[] = [subjectId];
+    let where = "WHERE gp.subject_id = $1";
     if (cursor) {
       params.push(cursor.created_at, cursor.package_id);
       where += " AND (gp.created_at < $2 OR (gp.created_at = $2 AND gp.package_id < $3))";
@@ -10569,7 +10581,7 @@ export async function listGrantPackagesForOwner(
       params
     ));
   } else {
-    rows = [...allowUnboundedReadAcknowledged<GrantPackageListRow>(referenceQueries.authGrantPackagesListAll, [opts.subjectId ?? null, opts.subjectId ?? null])];
+    rows = [...allowUnboundedReadAcknowledged<GrantPackageListRow>(referenceQueries.authGrantPackagesListAll, [subjectId, subjectId])];
     if (cursor) {
       rows = rows.filter(
         (row) =>
@@ -10627,11 +10639,11 @@ export async function listGrantPackagesForOwner(
  * `/_ref/grant-packages` list. Owner-session-gated by the route. Returns a
  * non-negative integer.
  */
-export async function countGrantPackagesForOwner(subjectId: string): Promise<number> {
-  if (!subjectId) throw new Error("Subject required");
+export async function countGrantPackagesForOwner(scope: PersonScope): Promise<number> {
+  const subjectId = requirePersonScope(scope).personId;
   if (isPostgresStorageBackend()) {
     const row = await pgOne<{ package_count: number } & DbRow>(
-      "SELECT COUNT(*)::int AS package_count FROM grant_packages WHERE ($1::text IS NULL OR subject_id = $1)",
+      "SELECT COUNT(*)::int AS package_count FROM grant_packages WHERE subject_id = $1",
       [subjectId]
     );
     const count = row ? Number(row.package_count) : 0;
@@ -10652,8 +10664,8 @@ export async function countGrantPackagesForOwner(subjectId: string): Promise<num
  *
  * Returns `null` when the package id does not exist.
  */
-export async function getGrantPackageForOwner(packageId: unknown, subjectId: string): Promise<Record<string, unknown> | null> {
-  if (!subjectId) throw new Error("Subject required");
+export async function getGrantPackageForOwner(packageId: unknown, scope: PersonScope): Promise<Record<string, unknown> | null> {
+  const subjectId = requirePersonScope(scope).personId;
   if (!isNonEmptyString(packageId)) {
     return null;
   }
@@ -10729,10 +10741,11 @@ export async function getGrantPackageForOwner(packageId: unknown, subjectId: str
  * tree downward when assembling the cumulative per-client view. Returns
  * normalized package rows (no members).
  */
-async function listGrantPackagesByParent(packageId: string, subjectId: string): Promise<GrantPackageNormalized[]> {
+async function listGrantPackagesByParent(packageId: string, scope: PersonScope): Promise<GrantPackageNormalized[]> {
   if (!isNonEmptyString(packageId)) {
     return [];
   }
+  const subjectId = requirePersonScope(scope).personId;
   if (isPostgresStorageBackend()) {
     const { rows } = await postgresQuery<GrantPackageListRow>(
       `SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
@@ -10755,6 +10768,7 @@ async function listGrantPackagesByParent(packageId: string, subjectId: string): 
 
 async function findGrantPackageLineageRoot(
   start: GrantPackageNormalized,
+  scope: PersonScope,
   current: GrantPackageNormalized = start,
   visited = new Set<string>()
 ): Promise<GrantPackageNormalized> {
@@ -10762,17 +10776,17 @@ async function findGrantPackageLineageRoot(
     return current;
   }
   visited.add(current.package_id);
-  const parent = await getGrantPackageRow(current.parent_package_id, start.subject_id);
+  const parent = await getGrantPackageRow(current.parent_package_id, scope);
   if (!parent || parent.client_id !== start.client_id || parent.subject_id !== start.subject_id) {
     return current;
   }
-  return findGrantPackageLineageRoot(start, parent, visited);
+  return findGrantPackageLineageRoot(start, scope, parent, visited);
 }
 
 async function collectGrantPackageLineageIds(
   queue: string[],
   clientId: string,
-  subjectId: string,
+  scope: PersonScope,
   seen = new Set<string>(),
   lineageIds: string[] = []
 ): Promise<string[]> {
@@ -10781,17 +10795,17 @@ async function collectGrantPackageLineageIds(
     return lineageIds;
   }
   if (seen.has(current)) {
-    return collectGrantPackageLineageIds(queue, clientId, subjectId, seen, lineageIds);
+    return collectGrantPackageLineageIds(queue, clientId, scope, seen, lineageIds);
   }
   seen.add(current);
   lineageIds.push(current);
-  const childPackages = await listGrantPackagesByParent(current, subjectId);
+  const childPackages = await listGrantPackagesByParent(current, scope);
   for (const child of childPackages) {
-    if (child.client_id === clientId && child.subject_id === subjectId && !seen.has(child.package_id)) {
+    if (child.client_id === clientId && child.subject_id === scope.personId && !seen.has(child.package_id)) {
       queue.push(child.package_id);
     }
   }
-  return collectGrantPackageLineageIds(queue, clientId, subjectId, seen, lineageIds);
+  return collectGrantPackageLineageIds(queue, clientId, scope, seen, lineageIds);
 }
 
 /**
@@ -10812,30 +10826,29 @@ async function collectGrantPackageLineageIds(
  *
  * Returns `null` when the starting package id does not exist.
  */
-export async function getCumulativeClientAccessForPackage(packageId: unknown, ownerSubjectId?: string): Promise<Record<string, unknown> | null> {
+export async function getCumulativeClientAccessForPackage(packageId: unknown, scope: PersonScope): Promise<Record<string, unknown> | null> {
   if (!isNonEmptyString(packageId)) {
     return null;
   }
-  const start = await getGrantPackageRow(packageId, ownerSubjectId);
+  const start = await getGrantPackageRow(packageId, scope);
   if (!start) {
     return null;
   }
 
   // Walk up to the lineage root. Bound the walk by a visited set so a
   // corrupt cycle cannot loop forever.
-  const root = await findGrantPackageLineageRoot(start);
+  const root = await findGrantPackageLineageRoot(start, scope);
 
   const clientId = root.client_id;
-  const subjectId = root.subject_id;
 
   // Walk the tree downward from the root, gathering same-client/owner packages.
-  const lineageIds = await collectGrantPackageLineageIds([root.package_id], clientId, subjectId);
+  const lineageIds = await collectGrantPackageLineageIds([root.package_id], clientId, scope);
 
   // Assemble per-package detail (with members) in lineage order.
   const packages: Record<string, unknown>[] = [];
   const cumulativeChildren: Record<string, unknown>[] = [];
   await forEachSequential(lineageIds, async (id) => {
-    const detail = await getGrantPackageForOwner(id, subjectId);
+    const detail = await getGrantPackageForOwner(id, scope);
     if (!detail) {
       return;
     }
@@ -10865,7 +10878,7 @@ export async function getCumulativeClientAccessForPackage(packageId: unknown, ow
     package_count: packages.length,
     packages,
     root_package_id: root.package_id,
-    subject_id: subjectId,
+    subject_id: scope.personId,
   };
 }
 
