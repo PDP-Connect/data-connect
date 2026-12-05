@@ -3,133 +3,133 @@
 
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import test from "node:test";
 import {
-  createStartCancellation,
+  createStartOwner,
   PAIRWISE_START_CANCELLED_MESSAGE,
   PAIRWISE_START_FAILED_MESSAGE,
 } from "../server/start-cancellation.ts";
 
 interface Receipt {
   message: string;
-  record: { closed: { as: number; rs?: number }; phase: string };
+  record: { closed: { as?: number; rs?: number }; phase: string };
 }
 
-async function listening(): Promise<{ port: number; server: Server }> {
+function bind(): Promise<Server> {
   const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { port: (server.address() as AddressInfo).port, server };
+  return new Promise<Server>((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-async function fixture(options: { stopScheduler?: () => void } = {}) {
-  const as = await listening();
-  const rs = await listening();
+function setup() {
   const abort = new AbortController();
   const receipts: Receipt[] = [];
-  const owned = { closed: 0 };
-  const cancellation = createStartCancellation({
-    asPort: as.port,
-    asServer: as.server,
+  const owner = createStartOwner({
     logger: { warn: (record, message) => void receipts.push({ message, record: record as Receipt["record"] }) },
     signal: abort.signal,
-    stopScheduler: options.stopScheduler ?? (() => undefined),
   });
-  cancellation.trackResourceServer(rs.server, rs.port);
-  return {
-    abort: () => abort.abort(),
-    as,
-    cancellation,
-    closeOwned: async () => {
-      owned.closed += 1;
-    },
-    owned,
-    receipts,
-    rs,
-  };
+  return { abort: () => abort.abort(), owner, receipts };
 }
 
-test("a scheduler that throws when stopped does not skip the listeners, the owned service or the receipt", async () => {
-  const f = await fixture({
-    stopScheduler: () => {
-      throw new Error("the scheduler could not be stopped");
-    },
-  });
-  f.abort();
-  await assert.rejects(f.cancellation.cancelIfShutdown("scheduler start", f.closeOwned), new RegExp(PAIRWISE_START_CANCELLED_MESSAGE));
-  assert.equal(f.as.server.listening, false);
-  assert.equal(f.rs.server.listening, false);
-  assert.equal(f.owned.closed, 1);
-  assert.equal(f.receipts.length, 1);
-  assert.equal(f.receipts[0]?.message, PAIRWISE_START_CANCELLED_MESSAGE);
-  assert.deepEqual(f.receipts[0]?.record.closed, { as: f.as.port, rs: f.rs.port });
-});
-
-test("an owned-service close that throws does not skip the listeners or the receipt", async () => {
-  const f = await fixture();
-  f.abort();
+test("a failure after both listeners opened closes both and the owned services, writes one receipt and rethrows its own error", async () => {
+  const { owner, receipts } = setup();
+  const closed: string[] = [];
+  let as: Server | undefined;
+  let rs: Server | undefined;
+  const failure = new Error("a later await failed");
   await assert.rejects(
-    f.cancellation.cancelIfShutdown("resource server bound", async () => {
-      throw new Error("the reachability service would not close");
-    }),
-    new RegExp(PAIRWISE_START_CANCELLED_MESSAGE)
-  );
-  assert.equal(f.as.server.listening, false);
-  assert.equal(f.rs.server.listening, false);
-  assert.equal(f.receipts.length, 1);
-});
-
-test("a phase that fails closes everything the start opened, writes one receipt and rethrows its own error", async () => {
-  const f = await fixture();
-  const failure = new Error("lease promotion failed");
-  await assert.rejects(
-    f.cancellation.step("browser surface lease promotion", f.closeOwned, async () => {
+    owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      owner.own(() => void closed.push("reachability"));
+      rs = await owner.openListener("rs", bind);
+      owner.own(() => void closed.push("scheduler"));
       throw failure;
     }),
     (error) => error === failure
   );
-  assert.equal(f.as.server.listening, false);
-  assert.equal(f.rs.server.listening, false);
-  assert.equal(f.owned.closed, 1);
-  assert.equal(f.receipts.length, 1);
-  assert.equal(f.receipts[0]?.message, PAIRWISE_START_FAILED_MESSAGE);
-  assert.equal(f.receipts[0]?.record.phase, "browser surface lease promotion");
+  assert.equal(as?.listening, false);
+  assert.equal(rs?.listening, false);
+  assert.deepEqual(closed.sort(), ["reachability", "scheduler"]);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0]?.message, PAIRWISE_START_FAILED_MESSAGE);
+  assert.equal(typeof receipts[0]?.record.closed.as, "number");
+  assert.equal(typeof receipts[0]?.record.closed.rs, "number");
 });
 
-test("a phase that fails while shutdown is under way is reported as cancelled", async () => {
-  const f = await fixture();
+test("a listener bind that rejects leaves the earlier listener closed and the error rethrown", async () => {
+  const { owner, receipts } = setup();
+  let as: Server | undefined;
+  const failure = new Error("address in use");
   await assert.rejects(
-    f.cancellation.step("browser surface lease promotion", f.closeOwned, async () => {
-      f.abort();
-      throw new Error("lease promotion failed");
+    owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      await owner.openListener("rs", async () => {
+        throw failure;
+      });
+      return "ready";
     }),
-    /lease promotion failed/
+    (error) => error === failure
   );
-  assert.equal(f.receipts.length, 1);
-  assert.equal(f.receipts[0]?.message, PAIRWISE_START_CANCELLED_MESSAGE);
-  assert.equal(f.rs.server.listening, false);
+  assert.equal(as?.listening, false);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0]?.message, PAIRWISE_START_FAILED_MESSAGE);
+  assert.equal(receipts[0]?.record.closed.rs, undefined);
 });
 
-test("a phase that succeeds after shutdown began cancels the start instead of returning its result", async () => {
-  const f = await fixture();
+test("a shutdown that begins during the last await is caught by the final check, and nothing stays open", async () => {
+  const { abort, owner, receipts } = setup();
+  let as: Server | undefined;
+  let rs: Server | undefined;
   await assert.rejects(
-    f.cancellation.step("scheduler start", f.closeOwned, async () => {
-      f.abort();
-      return "started";
+    owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      rs = await owner.openListener("rs", bind);
+      owner.checkpoint("scheduler start");
+      await Promise.resolve();
+      abort();
+      return "a live server";
     }),
-    new RegExp(`${PAIRWISE_START_CANCELLED_MESSAGE} \\(scheduler start\\)`)
+    new RegExp(`${PAIRWISE_START_CANCELLED_MESSAGE} \\(start complete\\)`)
   );
-  assert.equal(f.as.server.listening, false);
-  assert.equal(f.rs.server.listening, false);
-  assert.equal(f.owned.closed, 1);
+  assert.equal(as?.listening, false);
+  assert.equal(rs?.listening, false);
+  assert.equal(receipts[0]?.message, PAIRWISE_START_CANCELLED_MESSAGE);
+  assert.equal(receipts[0]?.record.phase, "start complete");
 });
 
-test("a phase that succeeds with no shutdown returns its result and closes nothing", async () => {
-  const f = await fixture();
-  assert.equal(await f.cancellation.step("scheduler start", f.closeOwned, async () => "started"), "started");
-  assert.equal(f.as.server.listening, true);
-  assert.equal(f.rs.server.listening, true);
-  assert.equal(f.receipts.length, 0);
-  assert.equal(f.owned.closed, 0);
-  await Promise.all([f.as, f.rs].map(({ server }) => new Promise<void>((resolve) => server.close(() => resolve()))));
+test("a close that throws, synchronously or not, does not skip the others or the receipt", async () => {
+  const { abort, owner, receipts } = setup();
+  const closed: string[] = [];
+  let as: Server | undefined;
+  await assert.rejects(
+    owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      owner.own(() => {
+        throw new Error("the scheduler could not be stopped");
+      });
+      owner.own(async () => {
+        throw new Error("the reachability service would not close");
+      });
+      owner.own(() => void closed.push("last"));
+      abort();
+      owner.checkpoint("resource server bound");
+    }),
+    new RegExp(PAIRWISE_START_CANCELLED_MESSAGE)
+  );
+  assert.equal(as?.listening, false);
+  assert.deepEqual(closed, ["last"]);
+  assert.equal(receipts.length, 1);
+});
+
+test("a start that finishes with no shutdown returns its result and closes nothing", async () => {
+  const { owner, receipts } = setup();
+  let as: Server | undefined;
+  const result = await owner.run(async () => {
+    as = await owner.openListener("as", bind);
+    owner.checkpoint("scheduler start");
+    return "ready";
+  });
+  assert.equal(result, "ready");
+  assert.equal(as?.listening, true);
+  assert.equal(receipts.length, 0);
+  await new Promise<void>((resolve) => as?.close(() => resolve()));
 });

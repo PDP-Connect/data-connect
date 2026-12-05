@@ -18,6 +18,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const CANCELLED = "pairwise identity: start cancelled by shutdown";
+const FAILED = "pairwise identity: start failed; what it had opened is closed";
 
 interface Receipt {
 	record: Record<string, unknown>;
@@ -41,6 +42,7 @@ function recordingLogger(onMessage: (message: string) => void = () => undefined)
 	const logger = Object.assign(Object.create(base), { info: record, warn: record });
 	return {
 		cancelled: () => receipts.find((receipt) => receipt.message === CANCELLED),
+		failed: () => receipts.find((receipt) => receipt.message === FAILED),
 		logger,
 		messages: () => receipts.map((receipt) => receipt.message),
 	};
@@ -198,4 +200,59 @@ test("a shutdown during the resource server bind stops the start before the next
 	assert.match(String(log.cancelled()?.record.phase), /resource server bind/u, "cancelled where the bind ended, not later");
 	assertNoneListening(listeners, 2);
 	assert.equal(log.messages().includes("resource server listening"), false, "no work ran after the cancelled bind");
+});
+
+// The guarantee is the start's, not each await's. The reconciliation seam below is the start's last await
+// (`awaitStartupBackfill`): shutdown begins there, after every earlier check has passed, and the start must still
+// reject with nothing left listening. The receipt names the final check, so a shutdown that landed at an earlier
+// check would fail this test rather than pass it for another reason.
+test("a shutdown during the last start-up await rejects the start and leaves nothing listening", async () => {
+	const handle = createPairwiseShutdownHandle();
+	const log = recordingLogger();
+	const { error, listeners } = await startCancelled({
+		logger: log.logger,
+		pairwiseShutdown: handle,
+		serverOpts: {
+			awaitStartupBackfill: true,
+			reconcilePolyfillManifestsImpl: async () => {
+				// Long enough for the start to pass its last early check and reach the await on this work.
+				await new Promise((resolve) => setTimeout(resolve, 400));
+				handle.abort("shutdown");
+				return { scanned: 0 };
+			},
+		},
+	});
+	assert.match(String((error as Error | undefined)?.message), /pairwise identity: start cancelled by shutdown \(start complete\)/u);
+	const { as, rs } = closedPorts(log.cancelled());
+	assert.equal(typeof as, "number");
+	assert.equal(typeof rs, "number");
+	assert.equal(log.cancelled()?.record.phase, "start complete");
+	assertNoneListening(listeners, 2);
+});
+
+// A bind that fails is a failed start like any other: the listener already open is closed and the bind's own error is
+// rethrown. The port is held by the test, so the failure is deterministic.
+test("a resource server bind that is refused closes the authorization server listener and rethrows the bind's error", async () => {
+	const blocker = net.createServer();
+	await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+	const heldPort = (blocker.address() as net.AddressInfo).port;
+	try {
+		const handle = createPairwiseShutdownHandle();
+		const log = recordingLogger();
+		const { error, listeners } = await startCancelled({
+			logger: log.logger,
+			pairwiseShutdown: handle,
+			serverOpts: { bindHost: "127.0.0.1", rsPort: heldPort },
+		});
+		assert.equal((error as NodeJS.ErrnoException | undefined)?.code, "EADDRINUSE");
+		assert.ok(log.failed(), "the failed start is logged");
+		assert.equal(typeof closedPorts(log.failed()).as, "number");
+		assert.equal(closedPorts(log.failed()).rs, undefined, "the refused bind owned nothing");
+		assert.equal(log.messages().includes("resource server listening"), false, "no readiness after a refused bind");
+		for (const listener of listeners) {
+			if (listener !== blocker) assert.equal(listener.listening, false, "the AS listener is closed");
+		}
+	} finally {
+		await new Promise<void>((resolve) => blocker.close(() => resolve()));
+	}
 });

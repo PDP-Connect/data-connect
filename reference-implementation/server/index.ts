@@ -657,7 +657,7 @@ import {
   retryPairwiseBackfill,
 } from "./pairwise-as-bindings.ts";
 import { describeErrorForLog, pairwiseBindingLogHooks } from "./pairwise-as-logging.ts";
-import { createStartCancellation } from "./start-cancellation.ts";
+import { createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
@@ -8587,11 +8587,29 @@ function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabl
   return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+/**
+ * Starts the servers. The whole start runs under one owner (`createStartOwner`): every listener and service it opens
+ * is registered as it opens, and a start that fails, is cancelled by shutdown, or finishes just as shutdown began
+ * closes all of them through one path and rejects, so no await inside the start needs its own guard.
+ */
 export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
+  const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
+  const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const owner = createStartOwner({ logger, signal: pairwiseShutdown.signal });
+  return await owner.run(() => startServerOwned(opts, dependencies, { logger, owner, pairwiseShutdown }));
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+async function startServerOwned(
+  opts: ServerOpts,
+  dependencies: { connectorRegistry?: ConnectorRegistryDependencies },
+  start: { logger: LoggerLike; owner: StartOwner; pairwiseShutdown: PairwiseShutdownHandle }
+) {
+  const { owner, pairwiseShutdown } = start;
   let testTiming: ReturnType<typeof currentTestTimingContext>;
   try {
     testTiming = currentTestTimingContext();
@@ -8613,7 +8631,7 @@ export async function startServer(
     startupProfilePhaseStartedAt = now;
   };
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
-  const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const logger = start.logger;
   const requestedAsPort = opts.asPort ?? AS_PORT;
   const requestedRsPort = opts.rsPort ?? RS_PORT;
   const ignoreAmbientPublicUrls =
@@ -9371,8 +9389,6 @@ export async function startServer(
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
   const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
-  // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
-  const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
@@ -9468,7 +9484,7 @@ export async function startServer(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const bindHost = reachabilityContract.bindHost;
 
-  const asServer = await asApp.listen(requestedAsPort, bindHost);
+  const asServer = await owner.openListener("as", () => asApp.listen(requestedAsPort, bindHost));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
@@ -9483,18 +9499,8 @@ export async function startServer(
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   asServer.once("close", () => pairwiseShutdown.abort());
-  // Start-up is cancelled by a shutdown that begins at any point after the AS has bound, not only before identity
-  // state is prepared. It is checked after each awaited phase below; a cancelled start closes what it has opened,
-  // writes one receipt of what it closed, and throws, so startServer never returns a server (and so never reports
-  // readiness) once shutdown has begun. The listeners it closes are the only ones that exist at the check.
-  const startCancellation = createStartCancellation({
-    asPort,
-    asServer,
-    logger,
-    signal: pairwiseShutdown.signal,
-    stopScheduler: () => (schedulerManager as { stop: () => void } | null)?.stop(),
-  });
-  const cancelStartIfShutdown = startCancellation.cancelIfShutdown;
+  // Start-up is owned by `owner` (see startServer): the AS listener above is already registered with it, so a shutdown
+  // or failure at any later point closes it. `checkpoint` below only stops the start early.
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
   // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
@@ -9535,7 +9541,7 @@ export async function startServer(
           onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
         }),
     }));
-  await cancelStartIfShutdown("identity preparation");
+  owner.checkpoint("identity preparation");
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
@@ -9575,12 +9581,12 @@ export async function startServer(
     !!reachability?.service
   );
   // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
-  const closeOwnedReachability = async () => {
+  owner.own(async () => {
     if (!opts.reachability && reachability?.service) {
       await reachability.service.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
     }
-  };
-  await cancelStartIfShutdown("reachability setup", closeOwnedReachability);
+  });
+  owner.checkpoint("reachability setup");
   // A crash or SIGKILL leaves the last owner's route behind. Close it with its
   // retained handle before any start is accepted. The call raises the start
   // fence synchronously and returns at once; readiness does not wait for the
@@ -9651,26 +9657,23 @@ export async function startServer(
     trustedMetadataHosts,
   } as unknown as ServerOpts);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
-  const rsServer = await rsApp.listen(requestedRsPort, bindHost);
+  const rsServer = await owner.openListener("rs", () => rsApp.listen(requestedRsPort, bindHost));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
-  startCancellation.trackResourceServer(rsServer, rsPort);
   // A shutdown that arrived during the bind stops the start here, before any further work on a listener that is closing.
-  await cancelStartIfShutdown("resource server bind", closeOwnedReachability);
+  owner.checkpoint("resource server bind");
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
   // than routing large NDJSON payloads through the browser-facing web origin.
   runtimeContext.rsUrl = `http://localhost:${rsPort}`;
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
-  await startCancellation.step("browser surface lease promotion", closeOwnedReachability, () =>
-    controller.promoteBrowserSurfaceLeasesAfterBoot()
-  );
+  await controller.promoteBrowserSurfaceLeasesAfterBoot();
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
   if (!opts.reachability) {
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
   }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
-  await cancelStartIfShutdown("resource server bound", closeOwnedReachability);
+  owner.checkpoint("resource server bound");
 
   // HNSW is a derived acceleration structure. Its durable builder is bounded,
   // advisory-locked, and retryable, but it must never join the readiness await
@@ -9804,7 +9807,9 @@ export async function startServer(
     webPushSubscriptionStore: webPushStore,
   });
   const startingScheduler = schedulerManager;
-  await startCancellation.step("scheduler start", closeOwnedReachability, () => startingScheduler.start());
+  owner.own(() => startingScheduler.stop());
+  await startingScheduler.start();
+  owner.checkpoint("scheduler start");
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone
