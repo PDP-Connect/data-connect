@@ -336,7 +336,7 @@ async function acquireLock(path: string, waitMs: number): Promise<Held> {
 }
 
 /** A digest of every file under a folder (path and bytes), apart from the move marker; null if absent. */
-async function treeDigest(folder: string): Promise<string | null> {
+export async function treeDigest(folder: string): Promise<string | null> {
   const hash = createHash("sha256");
   const walk = async (dir: string, prefix: string): Promise<void> => {
     const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -387,7 +387,7 @@ const notAFolder = (path: string) => lstat(path).then((info) => !info.isDirector
  * The marker a cross-disk move leaves in the new home until the earlier folder is gone: `from` is the earlier
  * folder's path, and `custody` the folder the move renamed it to (see `custodyFolders`).
  */
-type Marker = { from?: unknown; custody?: unknown; mode?: unknown };
+type Marker = { from?: unknown; custody?: unknown; custodyId?: unknown; published?: unknown; mode?: unknown };
 
 async function readMarker(target: string, files: MoveFiles): Promise<Marker | null> {
   return files.readFile(join(target, MARKER), "utf8").then((text) => JSON.parse(text) as Marker, () => null);
@@ -396,12 +396,16 @@ async function readMarker(target: string, files: MoveFiles): Promise<Marker | nu
 // --- Custody: the earlier folder is renamed before it is copied ------------------------------------------------
 //
 // A move across disks first renames the earlier folder to a name of its own beside it, `<name>.moving-<random>`
-// (a rename in one parent never crosses disks, so it is atomic). The copy is made from that folder, and the name
-// goes in the marker. After the copy is published (and the home recorded), cleanup removes the folder the marker
-// names and nothing else: never the earlier path, which is empty from the rename on, so whatever appears there
-// later (another folder, a link, a mount) is never touched. Nothing is inferred from a path and a guess about
-// what it holds. A crash before the publish leaves the folder in custody with no marker: the next start renames
-// it back and begins again.
+// (a rename in one parent never crosses disks, so it is atomic). The copy is made from that folder. The marker in
+// the copy records the custody name, the custody folder's device and inode (taken right after the rename), and the
+// published folder's device and inode and the digest of its files. After the copy is published and the home is
+// recorded, cleanup removes the folder the marker names, only while it is still a real folder with that device and
+// inode: never the earlier path, which is empty from the rename on, so whatever appears there later (another
+// folder, a link, a mount) is never touched. Nothing is inferred from a path and a guess about what it holds.
+// A move is never undone by renaming back (a rename could replace a folder that appeared at the earlier path in
+// the meantime): one that stopped before it published resumes from the custody folder; one that stopped after it
+// published is resumed only when the marker proves the folder at the new home is the copy it published, else both
+// folders are left as they are and the start is refused.
 
 const CUSTODY = ".moving-";
 
@@ -477,6 +481,35 @@ async function renameAside(from: string, to: string, files: MoveFiles): Promise<
   }
 }
 
+/** What the marker holds about the folder the move published: its device and inode, and the digest of its files. */
+type Published = { id?: unknown; digest?: unknown };
+
+/** A start that cannot tell which of two folders is the copy its own move made refuses, and changes nothing. */
+const unprovable = (custody: string, target: string, legacy: string) =>
+  mustFix(`DataConnect found remote access files at ${target} that it cannot prove are the copy its own move made, and the earlier files are in ${custody}. Nothing was changed or removed. Keep only the folder you want (rename ${custody} back to ${legacy}, or remove it if ${target} is the one you want), then start DataConnect again.`);
+
+/**
+ * Whether the folder at the new home is the copy this move published, proved by what the marker recorded when it
+ * was published: the folder's device and inode, the digest of its files, and the device and inode of the custody
+ * folder; and it must still cover the custody folder, with the same marker, the identity read last. Any field
+ * missing or different is "not proved".
+ */
+async function publishedIsOurs(custody: string, target: string, marker: Marker | null, files: MoveFiles): Promise<boolean> {
+  const published = (marker?.published ?? null) as Published | null;
+  if (typeof published?.id !== "string" || typeof published.digest !== "string" || typeof marker?.custodyId !== "string") return false;
+  try {
+    const id = await folderId(target);
+    if (id === null || id !== published.id) return false;
+    if ((await treeDigest(target)) !== published.digest) return false;
+    const info = await files.lstat(custody, { bigint: true });
+    if (!info.isDirectory() || identityOf(info) !== marker.custodyId) return false;
+    if (!(await coveredBy(custody, target))) return false;
+    return await stillSealed(target, { id, from: marker.from }, files);
+  } catch {
+    return false; // what cannot be checked is not proved
+  }
+}
+
 /** One step of the move, with the lock held and the state read fresh. */
 async function moveLocked(legacy: string, target: string, files: MoveFiles): Promise<SettledHome> {
   const parent = dirname(target);
@@ -487,37 +520,27 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   }
   const kept = (other: string): SettledHome => ({ home: legacy, conflict: { kept: legacy, other } });
   // An empty earlier folder (recreated after a move finished, say) holds no identity.
-  let hasLegacy = await occupied(legacy);
+  const hasLegacy = await occupied(legacy);
   if (hasLegacy && await notAFolder(target)) return kept(target);
   const hasTarget = await occupied(target);
   const custodies = await custodyFolders(legacy, files);
-  // A published copy whose marker names a custody folder that is still there (a move stopped before its home was
-  // recorded): the copy must still be the one that was published, and complete, before the original goes.
-  if (hasTarget && custodies.length === 1 && custodyNamed(await readMarker(target, files), legacy) === custodies[0]) {
-    const custody = custodies[0] as string;
-    const id = await folderId(target);
-    const marker = await readMarker(target, files);
-    const sound = id !== null && (await coveredBy(custody, target)) && (await stillSealed(target, { id, from: marker?.from }, files));
-    if (sound) return { home: target };
-    // Not the copy that was published: the original keeps its name again, and the other folder is another identity.
-    if (!hasLegacy) await files.rename(custody, legacy).catch(() => undefined);
-    return kept(target);
-  }
   if (custodies.length > 1) {
     throw mustFix(`More than one folder beside ${legacy} is named ${basename(legacy)}${CUSTODY}...: DataConnect cannot tell which one holds the earlier remote access files (${custodies.join(", ")}). Keep only the one you want, then start DataConnect again. Nothing was removed.`);
   }
-  if (custodies.length === 1) {
-    // A move stopped before it published its copy: the earlier folder is in custody, and nothing was published.
-    if (hasLegacy) return kept(custodies[0] as string); // the earlier path was made again meanwhile: two identities, neither removed
-    try { await files.rename(custodies[0] as string, legacy); } catch (error) {
-      throw mustFix(`DataConnect could not give the earlier remote access folder back its name (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}): it is at ${custodies[0]}. Rename it to ${legacy}, then start DataConnect again. Nothing was removed.`);
-    }
-    hasLegacy = true;
+  const found = custodies[0];
+  if (found !== undefined && hasTarget) {
+    // A move stopped after it published, before the home was recorded. The folder at the new home is adopted only
+    // when what the marker recorded at publish time proves it is that copy; otherwise both are left as they are.
+    const marker = await readMarker(target, files);
+    if (custodyNamed(marker, legacy) === found && (await publishedIsOurs(found, target, marker, files))) return { home: target };
+    throw unprovable(found, target, legacy);
   }
-  if (!hasLegacy) {
-    return { home: target }; // nothing to move: any note left at the new home is cleaned up once the home is recorded
-  }
-  if (hasTarget) return kept(target); // files at the new home that no move of ours published: another identity
+  if (found !== undefined && hasLegacy) return kept(found); // the earlier path was made again meanwhile: two identities, neither removed
+  if (found === undefined && !hasLegacy) return { home: target }; // nothing to move: any note left at the new home goes once the home is recorded
+  if (found === undefined && hasTarget) return kept(target); // files at the new home that no move of ours published: another identity
+  // A move that stopped before it published resumes from the folder it put in custody (`found`): nothing is renamed back.
+  const source = found ?? legacy;
+  const rootMode = (await lstat(source)).mode & 0o7777;
   // Look again just before publishing, still under the lock. Rename replaces an empty folder, which
   // is fine, and refuses one with files in it, which is an error; this check turns the second case
   // into the same kept-original conflict as a folder found at the start.
@@ -527,44 +550,43 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   const clearEmpty = () => rmdir(target).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
+  const taken = () => (found === undefined ? kept(target) : Promise.reject(unprovable(found, target, legacy)));
   try {
-    if (!(await stillFree())) return kept(target);
+    if (!(await stillFree())) return await taken();
     await clearEmpty();
-    await files.rename(legacy, target);
+    await files.rename(source, target);
     return { home: target };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
   }
   // Across disks: take custody of the earlier folder, copy from it, and let cleanup remove that folder and nothing else.
-  if (!(await lstat(legacy)).isDirectory()) {
+  if (!(await lstat(source)).isDirectory()) {
     throw mustFix(`The earlier remote access folder ${legacy} is a link or not a folder, so DataConnect will not move it. Make it a real folder, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
   }
-  const custody = `${legacy}${CUSTODY}${randomBytes(4).toString("hex")}`;
-  try { await renameAside(legacy, custody, files); } catch (error) {
-    throw mustFix(`DataConnect could not set the earlier remote access folder (${legacy}) aside to move it (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}). Nothing was changed. Fix the folder's permissions, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
+  let custody = found;
+  if (custody === undefined) {
+    custody = `${legacy}${CUSTODY}${randomBytes(4).toString("hex")}`;
+    try { await renameAside(legacy, custody, files); } catch (error) {
+      throw mustFix(`DataConnect could not set the earlier remote access folder (${legacy}) aside to move it (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}). Nothing was changed. Fix the folder's permissions, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
+    }
   }
-  // Until the copy is published the earlier folder is given back its name, so a failed move leaves it whole where it was.
-  const giveBack = () => files.rename(custody, legacy).catch(() => undefined);
+  // From here a failure leaves the earlier folder in custody, whole: the next start resumes from it.
   const stage = `${target}.incoming-${process.pid}-${randomBytes(4).toString("hex")}`;
-  let published: Seal | undefined;
-  let original: string | null;
-  let rootMode: number | undefined;
   try {
-    original = await treeDigest(custody);
-    rootMode = (await lstat(custody)).mode & 0o7777;
+    const custodyId = identityOf(await files.lstat(custody, { bigint: true })); // the folder just renamed: what cleanup must still find
+    const original = await treeDigest(custody);
+    if (original === null) throw new Error("The earlier remote access folder went away during the move");
     // Sockets are not copied (see `special`); the digest check below skips them on both sides.
     const filter = async (source: string) => !special(await lstat(source));
     await files.cp(custody, stage, { filter });
     if ((await treeDigest(stage)) !== original) throw new Error("The copy of the remote access files differs from the original");
-    await files.writeFile(join(stage, MARKER), JSON.stringify({ from: legacy, custody, mode: rootMode } satisfies Marker), { mode: 0o600 });
-    // A rename in the same folder keeps the folder's identity: this is what must be at `target` afterwards.
+    // A rename in the same folder keeps the folder's identity: this is what must be at `target` afterwards, with these files.
     const staged = await folderId(stage);
     if (staged === null) throw new Error("The copy of the remote access files is not a folder");
-    published = { id: staged, from: legacy };
+    const marker = { from: legacy, custody, custodyId, published: { id: staged, digest: original }, mode: rootMode } satisfies Marker;
+    await files.writeFile(join(stage, MARKER), JSON.stringify(marker), { mode: 0o600 });
     if (!(await stillFree())) {
-      await rm(stage, { recursive: true, force: true });
-      await giveBack();
-      return kept(target);
+      throw unprovable(custody, target, legacy); // the earlier folder is in custody now: there is no earlier path to keep using
     }
     // The copied files and folders were synced as they were written; the marker and the folder holding it are not.
     await syncPath(join(stage, MARKER), false);
@@ -572,19 +594,12 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
     await clearEmpty();
     await files.rename(stage, target);
     await syncPath(dirname(target), true); // the new name itself, before the original goes
+    if ((await treeDigest(target)) !== original) throw new Error("The published remote access files differ from the original");
+    // Replaced since the rename: not the copy that was checked. Both are left as they are.
+    if (!(await stillSealed(target, { id: staged, from: legacy }, files))) throw unprovable(custody, target, legacy);
   } catch (error) {
-    await rm(stage, { recursive: true, force: true }).catch(() => undefined);
-    await giveBack();
+    await rm(stage, { recursive: true, force: true }).catch(() => undefined); // the stage only: once published it is gone
     throw error;
-  }
-  if ((await treeDigest(target)) !== original) {
-    await giveBack();
-    throw new Error("The published remote access files differ from the original");
-  }
-  // Replaced since the rename: not the copy that was checked, so the earlier folder stays in use.
-  if (published === undefined || !(await stillSealed(target, published, files))) {
-    await giveBack();
-    return kept(target);
   }
   // The new home is published and checked. The earlier folder in custody is removed only after the home is recorded.
   return { home: target };
@@ -610,14 +625,7 @@ async function cleanUpAfterPublish(legacy: string, target: string, files: MoveFi
   const custody = custodyNamed(marker, legacy);
   const rootMode = typeof marker?.mode === "number" && Number.isInteger(marker.mode) && marker.mode >= 0 && marker.mode <= 0o7777 ? marker.mode : null;
   let custodyLeft: Leftover | null = null;
-  if (custody !== null) {
-    const info = await files.lstat(custody).catch(() => null);
-    if (info !== null) {
-      custodyLeft = info.isDirectory()
-        ? await removeCustody(custody, target, files)
-        : { path: custody, why: `this is not a folder, so it was not removed. DataConnect uses ${target}: check it, then delete it when you can. This is checked at every start` };
-    }
-  }
+  if (custody !== null) custodyLeft = await removeCustody(custody, marker?.custodyId, target, files);
   const markerLeft = custodyLeft !== null || !(await present(join(target, MARKER))) ? null : await removeMarker(target, files);
   const modeLeft = custodyLeft !== null || markerLeft !== null || rootMode === null ? null : await applyRootMode(target, rootMode, files);
   const strayLeft = (await occupied(legacy))
@@ -641,22 +649,46 @@ async function applyRootMode(target: string, rootMode: number, files: MoveFiles)
 }
 
 /**
- * Remove a custody folder, whose copy is published. Best-effort: a failure is returned, never thrown, with the
- * path that blocked it. Links inside it are removed as links, never followed. A custody folder that cannot be
- * written to cannot have its entries removed, so its root is made writable only when the first removal has
- * failed on it, for the one retry, and put back if that fails too (a mode that cannot be put back is said too).
- * Nothing outside the custody folder is ever changed.
+ * Remove a custody folder, whose copy is published and whose home is recorded. Best-effort: a failure is returned,
+ * never thrown, with the path that blocked it. What it removes is the folder this install renamed: before every
+ * chmod and every removal the path is looked at again and must still be a real folder with the device and inode the
+ * marker recorded right after the rename (the same parent is part of the name check). A folder that is not, or a
+ * marker that recorded none, stops it and is reported, never removed. Links inside the folder are removed as links,
+ * never followed. A folder that cannot be written to cannot have its entries removed, so its root is made writable
+ * only when the first removal has failed on it, for the one retry, and put back if that fails too (a mode that
+ * cannot be put back is said too). Nothing outside the custody folder is ever changed. Node has no recursive delete
+ * relative to an open folder, so a window between the last look and the removal remains: closing it takes someone
+ * with write access to the account's own folders.
  */
-async function removeCustody(custody: string, target: string, files: MoveFiles): Promise<Leftover | null> {
+async function removeCustody(custody: string, custodyId: unknown, target: string, files: MoveFiles): Promise<Leftover | null> {
+  const stop = (why: string): Leftover => ({ path: custody, why: `${why}. DataConnect uses ${target}; it was not removed: check it, then delete it when you can. This is checked at every start` });
+  if (typeof custodyId !== "string") return stop("the marker does not say which folder this install put aside");
+  /** The custody folder as it is now: "gone", a reason it is not the folder that was put aside, or its details. */
+  const look = async (): Promise<"gone" | string | { mode: number }> => {
+    const info = await files.lstat(custody, { bigint: true }).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : error));
+    if (info === null) return "gone";
+    if (info instanceof Error) return `it could not be inspected (${(info as NodeJS.ErrnoException).code ?? info.message})`;
+    if (!info.isDirectory()) return "this is not a folder";
+    if (identityOf(info) !== custodyId) return "this is not the folder this install put aside: another folder has its name";
+    return { mode: Number(info.mode) & 0o7777 };
+  };
+  const first = await look();
+  if (first === "gone") return null;
+  if (typeof first === "string") return stop(first);
   const attempt = () => files.rm(custody, { recursive: true, force: true });
-  try { await attempt(); return null; } catch (first) {
-    const code = (first as NodeJS.ErrnoException).code;
-    const info = code === "EACCES" || code === "EPERM" ? await files.lstat(custody).catch(() => null) : null;
-    if (info === null || (info.mode & 0o200) !== 0) return leftoverOf(custody, first, target, EARLIER_NOTE);
-    const mode = info.mode & 0o7777;
-    await files.chmod(custody, mode | 0o700).catch(() => undefined);
+  try { await attempt(); return null; } catch (failed) {
+    const code = (failed as NodeJS.ErrnoException).code;
+    const now = code === "EACCES" || code === "EPERM" ? await look() : null;
+    if (now === "gone") return null;
+    if (typeof now === "string") return stop(now);
+    if (now === null || (now.mode & 0o200) !== 0) return leftoverOf(custody, failed, target, EARLIER_NOTE);
+    await files.chmod(custody, now.mode | 0o700).catch(() => undefined);
+    const again = await look();
+    if (again === "gone") return null;
+    if (typeof again === "string") return stop(again);
     try { await attempt(); return null; } catch (second) {
-      const restore = await files.chmod(custody, mode).then(() => "", (error: NodeJS.ErrnoException) => `; its mode ${mode.toString(8)} could not be put back (${error.code ?? error.message})`);
+      const back = await look();
+      const restore = typeof back === "string" ? "" : await files.chmod(custody, now.mode).then(() => "", (error: NodeJS.ErrnoException) => `; its mode ${now.mode.toString(8)} could not be put back (${error.code ?? error.message})`);
       return leftoverOf(custody, second, target, EARLIER_NOTE, restore);
     }
   }

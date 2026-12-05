@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 import test, { after } from "node:test";
 import {
   copyTreeSynced,
+  identityOf,
   type MoveFiles,
   REACHABILITY_HOME_ENV,
   remoteHome,
@@ -28,6 +29,7 @@ import {
   settleDesktopGozarHome as settleWithConflict,
   socketHomeFit,
   socketHomeLimit,
+  treeDigest,
 } from "../server/reachability/socket-home.ts";
 
 // The app data folder the desktop shell hands to the server: Tauri's app data directory for the
@@ -187,7 +189,7 @@ test("the same move across disks copies, then removes the old folder and leaves 
   assert.equal(await exists(`${home}.incoming`), false);
 });
 
-test("a move stopped while copying leaves the earlier folder whole, and the next start finishes it", async (t) => {
+test("a move stopped while copying leaves the earlier folder whole in custody, and the next start resumes from it", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   const stopped: Partial<MoveFiles> = {
@@ -203,12 +205,14 @@ test("a move stopped while copying leaves the earlier folder whole, and the next
     }) as MoveFiles["cp"],
   };
   await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: stopped }), /stopped/);
-  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+  assert.equal(await exists(where.legacy), false, "nothing is renamed back");
+  assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity, "the earlier folder is whole, in custody");
   assert.equal(await exists(target), false, "no new identity was started");
   const crossDisk: Partial<MoveFiles> = { rename: stopped.rename! };
   const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDisk });
   assert.equal(home, target);
   assert.deepEqual(await tree(home), identity, "the partial copy was discarded, not kept");
+  assert.deepEqual(await custodyOf(where.legacy), []);
   assert.equal(await exists(where.legacy), false);
 });
 
@@ -450,7 +454,7 @@ const crossDiskFiles = (where: { legacy: string }, extra: Partial<MoveFiles> = {
   ...extra,
 });
 
-test("a folder with files that appears at the new home just before the move publishes is never replaced", async (t) => {
+test("a folder with files that appears at the new home just before the move publishes is never replaced: the start is refused and both are left as they are", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   // The marker is written after the copy is checked and just before the publish.
@@ -461,11 +465,11 @@ test("a folder with files that appears at the new home just before the move publ
       await writeFile(join(target, "embedding-state.json"), '{"instanceId":"other"}');
     }) as MoveFiles["writeFile"],
   });
-  const settled = await settleWithConflict(dataDir, { ...where, files });
-  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
-  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is untouched");
+  await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(/cannot prove/));
+  assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity, "the earlier folder is untouched, in custody");
   assert.deepEqual(await tree(target), { "embedding-state.json": '{"instanceId":"other"}' }, "the other folder is untouched");
   assert.deepEqual((await readdir(join(target, ".."))).some((name) => name.includes(".incoming-")), false, "the copy was discarded");
+  assert.equal(await exists(join(dataDir, RECORD)), false);
 });
 
 test("an empty folder at the new home does not block the move", async (t) => {
@@ -637,26 +641,25 @@ async function swapForCopy(target: string) {
   await cp(`${target}-swapped-out`, target, { recursive: true });
 }
 
-test("a destination swapped after the copy was published keeps the earlier folder (across disks)", async (t) => {
+test("a destination swapped after the copy was published is not adopted: both folders are left as they are (across disks)", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   const files: Partial<MoveFiles> = { rename: (async (from: string, to: string) => {
-    if (from === where.legacy && !to.startsWith(`${where.legacy}.moving-`)) throw exdev; // a rename beside the folder stays on its disk
+    if (from === where.legacy && !isCustodyPath(where.legacy, to)) throw exdev; // a rename beside the folder stays on its disk
     await rename(from, to);
     if (to === target) await swapForCopy(target);
   }) as MoveFiles["rename"] };
-  const settled = await settleWithConflict(dataDir, { ...where, files });
-  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
-  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+  await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(/cannot prove/));
+  assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity, "the earlier folder is whole, in custody");
+  assert.equal(await exists(join(dataDir, RECORD)), false);
 });
 
-
-test("a destination swapped during the final marker read keeps the earlier folder (across disks)", async (t) => {
+test("a destination swapped during the final marker read is not adopted: both folders are left as they are (across disks)", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   const files: Partial<MoveFiles> = {
     rename: (async (from: string, to: string) => {
-      if (from === where.legacy && !to.startsWith(`${where.legacy}.moving-`)) throw exdev; // a rename beside the folder stays on its disk
+      if (from === where.legacy && !isCustodyPath(where.legacy, to)) throw exdev; // a rename beside the folder stays on its disk
       return rename(from, to);
     }) as MoveFiles["rename"],
     readFile: (async (path: string, ...rest: unknown[]) => {
@@ -665,9 +668,8 @@ test("a destination swapped during the final marker read keeps the earlier folde
       return text;
     }) as MoveFiles["readFile"],
   };
-  const settled = await settleWithConflict(dataDir, { ...where, files });
-  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
-  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+  await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(/cannot prove/));
+  assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity, "the earlier folder is whole, in custody");
 });
 
 // --- Which home an install keeps, whatever the settings are today ---------------------------------
@@ -1368,10 +1370,17 @@ test("a mode that cannot be put back on the custody folder is part of what is re
 
 const MARKER_FILE = ".moved-from.json";
 
-test("the marker names the earlier folder, the custody folder and the folder's mode, and holds no creation-time id", async (t) => {
+test("the marker names the earlier folder, the custody folder with its device and inode, the published folder with its device, inode and digest, and the folder's mode", async (t) => {
   const { where, target, custody } = await moveWithLeftover(t);
   const marker = JSON.parse(await readFile(join(target, MARKER_FILE), "utf8")) as Record<string, unknown>;
-  assert.deepEqual(marker, { from: where.legacy, custody, mode: (await stat(custody)).mode & 0o7777 });
+  const idOf = async (path: string) => { const info = await lstat(path, { bigint: true }); return identityOf(info); };
+  assert.deepEqual(marker, {
+    from: where.legacy,
+    custody,
+    custodyId: await idOf(custody),
+    published: { id: await idOf(target), digest: await treeDigest(target) },
+    mode: (await stat(custody)).mode & 0o7777,
+  });
 });
 
 test("row 11: a folder that takes the earlier path after the move is not removed, is reported, and the custody folder still goes", async (t) => {
@@ -1474,15 +1483,19 @@ test("cleanup after a recorded move never waits for a held lock: the start retur
 // Every crash point of a move across disks, as the state it leaves: the earlier folder renamed to its custody
 // name, a stage being copied, a copy published, the home recorded, the custody folder removed, the marker removed.
 
-/** What a start that stopped after publishing leaves, before the home is recorded: the folder in custody, a copy at the new home, and a marker naming the custody folder. */
+/**
+ * What a start that stopped after publishing leaves, before the home is recorded: made by a real move whose record
+ * cannot be saved. The folder in custody, the copy at the new home, and a marker with everything it recorded.
+ */
 async function publishedUnrecorded(t: test.TestContext) {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
-  const custody = `${where.legacy}.moving-0badc0de`;
-  await rename(where.legacy, custody);
-  await cp(custody, target, { recursive: true });
-  await writeFile(join(target, MARKER_FILE), JSON.stringify({ from: where.legacy, custody, mode: 0o700 }));
-  return { dataDir, where, target, custody };
+  const stopsBeforeRecord = crossDiskFiles(where, { link: (async () => { throw Object.assign(new Error("EIO: the start stopped"), { code: "EIO" }); }) as MoveFiles["link"] });
+  await assert.rejects(settleWithConflict(dataDir, { ...where, files: stopsBeforeRecord }), /could not save where remote access keeps its files/);
+  const custody = await custodyFolderOf(where.legacy);
+  assert.equal(await exists(join(dataDir, RECORD)), false, "nothing is recorded");
+  assert.deepEqual(await tree(target), identity);
+  return { dataDir, where, target, custody, crossDisk: crossDiskFiles(where) };
 }
 
 test("the copy is made from the custody folder, and the earlier path is empty while it is made", async (t) => {
@@ -1534,7 +1547,7 @@ for (const crossDisk of [false, true]) {
   });
 }
 
-test("crash point 3: stopped after the copy was published, before the home was recorded: the next start records it and removes the custody folder", async (t) => {
+test("crash point 3: stopped after the copy was published, before the home was recorded: the next start proves the copy, records it and removes the custody folder", async (t) => {
   const { dataDir, where, target, custody } = await publishedUnrecorded(t);
   assert.deepEqual(await settleWithConflict(dataDir, where), { home: target });
   assert.equal(JSON.parse(await readFile(join(dataDir, RECORD), "utf8")).home, target, "the home is recorded");
@@ -1564,8 +1577,43 @@ test("crash point 3: the earlier folder is removed only after the home is record
   assert.equal(recordedWhenRemoved, true);
 });
 
-test("crash point 3: a copy published and then replaced is not the copy that was published: the custody folder takes its name back and nothing is removed", async (t) => {
-  for (const swapAt of [2, 3]) {
+// After a restart, what is at the new home is adopted only when what the marker recorded at publish time proves it is
+// the copy the move published, and it still covers the custody folder. Anything else: both folders are left as they are,
+// nothing is recorded, nothing is removed, and the start is refused with what to do. Nothing is renamed back.
+
+const marked = async (target: string, change: (marker: Record<string, unknown>) => void) => {
+  const marker = JSON.parse(await readFile(join(target, MARKER_FILE), "utf8")) as Record<string, unknown>;
+  change(marker);
+  await writeFile(join(target, MARKER_FILE), JSON.stringify(marker));
+};
+const proofs: [string, (setup: { where: { legacy: string }; target: string; custody: string }) => Promise<void>][] = [
+  ["a different folder with the same files at the new home (another device and inode)", async ({ target }) => swapForCopy(target)],
+  ["a file in the published folder changed (the digest differs)", async ({ target }) => writeFile(join(target, "embedding-state.json"), '{"instanceId":"changed"}')],
+  ["a file added to the published folder", async ({ target }) => writeFile(join(target, "extra.json"), "{}")],
+  ["the marker records no published folder", async ({ target }) => marked(target, (marker) => { delete marker.published; })],
+  ["the marker records no digest", async ({ target }) => marked(target, (marker) => { marker.published = { id: (marker.published as { id: string }).id }; })],
+  ["the marker records no custody identity", async ({ target }) => marked(target, (marker) => { delete marker.custodyId; })],
+  ["the marker records another custody identity", async ({ target }) => marked(target, (marker) => { marker.custodyId = "1:1"; })],
+  ["the marker names no custody folder", async ({ target, where }) => marked(target, (marker) => { marker.custody = `${where.legacy}.moving-ffff`; })],
+  ["the custody folder was replaced by a different folder with the same name", async ({ custody }) => { await rename(custody, `${custody}-aside`); await cp(`${custody}-aside`, custody, { recursive: true }); }],
+  ["a file in the custody folder that the copy lacks", async ({ custody }) => writeFile(join(custody, "newer.json"), "{}")],
+];
+for (const [what, spoil] of proofs) {
+  test(`restart: ${what}: the copy is not adopted, both folders are kept and reported, and nothing is recorded`, async (t) => {
+    const { dataDir, where, target, custody } = await publishedUnrecorded(t);
+    await spoil({ where, target, custody });
+    const before = { target: await readdir(target), custody: await readdir(custody) };
+    await assert.rejects(settleWithConflict(dataDir, { ...where, files: crossDiskFiles(where) }), refused(/cannot prove/));
+    assert.equal(await exists(custody), true, "the custody folder is not removed");
+    assert.equal(await exists(target), true, "the folder at the new home is not removed");
+    assert.deepEqual({ target: await readdir(target), custody: await readdir(custody) }, before, "nothing was changed in either");
+    assert.equal(await exists(where.legacy), false, "nothing is renamed back");
+    assert.equal(await exists(join(dataDir, RECORD)), false, "nothing is recorded");
+  });
+}
+
+test("restart: a swap after the marker was read, or during the final marker read, is caught by the identity read last", async (t) => {
+  for (const swapAt of [1, 2]) {
     const { dataDir, where, target, custody } = await publishedUnrecorded(t);
     let reads = 0;
     const files: Partial<MoveFiles> = { readFile: (async (path: string, ...rest: unknown[]) => {
@@ -1573,22 +1621,76 @@ test("crash point 3: a copy published and then replaced is not the copy that was
       if (path === join(target, MARKER_FILE) && ++reads === swapAt) await swapForCopy(target); // after the marker is read, before the folder's identity is
       return text;
     }) as MoveFiles["readFile"] };
-    const settled = await settleWithConflict(dataDir, { ...where, files });
+    await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(/cannot prove/), `swapped at read ${swapAt}`);
     assert.equal(reads >= swapAt, true, `the marker was read ${swapAt} times`);
-    assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } }, `swapped at read ${swapAt}`);
-    assert.deepEqual(await tree(where.legacy), identity, "the earlier folder has its name back, whole");
-    assert.equal(await exists(custody), false);
+    assert.deepEqual(await tree(custody), identity, "the custody folder is whole");
+    assert.equal(await exists(join(dataDir, RECORD)), false);
   }
 });
 
-test("crash point 3: a folder at the new home that the marker does not vouch for (no custody folder named) is another identity", async (t) => {
-  const { dataDir, where, target, custody } = await publishedUnrecorded(t);
-  await writeFile(join(target, MARKER_FILE), JSON.stringify({ from: where.legacy })); // no custody named: no copy of ours
+test("restart: an earlier path made again beside a proved copy: the copy is adopted, the new folder is left alone (row 6)", async (t) => {
+  const { dataDir, where, target } = await publishedUnrecorded(t);
+  await mkdir(where.legacy);
+  await writeFile(join(where.legacy, "embedding-state.json"), "{}");
   const settled = await settleWithConflict(dataDir, where);
-  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
-  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder has its name back, whole");
-  assert.equal(await exists(custody), false);
-  assert.deepEqual(await tree(target), identity, "the other folder is untouched");
+  assert.equal(settled.home, target);
+  assert.equal(settled.leftover?.path, where.legacy);
+  assert.equal(await readFile(join(where.legacy, "embedding-state.json"), "utf8"), "{}");
+});
+
+// The cleanup authority: the custody folder is removed, and its mode changed, only while the path is still the folder
+// this install renamed (a real folder with the device and inode the marker recorded right after the rename).
+
+test("cleanup refuses a custody folder that was replaced by a different folder with the same name, and changes nothing", async (t) => {
+  const { dataDir, where, target, custody, files, heal } = await moveWithLeftover(t);
+  heal();
+  await rename(custody, `${custody}-aside`);
+  await mkdir(custody);
+  await writeFile(join(custody, "sentinel.txt"), "not this install's");
+  const again = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(again.home, target);
+  assert.equal(again.leftover?.path, custody);
+  assert.match(again.leftover?.why ?? "", /not the folder this install put aside/);
+  assert.equal(await readFile(join(custody, "sentinel.txt"), "utf8"), "not this install's", "the replacement survives");
+  assert.deepEqual(await tree(`${custody}-aside`), identity, "the folder that was put aside is untouched too");
+  assert.equal(await exists(join(target, MARKER_FILE)), true, "the marker stays while the custody name is unsettled");
+});
+
+test("cleanup refuses when the marker did not record which folder was put aside", async (t) => {
+  const { dataDir, where, target, custody, files, heal } = await moveWithLeftover(t);
+  heal();
+  await marked(target, (marker) => { delete marker.custodyId; });
+  const again = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(again.leftover?.path, custody);
+  assert.match(again.leftover?.why ?? "", /does not say which folder/);
+  assert.deepEqual(await tree(custody), identity, "nothing was removed");
+});
+
+test("a custody folder replaced between the failed removal and the chmod is not chmod'd or removed", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  let replaced = ""; // the removal fails (EACCES) and cleanup then considers a chmod, while the name has been given to another folder
+  const files = crossDiskFiles(where, { rm: (async (path: string, options: never) => {
+    if (isCustodyPath(where.legacy, path) && replaced === "") {
+      replaced = path;
+      await rename(path, `${path}-aside`);
+      await mkdir(path);
+      await writeFile(join(path, "sentinel.txt"), "not this install's");
+      await chmod(path, 0o500); // a folder that looks like the one that needs the chmod
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    }
+    return rm(path, options);
+  }) as MoveFiles["rm"] });
+  try {
+    const settled = await settleWithConflict(dataDir, { ...where, files });
+    assert.equal(settled.home, target);
+    assert.equal(settled.leftover?.path, replaced);
+    assert.match(settled.leftover?.why ?? "", /not the folder this install put aside/);
+    assert.equal((await stat(replaced)).mode & 0o777, 0o500, "the replacement's mode was not changed");
+    assert.equal(await readFile(join(replaced, "sentinel.txt"), "utf8"), "not this install's");
+  } finally {
+    if (replaced !== "") { await chmod(replaced, 0o700); await chmod(`${replaced}-aside`, 0o700); }
+  }
 });
 
 test("a stopped move whose earlier path was made again: both are kept, and neither is removed", async (t) => {
@@ -1653,11 +1755,15 @@ test("a folder another process has open for a moment is put into custody on the 
   assert.deepEqual(await tree(second.legacy), identity);
 });
 
-test("a copy that fails after the earlier folder went into custody gives it back its name", async (t) => {
+test("a copy that fails after the earlier folder went into custody leaves it there, whole, and the next start resumes from it", async (t) => {
   const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
   const files = crossDiskFiles(where, { cp: (async () => { throw new Error("disk full"); }) as MoveFiles["cp"] });
   await assert.rejects(settleWithConflict(dataDir, { ...where, files }), /disk full/);
-  assert.deepEqual(await tree(where.legacy), identity);
+  assert.equal(await exists(where.legacy), false, "nothing is renamed back");
+  assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity);
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files: crossDiskFiles(where) }), { home: target });
+  assert.deepEqual(await tree(target), identity);
   assert.deepEqual(await custodyOf(where.legacy), []);
 });
 
