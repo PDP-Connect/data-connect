@@ -11,7 +11,7 @@ name: reference-implementation postgres
 # the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
-# `npm run test:postgres` starts a disposable cluster through test-sandbox
+# `pnpm run test:postgres` starts a disposable cluster through test-sandbox
 # (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
 # network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
 # the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.

@@ -217,3 +217,41 @@ jobs:
           name: client-vitest-results
           path: ${{ runner.temp }}/vitest-results.json
           if-no-files-found: error
+
+  # semantic-release 26 declares engines.node >=26.13, so it is installed apart
+  # from the root workspace (release-tooling/) and nothing under the Node 24
+  # pin installs it. These are the tests that import it.
+  test-release-tooling:
+    name: test release tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Node 26 bundles no Corepack, so the release tooling installs and runs
+      # with npm, which ships with it.
+      - name: Setup Node.js for release tooling
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+
+      - name: Install release tooling
+        run: npm ci --prefix release-tooling
+
+      - name: Test release tooling
+        run: npm run test:release-tooling

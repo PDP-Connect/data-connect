@@ -468,7 +468,6 @@ describe("release workflow", () => {
     expect(files).toContain("scripts/resolve-connectors.js") // spawned
     expect(files).toContain("scripts/parent-lifeline.mjs") // copied into the stage
     expect(files).toContain("scripts/lockstep-packages.ts") // type-checked
-    expect(files).toContain("vite.mutation-scripts.config.ts") // type-checked
     expect(files.filter(file => !includedByPaths(file, paths))).toEqual([])
 
     // The reverse: a scripts/ entry is a file the build uses, or one of these

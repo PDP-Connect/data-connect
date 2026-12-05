@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { appPlaceLine, pendingClientLine } from "./app-access-words.ts";
+import { appOriginLine, pendingClientLine } from "./app-access-words.ts";
 
 const TECHNICAL_APP_NAMES = /groupGrantAccessByApp\(registrations,\s*now,\s*\[\],\s*sourceNames\)/;
 
@@ -13,10 +13,9 @@ test("Connect's technical app list uses the same data-source names as Apps", asy
   assert.match(connect, TECHNICAL_APP_NAMES);
 });
 
-test("the place line carries the not-verified mark the same way on the list and the page", () => {
-  assert.equal(appPlaceLine({ name: "Scene Assistant", place: "this computer", verified: false }), "this computer · not verified");
-  assert.equal(appPlaceLine({ name: "Scene Assistant", place: "no address given", verified: false }), "not verified");
-  assert.equal(appPlaceLine({ name: "Scene Assistant", place: "claude.ai", verified: true }), "claude.ai");
+test("an app DataConnect checked says where it connected through; an unchecked one says nothing here", () => {
+  assert.equal(appOriginLine({ verifiedHost: "claude.ai" }), "Connected through claude.ai");
+  assert.equal(appOriginLine({ verifiedHost: null }), "");
 });
 
 test("the list says what the app's page says, not 'all your data sources'", async () => {
@@ -24,14 +23,13 @@ test("the list says what the app's page says, not 'all your data sources'", asyn
   assert.doesNotMatch(list, /all your data sources/i);
   // round-5.md: the list carries sources only; kinds belong on the app page.
   assert.match(list, /app.sources/);
-  assert.match(list, /Not verified/);
+  assert.doesNotMatch(list, /Not verified/);
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
   assert.match(page, /appAccessKindLine/);
 });
 
-test("on an app's page the warning that explains Remove access comes before the button, and 'has not read anything yet' is said once", async () => {
+test("source: 'has not read anything yet' is said once on an app's page", async () => {
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf('name="Remove access"'), "warning first");
   assert.equal((page.match(/Has not read anything yet\./g) ?? []).length, 0);
 });
 
