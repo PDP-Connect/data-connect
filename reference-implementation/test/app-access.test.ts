@@ -813,3 +813,34 @@ test("an app's return host says whether it came from a registered redirect, a cu
   assert.deepEqual([bare?.return_host, bare?.return_host_from], [null, null]);
   assert.deepEqual([fallback?.return_host, fallback?.return_host_from], ["old.example", "client_id"]);
 });
+
+test("a registration vouches only if every redirect it registered is a web redirect on one host, whatever the order", () => {
+  const grant = (clientId: string, redirectUris: string[]) => ({
+    grant_id: `g-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    storage_binding_json: { connector_id: "mail" },
+    trust_signal_json: null,
+    metadata_json: { client_name: clientId, redirect_uris: redirectUris },
+  });
+  const cases: [string, string[], string | null][] = [
+    ["web-only", ["https://claude.ai/cb"], "web_redirect"],
+    ["web-twice-same-host", ["https://claude.ai/cb", "https://CLAUDE.ai/other"], "web_redirect"],
+    // The same two redirects in both orders: the label must not depend on which is listed first.
+    ["web-then-native", ["https://claude.ai/cb", "myapp://claude.ai/cb"], "other_redirect"],
+    ["native-then-web", ["myapp://claude.ai/cb", "https://claude.ai/cb"], "other_redirect"],
+    ["web-then-hostless-native", ["https://claude.ai/cb", "com.example.app:/cb"], "other_redirect"],
+    ["hostless-native-then-web", ["com.example.app:/cb", "https://claude.ai/cb"], "other_redirect"],
+    // Two web redirects at different hosts: the sign-in may go to either, so neither host is the app's place.
+    ["web-two-hosts", ["https://claude.ai/cb", "https://elsewhere.example/cb"], "other_redirect"],
+    ["web-two-hosts-reversed", ["https://elsewhere.example/cb", "https://claude.ai/cb"], "other_redirect"],
+    ["web-and-a-non-address", ["https://claude.ai/cb", 7 as unknown as string], "other_redirect"],
+  ];
+  const projected = projectAppAccess(cases.map(([id, uris]) => grant(id, uris)), [], [], [], NOW);
+  for (const [id, , expected] of cases) {
+    assert.equal(projected.find((app) => app.client_id === id)?.return_host_from, expected, id);
+  }
+});

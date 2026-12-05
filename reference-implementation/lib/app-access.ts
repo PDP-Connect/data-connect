@@ -104,8 +104,10 @@ export function redirectHost(redirectUris: unknown): string | null {
 
 /**
  * Where an app's return host came from, which decides whether it is evidence of anything:
- * - `web_redirect`: the first registered redirect is an http(s) address, the place the sign-in is sent;
- * - `other_redirect`: a registered redirect with a custom scheme or a native-app form, which names no machine;
+ * - `web_redirect`: EVERY redirect the app registered is an http(s) address, and they all name one host, so that host
+ *   is the place its sign-in is sent. The order the redirects are stored in changes nothing;
+ * - `other_redirect`: redirects are registered but they are not all web addresses on one host: a custom scheme or
+ *   native-app form (names no machine), or web addresses at different hosts (the sign-in may go to any of them);
  * - `client_id`: no redirect is on file and the host is only the one written in the client id, an address nobody
  *   observed the sign-in go to (anyone can write any client id).
  * Only `web_redirect` can vouch for an app; the other two are shown and never trusted.
@@ -113,13 +115,15 @@ export function redirectHost(redirectUris: unknown): string | null {
 export type ReturnHostFrom = "client_id" | "other_redirect" | "web_redirect";
 
 export function returnHostFrom(redirectUris: unknown, clientIdHost: string | null): ReturnHostFrom | null {
-  const host = redirectHost(redirectUris);
-  if (host !== null) {
-    const redirect = (redirectUris as unknown[])[0] as string;
-    const protocol = URL.parse(redirect)?.protocol;
-    return protocol === "https:" || protocol === "http:" ? "web_redirect" : "other_redirect";
+  const redirects = Array.isArray(redirectUris) ? redirectUris : [];
+  if (redirects.length === 0) {
+    return clientIdHost ? "client_id" : null;
   }
-  return clientIdHost ? "client_id" : null;
+  const hosts = redirects.map((redirect) => {
+    const url = typeof redirect === "string" ? URL.parse(redirect) : null;
+    return url && (url.protocol === "https:" || url.protocol === "http:") && url.hostname ? url.hostname.toLowerCase() : null;
+  });
+  return hosts.every((host) => host !== null && host === hosts[0]) ? "web_redirect" : "other_redirect";
 }
 
 /** The host a redirect names is this computer: `localhost`, any 127.x.x.x address, or `::1`. */
