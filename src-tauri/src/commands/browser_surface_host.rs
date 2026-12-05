@@ -287,20 +287,25 @@ impl HostState {
         Ok(response)
     }
 
-    fn release(&self, surface_id: &str) {
+    /// Returns true once the lease is gone: it was already absent, or its
+    /// browser was verified terminated. Returns false while the browser is
+    /// still tracked, so the caller keeps its record and asks again.
+    fn release(&self, surface_id: &str) -> bool {
         let Ok(mut leases) = self.leases.lock() else {
             log::error!("Browser surface lease state is poisoned during release");
-            return;
+            return false;
         };
         let Some(lease) = leases.get(surface_id) else {
             // DELETE is deliberately idempotent for RI cleanup retries.
-            return;
+            return true;
         };
         if self.terminate_tracked_browser(lease.browser_pid) {
             leases.remove(surface_id);
+            true
         } else {
             // The retained lease is cleanup-pending and protects the profile.
             log::warn!("Browser surface {surface_id} did not terminate cleanly");
+            false
         }
     }
 
@@ -1108,8 +1113,7 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             }
-            state.release(surface_id);
-            empty_response("204 No Content")
+            release_response(state.release(surface_id))
         }
         ("DELETE", path) if path.starts_with("/browser-surface/runs/") => {
             let run_id = &path["/browser-surface/runs/".len()..];
@@ -1123,20 +1127,7 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             }
-            if state.release_run(run_id) {
-                empty_response("204 No Content")
-            } else {
-                // A 204 means the run's browser is gone. While it is not, the
-                // caller must keep its record of the run and ask again.
-                json_response(
-                    "409 Conflict",
-                    &ErrorResponse {
-                        error: "cleanup_pending",
-                        message: Some("The browser of this run did not terminate yet".into()),
-                    },
-                    None,
-                )
-            }
+            release_response(state.release_run(run_id))
         }
         ("DELETE", path) if path.starts_with(BROWSER_PROFILE_PATH) => {
             let (target, query) = path[BROWSER_PROFILE_PATH.len()..]
@@ -1275,6 +1266,24 @@ fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
 
 fn find_header_end(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+/// The one result of both release endpoints. A 204 means nothing of the
+/// lease or run is left on the host. While its browser cannot be terminated
+/// the host keeps it and answers 409 `cleanup_pending`, so the caller keeps
+/// its own record and asks again.
+fn release_response(released: bool) -> Vec<u8> {
+    if released {
+        return empty_response("204 No Content");
+    }
+    json_response(
+        "409 Conflict",
+        &ErrorResponse {
+            error: "cleanup_pending",
+            message: Some("The browser did not terminate yet".into()),
+        },
+        None,
+    )
 }
 
 fn json_response<T: Serialize>(status: &str, body: &T, extra_headers: Option<&str>) -> Vec<u8> {
@@ -1800,7 +1809,9 @@ wait "$server_pid"
 
             host.state.fail_termination.store(true, Ordering::Release);
             match release_kind {
-                "surface" => host.state.release(&surface_id),
+                "surface" => {
+                    host.state.release(&surface_id);
+                }
                 "run" => {
                     host.state.release_run(&run_id);
                 }
@@ -1817,7 +1828,9 @@ wait "$server_pid"
             // Clean up before assertions, even against the old behavior.
             host.state.fail_termination.store(false, Ordering::Release);
             match release_kind {
-                "surface" => host.state.release(&surface_id),
+                "surface" => {
+                    host.state.release(&surface_id);
+                }
                 "run" => {
                     host.state.release_run(&run_id);
                 }
@@ -1856,6 +1869,28 @@ wait "$server_pid"
 
         assert_eq!(pending.status, 409, "a failed termination is not a 204");
         assert_eq!(retried.status, 204, "the retry terminates the browser and is acknowledged");
+    }
+
+    #[test]
+    fn lease_release_is_not_acknowledged_while_its_browser_cannot_be_terminated() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (surface_id, _, pid) = acquire(&host, "github");
+        let path = format!("{BROWSER_SURFACE_PATH}/{surface_id}");
+
+        host.state.fail_termination.store(true, Ordering::Release);
+        let pending = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+        let retained = host.state.leases.lock().expect("leases").contains_key(&surface_id);
+        host.state.fail_termination.store(false, Ordering::Release);
+        let retried = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+        let again = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+        host.shutdown();
+        wait_for_process_exit(pid);
+
+        assert_eq!(pending.status, 409, "a failed termination is not a 204");
+        assert!(retained, "the host keeps the lease while its browser is alive");
+        assert_eq!(retried.status, 204, "the retry terminates the browser and is acknowledged");
+        assert_eq!(again.status, 204, "releasing an absent lease stays idempotent");
     }
 
     #[test]

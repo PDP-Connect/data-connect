@@ -1509,6 +1509,81 @@ test("a sandbox failure whose cleanup also failed fails the start and the run is
 	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
 });
 
+/**
+ * A host that holds one lease per run and answers its two release endpoints as browser_surface_host.rs does:
+ * 204 only when the browser is gone, else 409 `cleanup_pending` with the browser kept.
+ */
+function createReleasingHost(): {
+	readonly calls: MockRequest[];
+	readonly fetchImpl: typeof fetch;
+	readonly liveRunIds: Set<string>;
+	terminationFails: boolean;
+} {
+	const calls: MockRequest[] = [];
+	const liveRunIds = new Set<string>();
+	const state = { terminationFails: false };
+	const release = (runId: string | undefined): Response => {
+		if (runId !== undefined && liveRunIds.has(runId)) {
+			if (state.terminationFails) {
+				return { json: async () => ({ error: "cleanup_pending" }), ok: false, status: 409 } as Response;
+			}
+			liveRunIds.delete(runId);
+		}
+		return { json: async () => ({}), ok: true, status: 204 } as Response;
+	};
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		const method = init?.method ?? "GET";
+		calls.push({ method, url });
+		if (method === "DELETE") {
+			const [, runId] = /\/browser-surface\/runs\/(.+)$/.exec(url) ?? [];
+			const [, surfaceId] = /\/browser-surface\/leases\/host-surface-(.+)$/.exec(url) ?? [];
+			return release(decodeURIComponent(runId ?? surfaceId ?? ""));
+		}
+		const { run_id: runId } = JSON.parse(String(init?.body)) as { run_id: string };
+		liveRunIds.add(runId);
+		return {
+			json: async () => ({ cdp_url: "http://127.0.0.1:9222", surface_id: `host-surface-${runId}` }),
+			ok: true,
+			status: 200,
+		} as Response;
+	}) as typeof fetch;
+	return {
+		calls,
+		fetchImpl,
+		liveRunIds,
+		get terminationFails() {
+			return state.terminationFails;
+		},
+		set terminationFails(value: boolean) {
+			state.terminationFails = value;
+		},
+	};
+}
+
+test("a lease release the host cannot complete keeps the record; a later stop of the same surface releases the same run", async () => {
+	const host = createReleasingHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-lease", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	host.terminationFails = true;
+
+	// A transient failure: the host answers that the browser is still there.
+	await assert.rejects(allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" }), /HTTP 409/);
+
+	assert.deepEqual([...host.liveRunIds], ["run-lease"], "the browser is still on the host");
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "ready", "the run is still associated with its surface");
+
+	host.terminationFails = false;
+	assert.equal((await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" }))?.health, "stopping");
+
+	assert.equal(host.liveRunIds.size, 0, "the retry released the same run's browser");
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	const deletes = host.calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+	assert.equal(deletes.length, 2);
+	assert.equal(deletes[0], deletes[1], "both attempts name the same lease");
+});
+
 test("a release the host cannot complete keeps the record, and a later release clears the child", async () => {
 	const host = createFailedCleanupHost("browser_sandbox_unavailable");
 	const allocator = hostAllocator(host.fetchImpl);
