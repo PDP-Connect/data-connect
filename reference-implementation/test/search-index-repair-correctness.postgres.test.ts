@@ -286,7 +286,8 @@ if (POSTGRES_URL) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential fixture ingest in batches.
       await ingestRecords(target(connectorId, instance), batch);
     }
-    await drainConnectorInstanceIndexWork();
+    // 20k records of deferred index work can outlast the 5 s default on a busy runner.
+    await drainConnectorInstanceIndexWork(60_000);
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance)); // converge (build)
     const indexFingerprint = async () =>
