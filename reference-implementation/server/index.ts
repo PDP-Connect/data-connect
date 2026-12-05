@@ -44,13 +44,16 @@ import {
   createTraceContext,
   emitSpineEvent,
   generateSpineId,
+  getLatestRunEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
   getRunTerminalEvent,
   getRunTerminalStatus,
   listSpineCorrelations,
   listAppAccess,
+  listRunLifecycleConnectionIds,
   listSpineEventsPage,
+  type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
@@ -5591,18 +5594,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
     controller,
-    getLatestRunEvent: async (runId: string) => {
-      const page = await listSpineEventsPage("run", runId, { limit: 20 });
-      return (page.events.at(-1) ?? null) as unknown as Parameters<
-        typeof mountRefRunStatus
-      >[1]["getLatestRunEvent"] extends (id: string) => Promise<infer R>
-        ? R
-        : never;
-    },
-    getRunRecordOutcomes: (runId: string) => getRunRecordOutcomes(runId),
-    getRunStartedEvent: (runId: string) => getRunStartedEvent(runId),
-    getRunTerminalEvent: (runId: string) => getRunTerminalEvent(runId),
+    getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
+      getLatestRunEvent(runId, connectionId, scope),
+    getRunRecordOutcomes: (key: RunKey) => getRunRecordOutcomes(key),
+    getRunStartedEvent: (runId: string, connectionId: string | null) => getRunStartedEvent(runId, connectionId),
+    getRunTerminalEvent: (runId: string, connectionId: string | null) => getRunTerminalEvent(runId, connectionId),
     handleError,
+    listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
+    ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   } as unknown as Parameters<typeof mountRefRunStatus>[1]);
