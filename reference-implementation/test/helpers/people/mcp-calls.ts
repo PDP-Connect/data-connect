@@ -22,13 +22,15 @@ import { holds } from "./personal-data.ts";
 export type McpCredentialName = "app" | "none" | "owner_bearer" | "package";
 
 /**
- * What a call came to. Only a reply that can be read, answers the call that was
- * sent, and has the shape its method gives to a success or to a refusal is one
- * of the first two. Anything else (a 5xx, a body that is not JSON-RPC, a reply
- * to another call, a success without its result) says nothing about what the
- * server would have returned, so it is `inconclusive`, and the proof fails on it.
+ * What a call came to.
+ *   success             - exactly one well-formed reply to this call, with the typed result its method returns
+ *   refused             - exactly one well-formed reply to this call that says no (a JSON-RPC error, a tool error, an error document)
+ *   credential_refused  - the credential check answered 401 or 403 before JSON-RPC did
+ *   inconclusive        - anything else (a 5xx, a body that is not JSON-RPC, a reply to another call, two replies,
+ *                         a lookalike envelope, a result of the wrong type): it says nothing about what the server
+ *                         would have returned, and the proof fails on it
  */
-export type Outcome = "inconclusive" | "refused" | "success";
+export type Outcome = "credential_refused" | "inconclusive" | "refused" | "success";
 
 export interface McpAnswer {
 	/** The JSON-RPC message that answers the call (same `id`), when there is one. */
@@ -61,6 +63,8 @@ export async function rpc(
 	token: string | null,
 	method: string,
 	params?: Record<string, unknown>,
+	/** The longest this call may take, so a caller with a deadline can clip it. */
+	timeoutMs = 30_000,
 ): Promise<McpAnswer> {
 	const id = nextId++;
 	try {
@@ -72,7 +76,7 @@ export async function rpc(
 				...(token ? { Authorization: `Bearer ${token}` } : {}),
 			},
 			method: "POST",
-			signal: AbortSignal.timeout(30_000),
+			signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
 		});
 		return readReply({
 			contentType: response.headers.get("content-type") ?? "",
@@ -121,37 +125,65 @@ export function decodeBody(contentType: string, text: string): JsonRpcMessage[] 
 	return undefined;
 }
 
-const hasArray = (result: Record<string, unknown>, key: string) => Array.isArray(result[key]);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+const isString = (value: unknown): value is string => typeof value === "string";
+const everyObject = (value: unknown, check: (entry: Record<string, unknown>) => boolean): boolean =>
+	Array.isArray(value) && value.every((entry) => isObject(entry) && check(entry));
 
 /** A resource read that the server answers with 200 and an error document as the content. */
-function resourceErrorDocument(entry: unknown): boolean {
+function resourceErrorDocument(entry: Record<string, unknown>): boolean {
 	try {
-		const body: unknown = JSON.parse(String((entry as { text?: unknown }).text));
-		return Boolean(body && typeof body === "object" && "error" in body);
+		const body: unknown = JSON.parse(String(entry.text));
+		return isObject(body) && "error" in body;
 	} catch {
 		return false;
 	}
 }
 
-/** What a success of `method` looks like, or `refused`/undefined for a result that says it did not succeed. */
+/**
+ * The typed result of `method`: a success only if every part the proof reads is
+ * of the type the protocol gives it (a list of named tools, content items with a
+ * type and their text, resource contents with an address and a body), a refusal
+ * if the result itself says the call failed, and `undefined` for anything else.
+ */
 function judgeResult(method: string, result: Record<string, unknown>): "refused" | "success" | undefined {
 	switch (method) {
 		case "initialize":
-			return typeof result.protocolVersion === "string" && typeof result.serverInfo === "object" ? "success" : undefined;
+			return isString(result.protocolVersion) &&
+				isObject(result.capabilities) &&
+				isObject(result.serverInfo) &&
+				isString(result.serverInfo.name)
+				? "success"
+				: undefined;
 		case "tools/list":
-			return hasArray(result, "tools") ? "success" : undefined;
+			return everyObject(result.tools, (tool) => isString(tool.name) && isObject(tool.inputSchema)) &&
+				(result.nextCursor === undefined || isString(result.nextCursor))
+				? "success"
+				: undefined;
 		case "resources/list":
-			return hasArray(result, "resources") ? "success" : undefined;
+			return everyObject(result.resources, (entry) => isString(entry.uri) && isString(entry.name)) &&
+				(result.nextCursor === undefined || isString(result.nextCursor))
+				? "success"
+				: undefined;
 		case "resources/templates/list":
-			return hasArray(result, "resourceTemplates") ? "success" : undefined;
-		case "tools/call":
-			if (!hasArray(result, "content")) return undefined;
+			return everyObject(result.resourceTemplates, (entry) => isString(entry.uriTemplate) && isString(entry.name)) &&
+				(result.nextCursor === undefined || isString(result.nextCursor))
+				? "success"
+				: undefined;
+		case "tools/call": {
+			const content = result.content;
+			if (!Array.isArray(content) || content.length === 0) return undefined;
+			if (!everyObject(content, (item) => isString(item.type) && (item.type !== "text" || isString(item.text)))) return undefined;
+			if (result.isError !== undefined && typeof result.isError !== "boolean") return undefined;
+			if (result.structuredContent !== undefined && !isObject(result.structuredContent)) return undefined;
 			return result.isError === true ? "refused" : "success";
+		}
 		case "resources/read": {
 			const contents = result.contents;
 			if (!Array.isArray(contents) || contents.length === 0) return undefined;
-			if (!contents.every((entry) => typeof (entry as { uri?: unknown })?.uri === "string")) return undefined;
-			return contents.some(resourceErrorDocument) ? "refused" : "success";
+			if (!everyObject(contents, (entry) => isString(entry.uri) && (isString(entry.text) || isString(entry.blob)))) return undefined;
+			return (contents as Record<string, unknown>[]).some(resourceErrorDocument) ? "refused" : "success";
 		}
 		default:
 			return undefined;
@@ -159,9 +191,11 @@ function judgeResult(method: string, result: Record<string, unknown>): "refused"
 }
 
 /**
- * Reads one reply. A 401 or 403 is a refusal whatever its body (the credential
- * check answers before JSON-RPC does). Everything else must decode, carry a
- * message with the id that was sent, and have the shape its method gives.
+ * Reads one reply. A 401 or 403 is the credential check refusing (its own
+ * outcome), whatever its body. Everything else must decode to messages that are
+ * the one reply to this call (`jsonrpc` "2.0", this call's id, exactly one of
+ * `result` and `error`) and notifications, and nothing else; the result must be
+ * typed as its method says.
  */
 export function readReply(reply: {
 	contentType: string;
@@ -172,27 +206,34 @@ export function readReply(reply: {
 }): McpAnswer {
 	const { contentType, id, method, status, text } = reply;
 	const messages = decodeBody(contentType, text) ?? [];
-	const matched = messages.find((message) => message.id === id);
-	const result =
-		matched?.result && typeof matched.result === "object" && !Array.isArray(matched.result)
-			? (matched.result as Record<string, unknown>)
-			: undefined;
+	const matches = messages.filter((message) => message.id === id);
+	const matched = matches.length === 1 ? matches[0] : undefined;
+	const result = matched && isObject(matched.result) ? matched.result : undefined;
 	const base = { messages, ...(matched ? { matched } : {}), ...(result ? { result } : {}), status, text };
 	const inconclusive = (why: string): McpAnswer => ({ ...base, outcome: "inconclusive", why });
-	if (status === 401 || status === 403) return { ...base, outcome: "refused" };
+	if (status === 401 || status === 403) return { ...base, outcome: "credential_refused" };
 	if (status >= 500) return inconclusive(`HTTP ${status}`);
 	if (messages.length === 0) return inconclusive(`HTTP ${status} body is not JSON-RPC (${contentType || "no content type"})`);
-	if (!matched) return inconclusive(`HTTP ${status} reply has no message with id ${id}`);
-	const error = matched.error as { code?: unknown; message?: unknown } | undefined;
-	if (error !== undefined) {
-		return typeof error === "object" && error !== null && typeof error.code === "number" && typeof error.message === "string"
+	// A notification has a method and no id. Any other message is not part of this reply.
+	const stray = messages.filter((message) => message.id !== id && !(isString(message.method) && !("id" in message)));
+	if (stray.length > 0) return inconclusive("the body holds a message that is neither the reply to this call nor a notification");
+	if (matches.length === 0) return inconclusive(`HTTP ${status} reply has no message with id ${id}`);
+	if (matches.length > 1) return inconclusive(`more than one reply with id ${id}`);
+	if (!matched) return inconclusive("no reply");
+	if (matched.jsonrpc !== "2.0") return inconclusive('the reply does not say jsonrpc "2.0"');
+	const hasResult = "result" in matched;
+	const hasError = "error" in matched;
+	if (hasResult === hasError) return inconclusive(hasResult ? "the reply has both result and error" : "the reply has neither result nor error");
+	if (hasError) {
+		const error = matched.error;
+		return isObject(error) && Number.isInteger(error.code) && isString(error.message)
 			? { ...base, outcome: "refused" }
 			: inconclusive("malformed JSON-RPC error");
 	}
 	if (status < 200 || status >= 300) return inconclusive(`HTTP ${status} without a JSON-RPC error`);
-	if (!result) return inconclusive("reply has neither result nor error");
+	if (!result) return inconclusive("the result is not an object");
 	const judged = judgeResult(method, result);
-	return judged ? { ...base, outcome: judged } : inconclusive(`result is not the shape ${method} returns`);
+	return judged ? { ...base, outcome: judged } : inconclusive(`result is not the typed result ${method} returns`);
 }
 
 /**
@@ -201,12 +242,13 @@ export function readReply(reply: {
  * sees nothing:
  *   marker   - a success holding the owner's own markers (in data, not in an echo of the request)
  *   count    - a success whose count is the owner's record count
- *   stream   - a success that describes the stream
+ *   schema   - a success whose structured schema names only the owner's connection and, in full detail, the stream's declared fields
+ *   stream   - a success whose structured stream description is the owner's: its name, its fields with what the grant covers, and the owner's connection
  *   listing  - a success of the method (the surface lists itself)
  *   refused  - a refusal (a request that is invalid for anyone)
  *   none     - nothing is expected to come back (the text it searches for is not stored)
  */
-export type Proof = "count" | "listing" | "marker" | "none" | "refused" | "stream";
+export type Proof = "count" | "listing" | "marker" | "none" | "refused" | "schema" | "stream";
 
 export interface McpCase {
 	/** The tool name, a resource template name, or `tools/list`, `initialize`, ... for a method. */
@@ -270,10 +312,10 @@ export function mcpCases(target: McpTarget): McpCase[] {
 		call("resources/list"),
 		call("resources/templates/list"),
 		call("initialize", { capabilities: {}, clientInfo: { name: "people-proof", version: "0" }, protocolVersion: "2025-03-26" }),
-		tool("schema", {}),
-		tool("schema", { stream }),
-		tool("schema", { connection_id: connectionId, stream }),
-		tool("schema", { connection_id: connectionId, detail: "full", stream }),
+		tool("schema", {}, "schema"),
+		tool("schema", { stream }, "schema"),
+		tool("schema", { connection_id: connectionId, stream }, "schema"),
+		tool("schema", { connection_id: connectionId, detail: "full", stream }, "schema"),
 		tool("query_records", { stream }),
 		tool("query_records", { connection_id: connectionId, stream }),
 		tool("query_records", { connection_id: connectionId, count: "exact", fields: ["subject"], order: "desc", stream }),
@@ -334,17 +376,27 @@ function quotedPieces(value: string): string[] {
 	return [...out].filter((piece) => piece.length >= 4);
 }
 
+type Step = number | string;
+
+/** Whether `path` (from the root of the reply message) is exactly `shape`, with `"#"` standing for one array index. */
+const pathIs = (path: readonly Step[], shape: readonly string[]): boolean =>
+	path.length === shape.length && shape.every((step, index) => (step === "#" ? typeof path[index] === "number" : path[index] === step));
+
 /**
- * The fields in which a server repeats the request, and nowhere else:
- *   - `uri` of a resource read, and `links.self` of a data envelope (the
- *     request's query string): the request's own text, whole.
- *   - `message` of an error (a tool's error document, a resource's error
- *     document, a JSON-RPC error): the part of the request it rejected, so the
- *     pieces of a request string too (the connection id of a handle, the handle
- *     decoded). The error document of a tool or resource is itself JSON inside a
- *     `text` field, so it is read as JSON there.
- * A search snippet, a record's data, a title, a count or an id list is not an
- * echo field: data of A's that happens to equal what B searched for is still A's data.
+ * The places in the reply message where a server repeats back what the caller
+ * sent, by absolute path from the root of the message, and nowhere else:
+ *   - `result.contents[i].uri` of a read, when it is exactly the address that was read.
+ *   - `result.structuredContent.data.links.self` of a tool's data envelope: the
+ *     request's own query string, so the request's text is taken out of it.
+ *   - In a refusal only, the `message` of the error: `error.message` of a
+ *     JSON-RPC error, `result.structuredContent.error.message` of a tool error,
+ *     and the same `message` inside the error document a tool or a resource
+ *     carries as JSON text (`result.content[i].text`, `result.contents[i].text`).
+ *     An error quotes the part of the request it rejected, so the pieces of a
+ *     request string count too (the connection id of a handle, the handle decoded).
+ * Everything else is data, wherever it sits and whatever it is called: a record
+ * of A's with its own `links.self` or `uri`, a search snippet, a title, an id
+ * list. Data of A's that equals what B sent or searched for is still A's data.
  */
 function withoutEchoes(message: JsonRpcMessage, request: McpCase, needles: readonly string[], refused: boolean): unknown {
 	const holdsNeedle = (value: string) => needles.some((needle) => value.includes(needle));
@@ -354,39 +406,45 @@ function withoutEchoes(message: JsonRpcMessage, request: McpCase, needles: reado
 			.filter(holdsNeedle)
 			.sort((a, b) => b.length - a.length);
 	const wholeForms = forms(sent.filter(holdsNeedle));
-	const messageForms = forms([...sent.filter(holdsNeedle), ...(refused ? sent.flatMap(quotedPieces).filter(holdsNeedle) : [])]);
+	const messageForms = forms([...sent.filter(holdsNeedle), ...sent.flatMap(quotedPieces).filter(holdsNeedle)]);
 	const strip = (text: string, echoed: readonly string[]) => echoed.reduce((rest, piece) => rest.split(piece).join(""), text);
-	const walk = (node: unknown, path: readonly string[], inError: boolean): unknown => {
+	const requestedUri = request.method === "resources/read" ? request.params?.uri : undefined;
+	const refusedMessage = (path: readonly Step[]) =>
+		refused &&
+		(pathIs(path, ["error", "message"]) || pathIs(path, ["result", "structuredContent", "error", "message"]));
+	/** The error document a refusal carries as JSON text: only its `message` is an echo. */
+	const errorDocument = (text: string): string => {
+		try {
+			const doc: unknown = JSON.parse(text);
+			if (!isObject(doc)) return text;
+			const clean = (target: Record<string, unknown>): Record<string, unknown> =>
+				isString(target.message) ? { ...target, message: strip(target.message, messageForms) } : target;
+			return JSON.stringify(isObject(doc.error) ? { ...doc, error: clean(doc.error) } : clean(doc));
+		} catch {
+			return text;
+		}
+	};
+	const walk = (node: unknown, path: readonly Step[]): unknown => {
 		if (typeof node === "string") {
-			const key = path[path.length - 1];
-			if (key === "uri" && path[path.length - 2]?.startsWith("contents")) return strip(node, wholeForms);
-			if (key === "self" && path[path.length - 2] === "links") return strip(node, wholeForms);
-			if (refused && key === "message" && inError) return strip(node, messageForms);
-			if (refused && key === "text" && /^(?:content|contents)/.test(path[path.length - 2] ?? "")) {
-				try {
-					const doc: unknown = JSON.parse(node);
-					if (doc && typeof doc === "object") return JSON.stringify(walk(doc, path, true));
-				} catch {
-					// not an error document
-				}
-			}
+			if (pathIs(path, ["result", "contents", "#", "uri"]) && node === requestedUri) return "";
+			if (pathIs(path, ["result", "structuredContent", "data", "links", "self"])) return strip(node, wholeForms);
+			if (refusedMessage(path)) return strip(node, messageForms);
+			if (refused && (pathIs(path, ["result", "content", "#", "text"]) || pathIs(path, ["result", "contents", "#", "text"])))
+				return errorDocument(node);
 			return node;
 		}
-		if (Array.isArray(node)) return node.map((item, index) => walk(item, [...path.slice(0, -1), `${path[path.length - 1]}[${index}]`], inError));
-		if (node && typeof node === "object") {
-			const out: Record<string, unknown> = {};
-			for (const [key, value] of Object.entries(node)) out[key] = walk(value, [...path, key], inError || key === "error" || "code" in node);
-			return out;
-		}
+		if (Array.isArray(node)) return node.map((item, index) => walk(item, [...path, index]));
+		if (isObject(node)) return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, walk(value, [...path, key])]));
 		return node;
 	};
-	return walk(message, ["$"], false);
+	return walk(message, []);
 }
 
 /**
- * The needles that appear in `answer`, outside the fields where a server
+ * The needles that appear in `answer`, outside the places where a server
  * repeats back what the caller sent (see `withoutEchoes`). An answer that could
- * not be read is scanned as raw text, whole: it is not trusted to hold only echoes.
+ * not be read as one reply, or that the credential check refused, is scanned as
+ * raw text, whole: it is not trusted to hold only echoes.
  */
 export function needlesHeldBeyondRequest(
 	answer: McpAnswer,
@@ -394,7 +452,7 @@ export function needlesHeldBeyondRequest(
 	needles: readonly string[],
 ): string[] {
 	let scanned = answer.text;
-	if (answer.outcome !== "inconclusive" && answer.matched)
+	if ((answer.outcome === "success" || answer.outcome === "refused") && answer.matched)
 		scanned = answer.messages
 			.map((message) =>
 				message === answer.matched

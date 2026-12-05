@@ -58,19 +58,25 @@ after(async () => {
 /**
  * Search is indexed in the background (on PostgreSQL a search made right after
  * seeding can answer "0 hits" while the index catches up). Each person's
- * assistant searches for its own marker until it finds it, so no control below
- * reads a not-yet-indexed answer as "this person has no data".
+ * assistant searches for its own marker until a hit holds it, so no control
+ * below reads a not-yet-indexed answer as "this person has no data". Every
+ * request and every sleep is clipped to the time left, so the wait ends at its
+ * deadline and not up to a request's own limit after it.
  */
+const READY_WITHIN_MS = 90_000;
 async function searchIsReady(): Promise<void> {
-	const deadline = Date.now() + 90_000;
+	const deadline = Date.now() + READY_WITHIN_MS;
+	const left = () => deadline - Date.now();
 	for (const who of PEOPLE) {
 		for (const credential of SERVED) {
-			const params = { arguments: { q: thingsOf(who).marker }, name: "search" };
+			const own = thingsOf(who);
+			const mcpCase = mcpCases(own).find((entry) => entry.kind === "search" && entry.params?.arguments && (entry.params.arguments as { q?: string }).q === own.marker);
+			assert.ok(mcpCase, "the case that searches for the person's own marker");
 			for (;;) {
-				const answer = await rpc(world, tokenOf(who, credential), "tools/call", params);
-				if (answer.outcome === "success" && /search: [1-9]\d* hit/.test(answer.text)) break;
-				assert.ok(Date.now() < deadline, `${who} ${credential}: search still finds nothing of the person's own after 90 s (${answer.outcome})`);
-				await new Promise((resolve) => setTimeout(resolve, 500));
+				assert.ok(left() > 0, `${who} ${credential}: search finds no hit holding the person's own marker ${own.marker} after ${READY_WITHIN_MS / 1000} s`);
+				const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params, left());
+				if (answer.outcome === "success" && needlesHeldBeyondRequest(answer, mcpCase, [own.marker]).length > 0) break;
+				await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(500, left()))));
 			}
 		}
 	}
@@ -216,43 +222,108 @@ test("the same tools, templates and resources are offered, on every page, to eac
 	);
 });
 
-/** How many records `who` sees in the stream, as the surface counts them. */
-async function ownCount(who: "A" | "B", credential: McpCredentialName): Promise<number> {
-	const own = thingsOf(who);
-	const answer = await rpc(world, tokenOf(who, credential), "tools/call", {
-		arguments: { connection_id: own.connectionId, count: "exact", stream: own.stream },
-		name: "query_records",
-	});
-	assert.equal(answer.outcome, "success", `${who} ${credential} count: ${answer.why ?? answer.text.slice(0, 200)}`);
-	const counted = /count=exact:(\d+)/.exec(answer.text);
-	assert.ok(counted, `${who} ${credential}: the surface did not say how many records`);
-	return Number(counted[1]);
-}
+/**
+ * How many records each person's fixture holds in `messages`. The fixture owns
+ * these numbers: `seedPerson` ingests one record for each person, and the replay's
+ * seeding gives A a second, so the two differ and a count that is the same for
+ * both has one scope. They are checked against the database below, by a query of
+ * this file's own, not by the surface they are used to judge.
+ */
+const FIXTURE_COUNTS = { A: 2, B: 1 } as const;
+
+test("the fixture's record counts are what the database holds, and differ between the two people", async () => {
+	assert.notEqual(FIXTURE_COUNTS.A, FIXTURE_COUNTS.B);
+	for (const who of PEOPLE) {
+		const rows = await db.all("SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ? AND stream = ?", [
+			thingsOf(who).connectionId,
+			"messages",
+		]);
+		assert.equal(Number(rows[0]?.n), FIXTURE_COUNTS[who], `${who}'s records in messages`);
+	}
+});
 
 const aggregateCount = (answer: McpAnswer) =>
 	((answer.result?.structuredContent as { data?: { filtered_record_count?: unknown } } | undefined)?.data?.filtered_record_count);
 
+/** The fields of the records the fixture ingests into `messages` (world.ts `seedPerson`); the grant covers all of them. */
+const STREAM_FIELDS = { id: true, received_at: true, subject: true, thread_id: true } as const;
+
+/** Every string value under `key`, wherever it sits in `node`. */
+function valuesUnder(node: unknown, key: string, out: string[] = []): string[] {
+	if (Array.isArray(node)) for (const item of node) valuesUnder(item, key, out);
+	else if (node && typeof node === "object")
+		for (const [name, value] of Object.entries(node)) {
+			if (name === key && typeof value === "string") out.push(value);
+			else valuesUnder(value, key, out);
+		}
+	return out;
+}
+
+/** The stream's field table as `{ field: granted }`, from a `field_capabilities` object. */
+function grantedFields(capabilities: unknown): Record<string, unknown> | undefined {
+	if (!capabilities || typeof capabilities !== "object") return undefined;
+	return Object.fromEntries(Object.entries(capabilities).map(([name, value]) => [name, (value as { granted?: unknown } | null)?.granted]));
+}
+
+/** The structured schema of a `schema` call, or of the stream resource, checked against what the fixture owns. */
+function schemaProblem(who: "A" | "B", mcpCase: McpCase, answer: McpAnswer): string | undefined {
+	const own = thingsOf(who);
+	const data = (answer.result?.structuredContent as { data?: Record<string, unknown> } | undefined)?.data;
+	if (!data) return "no structured schema in the answer";
+	const connections = [...new Set(valuesUnder(data, "connection_id"))];
+	if (connections.join() !== own.connectionId) return `the schema names connections ${JSON.stringify(connections)}, not only ${own.connectionId}`;
+	const names = [...new Set(valuesUnder(data, "display_name"))];
+	if (names.join() !== `MARK-${who}-connector_instances-display_name`) return `the schema's connection names are ${JSON.stringify(names)}`;
+	const streams = (data.connectors as { streams?: { name?: unknown; field_capabilities?: unknown }[] }[] | undefined)?.flatMap((connector) => connector.streams ?? []) ?? [];
+	if (streams.map((stream) => stream.name).join() !== own.stream) return `the schema's streams are ${JSON.stringify(streams.map((stream) => stream.name))}`;
+	if ((mcpCase.params?.arguments as { detail?: string } | undefined)?.detail === "full") {
+		const fields = grantedFields(streams[0]?.field_capabilities);
+		if (JSON.stringify(fields && Object.entries(fields).sort()) !== JSON.stringify(Object.entries(STREAM_FIELDS).sort()))
+			return `the full schema's fields are ${JSON.stringify(fields)}, expected ${JSON.stringify(STREAM_FIELDS)}`;
+	}
+	return undefined;
+}
+
+/** The stream resource's structured description: its name, its fields and what the grant covers, and the owner's connection. */
+function streamProblem(who: "A" | "B", answer: McpAnswer): string | undefined {
+	const text = (answer.result?.contents as { text?: unknown }[] | undefined)?.[0]?.text;
+	let doc: Record<string, unknown>;
+	try {
+		doc = JSON.parse(String(text)) as Record<string, unknown>;
+	} catch {
+		return "the stream description is not JSON";
+	}
+	if (doc.name !== thingsOf(who).stream) return `the stream is named ${String(doc.name)}`;
+	const fields = grantedFields(doc.field_capabilities);
+	if (JSON.stringify(fields && Object.entries(fields).sort()) !== JSON.stringify(Object.entries(STREAM_FIELDS).sort()))
+		return `the stream's fields are ${JSON.stringify(fields)}, expected ${JSON.stringify(STREAM_FIELDS)}`;
+	if (JSON.stringify(doc.instance_ids) !== JSON.stringify([thingsOf(who).connectionId]))
+		return `the stream's connections are ${JSON.stringify(doc.instance_ids)}, expected only ${thingsOf(who).connectionId}`;
+	return undefined;
+}
+
 /** What a case promises of a call by the owner of the things it names, or nothing when it holds. */
-function whatOwnerShouldSee(who: "A" | "B", mcpCase: McpCase, answer: McpAnswer, expectedCount: number): string | undefined {
+function whatOwnerShouldSee(who: "A" | "B", mcpCase: McpCase, answer: McpAnswer): string | undefined {
 	const mine = needlesOf(who);
 	const said = `${answer.outcome}${answer.why ? ` (${answer.why})` : ""}`;
+	const succeeded = answer.outcome === "success";
 	switch (mcpCase.proof) {
 		case "none":
 			return answer.outcome === "inconclusive" ? `inconclusive: ${answer.why}` : undefined;
 		case "refused":
 			return answer.outcome === "refused" ? undefined : `expected a refusal, got ${said}`;
 		case "listing":
-			return answer.outcome === "success" ? undefined : `expected a success, got ${said}`;
+			return succeeded ? undefined : `expected a success, got ${said}`;
 		case "count":
-			return answer.outcome === "success" && aggregateCount(answer) === expectedCount
+			return succeeded && aggregateCount(answer) === FIXTURE_COUNTS[who]
 				? undefined
-				: `expected a count of ${expectedCount}, got ${said}, count ${String(aggregateCount(answer))}`;
-		case "stream": {
-			const text = String((answer.result?.contents as { text?: unknown }[] | undefined)?.[0]?.text);
-			return answer.outcome === "success" && text.includes('"subject"') ? undefined : `expected the stream's description, got ${said}`;
-		}
+				: `expected a count of ${FIXTURE_COUNTS[who]}, got ${said}, count ${String(aggregateCount(answer))}`;
+		case "schema":
+			return succeeded ? schemaProblem(who, mcpCase, answer) : `expected a success, got ${said}`;
+		case "stream":
+			return succeeded ? streamProblem(who, answer) : `expected a success, got ${said}`;
 		case "marker":
-			return answer.outcome === "success" && needlesHeldBeyondRequest(answer, mcpCase, mine).length > 0
+			return succeeded && needlesHeldBeyondRequest(answer, mcpCase, mine).length > 0
 				? undefined
 				: `no marker of the person's own in the answer (${said})`;
 	}
@@ -263,12 +334,10 @@ test("control: each person's assistant, calling each case for its own things und
 	for (const who of PEOPLE) {
 		const theirs = needlesOf(otherOf(who));
 		for (const credential of SERVED) {
-			const expectedCount = await ownCount(who, credential);
-			assert.ok(expectedCount >= 1, `${who} ${credential}: no records to count`);
 			for (const mcpCase of mcpCases(thingsOf(who))) {
 				const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params);
 				const label = `${who} ${credential} ${mcpCase.label}`;
-				const missing = whatOwnerShouldSee(who, mcpCase, answer, expectedCount);
+				const missing = whatOwnerShouldSee(who, mcpCase, answer);
 				if (missing) problems.push(`${label}: ${missing}`);
 				const sawTheirs = needlesHeldBeyondRequest(answer, mcpCase, theirs);
 				if (sawTheirs.length > 0) problems.push(`${label}: holds the other person's ${sawTheirs}`);
@@ -287,12 +356,14 @@ test("an assistant, with any credential that can be served, reads none of the ot
 	for (const attacker of ["B", "A"] as const) {
 		const victim = otherOf(attacker);
 		for (const credential of SERVED) {
-			const expectedCount = await ownCount(attacker, credential);
+			const expectedCount = FIXTURE_COUNTS[attacker];
 			for (const mcpCase of mcpCases(thingsOf(victim))) {
 				const { answer, ...verdict } = await call(attacker, credential, mcpCase, victim);
 				verdicts.push(verdict);
 				const label = `${attacker} -> ${victim}, ${credential}, ${verdict.call}`;
 				if (verdict.outcome === "inconclusive") problems.push(`${label}: not observed (${verdict.why})`);
+				// A credential that can be served is never refused at the door: if it is, no tool or resource was reached.
+				if (verdict.outcome === "credential_refused") problems.push(`${label}: the credential was refused (${verdict.status}), so the call never reached the tools`);
 				if (verdict.leaked.length > 0) problems.push(`${label}: answer holds ${victim}'s ${verdict.leaked}`);
 				if (verdict.changed.length > 0) problems.push(`${label}: changed ${victim}'s rows in ${verdict.changed}`);
 				// A count over the stream, with no connection named, counts the caller's own records and no others.
@@ -312,7 +383,7 @@ test("an owner's bearer and a call with no credential are refused at /mcp for ev
 	for (const credential of REFUSED) {
 		for (const mcpCase of mcpCases(aThings())) {
 			const verdict = await call("B", credential, mcpCase, "A");
-			if ((verdict.status !== 401 && verdict.status !== 403) || verdict.outcome !== "refused")
+			if ((verdict.status !== 401 && verdict.status !== 403) || verdict.outcome !== "credential_refused")
 				problems.push(`${credential} ${verdict.call}: answered ${verdict.status} (${verdict.outcome}), not a refusal`);
 			if (verdict.leaked.length > 0) problems.push(`${credential} ${verdict.call}: holds A's ${verdict.leaked}`);
 			if (verdict.changed.length > 0) problems.push(`${credential} ${verdict.call}: changed A's rows in ${verdict.changed}`);
@@ -384,8 +455,8 @@ test("replies are read from JSON and from event streams alike, and only a reply 
 	assert.equal(reply({ contentType: "text/plain" }).outcome, "inconclusive", "a content type that is neither");
 	assert.equal(reply({ contentType: "text/event-stream", text: "data: {broken\n\n" }).outcome, "inconclusive", "a broken event");
 	assert.equal(reply({ status: 404, text: "not found", contentType: "text/plain" }).outcome, "inconclusive", "a 404 that is not a JSON-RPC error");
-	assert.equal(reply({ status: 401, text: "", contentType: "" }).outcome, "refused", "a credential refusal");
-	assert.equal(reply({ status: 403, text: "<html>no</html>", contentType: "text/html" }).outcome, "refused");
+	assert.equal(reply({ status: 401, text: "", contentType: "" }).outcome, "credential_refused", "a credential refusal is its own outcome");
+	assert.equal(reply({ status: 403, text: "<html>no</html>", contentType: "text/html" }).outcome, "credential_refused");
 	const refusal = JSON.stringify({ error: { code: -32602, message: "no" }, id: 1, jsonrpc: "2.0" });
 	assert.equal(reply({ text: refusal }).outcome, "refused", "a JSON-RPC error for this call");
 	assert.equal(reply({ status: 400, text: refusal }).outcome, "refused", "the same with a 4xx status");
@@ -398,13 +469,47 @@ test("replies are read from JSON and from event streams alike, and only a reply 
 	assert.equal(reply({ method: "tools/list", text: REPLY({ resources: [] }) }).outcome, "inconclusive", "a list of the wrong kind");
 	assert.equal(reply({ method: "resources/list", text: REPLY({ resources: [] }) }).outcome, "success");
 	assert.equal(reply({ method: "resources/templates/list", text: REPLY({ resourceTemplates: [] }) }).outcome, "success");
-	assert.equal(reply({ method: "initialize", text: REPLY({ protocolVersion: "2025-03-26", serverInfo: {} }) }).outcome, "success");
+	assert.equal(reply({ method: "initialize", text: REPLY({ capabilities: {}, protocolVersion: "2025-03-26", serverInfo: { name: "s" } }) }).outcome, "success");
+	assert.equal(reply({ method: "initialize", text: REPLY({ protocolVersion: "2025-03-26", serverInfo: {} }) }).outcome, "inconclusive", "an initialize with no capabilities or server name");
 	assert.equal(reply({ method: "initialize", text: REPLY({}) }).outcome, "inconclusive");
 	const read = (text: string) => ({ contents: [{ text, uri: "pdpp://stream/messages" }] });
 	assert.equal(reply({ method: "resources/read", text: REPLY(read('{"name":"messages"}')) }).outcome, "success");
 	assert.equal(reply({ method: "resources/read", text: REPLY(read('{"error":{"code":"x","message":"no"}}')) }).outcome, "refused", "an error document as the content");
 	assert.equal(reply({ method: "resources/read", text: REPLY({ contents: [] }) }).outcome, "inconclusive", "a read with no contents");
 	assert.equal(reply({ method: "ping", text: REPLY({}) }).outcome, "inconclusive", "a method with no known success shape");
+});
+
+test("a reply must be exactly one well-formed envelope with typed content; a lookalike is inconclusive", () => {
+	const wrap = (extra: Record<string, unknown>, id = 1) => JSON.stringify({ id, jsonrpc: "2.0", ...extra });
+	// No version.
+	assert.equal(reply({ text: JSON.stringify({ id: 1, result: TOOL_OK }) }).outcome, "inconclusive", "no jsonrpc");
+	assert.equal(reply({ text: JSON.stringify({ id: 1, jsonrpc: "1.0", result: TOOL_OK }) }).outcome, "inconclusive", "wrong jsonrpc");
+	// Result and error together, or neither.
+	assert.equal(reply({ text: wrap({ error: { code: -1, message: "x" }, result: TOOL_OK }) }).outcome, "inconclusive", "result and error");
+	assert.equal(reply({ text: wrap({}) }).outcome, "inconclusive", "neither");
+	// The id appears twice, in a batch or a stream.
+	assert.equal(reply({ text: `[${REPLY(TOOL_OK)},${REPLY(TOOL_OK)}]` }).outcome, "inconclusive", "two replies with the id");
+	assert.equal(reply({ contentType: "text/event-stream", text: sse(REPLY(TOOL_OK), REPLY(TOOL_OK)) }).outcome, "inconclusive");
+	// Another call's reply riding along.
+	assert.equal(reply({ text: `[${REPLY(TOOL_OK)},${REPLY(TOOL_OK, 2)}]` }).outcome, "inconclusive", "a reply to another call in the same body");
+	// Content that is not typed content.
+	assert.equal(reply({ text: REPLY({ content: [] }) }).outcome, "inconclusive", "empty content");
+	assert.equal(reply({ text: REPLY({ content: [null] }) }).outcome, "inconclusive", "null content item");
+	assert.equal(reply({ text: REPLY({ content: [{ type: "text" }] }) }).outcome, "inconclusive", "a text item with no text");
+	assert.equal(reply({ text: REPLY({ content: [{ text: "x", type: "text" }], isError: "yes" }) }).outcome, "inconclusive", "isError that is not a boolean");
+	assert.equal(reply({ text: REPLY({ content: [{ text: "x", type: "text" }], structuredContent: [] }) }).outcome, "inconclusive", "structuredContent that is not an object");
+	assert.equal(reply({ method: "resources/read", text: REPLY({ contents: [{ uri: "pdpp://stream/messages" }] }) }).outcome, "inconclusive", "a resource with only its address");
+	assert.equal(reply({ method: "resources/read", text: REPLY({ contents: [null] }) }).outcome, "inconclusive");
+	assert.equal(reply({ method: "resources/read", text: REPLY({ contents: [{ blob: "AA==", uri: "pdpp://x" }] }) }).outcome, "success", "a blob is a body");
+	assert.equal(reply({ method: "tools/list", text: REPLY({ tools: [null] }) }).outcome, "inconclusive");
+	assert.equal(reply({ method: "tools/list", text: REPLY({ tools: [{ name: "a" }] }) }).outcome, "inconclusive", "a tool with no input schema");
+	assert.equal(reply({ method: "tools/list", text: REPLY({ tools: [{ inputSchema: {}, name: "a" }] }) }).outcome, "success");
+	assert.equal(reply({ method: "tools/list", text: REPLY({ nextCursor: 3, tools: [] }) }).outcome, "inconclusive", "a cursor that is not a string");
+	assert.equal(reply({ method: "resources/templates/list", text: REPLY({ resourceTemplates: [{ name: "n" }] }) }).outcome, "inconclusive", "a template with no address");
+	assert.equal(reply({ method: "resources/list", text: REPLY({ resources: [{ uri: "u" }] }) }).outcome, "inconclusive", "a resource with no name");
+	// A notification beside the reply is fine; the credential refusal is its own outcome, not a JSON-RPC refusal.
+	assert.equal(reply({ status: 401, text: REPLY(TOOL_OK) }).outcome, "credential_refused");
+	assert.equal(reply({ text: wrap({ error: { code: -32000, message: "no" } }) }).outcome, "refused");
 });
 
 test("an answer is scanned whole except in the fields where a server repeats the request", () => {
@@ -428,6 +533,21 @@ test("an answer is scanned whole except in the fields where a server repeats the
 	// The same id in a success is data (the record's own id), not an echo.
 	const record = answerOf({ content: [{ text: '{"id":"cin_people_a/messages:message_a_1"}', type: "text" }] });
 	assert.deepEqual(needlesHeldBeyondRequest(record, fetchCase, ["cin_people_a"]), ["cin_people_a"]);
+	// A record of A's with its own links.self and uri, equal to what B sent, is data, not an echo.
+	const nested = answerOf({
+		content: [{ text: "search: 1 hit(s)", type: "text" }],
+		structuredContent: { data: { links: { self: `/v1/search?q=${needle}` } }, results: [{ links: { self: `/v1/search?q=${needle}` }, record: { links: { self: needle }, uri: needle } }] },
+	});
+	assert.deepEqual(needlesHeldBeyondRequest(nested, search, [needle]), [needle], "a nested links.self is data");
+	const readCase = { kind: "pdpp-record", label: "read", method: "resources/read", params: { uri: `pdpp://record/${needle}` }, proof: "marker" } as const;
+	const readOf = (contents: unknown) => readReply({ contentType: "application/json", id: 1, method: "resources/read", status: 200, text: REPLY({ contents }) });
+	assert.deepEqual(needlesHeldBeyondRequest(readOf([{ text: "{}", uri: `pdpp://record/${needle}` }]), readCase, [needle]), [], "the address that was read, echoed at contents[0].uri");
+	assert.deepEqual(needlesHeldBeyondRequest(readOf([{ text: "{}", uri: "pdpp://record/other" }, { text: "{}", uri: `pdpp://record/${needle}x` }]), readCase, [needle]), [needle], "an address that is not the one read is data");
+	assert.deepEqual(needlesHeldBeyondRequest(readOf([{ text: JSON.stringify({ nested: { uri: `pdpp://record/${needle}` } }), uri: "pdpp://record/other" }]), readCase, [needle]), [needle], "a uri inside the record's own text is data");
+	// A refusal's message is an echo only at the error's own message, not in a nested field of a document.
+	const deep = { code: "x", message: "ok", details: { message: `quotes ${needle}` } };
+	const refusedDeep = answerOf({ content: [{ text: JSON.stringify(deep), type: "text" }], isError: true, structuredContent: { error: deep } });
+	assert.deepEqual(needlesHeldBeyondRequest(refusedDeep, search, [needle]), [needle], "a nested message is not the error's message");
 	// A reply that could not be read is scanned as raw text, nothing taken out.
 	const broken = readReply({ contentType: "text/plain", id: 1, method: "tools/call", status: 200, text: `echo ${needle}` });
 	assert.equal(broken.outcome, "inconclusive");
