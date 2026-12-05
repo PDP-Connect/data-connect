@@ -1,0 +1,406 @@
+{
+	"_doc": "For each console page, route handler or server action the access manifest marks console_session_forward: the authorization-server (and resource-server) routes it forwards to, read from its call graph by test/helpers/people/console-forward.ts. A path maps to every manifest route that serves it, so a method the action never sends can appear. Each route listed has its own manifest entry; people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, and when a listed route has no settled entry. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write",
+	"routes": {
+		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
+			"AS POST /consent/deny",
+			"AS POST /device/deny"
+		],
+		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": [
+			"AS GET /_ref/grant-packages/:id",
+			"AS GET /_ref/grant-packages/count",
+			"AS POST /_ref/grant-packages/:id/revoke"
+		],
+		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": [
+			"AS POST /consent/approve",
+			"AS POST /device/approve"
+		],
+		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": [
+			"AS POST /consent/deny",
+			"AS POST /device/deny"
+		],
+		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
+			"AS POST /_ref/app-access/remove"
+		],
+		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": [
+			"AS GET /owner/sessions",
+			"AS POST /consent/approve",
+			"AS POST /consent/review"
+		],
+		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": [
+			"AS GET /owner/sessions",
+			"AS POST /consent/deny"
+		],
+		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": [
+			"AS GET /owner/sessions",
+			"AS POST /oauth/register"
+		],
+		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": [
+			"AS GET /owner/sessions"
+		],
+		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": [
+			"AS GET /owner/sessions",
+			"AS POST /oauth/par"
+		],
+		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": [
+			"AS GET /_ref/cimd-client-documents",
+			"AS POST /_ref/cimd-client-documents"
+		],
+		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
+			"AS DELETE /_ref/cimd-client-documents/:documentId"
+		],
+		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": [
+			"AS POST /_ref/dataset/summary/rebuild"
+		],
+		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": [
+			"AS GET /_ref/provider-app-config",
+			"AS POST /_ref/provider-app-config"
+		],
+		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": [
+			"AS POST /device/approve",
+			"AS POST /introspect",
+			"AS POST /oauth/device_authorization",
+			"AS POST /oauth/register",
+			"AS POST /oauth/token"
+		],
+		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": [
+			"AS DELETE /oauth/register/:clientId",
+			"AS PATCH /oauth/register/:clientId"
+		],
+		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": [
+			"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic"
+		],
+		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": [
+			"AS DELETE /oauth/register/:clientId",
+			"AS PATCH /oauth/register/:clientId"
+		],
+		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": [
+			"AS POST /_ref/event-subscriptions/:subscription_id/disable"
+		],
+		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": [
+			"AS POST /_ref/owner-live/sessions"
+		],
+		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": [
+			"AS POST /owner/desktop-pairings"
+		],
+		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/credential/reveal"
+		],
+		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": [
+			"AS POST /owner/password/change"
+		],
+		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [],
+		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [],
+		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": [],
+		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [],
+		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [],
+		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [],
+		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
+			"AS POST /owner/sessions/revoke-all"
+		],
+		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": [
+			"AS POST /owner/sessions/revoke-others"
+		],
+		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": [
+			"AS POST /owner/bearers/:publicId/revoke"
+		],
+		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": [
+			"AS POST /owner/sessions/:publicId/revoke"
+		],
+		"console action (console)/settings/people/people-actions.ts#cancelInvite": [
+			"AS POST /owner/people/invites/:inviteId/cancel"
+		],
+		"console action (console)/settings/people/people-actions.ts#changePerson": [
+			"AS POST /owner/people/:personId/access",
+			"AS POST /owner/people/:personId/role"
+		],
+		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
+			"AS GET /owner/people/first-invite",
+			"AS POST /owner/people/first-invite"
+		],
+		"console action (console)/settings/people/people-actions.ts#createInvite": [
+			"AS GET /owner/login",
+			"AS GET /owner/people/invites",
+			"AS POST /owner/login",
+			"AS POST /owner/people/invites"
+		],
+		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/recovery-kit/export"
+		],
+		"console action consent/actions.ts#acceptConsentChallenge": [
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject"
+		],
+		"console action consent/actions.ts#rejectConsentChallenge": [
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject"
+		],
+		"console action consent/page.tsx#acceptAction": [
+			"AS GET /consent",
+			"AS GET /oauth/authorize/consent-challenges/:challenge",
+			"AS GET /oauth/authorize/mcp-package",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
+			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console action consent/page.tsx#acceptDemoAction": [
+			"AS GET /consent",
+			"AS GET /oauth/authorize/consent-challenges/:challenge",
+			"AS GET /oauth/authorize/mcp-package",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
+			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console action consent/page.tsx#demoForm": [
+			"AS GET /consent",
+			"AS GET /oauth/authorize/consent-challenges/:challenge",
+			"AS GET /oauth/authorize/mcp-package",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
+			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console action consent/page.tsx#rejectAction": [
+			"AS GET /consent",
+			"AS GET /oauth/authorize/consent-challenges/:challenge",
+			"AS GET /oauth/authorize/mcp-package",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
+			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console action consent/page.tsx#rejectDemoAction": [
+			"AS GET /consent",
+			"AS GET /oauth/authorize/consent-challenges/:challenge",
+			"AS GET /oauth/authorize/mcp-package",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
+			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console page /activity/:traceId": [
+			"AS GET /_ref/search",
+			"AS GET /_ref/traces/:traceId",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /activity/technical": [
+			"AS GET /_ref/traces",
+			"AS GET /_ref/traces/:traceId",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /apps/grant-packages": [
+			"AS GET /_ref/grant-packages",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /apps/request": [
+			"AS GET /_ref/connections",
+			"AS GET /_ref/connectors",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /consent/approve",
+			"AS POST /consent/deny",
+			"AS POST /consent/review",
+			"AS POST /oauth/par",
+			"AS POST /oauth/register",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /chat": [
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /consent": [
+			"AS GET /consent",
+			"AS GET /oauth/authorize/consent-challenges/:challenge",
+			"AS GET /oauth/authorize/mcp-package",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/accept",
+			"AS POST /oauth/authorize/consent-challenges/:challenge/reject",
+			"AS POST /oauth/authorize/mcp-package"
+		],
+		"console page /invite": [
+			"AS GET /owner/login",
+			"AS GET /owner/provider",
+			"AS POST /owner/invite/accept",
+			"AS POST /owner/invite/preview",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"AS POST /owner/provider/invite"
+		],
+		"console page /notifications": [
+			"AS DELETE /_ref/web-push/subscriptions",
+			"AS GET /_ref/web-push/config",
+			"AS GET /_ref/web-push/subscriptions",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/web-push/subscriptions",
+			"AS POST /_ref/web-push/test",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /privacy": [
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /search": [
+			"AS GET /_ref/search",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /server-checks": [
+			"AS GET /.well-known/oauth-authorization-server",
+			"AS GET /_ref/deployment",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /server-checks/access-for-scripts-and-tools": [
+			"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
+			"AS DELETE /oauth/register/:clientId",
+			"AS GET /_ref/clients",
+			"AS GET /_ref/clients/:clientId/tokens",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS PATCH /oauth/register/:clientId",
+			"AS POST /device/approve",
+			"AS POST /introspect",
+			"AS POST /oauth/device_authorization",
+			"AS POST /oauth/register",
+			"AS POST /oauth/token",
+			"AS POST /owner/bearers/:publicId/revoke",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /server-checks/access-for-scripts-and-tools/technical": [
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /server-checks/sign-in-apps-for-data-sources": [
+			"AS GET /_ref/provider-app-config",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/provider-app-config",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /server-checks/technical": [
+			"AS DELETE /_ref/web-push/subscriptions",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/dataset/size",
+			"AS GET /_ref/dataset/summary",
+			"AS GET /_ref/dataset/top",
+			"AS GET /_ref/deployment",
+			"AS GET /_ref/web-push/config",
+			"AS GET /_ref/web-push/subscriptions",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/dataset/summary/rebuild",
+			"AS POST /_ref/web-push/subscriptions",
+			"AS POST /_ref/web-push/test",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /settings/for-developers": [
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /settings/how-people-sign-in": [
+			"AS GET /owner/login",
+			"AS GET /owner/password",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /settings/password-and-sign-in": [
+			"AS GET /owner/login",
+			"AS GET /owner/password",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"AS POST /owner/password/change",
+			"AS POST /owner/sessions/:publicId/revoke",
+			"AS POST /owner/sessions/revoke-all",
+			"AS POST /owner/sessions/revoke-others",
+			"RS GET /v1/owner/credential/reveal"
+		],
+		"console page /settings/people": [
+			"AS GET /owner/login",
+			"AS GET /owner/people",
+			"AS GET /owner/people/first-invite",
+			"AS GET /owner/people/invites",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"AS POST /owner/people/:personId/access",
+			"AS POST /owner/people/:personId/role",
+			"AS POST /owner/people/first-invite",
+			"AS POST /owner/people/invites",
+			"AS POST /owner/people/invites/:inviteId/cancel"
+		],
+		"console page /settings/remote-access": [
+			"AS GET /_ref/deployment",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /settings/technical": [
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /webhooks": [
+			"AS GET /_ref/clients",
+			"AS GET /_ref/event-subscriptions",
+			"AS GET /_ref/event-subscriptions/:subscription_id",
+			"AS GET /_ref/grants",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/event-subscriptions/:subscription_id/disable",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /webhooks/:subscriptionId": [
+			"AS GET /_ref/clients",
+			"AS GET /_ref/event-subscriptions/:subscription_id",
+			"AS GET /_ref/grants",
+			"AS GET /owner/login",
+			"AS GET /owner/sessions",
+			"AS POST /_ref/event-subscriptions/:subscription_id/disable",
+			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console route GET /api/connect-outcome": [
+			"AS GET /_ref/approvals/:approvalId/outcome"
+		],
+		"console route GET /api/connect-status": [
+			"AS GET /_ref/app-access",
+			"AS GET /_ref/approvals",
+			"AS GET /_ref/approvals/:approvalId",
+			"AS POST /consent/review"
+		],
+		"console route POST /connect/provider-auth/:connectorId/start": [
+			"AS POST /_ref/connectors/:connectorId/provider-auth-initiate"
+		]
+	}
+}
