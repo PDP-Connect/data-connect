@@ -90,6 +90,13 @@ async function syncDirectory(path: string): Promise<void> {
   }
 }
 
+// Attempt ids a console gave up on. A setup request that was still on its way to the host when the console
+// abandoned it arrives later; if its id is here, no setup is reserved for it. Kept in their own file, in the same
+// order of writes as the journal, and bounded by count and age.
+const ABANDONED_LIMIT = 256;
+const ABANDONED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+type AbandonedAttempt = { attemptId: string; at: number };
+
 export class ReachabilitySetups {
   private readonly file: string;
   private readonly root: string;
@@ -100,7 +107,9 @@ export class ReachabilitySetups {
     this.syncDirectory = syncDir;
     this.root = root;
     this.file = join(root, "services.json");
+    this.abandonedFile = join(root, "abandoned-attempts.json");
   }
+  private readonly abandonedFile: string;
   private async load(): Promise<ServiceEntry[]> {
     let text: string;
     try {
@@ -124,31 +133,54 @@ export class ReachabilitySetups {
     }
     return entries;
   }
-  private async save(entries: ServiceEntry[]): Promise<void> {
+  private save(entries: ServiceEntry[]): Promise<void> {
+    return this.writeAtomic(this.file, entries);
+  }
+  private async writeAtomic(target: string, value: unknown): Promise<void> {
     const created = await mkdir(this.root, { mode: 0o700, recursive: true });
     // `created` is the first directory this call made. Its parent must record
     // it, or a crash can lose the whole directory and the file with it.
     if (created) await this.syncDirectory(dirname(created));
-    const temporary = `${this.file}.${randomUUID()}.pending`;
+    const temporary = `${target}.${randomUUID()}.pending`;
     const file = await open(temporary, "w", 0o600);
     try {
-      await file.writeFile(`${JSON.stringify(entries)}\n`);
+      await file.writeFile(`${JSON.stringify(value)}\n`);
       await file.sync();
     } finally {
       await file.close();
     }
-    await rename(temporary, this.file);
+    await rename(temporary, target);
     await this.syncDirectory(this.root);
+  }
+  // Runs `work` after every earlier write has finished, so check-then-write sequences stay atomic.
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => undefined);
+    return run;
   }
   // Runs `change` against the current entries and saves what it returns.
   private mutate<T>(change: (entries: ServiceEntry[]) => { entries: ServiceEntry[]; result: T }): Promise<T> {
-    const run = this.queue.then(async () => {
+    return this.enqueue(async () => {
       const { entries, result } = change(await this.load());
       await this.save(entries);
       return result;
     });
-    this.queue = run.catch(() => undefined);
-    return run;
+  }
+  // The attempts a console gave up on, newest last. A file this code cannot read counts as none: the list
+  // only ever stops a setup from being reserved, and the journal itself is what must stay readable.
+  private async loadAbandoned(): Promise<AbandonedAttempt[]> {
+    let value: unknown;
+    try {
+      value = JSON.parse(await readFile(this.abandonedFile, "utf8"));
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(value)) return [];
+    const now = Date.now();
+    return value.filter(
+      (item): item is AbandonedAttempt =>
+        !!item && typeof item === "object" && isText((item as AbandonedAttempt).attemptId) && Number.isFinite((item as AbandonedAttempt).at) && now - (item as AbandonedAttempt).at < ABANDONED_MAX_AGE_MS
+    );
   }
   async list(): Promise<ServiceEntry[]> {
     await this.queue;
@@ -183,10 +215,15 @@ export class ReachabilitySetups {
     actionId: string;
     expectedConfigurationRevision: string;
     attemptId?: string | null;
-  }) {
-    return this.mutate((entries) => {
+  }): Promise<{ entry: ServiceEntry | null; created: boolean; abandoned?: true }> {
+    return this.enqueue(async () => {
+      // In the same ordered section as the reservation: an attempt the console gave up on reserves nothing.
+      if (input.attemptId && (await this.loadAbandoned()).some((item) => item.attemptId === input.attemptId)) {
+        return { entry: null, created: false, abandoned: true };
+      }
+      const entries = await this.load();
       const prior = entries.find((entry) => entry.providerId === input.providerId);
-      if (prior?.setup) return { entries, result: { entry: prior, created: false } };
+      if (prior?.setup) return { entry: prior, created: false };
       const next: ServiceEntry = {
         providerId: input.providerId,
         providerLabel: prior?.providerLabel ?? input.providerLabel,
@@ -201,7 +238,19 @@ export class ReachabilitySetups {
           ...(input.attemptId ? { attemptId: input.attemptId } : {}),
         },
       };
-      return { entries: [...entries.filter((entry) => entry !== prior), next], result: { entry: next, created: true } };
+      await this.save([...entries.filter((entry) => entry !== prior), next]);
+      return { entry: next, created: true };
+    });
+  }
+  // A console gives up on a setup request. The attempt id is recorded, so a request still on its way reserves
+  // nothing, and the setup this attempt already reserved, if any, is returned for the caller to cancel.
+  abandonAttempt(input: { providerId: string; attemptId: string }): Promise<{ operationId: string | null }> {
+    return this.enqueue(async () => {
+      const abandoned = (await this.loadAbandoned()).filter((item) => item.attemptId !== input.attemptId);
+      abandoned.push({ attemptId: input.attemptId, at: Date.now() });
+      await this.writeAtomic(this.abandonedFile, abandoned.slice(-ABANDONED_LIMIT));
+      const owned = (await this.load()).find((entry) => entry.providerId === input.providerId)?.setup;
+      return { operationId: owned?.attemptId === input.attemptId ? owned.operationId : null };
     });
   }
   // Takes over a setup that an older console kept in the browser. The service's

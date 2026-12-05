@@ -1,33 +1,39 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 // The model for setup-attempt.ts: a small host, and every order in which the attempt can end, the answer can
-// be lost, and another tab can start a setup first. Each run is checked against the four rules in that file.
+// be lost, a request can reach the host late, and another tab can start a setup first. Each run is checked
+// against the rules in that file.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ownOperation, type ServicesRead, type SetupStarted, startSetup } from "./setup-attempt.ts";
+import { ownOperation, type SetupStarted, startSetup } from "./setup-attempt.ts";
 
 type Hosted = { operationId: string; attemptId?: string } | null;
-type Reply = "read" | "lost-after-apply" | "lost-before-apply" | "refused";
+// "late-*": the console gets no answer and the host has not applied the request yet. It applies it later: just
+// before it hears the abandon, or after (the request was waiting on the provider lane or metadata).
+type Reply = "read" | "lost-after-apply" | "lost-before-apply" | "refused" | "late-before-abandon" | "late-after-abandon";
 type EndAt = "never" | "before-start" | "during-start" | "during-follow-up";
-type Looking = "no" | "yes" | "back-during-find";
+type Looking = "no" | "yes";
 type Before = "none" | "another-tab";
 
-const replies: Reply[] = ["read", "lost-after-apply", "lost-before-apply", "refused"];
+const replies: Reply[] = ["read", "lost-after-apply", "lost-before-apply", "refused", "late-before-abandon", "late-after-abandon"];
 const ends: EndAt[] = ["never", "before-start", "during-start", "during-follow-up"];
-const lookings: Looking[] = ["no", "yes", "back-during-find"];
+const lookings: Looking[] = ["no", "yes"];
 const befores: Before[] = ["none", "another-tab"];
 
-async function run(reply: Reply, endAt: EndAt, looking: Looking, before: Before, followUp: "ok" | "fails") {
+async function run(reply: Reply, endAt: EndAt, looking: Looking, before: Before, followUp: "ok" | "fails", tombstones = true) {
   const ours = "attempt-ours";
   // What the host holds when the request arrives: nothing, or a setup another tab started after this page last read it.
   let held: Hosted = before === "none" ? null : { operationId: "op-other", attemptId: "attempt-other-tab" };
   let ended = endAt === "before-start";
-  let backOnTheWay = looking === "yes";
+  const abandoned = new Set<string>();
   const cancelled: { operationId: string; heldThen: Hosted }[] = [];
+  let pending = false;
   const reach = (point: EndAt) => {
     if (endAt === point) ended = true;
   };
-  const apply = (): SetupStarted => {
+  // The host reserves a setup for the request, unless the console abandoned that attempt first.
+  const apply = (): SetupStarted | null => {
+    if (tombstones && abandoned.has(ours)) return null;
     if (held) return { created: false, entry: { setup: held } };
     held = { operationId: "op-ours", attemptId: ours };
     return { created: true, entry: { setup: held } };
@@ -42,10 +48,15 @@ async function run(reply: Reply, endAt: EndAt, looking: Looking, before: Before,
         reach("during-start");
         throw new Error("no answer");
       }
+      if (reply === "late-before-abandon" || reply === "late-after-abandon") {
+        pending = true;
+        reach("during-start");
+        throw new Error("no answer");
+      }
       const answer = apply();
       reach("during-start");
       if (reply === "lost-after-apply") throw new Error("no answer");
-      return answer;
+      return answer ?? { created: false };
     },
     readFresh: async () => {
       await Promise.resolve();
@@ -53,13 +64,20 @@ async function run(reply: Reply, endAt: EndAt, looking: Looking, before: Before,
       if (followUp === "fails") throw new Error("aborted");
       return "state";
     },
-    readServices: async (): Promise<ServicesRead> => {
+    abandonAttempt: async () => {
       await Promise.resolve();
-      if (looking === "back-during-find") backOnTheWay = true;
-      return { services: [{ providerId: "svc", setup: held }] };
+      if (pending && reply === "late-before-abandon") {
+        pending = false;
+        apply();
+      }
+      abandoned.add(ours);
+      if (held?.attemptId === ours) {
+        cancelled.push({ operationId: held.operationId, heldThen: held });
+        held = null;
+      }
     },
     isCurrent: () => !ended,
-    looking: () => backOnTheWay,
+    looking: () => looking === "yes",
     cancel: async (operationId) => {
       cancelled.push({ operationId, heldThen: held });
       if (held?.operationId === operationId) held = null;
@@ -68,7 +86,42 @@ async function run(reply: Reply, endAt: EndAt, looking: Looking, before: Before,
     (result) => (!result.stopped && result.failed ? { failure: result.failure, abandon: result.abandon } : { result, abandon: result.stopped ? null : result.abandon }),
     (failure: unknown) => ({ failure, abandon: null })
   );
-  return { outcome, cancelled, get held(): Hosted { return held; }, endNow: () => { ended = true; }, get ended() { return ended; }, backOnTheWay, createdByUs: before === "none" && endAt !== "before-start" && (reply === "read" || reply === "lost-after-apply") };
+  return {
+    outcome,
+    cancelled,
+    // A request that was still on its way reaches the host after everything the console did.
+    arrive() {
+      if (pending) {
+        pending = false;
+        apply();
+      }
+    },
+    get held(): Hosted {
+      return held;
+    },
+    endNow: () => {
+      ended = true;
+    },
+    get ended() {
+      return ended;
+    },
+    // The host would have created this attempt's setup if nothing stopped it.
+    createdByUs: before === "none" && endAt !== "before-start" && reply !== "refused",
+  };
+}
+
+// What breaks the rules in one run; empty when none does. `settledLater` is for a run whose attempt ended after startSetup returned.
+function problems(seen: Awaited<ReturnType<typeof run>>, label: string, looking: Looking, before: Before): string[] {
+  const found: string[] = [];
+  // Rule 1: nothing but this attempt's own setup is ever cancelled, and another tab's setup stays.
+  for (const call of seen.cancelled) if (call.heldThen?.attemptId !== "attempt-ours") found.push(`cancelled a setup that is not this attempt's: ${label}`);
+  if (before === "another-tab" && seen.held?.operationId !== "op-other") found.push(`another tab's setup was lost: ${label}`);
+  // Rule 4: while the attempt is wanted, or someone looks at the way, nothing is cancelled.
+  if (!seen.ended && seen.cancelled.length > 0) found.push(`cancelled a wanted attempt: ${label}`);
+  if (looking === "yes" && seen.cancelled.length > 0) found.push(`cancelled while someone looks at the way: ${label}`);
+  // Rules 2, 3 and 5: an attempt that ended, whichever wait it ended in and whenever its request reached the host, leaves no setup of its own behind.
+  if (seen.ended && looking === "no" && seen.held?.attemptId === "attempt-ours") found.push(`a setup created by an ended attempt was left behind: ${label}`);
+  return found;
 }
 
 test("a setup is cancelled only when the host says this attempt created it, in every order of events", async () => {
@@ -81,23 +134,8 @@ test("a setup is cancelled only when the host says this attempt created it, in e
             runs += 1;
             const label = JSON.stringify({ reply, endAt, looking, before, followUp });
             const seen = await run(reply, endAt, looking, before, followUp);
-            // Rule 1: nothing but this attempt's own setup is ever cancelled, and another tab's setup stays.
-            for (const call of seen.cancelled) {
-              assert.equal(call.heldThen?.attemptId, "attempt-ours", `cancelled a setup that is not this attempt's: ${label}`);
-            }
-            if (before === "another-tab") assert.equal(seen.held?.operationId, "op-other", `another tab's setup was lost: ${label}`);
-            // Rule 4: while the attempt is wanted, or someone looks at the way, nothing is cancelled.
-            if (!seen.ended) assert.deepEqual(seen.cancelled, [], `cancelled a wanted attempt: ${label}`);
-            if (looking === "yes") assert.deepEqual(seen.cancelled, [], `cancelled while someone looks at the way: ${label}`);
-            // Rules 2 and 3: an attempt that ended (in whichever wait it was in) after it created a setup settles that setup, whichever wait it ended in.
-            if (seen.createdByUs && seen.ended && looking === "no") {
-              assert.equal(seen.held, null, `a setup created by an ended attempt was left behind: ${label}`);
-              assert.deepEqual(seen.cancelled.map((call) => call.operationId), ["op-ours"], label);
-            }
-            // The person came back while the setup was being found: it stays for Try again.
-            if (seen.createdByUs && seen.ended && looking === "back-during-find" && reply === "lost-after-apply") {
-              assert.equal(seen.held?.operationId, "op-ours", `a setup was cancelled after the person came back: ${label}`);
-            }
+            seen.arrive();
+            assert.deepEqual(problems(seen, label, looking, before), []);
             // An attempt that ended asked nothing more and says it stopped; a wanted one finishes or surfaces what went wrong.
             const result = "result" in seen.outcome ? seen.outcome.result : undefined;
             if (seen.ended) assert.ok(result?.stopped === true, `an ended attempt must report it stopped: ${label}`);
@@ -110,20 +148,31 @@ test("a setup is cancelled only when the host says this attempt created it, in e
 
 // The attempt ends after startSetup returned but before its result reached the person: the way changed, or the card went away.
 test("an attempt that ends after the setup was started settles it, and only its own", async () => {
-  for (const reply of ["read", "lost-after-apply"] as const)
+  for (const reply of ["read", "lost-after-apply", "late-before-abandon", "late-after-abandon"] as const)
     for (const looking of lookings)
       for (const before of befores) {
         const label = JSON.stringify({ reply, looking, before });
         const seen = await run(reply, "never", looking, before, "ok");
+        // A request that failed while wanted is surfaced; its abandon is what settles it later.
         assert.ok(seen.outcome.abandon, `a request that was sent can be settled later: ${label}`);
         seen.endNow();
         await seen.outcome.abandon();
-        for (const call of seen.cancelled) assert.equal(call.heldThen?.attemptId, "attempt-ours", label);
-        if (before === "another-tab") assert.equal(seen.held?.operationId, "op-other", label);
-        if (before === "none" && looking === "no") assert.equal(seen.held, null, `a setup the ended attempt created was left behind: ${label}`);
-        if (looking === "yes") assert.deepEqual(seen.cancelled, [], label);
-        if (before === "none" && looking === "back-during-find" && reply === "lost-after-apply") assert.equal(seen.held?.operationId, "op-ours", label);
+        seen.arrive();
+        assert.deepEqual(problems(seen, label, looking, before), []);
       }
+});
+
+// The request had not been reserved when the console gave up and asked the host about it: the host held nothing
+// for this attempt yet, so an empty answer proved nothing. Without the host's record of the abandoned attempt, the
+// request then reserves a setup nobody settles.
+test("a request that reaches the host after the attempt was abandoned reserves nothing, and fails without the host's record", async () => {
+  const withRecord = await run("late-after-abandon", "during-start", "no", "none", "ok");
+  withRecord.arrive();
+  assert.equal(withRecord.held, null);
+  const without = await run("late-after-abandon", "during-start", "no", "none", "ok", false);
+  without.arrive();
+  assert.equal(without.held?.attemptId, "attempt-ours");
+  assert.ok(problems(without, "without the record", "no", "none").length > 0);
 });
 
 test("a setup with another attempt's id, or none, is never this attempt's", () => {

@@ -331,6 +331,43 @@ test("Check and turn on never carries over: a check that failed leaves the next 
   });
 });
 
+test("Check and turn on belongs to the way it was pressed on: a pick that lands while the check runs is not turned on", async () => {
+  const running = (() => {
+    let resolve!: (value: Result) => void;
+    const promise = new Promise<Result>((done) => (resolve = done));
+    return { promise, resolve };
+  })();
+  let drafted = "";
+  const handler = host({
+    "/catalog": ok({ ...catalog, providers: [provider, { ...provider, providerId: "cloudflare-named", label: "Cloudflare" }] }),
+    "/drafts": (call) => {
+      drafted = String(call.body?.providerId);
+      return ok(drafted === "localhost-run" ? draftWith([effectful], [originInput]) : draftWith([]));
+    },
+    "/drafts/d-1/review": () => ok({ ...review, candidate: { ...candidate, providerId: drafted } }),
+    "/drafts/d-1/actions/act-1": () => running.promise,
+    "/operations": ok({ operationId: "op-1" }),
+  });
+  await withScreen(handler, async ({ container, calls, settle, text }) => {
+    const form = container.querySelector("[aria-label='Your own address']")!;
+    await act(async () => typeInto(form.querySelector("input")!, "https://example.test"));
+    const check = [...container.querySelectorAll("button")].find((node) => node.textContent === "Check and turn on")!;
+    const other = [...container.querySelectorAll("label")].find((node) => /Cloudflare/.test(node.textContent ?? ""))?.querySelector("input");
+    assert.ok(other, "another way can be picked");
+    // The pick lands in the same turn as the click, before the page has drawn the busy state that disables the radios.
+    await act(async () => {
+      check.click();
+      other.click();
+    });
+    await act(async () => running.resolve(ok(draftWith([]).configuration)));
+    await settle();
+    await settle();
+    assert.equal(calls.filter((call) => call.url === "/drafts/d-1/actions/act-1").length, 1, "the check ran");
+    assert.equal(calls.filter((call) => call.url === "/operations").length, 0, "the way that was picked afterwards was not turned on");
+    assert.match(text(), /Turn on remote access/, "it waits for its own click");
+  });
+});
+
 test("a folder the fix reports as still fixable ends in a failure the person can retry, not in a wait with no end", async () => {
   const still = ok({ paths: [{ path: "/data/parent", fixable: true }] });
   const handler = host({ "/drafts": fail("unsafe_state_path"), "/state-paths": still, "/state-paths/fix": still });

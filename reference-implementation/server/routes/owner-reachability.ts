@@ -339,7 +339,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       // The console's own id for this request, kept with the setup so the console can tell it from another tab's.
       const attemptId = typeof input.attemptId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(input.attemptId) ? input.attemptId : null;
       const known = await ctx.setups.get(providerId);
-      const { entry, created } = await ctx.setups.reserveSetup({
+      const { entry: reserved, created, abandoned } = await ctx.setups.reserveSetup({
         attemptId,
         providerId,
         providerLabel: known?.providerLabel ?? (await current.providerLabel(providerId)),
@@ -348,6 +348,9 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
         actionId,
         expectedConfigurationRevision,
       });
+      // The console gave up on this request before it was reserved: nothing was started.
+      if (abandoned || !reserved) return { created: false, abandoned: true, entry: null };
+      const entry = reserved;
       const operationId = entry.setup!.operationId;
       // The id is saved before the effect runs, so a retry reuses it.
       const view = created
@@ -357,6 +360,20 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
           )
         : await current.readSetupOperation({ operationId, providerId });
       return { created, entry, view: await settled(projectSetupOperation(view)) };
+    });
+  });
+  // A console gives up on a setup request. If the request has not been reserved yet it never will be; if it has,
+  // the setup it created is cancelled. The record is kept, so this holds whichever request reaches the host first.
+  post("/setups/abandon", async (request) => {
+    const input = body(request);
+    const providerId = text(input.providerId);
+    const attemptId = text(input.attemptId);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(attemptId)) throw new ReachabilityError("invalid_input");
+    const { operationId } = await ctx.setups.abandonAttempt({ providerId, attemptId });
+    if (operationId === null) return { abandoned: true, cancelled: false };
+    return service().withProvider(providerId, async () => {
+      await settled(projectSetupOperation(await service().cancelSetupOperation({ operationId, providerId })));
+      return { abandoned: true, cancelled: true };
     });
   });
   // One-time takeover of a setup an older console kept in the browser.

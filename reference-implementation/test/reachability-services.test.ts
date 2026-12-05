@@ -172,6 +172,94 @@ test("an attempt id that is not a short plain token is not kept", async () => {
   }
 });
 
+test("a request for an attempt that was abandoned first reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, calls, setups } = await harness(dir);
+    const abandoned = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-a" });
+    assert.deepEqual(abandoned.payload.data, { abandoned: true, cancelled: false });
+    const late = (await call("POST", "/setups", { ...start, attemptId: "attempt-a" })).payload.data;
+    assert.equal(late.created, false);
+    assert.equal(late.abandoned, true);
+    assert.deepEqual(await setups.list(), [], "nothing was reserved");
+    assert.deepEqual(calls.setupRuns, [], "no setup was run");
+    // Another attempt is not affected.
+    const other = (await call("POST", "/setups", { ...start, attemptId: "attempt-b" })).payload.data;
+    assert.equal(other.created, true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a request waiting on the provider lane when its attempt is abandoned reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, setups, service } = await harness(dir);
+    let release!: () => void;
+    const held = service.withProvider("svc", () => new Promise<void>((resolve) => (release = resolve)));
+    // The request queues behind the lane; the abandon records the attempt without the lane.
+    const waiting = call("POST", "/setups", { ...start, attemptId: "attempt-a" });
+    await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-a" });
+    release();
+    await held;
+    const late = (await waiting).payload.data;
+    assert.equal(late.abandoned, true);
+    assert.deepEqual(await setups.list(), []);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("abandoning an attempt cancels the setup that attempt reserved, and only that one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, setups } = await harness(dir);
+    const first = (await call("POST", "/setups", { ...start, attemptId: "attempt-a" })).payload.data;
+    assert.equal(first.created, true);
+    // Another tab's attempt does not cancel it.
+    const elsewhere = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-b" });
+    assert.equal(elsewhere.payload.data.cancelled, false);
+    assert.equal((await setups.list())[0]!.setup!.operationId, first.entry.setup.operationId);
+    const own = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-a" });
+    assert.deepEqual(own.payload.data, { abandoned: true, cancelled: true });
+    assert.equal((await setups.list())[0]?.setup ?? null, null, "the cancelled setup is dropped");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an abandoned attempt is remembered across a restart, and the record is bounded", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const first = new ReachabilitySetups(dir);
+    await first.abandonAttempt({ providerId: "svc", attemptId: "attempt-a" });
+    const restarted = new ReachabilitySetups(dir);
+    const input = { providerId: "svc", providerLabel: "S", draftId: "d1", usage: null, actionId: "a", expectedConfigurationRevision: "r0" };
+    assert.equal((await restarted.reserveSetup({ ...input, attemptId: "attempt-a" })).abandoned, true);
+    assert.equal((await restarted.reserveSetup({ ...input, attemptId: "attempt-z" })).created, true);
+    const now = Date.now();
+    await writeFile(join(dir, "abandoned-attempts.json"), JSON.stringify(Array.from({ length: 300 }, (_, index) => ({ attemptId: `bulk-${index}`, at: now }))));
+    await restarted.abandonAttempt({ providerId: "other", attemptId: "bulk-300" });
+    const kept = JSON.parse(await readFile(join(dir, "abandoned-attempts.json"), "utf8")) as { attemptId: string }[];
+    assert.equal(kept.length, 256);
+    assert.equal(kept[0]!.attemptId, "bulk-45", "the oldest are dropped");
+    assert.equal(kept.at(-1)!.attemptId, "bulk-300", "the newest are kept");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an attempt id that is not a short plain token cannot be abandoned", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call } = await harness(dir);
+    const refused = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "has spaces" });
+    assert.ok(refused.payload.error, "refused");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
 test("concurrent starts for one service create one operation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
   try {

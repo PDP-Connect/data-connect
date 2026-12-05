@@ -338,46 +338,45 @@ test("a setup reply the host had already returned is left alone: it was not crea
   );
 });
 
-test("choosing another way while a setup request is in flight cancels the request's wait; with no reply read, the host's own record names the setup to cancel", async () => {
-  let received = false;
+const abandonsOf = (calls: Call[]) => calls.filter((call) => call.url === "/setups/abandon");
+
+test("choosing another way while a setup request is in flight tells the host to abandon that attempt, and reads no state to find it", async () => {
   let attemptId: unknown;
   const handler = host(() => tailscaleReady, {
     "/drafts": cloudflareSignIn,
-    // The host receives the request, then the wait is cut: the page never reads the reply.
+    // The host may hold the request without having reserved it yet: the wait is cut and the page never reads the reply.
     "/setups": (call) => {
-      received = true;
       attemptId = call.body?.attemptId;
       return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
     },
-    "/state": () => ok({ ...idleState, services: received ? [{ providerId: "cloudflare-named", providerLabel: "x", draftId: "d-cloudflare-named", usage: null, committed: false, setup: { operationId: "op-hidden", actionId: "act-1", expectedConfigurationRevision: "r2", attemptId } }] : [] }),
-    "/setup-operations/op-hidden/cancel": () => ok({ state: "cancelled" }),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: false }),
   });
   await withScreen(
     handler,
     async ({ calls, pickRadio, settle }) => {
       assert.equal(calls.filter((call) => call.url === "/setups").length, 1);
+      assert.deepEqual(abandonsOf(calls), [], "the way is still on screen: nothing is abandoned");
       await pickRadio(/Temporary address/);
       await settle();
       assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted, "the old request was told to stop waiting");
+      assert.equal(typeof attemptId, "string");
       assert.deepEqual(
-        cancelsOf(calls).map((call) => [call.url, call.body]),
-        [["/setup-operations/op-hidden/cancel", { providerId: "cloudflare-named" }]]
+        abandonsOf(calls).map((call) => call.body),
+        [{ providerId: "cloudflare-named", attemptId }],
+        "the host is told which attempt to abandon"
       );
+      assert.deepEqual(cancelsOf(calls), [], "the host cancels what it reserved; the page cancels nothing by guessing");
     },
     /^\s*Cloudflare/
   );
 });
 
 test("a setup another tab started is never cancelled by this page, whatever its own request did", async () => {
-  // The host's record holds a setup with someone else's attempt id: this page's request was refused or its wait cut.
-  let received = false;
+  // This page's request was refused or its wait cut, and the host's setup belongs to another tab: the page cancels nothing itself.
   const handler = host(() => tailscaleReady, {
     "/drafts": cloudflareSignIn,
-    "/setups": (call) => {
-      received = true;
-      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
-    },
-    "/state": () => ok({ ...idleState, services: !received ? [] : [{ providerId: "cloudflare-named", providerLabel: "x", draftId: "d-cloudflare-named", usage: null, committed: false, setup: { operationId: "op-other-tab", actionId: "act-1", expectedConfigurationRevision: "r2", attemptId: "another-tabs-attempt" } }] }),
+    "/setups": (call) => new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable")))),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: false }),
     "/setup-operations/op-other-tab/cancel": () => ok({ state: "cancelled" }),
   });
   await withScreen(
@@ -386,9 +385,29 @@ test("a setup another tab started is never cancelled by this page, whatever its 
       await pickRadio(/Temporary address/);
       await settle();
       assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted);
+      assert.equal(abandonsOf(calls).length, 1);
       assert.deepEqual(cancelsOf(calls), [], "another tab's setup stays");
     },
     /^\s*Cloudflare/
+  );
+});
+
+test("while the way stays on screen after the deadline, no abandon is sent: Try again resumes the setup", async () => {
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable")))),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: false }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, settle, text }) => {
+      await pause(120);
+      await settle();
+      assert.match(text(), /taking longer than it should/i, "the deadline ended the attempt");
+      assert.deepEqual(abandonsOf(calls), []);
+    },
+    /^\s*Cloudflare/,
+    { prepareDeadlineMs: 60 }
   );
 });
 
