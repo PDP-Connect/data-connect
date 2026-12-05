@@ -611,6 +611,7 @@ import {
   mountRsRoot,
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
+import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
@@ -650,6 +651,7 @@ import {
   bootPairwiseIdentity,
   createPairwiseBindingProducer,
   createPairwiseShutdownHandle,
+  type PairwiseBindingProducer,
   type PairwiseShutdownHandle,
   retryPairwiseBackfill,
 } from "./pairwise-as-bindings.ts";
@@ -1057,6 +1059,7 @@ interface ServerOpts {
   polyfillManifestsDir?: string;
   reconcilePolyfillManifests?: boolean;
   reconcilePolyfillManifestsImpl?: typeof reconcilePolyfillManifests;
+  pairwiseBindingProducer?: PairwiseBindingProducer | null;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   referenceMode?: string | null;
@@ -3790,11 +3793,11 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
 }
 
 /**
- * The source an instance's connector declares, the fact the binding producer and the instance authority record
- * read. A configured native source declares for its own storage connector; every other connector declares through
- * its registered manifest. A connector that is not registered, or whose manifest has no declaration, declares
- * nothing (null). A failure to read the manifest is not "declares nothing": it throws, so the caller can tell the two
- * apart.
+ * The source an instance's connector declares, the one fact both the AS (binding producer, instance authority)
+ * and the RS (binding ownership check) use. A configured native source declares for its own storage connector;
+ * every other connector declares through its registered manifest. A connector that is not registered, or whose
+ * manifest has no declaration, declares nothing (null). A failure to read the manifest is not "declares nothing": it
+ * throws, so the caller can tell the two apart.
  */
 export async function declaredSourceForConnector(
   connectorId: string,
@@ -5336,8 +5339,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    introspect: async (token) =>
-      projectSourceIntrospectionWireContext(await introspect(token, tokenIntrospectionOptions)),
+    // The spec's carrier for per-app instance handles is this response: the RS enforces only from it.
+    introspect: async (token) => {
+      const info = await introspect(token, tokenIntrospectionOptions);
+      return projectSourceIntrospectionWireContext(
+        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(info) : info
+      );
+    },
     pdppError,
     resolveAudience: () => {
       const trustedBase = trustedResourceBase();
@@ -7375,6 +7383,8 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountRsHostedMcp(app, {
     createPackageRsClient,
     createRsClient,
+    fetchHostedRecords: (resource: string, fetchImpl: typeof globalThis.fetch) =>
+      createHostedRecordFetch(resource, introspectToken, fetchImpl),
     getGrantPackageAccess,
     handleStreamableHttpRequest,
     inject: app.inject,
@@ -7718,6 +7728,38 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolveOwnerReadScope,
     resolveReadRequestBindings,
     resolveRegisteredConnectorManifest,
+    validatePairwiseReadBindingOwnership: async ({
+      person,
+      bindings,
+    }: {
+      person: PersonScope;
+      bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
+    }) => {
+      const store = createRequestConnectorInstanceStore();
+      const checked = new Set<string>();
+      for (const binding of bindings) {
+        const key = JSON.stringify([binding.source_id, binding.rs_instance]);
+        if (checked.has(key)) continue;
+        checked.add(key);
+        const instance = await store.get(binding.rs_instance);
+        if (
+          !instance ||
+          instance.status !== "active" ||
+          instance.revokedAt !== null ||
+          instance.ownerSubjectId !== person.personId
+        ) {
+          throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
+            code: "grant_invalid",
+          });
+        }
+        const declared = await declaredSourceForConnector(instance.connectorId, opts.nativeManifest);
+        if (declared?.sourceId !== binding.source_id) {
+          throw Object.assign(new Error("Authenticated instance binding source does not match its declared source"), {
+            code: "grant_invalid",
+          });
+        }
+      }
+    },
     runHybridSearch,
     runLexicalSearch,
     runSemanticSearch,
@@ -9326,6 +9368,7 @@ export async function startServer(
   }, pairwiseBindingLogHooks(logger));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
+    pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
     agentConnectTtlMs: opts.agentConnectTtlMs,
@@ -9417,10 +9460,10 @@ export async function startServer(
   asServer.once("close", () => pairwiseShutdown.abort());
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
-  // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
-  // keeps serving exactly as before.
-  try {
-    await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+  // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
+  // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
+  // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
+  await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
       backfill: async () => {
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
@@ -9445,6 +9488,7 @@ export async function startServer(
             .catch((err) => logger.error?.(describeErrorForLog(err), "pairwise bindings: the backfill retry failed")));
         }
       },
+      closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
       context: pairwiseIdentity,
       resolveIssuer: () =>
         resolvePairwiseDeploymentIssuer({
@@ -9454,9 +9498,6 @@ export async function startServer(
           onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
         }),
     }));
-  } catch (err) {
-    logger.error?.(describeErrorForLog(err), "pairwise identity: preparation failed; token checks and reads are unaffected");
-  }
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
