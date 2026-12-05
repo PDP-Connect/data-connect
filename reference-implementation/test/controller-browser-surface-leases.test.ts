@@ -295,7 +295,7 @@ function createDynamicManager(options: CreateManagerOptions = {}): BrowserSurfac
   return createManager({ ...options, staticProfileKey: undefined });
 }
 
-function createReadyAllocator(): BrowserSurfaceAllocator & {
+function createReadyAllocator({ withHostSurfaceIds = false }: { withHostSurfaceIds?: boolean } = {}): BrowserSurfaceAllocator & {
   ensureRequests: EnsureBrowserSurfaceRequest[];
   stopRequests: StopBrowserSurfaceRequest[];
 } {
@@ -307,6 +307,7 @@ function createReadyAllocator(): BrowserSurfaceAllocator & {
     ensureSurface: (request) => {
       ensureRequests.push(request);
       const surface: BrowserSurface = {
+        ...(withHostSurfaceIds ? { allocator_metadata: { host_surface_id: `host-${request.surfaceId}` } } : {}),
         backend: "neko",
         cdp_url: `http://127.0.0.1:9222/${request.surfaceId}`,
         connector_id: request.connectorId,
@@ -1193,6 +1194,28 @@ test("dynamic managed runs with distinct profile keys allocate separate ready su
   await controller.drainActiveRuns(1000);
   assert.equal(manager.getLease("lease_1")?.status, "released");
   assert.equal(manager.getLease("lease_2")?.status, "released");
+});
+
+test("dynamic capacity pressure stops an idle surface only while the host lease it was read with still holds it", async (t) => {
+  const allocator = createReadyAllocator({ withHostSurfaceIds: true });
+  const { controller } = setup(t, {
+    browserSurfaceAllocator: allocator,
+    browserSurfaceLeaseStore: createMemoryBrowserSurfaceLeaseStore(),
+    manager: createDynamicManager({ surfaceCap: 1 }),
+  });
+
+  await controller.runNow("managed", { manifest: MANIFEST, ownerToken: "owner-token", runId: "run_owner_first" });
+  await controller.drainActiveRuns(1000);
+  await controller.runNow("other-managed", {
+    manifest: DISTINCT_PROFILE_MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_owner_second",
+  });
+  await controller.drainActiveRuns(1000);
+
+  assert.deepEqual(allocator.stopRequests, [
+    { expectedHostSurfaceId: "host-surface_1", reason: "capacity_pressure", surfaceId: "surface_1" },
+  ]);
 });
 
 test("dynamic capacity pressure stops incompatible idle surface and starts distinct-profile run", async (t) => {

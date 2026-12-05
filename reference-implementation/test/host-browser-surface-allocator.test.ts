@@ -567,15 +567,24 @@ test("overlapping ensures of one surface share one host request, so a ready leas
 	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "ready");
 });
 
-/** A host whose lease answers wait until the test answers each run by id. */
+/**
+ * A host whose lease answers wait until the test answers each run by id. A
+ * release answers at once and is recorded.
+ */
 function createGatedHost(): {
 	readonly answer: (runId: string) => void;
+	readonly deletedRunIds: string[];
 	readonly postedRunIds: string[];
 	readonly fetchImpl: typeof fetch;
 } {
 	const gates = new Map<string, () => void>();
 	const postedRunIds: string[] = [];
-	const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+	const deletedRunIds: string[] = [];
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		if (init?.method === "DELETE") {
+			deletedRunIds.push(decodeURIComponent(String(input).split("/browser-surface/runs/")[1] ?? ""));
+			return new Response(null, { status: 204 });
+		}
 		const runId = (JSON.parse(String(init?.body ?? "{}")) as { run_id: string }).run_id;
 		postedRunIds.push(runId);
 		await new Promise<void>((resolve) => {
@@ -595,7 +604,7 @@ function createGatedHost(): {
 		assert.ok(open, `no start is waiting for ${runId}`);
 		open();
 	};
-	return { answer, fetchImpl, postedRunIds };
+	return { answer, deletedRunIds, fetchImpl, postedRunIds };
 }
 
 /** Let queued promise callbacks run, so a fake fetch reaches its gate. */
@@ -661,11 +670,14 @@ test("a surface rebound to the next run starts for that run, and the older run's
 	const next = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
 	await settle();
 
+	// The older start has not answered, so the next run releases it by its id before it starts.
+	assert.deepEqual(host.deletedRunIds, ["run-old"]);
 	assert.deepEqual(host.postedRunIds, ["run-old", "run-next"]);
 	host.answer("run-next");
 	assert.equal((await next).cdp_url, "http://127.0.0.1:9222/run-next");
 	host.answer("run-old");
 	await older;
+	assert.deepEqual(host.deletedRunIds, ["run-old"], "the late answer of an already released run is not released twice");
 	assert.equal(
 		(await allocator.getSurfaceStatus("surface_1"))?.cdp_url,
 		"http://127.0.0.1:9222/run-next",
@@ -682,6 +694,7 @@ test("an older run's answer that lands after the next run is bound leaves that b
 	host.answer("run-old");
 	await older;
 
+	assert.deepEqual(host.deletedRunIds, ["run-old"], "the stale answer's run is released by its own id");
 	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
 	const next = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
 	await settle();
@@ -1818,6 +1831,101 @@ test("a stop by a run that lost the surface releases that run and leaves the nex
 	// Run B stopping its own surface still works.
 	assert.equal(
 		(await allocator.stopSurface({ reason: "surface_failed", runId: "run-b", surfaceId: "surface_1" }))?.health,
+		"stopping",
+	);
+	assert.equal(host.live.size, 0);
+});
+
+test("a start still in flight when the surface is handed to the next run is released by its own id before the next run starts", async () => {
+	const host = createRunTrackingHost();
+	host.heldRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const older = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+
+	const next = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+
+	assert.equal(next.health, "ready");
+	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a", "POST run-b"]);
+	// The older start answers after it lost the surface: it is not recorded, and nothing of it is left on the host.
+	host.finishStart("run-a");
+	await older;
+	assert.deepEqual([...host.live.keys()], ["run-b"]);
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, "http://127.0.0.1:9222/run-b");
+});
+
+test("a start whose answer comes back after its run lost the surface releases that run by its own id", async () => {
+	const host = createRunTrackingHost();
+	host.heldRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const older = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+
+	host.finishStart("run-a");
+	await older;
+
+	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a"]);
+	assert.equal(host.live.size, 0, "the browser the stale start created is released");
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+});
+
+test("a release the host cannot confirm for a stale start stays pending, and the next start on the surface retries it", async () => {
+	const host = createRunTrackingHost();
+	host.heldRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const older = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	host.state.terminationFails = true;
+
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError, "run B does not start over run A's browser");
+	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a"]);
+
+	// Run A's answer lands while the host still cannot release it: the allocator keeps the cleanup pending.
+	host.finishStart("run-a");
+	await older;
+	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a", "DELETE run run-a"]);
+	assert.deepEqual([...host.live.keys()], ["run-a"]);
+
+	host.state.terminationFails = false;
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.deepEqual([...host.live.keys()], ["run-b"], "the next start released run A first");
+});
+
+test("a stop that expects an earlier lease leaves the record that replaced it untouched", async () => {
+	const host = createRunTrackingHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" });
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	const callsBefore = host.calls.length;
+
+	// An idle cleanup that read the surface while run A held it, and stops it after run B took it.
+	const late = await allocator.stopSurface({
+		expectedHostSurfaceId: "host-run-a",
+		reason: "idle_ttl",
+		surfaceId: "surface_1",
+	});
+
+	assert.equal(late, null);
+	assert.equal(host.calls.length, callsBefore, "nothing was sent to the host");
+	assert.deepEqual([...host.live.keys()], ["run-b"]);
+	assert.equal(
+		(
+			await allocator.stopSurface({
+				expectedHostSurfaceId: "host-run-b",
+				reason: "idle_ttl",
+				surfaceId: "surface_1",
+			})
+		)?.health,
 		"stopping",
 	);
 	assert.equal(host.live.size, 0);

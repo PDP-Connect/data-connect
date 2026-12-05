@@ -117,11 +117,15 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 }
 
 /**
- * A stop of a surface, optionally on behalf of one run. The run that gave up
- * on a start names itself, so its late stop cannot tear down the browser of
- * the run the surface was handed to meanwhile.
+ * A stop of a surface that names who it is for, so a stop that arrives after
+ * the surface was handed to another run cannot tear that run's browser down.
+ * `runId`: the run that gave up on the surface. `expectedHostSurfaceId`: the
+ * host lease (`allocator_metadata.host_surface_id`) the caller read when it
+ * decided to stop; an idle, operator or capacity stop has no run to name.
+ * Without either the stop applies to whatever the surface holds now.
  */
 export type HostStopBrowserSurfaceRequest = StopBrowserSurfaceRequest & {
+	readonly expectedHostSurfaceId?: string;
 	readonly runId?: string;
 };
 
@@ -180,6 +184,16 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	readonly #pendingRunIdsBySurfaceId = new Map<string, string>();
 	readonly #migrateProfileBySurfaceId = new Map<string, boolean>();
 	readonly #surfaceIdsByRunId = new Map<string, string>();
+	/**
+	 * Runs whose start was sent and whose host state nothing owns yet: run id
+	 * to the surface it started on. A run enters before its first request, so a
+	 * start still in flight is owned too. It leaves when the host confirms the
+	 * run released, when its start is recorded as a ready lease, or when the
+	 * host refused the start before creating anything. A start whose answer is
+	 * unknown stays, and is released by whichever comes first: the next start on
+	 * the surface, a stop that names the run, or `releaseRun`.
+	 */
+	readonly #outstandingStartSurfaceByRunId = new Map<string, string>();
 	readonly #ensuresInFlightBySurfaceId = new Map<
 		string,
 		{ readonly ensure: Promise<BrowserSurface>; readonly runId: string | undefined }
@@ -270,14 +284,17 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				`no connection id was bound for browser surface ${request.surfaceId}`,
 			);
 		}
-		// The surface still holds another run's unanswered start. Recording this
-		// run's lease over it would lose the only record of that start, so the
-		// host would keep a browser nobody releases. Release that run by its own
-		// id first. If the host cannot confirm, this start fails and asks again,
-		// and the record stays.
-		if (existing && existing.hostSurfaceId === null && existing.runId !== runId) {
+		// Another run may still own a start on this surface: unanswered, or in
+		// flight. Recording this run's lease over it would lose the only record
+		// of that start, and the host would keep a browser nobody releases. So
+		// release that run by its own id first. If the host cannot confirm, this
+		// start fails and asks again, and that run stays outstanding.
+		for (const [otherRunId, surfaceId] of [...this.#outstandingStartSurfaceByRunId]) {
+			if (surfaceId !== request.surfaceId || otherRunId === runId) {
+				continue;
+			}
 			try {
-				await this.releaseRun(existing.runId);
+				await this.releaseRun(otherRunId);
 			} catch (error) {
 				if (error instanceof HostBrowserSurfaceAllocatorError) {
 					this.#lastStartFailureByRunId.set(runId, {
@@ -288,6 +305,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				throw error;
 			}
 		}
+		this.#outstandingStartSurfaceByRunId.set(runId, request.surfaceId);
 		let hostLease: HostSurfaceLeaseResponse;
 		try {
 			const response = await this.#requestJson("POST", this.#leasesUrl(), {
@@ -308,12 +326,17 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 					code: error.hostError ?? error.code,
 					message: error.knownMessage ?? error.message,
 				});
+				if (error.effect === "refused") {
+					// The request never left: the host created nothing for this run.
+					this.#outstandingStartSurfaceByRunId.delete(runId);
+				}
 				if (error.effect === "unknown") {
 					// No usable answer does not mean no browser: the host can hold, or
 					// still be starting, a lease for this run. Record the surface as
 					// starting, with no host surface id: stopping the surface releases
 					// the run by the same id, and the host tears down whatever it holds.
 					const starting = this.#recordSurfaceIfStillBound(request, runId, null);
+					await this.#releaseIfStale(request.surfaceId, runId);
 					if (error.hostError !== undefined) {
 						// The host named why the start failed. Fail the start now, so the
 						// operator is told at once; the record above stays, and the run
@@ -330,8 +353,33 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		}
 		this.#lastStartFailureByRunId.delete(runId);
 		const surface = this.#recordSurfaceIfStillBound(request, runId, hostLease);
+		if (this.#isBound(request.surfaceId, runId)) {
+			// The lease record owns the browser now.
+			this.#outstandingStartSurfaceByRunId.delete(runId);
+		}
 		this.#forgetBinding(request.surfaceId, runId);
+		await this.#releaseIfStale(request.surfaceId, runId);
 		return surface;
+	}
+
+	/**
+	 * An answer for a run that no longer owns the surface was not recorded. If
+	 * the run is still outstanding, release it by its own id now. When the host
+	 * cannot confirm, the run stays outstanding for the next start on the
+	 * surface (or a stop naming the run) to retry.
+	 */
+	async #releaseIfStale(surfaceId: string, runId: string): Promise<void> {
+		if (
+			this.#outstandingStartSurfaceByRunId.get(runId) !== surfaceId ||
+			this.#leasesBySurfaceId.get(surfaceId)?.runId === runId
+		) {
+			return;
+		}
+		try {
+			await this.releaseRun(runId);
+		} catch {
+			// Still outstanding: the retry reports a failure.
+		}
 	}
 
 	#isBound(surfaceId: string, runId: string): boolean {
@@ -377,6 +425,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	 * request.
 	 */
 	#forgetRun(runId: string): void {
+		this.#outstandingStartSurfaceByRunId.delete(runId);
 		const surfaceId = this.#surfaceIdsByRunId.get(runId);
 		if (surfaceId) {
 			this.#forgetLease(
@@ -470,6 +519,15 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return null;
 		}
 		if (!record) {
+			return null;
+		}
+		// A stop that read the surface earlier names the host lease it saw. If
+		// the record now holds another lease, or none yet, the surface was
+		// handed on and this stop is not for it.
+		if (
+			request.expectedHostSurfaceId !== undefined &&
+			record.hostSurfaceId !== request.expectedHostSurfaceId
+		) {
 			return null;
 		}
 		// An unanswered start has no host surface id. Releasing its run makes
