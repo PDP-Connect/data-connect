@@ -167,7 +167,8 @@ export default async function RecordsExplorerPage({
 
   const requestedOrder = params.order === "oldest" ? "oldest" : "newest";
 
-  try {
+  // The reads sit in a function of their own so that the JSX below is built outside the try.
+  const loadView = async () => {
     // Empty-query loads still need the DAL gate; verifying once up front keeps
     // the empty shell consistent with the search route. It asks the owner
     // sign-in service, so it sits inside the outage handling below.
@@ -197,7 +198,7 @@ export default async function RecordsExplorerPage({
           })
         : null;
     const dayOffset = await readPersonOffset();
-    const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
+    const order: "newest" | "oldest" = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
     // resolved server-side here (links are plain serializable data) and passed
@@ -215,26 +216,11 @@ export default async function RecordsExplorerPage({
         liveDashboardDataSource
       );
     }
-    return (
-      <RecordroomShellWithPalette host="this server">
-        <ListPage title="Explore" wide>
-          <DayCut />
-          <ExploreClock now={Date.now()}>
-            <ExploreCanvas
-              connectorIcons={connectorIcons}
-              data={data}
-              dayOffset={dayOffset}
-              explorePath={dashboardRoutes.section.explore}
-              kindTotal={kindTotal}
-              order={order}
-              peekRelationships={peekRelationships}
-              recordsBasePath={dashboardRoutes.section.records}
-              rememberedViewScope={typeof savedViewScope === "string" ? savedViewScope : undefined}
-            />
-          </ExploreClock>
-        </ListPage>
-      </RecordroomShellWithPalette>
-    );
+    return { connectorIcons, data, dayOffset, kindTotal, order, peekRelationships };
+  };
+  let view: Awaited<ReturnType<typeof loadView>>;
+  try {
+    view = await loadView();
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -245,4 +231,25 @@ export default async function RecordsExplorerPage({
     }
     throw err;
   }
+  const { connectorIcons, data, dayOffset, kindTotal, order, peekRelationships } = view;
+  return (
+    <RecordroomShellWithPalette host="this server">
+      <ListPage title="Explore" wide>
+        <DayCut />
+        <ExploreClock now={Date.now()}>
+          <ExploreCanvas
+            connectorIcons={connectorIcons}
+            data={data}
+            dayOffset={dayOffset}
+            explorePath={dashboardRoutes.section.explore}
+            kindTotal={kindTotal}
+            order={order}
+            peekRelationships={peekRelationships}
+            recordsBasePath={dashboardRoutes.section.records}
+            rememberedViewScope={typeof savedViewScope === "string" ? savedViewScope : undefined}
+          />
+        </ExploreClock>
+      </ListPage>
+    </RecordroomShellWithPalette>
+  );
 }

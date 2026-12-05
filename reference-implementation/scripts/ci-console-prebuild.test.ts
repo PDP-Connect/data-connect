@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -393,24 +393,25 @@ test("typecheck runs beside default shards and remains required by the aggregate
   assert.match(packageJson.scripts?.typecheck ?? "", /tsc --noEmit -p test\/tsconfig\.dom\.json/);
 });
 
-test("the stacked People PRs run the PostgreSQL shards", async (t) => {
-  const workflow = await readFile(join(__dirname, "../../.github/workflows/reference-implementation-postgres.yml"), "utf8");
-  const decision = workflow.match(/      - name: Decide\n[\s\S]*?^        run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1];
-  assert.ok(decision, "expected the PostgreSQL lane decision step");
+test("the stacked People PRs run the PostgreSQL shards", async () => {
+  const repoRoot = join(__dirname, "../..");
+  const workflow = await readFile(join(repoRoot, ".github/workflows/reference-implementation-postgres.yml"), "utf8");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate's own test runs before it decides");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
 
-  const directory = await mkdtemp(join(tmpdir(), "pdpp-ci-postgres-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const output = join(directory, "output");
+  // A change to a document is not one of the lane's inputs, so only the base decides.
   for (const [base, expected] of [
     ["people/session-isolation-group4-1203", "run=true"],
     ["feat/people", "run=true"],
     ["feature/unrelated", "run=false"],
   ] as const) {
-    await writeFile(output, "");
-    execFileSync("bash", ["-c", "git() { printf '%s\\n' reference-implementation/server/owner-auth.ts; }\n" + decision], {
-      env: { ...process.env, EVENT: "pull_request", BASE_REF: base, GITHUB_OUTPUT: output },
+    const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+      input: "docs/260224-product-language.md\n",
     });
-    assert.equal((await readFile(output, "utf8")).trim(), expected, base);
+    assert.equal(decided.trim(), expected, base);
   }
 });
 

@@ -136,8 +136,8 @@ test("local playground tracks two administrators on the same server independentl
   const { acquired, browserHelpers, cleanup, profileRoot } = await localBrowserFixture();
   const runTargetRegistry = createRunTargetRegistry({ sweepIntervalMs: 0 });
   const controller = {
-    getPendingInteraction: (_runId: string) => null,
-    respondToInteraction: async (_runId: string, _input: { interaction_id: string; status: string }) => null,
+    getPendingInteraction: () => null,
+    respondToInteraction: async () => null,
   };
   const collector = { runId: "fixture-ordinary-collector-run", interactionId: "fixture-collector-interaction" };
   const collectorUrl = "ws://127.0.0.1:45203/devtools/page/ordinary-collector";

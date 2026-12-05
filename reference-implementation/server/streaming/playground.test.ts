@@ -9,7 +9,7 @@ import type { RunTargetRegistry } from "./run-target-registry.ts";
 
 function makePlayground(env: Record<string, string | undefined> = {}) {
   const registrations: Parameters<RunTargetRegistry["register"]>[0][] = [];
-  const controller = { getPendingInteraction: (_runId: string): unknown => null };
+  const controller = { getPendingInteraction: (): unknown => null };
   const playground = createPlayground({
     controller,
     env,

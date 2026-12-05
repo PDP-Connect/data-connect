@@ -28,13 +28,14 @@
 			"mustContain": [
 				"const before = mutating ? await snapshotA() : \"\"",
 				"changedA: mutating ? (await snapshotA()) !== before : false",
-				"answerText(response).includes(needle)",
+				"answer: answerText(response)",
+				"args.answer.includes(needle)",
 				"differsFromUnknown",
 				"ownSawB",
 				"adminStatus",
 				"anonLeaked"
 			],
-			"why": "The replay compares A's state before and after B acts, searches B's answers (body and headers, through answerText) for A's identifiers, searches A's own answer for B's, asks for an id that names nothing to find routes that disclose existence, refuses a member on admin routes, and checks a caller with no credential on public routes."
+			"why": "The replay compares A's state before and after B acts, searches B's answers (body and headers, through answerText, in leakedNeedles) for A's identifiers, searches A's own answer for B's, asks for an id that names nothing to find routes that disclose existence, refuses a member on admin routes, and checks a caller with no credential on public routes."
 		},
 		{
 			"file": "test/people-access-replay.test.ts",

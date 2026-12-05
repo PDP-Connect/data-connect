@@ -2607,20 +2607,44 @@ export function SavedViewTabs({ demo = false, ...props }: SavedViewTabsProps & {
   return <SavedViewTabsState key={storageKey ?? "demo"} {...props} storageKey={storageKey} onNavigate={navigateSavedView} />;
 }
 
+const savedViewListeners = new Set<() => void>();
+
+function subscribeSavedViews(listener: () => void) {
+  savedViewListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    savedViewListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+function subscribeNever() {
+  return () => {};
+}
+
 function SavedViewTabsState({ allHref, currentHref, onNavigate, storageKey }: SavedViewTabsProps & { storageKey: string | null }) {
-  const [views, setViews] = useState<SavedView[]>([]);
-  const [mounted, setMounted] = useState(false);
+  // The views live in this browser's storage, which the server cannot read: the server render and the first
+  // client render see nothing, then the stored list appears.
+  const stored = useSyncExternalStore(
+    subscribeSavedViews,
+    () => (storageKey ? window.localStorage.getItem(storageKey) : null),
+    () => null
+  );
+  const mounted = useSyncExternalStore(subscribeNever, () => true, () => false);
+  // The demo page has no storage key: its views live only in this component.
+  const [demoViews, setDemoViews] = useState<SavedView[]>([]);
+  const storedViews = useMemo(() => parseSavedViews(stored), [stored]);
+  const views = storageKey ? storedViews : demoViews;
   // Delete is a destructive action, so it asks once before it removes the view.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
-  useEffect(() => {
-    if (storageKey) setViews(parseSavedViews(window.localStorage.getItem(storageKey)));
-    setMounted(true);
-  }, [storageKey]);
-
   const persist = useCallback((next: SavedView[]) => {
-    setViews(next);
-    if (storageKey) window.localStorage.setItem(storageKey, JSON.stringify(next));
+    if (!storageKey) {
+      setDemoViews(next);
+      return;
+    }
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
+    for (const listener of savedViewListeners) listener();
   }, [storageKey]);
   const onSave = useCallback(
     (name: string) => persist(addSavedView(views, { href: currentHref, id: crypto.randomUUID(), name })),

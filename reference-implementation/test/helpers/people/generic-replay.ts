@@ -998,7 +998,7 @@ export async function driveRoutes(
 				ownSaw,
 				status: response.status,
 			});
-		} catch (error) {
+		} catch {
 			clearTimeout(guard);
 			out.set(key, {
 				ownSawB: [],
