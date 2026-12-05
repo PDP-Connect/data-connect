@@ -201,7 +201,7 @@ jobs:
         timeout-minutes: 10
         env:
           TEST_SANDBOX_PG_UNSAFE_HOST: "1"
-        run: pnpm --filter pdpp-reference-implementation test:seam:pr89 -- --backend postgresql
+        run: pnpm run test:seam:pr89 --backend postgresql
 
       - name: Upload verified PR89 receipt
         if: matrix.shard == 0

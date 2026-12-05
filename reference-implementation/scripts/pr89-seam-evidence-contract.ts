@@ -11,7 +11,7 @@ export const CASE_OUTPUT_SCHEMA = "pdpp.pr89.case-output.v1";
 export const CASE_EVIDENCE_SCHEMA = "pdpp.pr89.case-evidence.v1";
 export const RECEIPT_SCHEMA = "pdpp.pr89.receipt.v2";
 // pr89-receipt.schema.json pins the same command; receipt validation fails if they differ.
-export const RECEIPT_COMMAND = "pnpm --filter pdpp-reference-implementation test:seam:pr89 -- --backend postgresql";
+export const RECEIPT_COMMAND = "pnpm run test:seam:pr89 --backend postgresql";
 export const FIXED_CLOCK = "2026-08-11T12:00:00Z";
 
 const REPORTER_PATH = "reference-implementation/scripts/test-accounting/node-reporter.ts";
