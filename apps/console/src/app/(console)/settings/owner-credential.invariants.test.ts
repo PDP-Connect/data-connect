@@ -6,7 +6,7 @@ import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { CHOOSE_PASSWORD, PASSWORD_PROMPT } from "./password-prompt.ts"
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts"
 
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const PAGE_FILE = `${HERE}password-and-sign-in/page.tsx`
@@ -74,11 +74,14 @@ test("the verified local proof gates a change before any request is written", as
 test("one prompt and one button ask for the password everywhere, and the native window says the same words", async () => {
   const html = (await readFile(`${ROOT}public/owner-password.html`, "utf8")).replace(/\s+/g, " ")
   assert.ok(html.includes(PASSWORD_PROMPT), "the native password window uses the same prompt")
+  assert.equal(PASSWORD_EFFECT, "Other browsers are signed out. Apps you've allowed keep their access.")
+  assert.ok(html.includes(`<p id="password-effect">${PASSWORD_EFFECT}</p>`), "the native password window says what choosing a password does, in the same words")
   const dialog = await readFile(`${ROOT}public/passphrase/dialog.js`, "utf8")
   assert.doesNotMatch(dialog, /password-origin|origin/)
   for (const file of [`${HERE}remote-access-setting.tsx`, `${HERE}../connect/connect-page.tsx`]) {
     const source = await readFile(file, "utf8")
     assert.match(source, /PASSWORD_PROMPT/)
+    assert.match(source, /PASSWORD_EFFECT/, "every place that asks for a password says what choosing one does")
     assert.match(source, /CHOOSE_PASSWORD/)
     assert.doesNotMatch(source, /DataConnect made a password|Choose your own password|Set password/)
   }

@@ -15,7 +15,7 @@ import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
-import { CHOOSE_PASSWORD, PASSWORD_PROMPT } from "./password-prompt.ts";
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { type ServiceEntry, setupCards } from "./setup-services.ts";
 import { serviceName, wayTitle as ourWayTitle } from "./way-text.ts";
@@ -1378,6 +1378,7 @@ export function RemoteAccessSetting({
       {passwordMissing && canSetPasswordHere === true ? (
         <div className="grid gap-2 border-y border-border/70 py-3">
           <p className="rr-g-text-body max-w-prose">{PASSWORD_PROMPT}</p>
+          <p className="rr-g-text-body max-w-prose">{PASSWORD_EFFECT}</p>
           <div className="flex flex-wrap gap-3">
             <Button tone="filled" disabled={busy || stale} onClick={() => void setPassword()} type="button">
               {CHOOSE_PASSWORD}

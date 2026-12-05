@@ -19,7 +19,7 @@ import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { CHOOSE_PASSWORD, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
 import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
@@ -232,6 +232,7 @@ export function ConnectView({
       content: passwordGate.status === "missing" ? (
         <>
           <p className="rr-g-second">{PASSWORD_PROMPT}</p>
+          <p className="rr-g-second">{PASSWORD_EFFECT}</p>
           <Button tone="outlined" onClick={passwordGate.setPassword} type="button">{CHOOSE_PASSWORD}</Button>
           {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
         </>

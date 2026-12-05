@@ -51,6 +51,18 @@ describe("the owner password window", () => {
     }
   });
 
+  it("says what choosing a password does, before the form, whichever way the window was opened", () => {
+    for (const origin of ["connect", "remote", "unknown", undefined]) {
+      document.body.innerHTML = body;
+      mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
+      window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: origin }));
+      const effect = document.getElementById("password-effect");
+      expect(effect?.textContent?.trim()).toBe("Other browsers are signed out. Apps you've allowed keep their access.");
+      const form = document.getElementById("password-form")!;
+      expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it("does not leave the length check to the browser's own bubble", () => {
     document.body.innerHTML = body;
     expect(document.getElementById("password-form")?.hasAttribute("novalidate")).toBe(true);
