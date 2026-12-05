@@ -21,7 +21,8 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import ts from "typescript";
 
-import { replayRoutes } from "./helpers/people/access-replay.ts";
+import { loadManifest } from "./helpers/people/access-manifest.ts";
+import { CANNOT_DRIVE_CODES } from "./helpers/people/generic-replay.ts";
 import {
 	consoleKeys,
 	readAuthorityRouteKeys,
@@ -30,109 +31,66 @@ import {
 	serverRouteKeys,
 } from "./helpers/people/inventory.ts";
 import { closeDb } from "../server/db.ts";
+import { loadPeopleTestManifest, type PeopleTestEntry } from "./helpers/people/known-red.ts";
 import {
 	type PeopleWorld,
 	startPeopleWorld,
 	unclaimedServerRoutes,
 } from "./helpers/people/world.ts";
 
-/** Who the route acts for. An admin route must never show another person's content. */
-type RouteClass = "person" | "admin" | "public";
-
-type Entry = {
-	class?: RouteClass;
-	/**
-	 * How a server route reaches the read authority function (server/read-authority.ts).
-	 * `function`: its middleware chain includes it, checked against the route table.
-	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
-	 */
-	readAuthority?: "function" | "pending:S2" | "pending:S3";
-	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
-	upstream?: string;
-} & (
-	| {
-			kind?: string;
-			evidence?: string;
-			note?: string;
-			result: "refused";
-			status: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			reason: string;
-			result: "not_applicable";
-			status?: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			note: string;
-			result: "known_red";
-			slice: string;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** Why the route acts only on the caller's own rows. */
-			reason: string;
-			result: "green_guard";
-			status?: number;
-			/** The two-person test that proves it: a file under test/ and a test name in that file. */
-			test: { file: string; name: string };
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** Why the route is believed to act only on the caller's own rows. No two-person test names it yet. */
-			reason: string;
-			result: "claimed_not_tested";
-			status?: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			question: string;
-			result: "needs_decision";
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** What this admin route returns that names a person's content or use. */
-			exposes: string;
-			result: "conflict";
-	  }
-);
-
-interface Manifest {
-	entries: Record<string, Entry>;
-	jobKinds: string[];
-}
-
-const manifest = JSON.parse(
-	readFileSync(
-		new URL("./fixtures/people/access-manifest.json", import.meta.url),
-		"utf8",
-	),
-) as Manifest;
+const manifest = loadManifest();
 
 /**
  * The reviewed red budget. Adding a known_red, conflict or needs_decision
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 250, needs_decision: 0 };
+/** Tests for console state that belongs only to the signed-in person. */
+const CONSOLE_SESSION_ISOLATION_TESTS = [
+	"the console hands each person's request their own bearer when two people alternate",
+	"the console hands B's request B's own bearer when B arrives while A's bearer is still being issued",
+	"the console hands each person their own bearer when both arrive together after A's bearer is already kept",
+	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
+];
+const PEOPLE_TEST_START = ["people", "Test"].join("");
+
+const RED_BUDGET = { conflict: 0, known_red: 9, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 58,
+	cannot_drive: 146,
+	green_guard: 175,
+	not_applicable: 89,
+	refused: 181,
+};
 
-	green_guard: 29,
-	not_applicable: 116,
-	refused: 131,
+/** How many entries each class holds. A route cannot change class without a reviewer changing this. */
+const CLASS_BUDGET = { admin: 83, person: 448, public: 69 };
+
+/**
+ * Entries the generic replay could not send a request to, by reason code. The
+ * list is short, explicit and checked: a new `cannot_drive` entry needs a
+ * reviewer to raise its count here, and its reason must be the code's text.
+ */
+const CANNOT_DRIVE_BUDGET: Record<string, number> = {
+ "capability_token": 24,
+ "console_session_forward": 71,
+ "control_sees_no_seed": 7,
+ "needs_app_managed_password": 2,
+ "needs_credential_key": 1,
+ "needs_csrf_form_token": 1,
+ "needs_install_service": 4,
+ "needs_installed_connector": 1,
+ "needs_live_interaction": 10,
+ "needs_mcp_session": 2,
+ "needs_other_connector_kind": 7,
+ "needs_read_audit_events": 2,
+ "needs_unclaimed_install": 2,
+ "protocol_credential": 11,
+ "webhook_signature": 1
 };
 
 /**
@@ -141,7 +99,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 98, "pending:S2": 87, "pending:S3": 61 };
+const READ_AUTHORITY_BUDGET = { function: 159, "pending:S2": 161, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -188,14 +146,19 @@ test("every route, console page and action, and job has a manifest entry, and no
 	);
 });
 
-test("every entry states its result with the field that result requires", () => {
+test("every entry has a class, and states its result with the field that result requires", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
+		assert.ok(
+			["person", "admin", "public"].includes(entry.class as string),
+			`${key}: class is required and must be person, admin or public (choose person when unsure)`,
+		);
 		switch (entry.result) {
 			case "refused":
 				assert.ok(
 					Number.isInteger(entry.status),
 					`${key}: refused needs a status`,
 				);
+				assert.notEqual(entry.class, "public", `${key}: a public route has nothing to refuse`);
 				break;
 			case "not_applicable":
 				assert.ok(
@@ -209,29 +172,35 @@ test("every entry states its result with the field that result requires", () => 
 					/^S[0-6]$/,
 					`${key}: known_red needs the slice that fixes it`,
 				);
+				assert.ok(entry.reads.length > 5, `${key}: known_red names the store it reads`);
+				assert.ok(entry.note.length > 10, `${key}: known_red states what was observed`);
+				assert.notEqual(entry.class, "public", `${key}: a route that leaks is not public`);
 				break;
 			case "green_guard":
-				assert.equal(
-					entry.class,
-					"person",
-					`${key}: a green guard is a person route`,
-				);
+				// A console entry proved at the seam may be an admin one: the server routes it calls are replayed under their own class.
+				if (entry.evidence !== "seam")
+					assert.equal(
+						entry.class,
+						"person",
+						`${key}: a green guard is a person route`,
+					);
 				assert.ok(
 					entry.reason.length > 10,
-					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
+					`${key}: green_guard needs the reason it answers only the caller's own rows`,
 				);
 				break;
-			case "claimed_not_tested":
-				assert.equal(
-					entry.class,
-					"person",
-					`${key}: a claimed route is a person route`,
+			case "cannot_drive": {
+				const code = entry.code as keyof typeof CANNOT_DRIVE_CODES;
+				assert.ok(
+					code in CANNOT_DRIVE_CODES,
+					`${key}: cannot_drive needs a code from CANNOT_DRIVE_CODES`,
 				);
 				assert.ok(
-					entry.reason.length > 10,
-					`${key}: claimed_not_tested needs the reason it is believed to act only on the caller's own rows`,
+					entry.reason.startsWith(CANNOT_DRIVE_CODES[code]),
+					`${key}: the reason must start with the text of code ${code}`,
 				);
 				break;
+			}
 			case "needs_decision":
 				assert.ok(
 					entry.question.length > 15 && !entry.question.includes("\n"),
@@ -248,11 +217,10 @@ test("every entry states its result with the field that result requires", () => 
 			default:
 				assert.fail(`${key}: unknown result`);
 		}
-		if (entry.class !== undefined)
-			assert.ok(
-				["person", "admin", "public"].includes(entry.class),
-				`${key}: class must be person, admin or public`,
-			);
+		assert.ok(
+			["person", "admin", "public"].includes(entry.class),
+			`${key}: class must be person, admin or public`,
+		);
 	}
 });
 
@@ -319,7 +287,7 @@ test("the reviewed settled counts hold", () => {
 			.length;
 	assert.deepEqual(
 		{
-			claimed_not_tested: count("claimed_not_tested"),
+			cannot_drive: count("cannot_drive"),
 			green_guard: count("green_guard"),
 			not_applicable: count("not_applicable"),
 			refused: count("refused"),
@@ -359,85 +327,24 @@ test("each of the six background job kinds has an entry, and every job names its
 	}
 });
 
-test("replayed entries still behave as recorded when B acts on A's things", async () => {
-	const replayedKeys = Object.entries(manifest.entries)
-		.filter(
-			([key, entry]) => entry.evidence === "replayed" && /^(AS|RS) /.test(key),
-		)
-		.map(([key]) => key);
-	const results = await replayRoutes(world, replayedKeys);
-	const problems: string[] = [];
-	for (const key of replayedKeys) {
-		const entry = manifest.entries[key] as Entry;
-		const seen = results.get(key);
-		if (!seen) {
-			problems.push(`${key}: replay produced no result`);
-			continue;
-		}
-		const ok2xx =
-			typeof seen.status === "number" &&
-			seen.status >= 200 &&
-			seen.status < 300;
-		// A GET that A's own call finds nothing for proves nothing about B.
-		if (
-			entry.evidence === "replayed" &&
-			(entry.result === "green_guard" || entry.result === "refused") &&
-			seen.ownStatus !== undefined
-		) {
-			if (seen.ownStatus < 200 || seen.ownStatus >= 300) {
-				problems.push(
-					`${key}: vacuous, A's own request answers ${seen.ownStatus}; use evidence "read" with the code that scopes it`,
-				);
-			} else if (entry.result === "green_guard" && seen.ownSaw.length === 0) {
-				problems.push(
-					`${key}: vacuous, A's own answer holds none of A's names, so B finding none proves nothing; seed A's row or use evidence "read"`,
-				);
-			}
-		}
-		switch (entry.result) {
-			case "known_red":
-				if (!((ok2xx && seen.leaked.length > 0) || seen.changedA)) {
-					problems.push(
-						`${key}: known_red no longer leaks or changes A's things (status ${seen.status}). ${entry.slice} fixed it: flip the entry.`,
-					);
-				}
-				break;
-			case "refused":
-				if (
-					seen.status !== entry.status ||
-					seen.leaked.length > 0 ||
-					seen.changedA
-				) {
-					problems.push(
-						`${key}: expected refused ${entry.status}, got ${seen.status}${seen.leaked.length ? ` and leaked ${seen.leaked}` : ""}${seen.changedA ? " and changed A's things" : ""}`,
-					);
-				}
-				break;
-			case "green_guard":
-			case "claimed_not_tested":
-			case "not_applicable":
-				// A request error or a server error proves nothing, so it is not accepted.
-				if (
-					seen.status === "error" ||
-					seen.status >= 500 ||
-					(entry.status !== undefined && seen.status !== entry.status)
-				) {
-					problems.push(
-						`${key}: expected ${entry.status ?? "a non-error answer"}, got ${seen.status}`,
-					);
-				}
-				if (seen.leaked.length > 0) {
-					problems.push(`${key}: answered B with A's objects: ${seen.leaked}`);
-				}
-				if (seen.changedA) {
-					problems.push(`${key}: changed A's things`);
-				}
-				break;
-			default:
-				break;
-		}
+test("the class counts hold, and cannot_drive stays short and explicit", () => {
+	const classes = { admin: 0, person: 0, public: 0 };
+	const codes: Record<string, number> = {};
+	for (const entry of Object.values(manifest.entries)) {
+		classes[entry.class] += 1;
+		if (entry.result === "cannot_drive")
+			codes[entry.code] = (codes[entry.code] ?? 0) + 1;
 	}
-	assert.deepEqual(problems, []);
+	assert.deepEqual(
+		classes,
+		CLASS_BUDGET,
+		"the number of entries in a class changed: a reviewer must change CLASS_BUDGET in this file",
+	);
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(codes).sort()),
+		CANNOT_DRIVE_BUDGET,
+		"the cannot_drive entries changed: a reviewer must change CANNOT_DRIVE_BUDGET in this file",
+	);
 });
 
 test("a server route that reads a person's data goes through the read authority function, and the manifest says so truthfully", () => {
@@ -446,12 +353,7 @@ test("a server route that reads a person's data goes through the read authority 
 	const counts: Record<string, number> = {};
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (!/^(AS|RS) /.test(key)) continue;
-		const readsData =
-			entry.class === "person" ||
-			entry.class === "admin" ||
-			entry.result === "known_red" ||
-			entry.result === "claimed_not_tested" ||
-			entry.result === "green_guard";
+		const readsData = entry.class !== "public";
 		if (!readsData) {
 			if (entry.readAuthority !== undefined)
 				problems.push(`${key}: reads no person data, so it needs no readAuthority`);
@@ -498,12 +400,12 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/dataset/summary",
 		"AS GET /_ref/dataset/summary/streams",
 		"AS GET /_ref/dataset/top",
+		"AS GET /_ref/deployment",
 		"AS GET /_ref/event-subscriptions",
 		"AS GET /_ref/event-subscriptions/:subscription_id",
 		"AS GET /_ref/explore/records",
 		"AS GET /_ref/explore/records/buckets",
 		"AS GET /_ref/fleet-health",
-
 		"AS GET /_ref/grant-packages",
 		"AS GET /_ref/grant-packages/:id",
 		"AS GET /_ref/grant-packages/:id/cumulative",
@@ -512,6 +414,8 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/grants/:grantId/timeline",
 		"AS GET /_ref/inbox/:runId",
 		"AS GET /_ref/inbox/:runId.json",
+		"AS GET /_ref/owner-live/:token/events",
+		"AS GET /_ref/provider-app-config",
 		"AS GET /_ref/records/timeline",
 		"AS GET /_ref/records/version-stats",
 		"AS GET /_ref/runs",
@@ -519,16 +423,16 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/runs/:runId/timeline",
 		"AS GET /_ref/schedules",
 		"AS GET /_ref/search",
+		"AS GET /_ref/sync-history",
 		"AS GET /_ref/traces",
 		"AS GET /_ref/traces/:traceId",
 		"AS GET /consent",
 		"AS GET /device",
 		"AS GET /oauth/client-metadata/:id",
-
 		"AS GET /owner/people",
-
 		"AS GET /owner/people/first-invite",
 		"AS GET /owner/people/invites",
+		"AS GET /owner/provider/config",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
 		"AS PATCH /oauth/register/:clientId",
 		"AS POST /_ref/cimd-client-documents",
@@ -549,16 +453,17 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/connectors/:connectorId/run",
 		"AS POST /_ref/connectors/:connectorId/schedule/pause",
 		"AS POST /_ref/connectors/:connectorId/schedule/resume",
-
 		"AS POST /_ref/dataset/size/rebuild",
 		"AS POST /_ref/dataset/size/reconcile",
 		"AS POST /_ref/dataset/summary/rebuild",
 		"AS POST /_ref/dataset/summary/reconcile",
+		"AS POST /_ref/dev/playground/session",
 		"AS POST /_ref/event-subscriptions/:subscription_id/disable",
 		"AS POST /_ref/grant-packages/:id/revoke",
 		"AS POST /_ref/inbox/:runId/dismiss",
 		"AS POST /_ref/inbox/:runId/respond",
 		"AS POST /_ref/owner-live/sessions",
+		"AS POST /_ref/provider-app-config",
 		"AS POST /_ref/runs/:runId/cancel",
 		"AS POST /_ref/runs/:runId/interaction",
 		"AS POST /_ref/runs/:runId/run-interaction-stream",
@@ -572,12 +477,65 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /oauth/owner_bearer",
 		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",
-
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",
+		"AS POST /owner/provider/config",
+		"AS POST /owner/provider/enable",
+		"AS POST /owner/provider/test",
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule",
 		"AS PUT /_ref/connectors/:connectorId/schedule",
+		"RS GET /v1/owner/app-config",
+		"RS GET /v1/owner/autostart",
+		"RS GET /v1/owner/connector-install/local-sources",
+		"RS GET /v1/owner/credential/reveal",
+		"RS GET /v1/owner/reachability/catalog",
+		"RS GET /v1/owner/reachability/drafts/:id",
+		"RS GET /v1/owner/reachability/events",
+		"RS GET /v1/owner/reachability/host-capabilities",
+		"RS GET /v1/owner/reachability/host-settings",
+		"RS GET /v1/owner/reachability/operations/:id",
+		"RS GET /v1/owner/reachability/setup-operations/:id",
+		"RS GET /v1/owner/reachability/state",
+		"RS GET /v1/owner/reachability/state-paths",
+		"RS GET /v1/owner/remote-access/config",
+		"RS GET /v1/owner/remote-access/inspect",
+		"RS GET /v1/owner/remote-access/inspect/:providerId",
+		"RS POST /v1/owner/app-config",
+		"RS POST /v1/owner/autostart",
+		"RS POST /v1/owner/connector-install/install",
+		"RS POST /v1/owner/connector-install/install-for-add",
+		"RS POST /v1/owner/connector-install/local-sources/add",
+		"RS POST /v1/owner/connector-install/local-sources/reload",
+		"RS POST /v1/owner/connector-install/local-sources/remove",
+		"RS POST /v1/owner/connector-install/local-sources/select",
+		"RS POST /v1/owner/connector-install/uninstall",
+		"RS POST /v1/owner/connector-install/update",
+		"RS POST /v1/owner/reachability/drafts",
+		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId",
+		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId",
+		"RS POST /v1/owner/reachability/drafts/:id/commit",
+		"RS POST /v1/owner/reachability/drafts/:id/discard",
+		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale",
+		"RS POST /v1/owner/reachability/drafts/:id/review",
+		"RS POST /v1/owner/reachability/host-settings",
+		"RS POST /v1/owner/reachability/operations",
+		"RS POST /v1/owner/reachability/operations/:id/reconcile",
+		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard",
+		"RS POST /v1/owner/reachability/recovery/check",
+		"RS POST /v1/owner/reachability/routes/:id/approve",
+		"RS POST /v1/owner/reachability/routes/:id/check",
+		"RS POST /v1/owner/reachability/routes/:id/review",
+		"RS POST /v1/owner/reachability/routes/:id/stop",
+		"RS POST /v1/owner/reachability/setup-operations/:id",
+		"RS POST /v1/owner/reachability/setup-operations/:id/cancel",
+		"RS POST /v1/owner/reachability/setup-operations/:id/handoff",
+		"RS POST /v1/owner/reachability/setups",
+		"RS POST /v1/owner/reachability/setups/adopt",
+		"RS POST /v1/owner/reachability/setups/adopt-draft",
+		"RS POST /v1/owner/reachability/state-paths/fix",
+		"RS POST /v1/owner/remote-access/config",
+		"RS POST /v1/owner/remote-access/console-port",
 		],
 		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
 	);
@@ -588,8 +546,12 @@ test("a server route that reads a person's data goes through the read authority 
 	);
 });
 
+function isRegisteredGreenTest(file: string, entry: PeopleTestEntry | undefined): boolean {
+	return entry?.status === "green_guard" && file === `test/${entry.file}`;
+}
+
 /** Find an asserted request to this route inside the named registered test. */
-function citesRoute(source: string, name: string, route: string): boolean {
+function citesRoute(source: string, name: string, route: string, allowPeopleTest = false): boolean {
 	const file = ts.createSourceFile("evidence.ts", source, ts.ScriptTarget.Latest, true);
 	const [, method, path] = route.split(" ");
 	if (!path) return false;
@@ -622,7 +584,12 @@ function citesRoute(source: string, name: string, route: string): boolean {
 		return found;
 	}
 	function visit(node: ts.Node): void {
-		if (ts.isCallExpression(node) && node.expression.getText(file) === "test" && node.arguments.length === 2 &&
+		if (!ts.isCallExpression(node)) {
+			ts.forEachChild(node, visit);
+			return;
+		}
+		const callee = node.expression.getText(file);
+		if ((callee === "test" || (allowPeopleTest && callee === PEOPLE_TEST_START)) && node.arguments.length === 2 &&
 			node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === name) {
 			const callback = node.arguments.find((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
 			if (!callback) return;
@@ -664,17 +631,34 @@ test("route citations require an assertion on the named test's request", () => {
 	assert.equal(citesRoute(`test("covers", { skip: true }, async () => { assert.equal((await fetch("/owner/sessions")).status, 200); });`, "covers", "AS GET /owner/sessions"), false);
 });
 
+test("only a green People test registered to the cited file can supply route evidence", () => {
+	const source = `${PEOPLE_TEST_START}("covers", async () => { const reply = await fetch("/owner/sessions"); assert.equal(reply.status, 200); });`;
+	const route = "AS GET /owner/sessions";
+	const file = "test/example.test.ts";
+	const green: PeopleTestEntry = { file: "example.test.ts", reason: "Person-scoped evidence", slice: "S2", status: "green_guard" };
+	const red: PeopleTestEntry = { ...green, status: "known_red", failsWith: "wrong person" };
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest(file, green)), true);
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest(file, red)), false);
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest(file, undefined)), false);
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest("test/other.test.ts", green)), false);
+	assert.equal(citesRoute(source, "covers", "AS POST /owner/sessions", isRegisteredGreenTest(file, green)), false);
+});
+
 test("a green entry names a test that asserts a request to its route", () => {
 	const isolationGreen = JSON.parse(
 		readFileSync(new URL("./fixtures/people/server-expected-green.json", import.meta.url), "utf8"),
 	) as Record<string, { key: string }[]>;
 	const isolationKeys = new Set(Object.values(isolationGreen).flat().map((row) => row.key));
+	const peopleTests = loadPeopleTestManifest();
 	const problems: string[] = [];
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "green_guard") continue;
 		const named = (entry as { test?: { file?: string; name?: string } }).test;
+		// A replayed green needs no named test: people-access-replay.test.ts sends
+		// the request, and people-access-replay.test.ts checks the console seam. Only a green that names a test is held to that test.
 		if (!named?.file || !named.name) {
-			problems.push(`${key}: green names no test; name one, or mark it claimed_not_tested`);
+			if (!["replayed", "seam"].includes((entry as { evidence?: string }).evidence ?? ""))
+				problems.push(`${key}: green names no test and is not replayed`);
 			continue;
 		}
 		let text: string;
@@ -693,7 +677,17 @@ test("a green entry names a test that asserts a request to its route", () => {
 		) {
 			continue;
 		}
-		if (!citesRoute(text, named.name, key))
+		// A console entry names a two-person console-state test: a console module is not a route, so there is no request path to find.
+		const registeredGreen = isRegisteredGreenTest(named.file, peopleTests[named.name]);
+		if (
+			key.startsWith("console ") &&
+			named.file === "test/people-risks.test.ts" &&
+			CONSOLE_SESSION_ISOLATION_TESTS.includes(named.name) &&
+			(text.includes(`test("${named.name}"`) || (registeredGreen && new RegExp(`${PEOPLE_TEST_START}\\(\\s*"${named.name}"`).test(text)))
+		) {
+			continue;
+		}
+		if (!citesRoute(text, named.name, key, registeredGreen))
 			problems.push(`${key}: ${named.file} does not assert a request to this route in test "${named.name}"`);
 	}
 	assert.deepEqual(problems, []);

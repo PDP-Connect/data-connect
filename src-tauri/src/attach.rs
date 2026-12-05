@@ -700,6 +700,7 @@ pub(crate) async fn login_with_password(
         password,
         None,
         None,
+        None,
     )
     .await
     .map(|login| login.session_cookie)

@@ -36,6 +36,7 @@
  * second surface ever needs them.
  */
 
+import { redirect } from "next/navigation";
 import { readKindTotal } from "./explore-kind-total.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
@@ -47,13 +48,38 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
-import { getRsInternalUrl, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
+import { getAsInternalUrl, getRsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
 import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
 import { ExploreClock } from "./explore-clock.tsx";
 import { buildPeekRelationships, type PeekRelationships } from "./explore-peek-relationships.ts";
+import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-saved-views.ts";
+
+async function canOpenRememberedView(scope: string | string[]): Promise<boolean> {
+  if (typeof scope !== "string") return false;
+  try {
+    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+      redirect: "manual",
+    }));
+    if (!response.ok) return false;
+    const account = await response.json() as { object?: unknown; preferencesScope?: unknown; csrfToken?: unknown };
+    return account?.object === "owner_account"
+      && typeof account.preferencesScope === "string"
+      && (account.csrfToken === null || typeof account.csrfToken === "string")
+      && savedViewPreferencesScope(account.preferencesScope, account.csrfToken === null) === scope;
+  } catch {
+    return false;
+  }
+}
+
+/** This page runs once per request on the server, so the request's own time is the clock the feed is cut by. */
+function requestTime(): number {
+  return Date.now();
+}
 
 /** Parse the peek body JSON the assembler attached, for child → parent links. */
 function parsePeekData(bodyJson: string | null): Record<string, unknown> {
@@ -74,6 +100,7 @@ export default async function RecordsExplorerPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    [SAVED_VIEW_SCOPE_PARAM]?: string | string[];
     demo?: string;
     state?: string;
     // Demo only: "date" or "data-sources" opens that control on first paint for pictures.
@@ -113,6 +140,10 @@ export default async function RecordsExplorerPage({
   }>;
 }) {
   const params = await searchParams;
+  const savedViewScope = params[SAVED_VIEW_SCOPE_PARAM];
+  if (savedViewScope !== undefined && !(await canOpenRememberedView(savedViewScope))) {
+    redirect(dashboardRoutes.section.explore);
+  }
   if (process.env.NODE_ENV !== "production" && params.demo === "atlas") {
     const demo = await import("./explore-demo-data.ts");
     const demoState = ["empty", "failed", "many-sources", "untitled"].includes(params.state ?? "")
@@ -141,7 +172,8 @@ export default async function RecordsExplorerPage({
 
   const requestedOrder = params.order === "oldest" ? "oldest" : "newest";
 
-  try {
+  // The reads sit in a function of their own so that the JSX below is built outside the try.
+  const loadView = async () => {
     // Empty-query loads still need the DAL gate; verifying once up front keeps
     // the empty shell consistent with the search route. It asks the owner
     // sign-in service, so it sits inside the outage handling below.
@@ -171,7 +203,7 @@ export default async function RecordsExplorerPage({
           })
         : null;
     const dayOffset = await readPersonOffset();
-    const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
+    const order: "newest" | "oldest" = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
     // resolved server-side here (links are plain serializable data) and passed
@@ -189,25 +221,11 @@ export default async function RecordsExplorerPage({
         liveDashboardDataSource
       );
     }
-    return (
-      <RecordroomShellWithPalette host="this server">
-        <ListPage title="Explore" wide>
-          <DayCut />
-          <ExploreClock now={Date.now()}>
-            <ExploreCanvas
-              connectorIcons={connectorIcons}
-              data={data}
-              dayOffset={dayOffset}
-              explorePath={dashboardRoutes.section.explore}
-              kindTotal={kindTotal}
-              order={order}
-              peekRelationships={peekRelationships}
-              recordsBasePath={dashboardRoutes.section.records}
-            />
-          </ExploreClock>
-        </ListPage>
-      </RecordroomShellWithPalette>
-    );
+    return { connectorIcons, data, dayOffset, kindTotal, now: requestTime(), order, peekRelationships };
+  };
+  let view: Awaited<ReturnType<typeof loadView>>;
+  try {
+    view = await loadView();
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -218,4 +236,25 @@ export default async function RecordsExplorerPage({
     }
     throw err;
   }
+  const { connectorIcons, data, dayOffset, kindTotal, now, order, peekRelationships } = view;
+  return (
+    <RecordroomShellWithPalette host="this server">
+      <ListPage title="Explore" wide>
+        <DayCut />
+        <ExploreClock now={now}>
+          <ExploreCanvas
+            connectorIcons={connectorIcons}
+            data={data}
+            dayOffset={dayOffset}
+            explorePath={dashboardRoutes.section.explore}
+            kindTotal={kindTotal}
+            order={order}
+            peekRelationships={peekRelationships}
+            recordsBasePath={dashboardRoutes.section.records}
+            rememberedViewScope={typeof savedViewScope === "string" ? savedViewScope : undefined}
+          />
+        </ExploreClock>
+      </ListPage>
+    </RecordroomShellWithPalette>
+  );
 }

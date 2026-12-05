@@ -123,6 +123,8 @@ export interface MountRefAdminContext {
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
   readonly requireReadAuthority: MiddlewareHandler;
+  /** Admits only an admin's own session: deployment measurements span everyone's data. */
+  readonly requireServerAdmin: MiddlewareHandler;
   readonly resolveBaseUrl: (req: RouteRequest) => string;
   // Query-string helpers — mirrors `resolveSingleConnectorIdQueryValue` in index.js.
   readonly resolveSingleConnectorIdQueryValue: (raw: unknown) => string | null;
@@ -440,7 +442,7 @@ export function mountRefSchedules(app: AppLike, ctx: MountRefAdminContext): void
 // `ref.deployment` operation owns the envelope and env-redaction invariant;
 // the host wires `collectDeploymentReport` which performs the actual redaction.
 export function mountRefDeployment(app: AppLike, ctx: MountRefAdminContext): void {
-  app.get("/_ref/deployment", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/deployment", ctx.requireOwnerSession, ctx.requireServerAdmin, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const report = await executeRefDeployment({
         collectDeploymentReport: () => ctx.collectDeploymentReport(req),

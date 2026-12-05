@@ -6,9 +6,6 @@
     "AS GET /__pdpp/fonts/InterVariable-Italic.d6f1f6a172d9e588.ttf": "Public static font file. There is no person-owned object in the response.",
     "AS GET /__pdpp/fonts/InterVariable.4989b125924991b9.ttf": "Public static font file. There is no person-owned object in the response.",
     "AS GET /__pdpp/hosted-ui.css": "Public stylesheet. There is no person-owned object in the response.",
-    "AS GET /_ref/app-history": "The fixture records no app reads for A, so the route needs a window argument it does not have. The handler keys on the signed-in subject (getOwnerSubjectId).",
-    "AS GET /_ref/app-history/last-read": "The fixture records no app reads for A, so the route needs a client argument it does not have. The handler keys on the signed-in subject (getOwnerSubjectId).",
-    "AS GET /_ref/app-history/records": "The fixture records no app reads for A, so the route needs a client argument it does not have. The handler keys on the signed-in subject (getOwnerSubjectId).",
     "AS GET /_ref/collection-profile": "Install-wide collection profile. It has no person-owned selector or fixture.",
     "AS GET /_ref/connector-manifests": "Returns the registered connector manifests. This is install-wide registry content with no person's data.",
     "AS GET /_ref/connectors/:connectorId/manual-upload-setup": "The seeded connector supports static secrets. A manual-upload setup requires a different connector.",
@@ -27,9 +24,11 @@
     "AS GET /oauth/authorize/mcp-package": "No hosted-app authorization request is staged in the fixture. The route reads req.ownerAuth with a default-owner fallback and is known_red in the access manifest.",
     "AS GET /oauth/consent-client-logos/:key": "Public cache of client logos. The fixture has no logo entry and assets have no person owner.",
     "AS GET /owner/password": "Returns the caller's credential source and password policy without subject or credential identity.",
+    "AS GET /owner/provider": "Shows only the enabled provider button label.",
+    "AS GET /owner/provider/callback": "Requires the bound browser and verified provider identity. A setup callback also requires the initiating admin session.",
+    "AS GET /owner/provider/config": "Admin-only setup of the sign-in provider; a member gets 404. It needs an identity provider the fixture world does not run, so test/people-provider-sign-in.test.ts replays it.",
     "AS GET /owner/recover": "Public recovery form issues a CSRF token and reads no recovery object.",
     "AS GET /owner/session": "Session admission returns 204 without identifying a person-owned object.",
-    "AS POST /_ref/app-access/remove": "The fixture grants no app to A, so the removal has no target. The handler removes under the signed-in subject (getOwnerSubjectId).",
     "AS POST /_ref/cimd-client-documents": "The control sends incomplete document metadata.",
     "AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": "Abandonment requires a pending browser-enrollment shell. A's fixture is an active static-secret connection.",
     "AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge": "Purge requires a revoked or removed connection. A's fixture is active.",
@@ -67,7 +66,6 @@
     "AS POST /oauth/authorize/mcp-package/cancel": "Cancellation requires a pending MCP package authorization request. The fixture creates no such request.",
     "AS POST /oauth/authorize/mcp-package/confirm": "No hosted-app authorization request is staged in the fixture. The route reads req.ownerAuth with a default-owner fallback and is known_red in the access manifest.",
     "AS POST /oauth/device_authorization": "Needs a client authorization request. A's browser session alone cannot establish a control for a new device capability.",
-    "AS POST /oauth/owner_bearer": "The console sign-in route needs a client_id body the generic probe does not send. The focused test people-owner-bearer.test.ts covers two people.",
     "AS POST /oauth/par": "Needs a valid pushed authorization request and client context. The row reaches the missing-input response.",
     "AS POST /oauth/register": "Creates a fresh dynamic client. The response does not select an existing person-owned client.",
     "AS POST /oauth/token": "The exchange requires a grant-specific credential. A's browser session alone cannot supply it.",
@@ -79,13 +77,17 @@
     "AS POST /owner/login": "The request supplies no candidate password or sign-in name. Both people already authenticate through the real route during fixture setup.",
     "AS POST /owner/logout": "Ends the caller's session and responds 204 without identifying the affected session.",
     "AS POST /owner/password/change": "A uses an environment-managed password. This world cannot change it through the app.",
+    "AS POST /owner/provider/config": "Admin-only setup of the sign-in provider; a member gets 404. It needs an identity provider the fixture world does not run, so test/people-provider-sign-in.test.ts replays it.",
+    "AS POST /owner/provider/confirm": "Admits only the identity and live invitation already bound to this browser.",
+    "AS POST /owner/provider/enable": "Admin-only setup of the sign-in provider; a member gets 404. It needs an identity provider the fixture world does not run, so test/people-provider-sign-in.test.ts replays it.",
+    "AS POST /owner/provider/invite": "Starts a sign-in only for a live invitation in a signed-out browser.",
+    "AS POST /owner/provider/login": "Starts sign-in; a valid token must match an existing linked identity to receive a session.",
+    "AS POST /owner/provider/test": "Admin-only setup of the sign-in provider; a member gets 404. It needs an identity provider the fixture world does not run, so test/people-provider-sign-in.test.ts replays it.",
     "AS POST /owner/recover": "Recovery requires a fresh one-time code and a replacement password. Neither is seeded for this row.",
     "AS POST /owner/recovery-code": "Issuing a recovery code is unavailable for A's environment-managed credentials in this world.",
     "AS POST /owner/sessions/revoke-all": "Returns a bodyless 204 after revoking by caller. It does not identify the sessions it acted on.",
     "AS POST /owner/sessions/revoke-others": "Returns a bodyless 204 after revoking by caller. It does not identify the sessions it acted on."
   },
-  "sqlite": {
-  },
-  "postgres": {
-  }
+  "sqlite": {},
+  "postgres": {}
 }

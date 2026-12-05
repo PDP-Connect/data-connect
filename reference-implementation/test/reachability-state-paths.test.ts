@@ -191,7 +191,7 @@ test("the public error for an unsafe state path has its own code, never the mess
   assert.equal(publicReachabilityError(Object.assign(new Error("x"), { code: "setup_required" })).code, "setup_required");
 });
 
-test("the routes inspect and fix through the owner guards, and answer with data only", async (t) => {
+test("the routes inspect and fix through the admin guards, and answer with data only", async (t) => {
   const { data, home, done } = await layout();
   t.after(done);
   await chmod(home, 0o777);
@@ -223,14 +223,15 @@ test("the routes inspect and fix through the owner guards, and answer with data 
     setups: {} as never,
     requireToken: guard("token"),
     requireOwner: guard("owner"),
-    requireAdmin: guard("csrf"),
+    requireAdminBearer: guard("admin-bearer"),
+    requireAdmin: guard("admin-session"),
     usage: () => ({}) as never,
     statePaths: { inspect: () => inspectStatePaths(home, data, uid), fix: () => fixStatePaths(home, data, uid) },
   } as never);
   assert.deepEqual(registered.get("GET /v1/owner/reachability/state-paths"),
-    [guardFunctions.get("token"), guardFunctions.get("owner")]);
+    [guardFunctions.get("token"), guardFunctions.get("owner"), guardFunctions.get("admin-bearer")]);
   assert.deepEqual(registered.get("POST /v1/owner/reachability/state-paths/fix"),
-    [guardFunctions.get("csrf")]);
+    [guardFunctions.get("admin-session")]);
   assert.ok(guardFunctions.get("token"));
   const call = async (key: string) => {
     let payload: any;

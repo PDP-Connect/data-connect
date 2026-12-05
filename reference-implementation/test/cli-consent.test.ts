@@ -480,7 +480,7 @@ describe("PDPP CLI smoke", () => {
         assert.equal(asRecord(tokenIssued.data?.source).id, spotifyManifest.connector_id);
         assert.equal(tokenIssued.data?.issuance_path, "grant_approval");
         assert.equal(result.stderr, "");
-      });
+      }, undefined, "u1");
     }
   );
 
@@ -1117,7 +1117,7 @@ describe("PDPP CLI smoke", () => {
         assert.ok(revokedFromTrace, "trace show should include grant.revoked for malformed grant revocation");
         assert.equal(revokedFromTrace.request_id, requestId);
         assert.equal(revokedFromTrace.trace_id, traceId);
-      });
+      }, undefined, "u1");
     }
   );
 

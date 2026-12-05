@@ -231,3 +231,63 @@ test("B reading the password answer gets B's own, with nothing of A's in it", as
 	assert.ok(!text.includes("owner_local"));
 	assert.equal((await get(a, "/owner/password")).status, asA.status, "A's answer is unchanged");
 });
+
+test("each person reads only their own signed-in session status", async () => {
+	const { a, b } = await twoPeople();
+	assert.equal((await get(a, "/owner/session")).status, 204);
+	assert.equal((await get(b, "/owner/session")).status, 204);
+});
+
+test("the shell shows each signed-in person and the ordinary form signs out this browser", async () => {
+	const { a, b } = await twoPeople();
+	const otherMemberSession = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const accountPath = "/owner/sessions?view=account";
+	async function readAccount(cookie: string, name: string) {
+		const response = await fetch(`${world.asUrl}${accountPath}`, {
+			headers: { Accept: "application/json", Cookie: cookie },
+		});
+		assert.equal(response.status, 200);
+		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
+		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown };
+		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope"]);
+		assert.equal(account.object, "owner_account");
+		assert.equal(account.name, name);
+		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);
+		assert.ok(typeof account.preferencesScope === "string" && account.preferencesScope.length > 0);
+		const csrfCookie = response.headers.getSetCookie()
+			.find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
+		assert.ok(csrfCookie, "the account form and cookie use the same CSRF pair");
+		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope };
+	}
+
+	const admin = await readAccount(a, "Admin");
+	const { csrfCookie, token, preferencesScope } = await readAccount(b, "B");
+	assert.notEqual(preferencesScope, admin.preferencesScope, "each person has a separate browser preferences scope");
+	const signOut = await fetch(`${world.asUrl}/owner/logout`, {
+		body: new URLSearchParams({ _csrf: token }),
+		headers: { Accept: "text/html", Cookie: `${b}; ${csrfCookie}` },
+		method: "POST",
+		redirect: "manual",
+	});
+	assert.equal(signOut.status, 302);
+	assert.equal(signOut.headers.get("location"), "/owner/login");
+	assert.ok(signOut.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_session=;")));
+	assert.ok(signOut.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_csrf=;")));
+	assert.equal((await get("", accountPath)).status, 401);
+	assert.equal((await get(b, accountPath)).status, 401);
+	assert.equal((await readAccount(a, "Admin")).preferencesScope, admin.preferencesScope);
+	assert.equal((await readAccount(otherMemberSession, "B")).preferencesScope, preferencesScope, "B’s other session keeps the same preferences scope");
+});
+
+test("each person creates a separate desktop pairing", async () => {
+	const { a, b } = await twoPeople();
+	const pairingA = await post(a, "/owner/desktop-pairings");
+	const pairingB = await post(b, "/owner/desktop-pairings");
+	assert.equal(pairingA.status, 201);
+	assert.equal(pairingB.status, 201);
+	assert.notEqual(
+		(pairingA.body as { code: string }).code,
+		(pairingB.body as { code: string }).code,
+		"one person's pairing code is not reused for another person",
+	);
+});

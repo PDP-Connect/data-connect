@@ -1154,7 +1154,6 @@ test("cross_stream:false advertisement requires streams[] in the request", async
 
 test("app read stores a bounded reference sample, omits search text and advances only the app-read revision", async () => {
   const ownerLive = createLiveRevisions();
-  ownerLive.register("app-reads");
   await withHarness({ ownerLive }, async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     await ingest(rsUrl, ownerToken, REDDITISH_MANIFEST_A.connector_id, "posts", Array.from({ length: 15 }, (_, index) => ({
@@ -1171,10 +1170,18 @@ test("app read stores a bounded reference sample, omits search text and advances
     const search = (token: string, query: string) => fetchJson<SearchListResponse>(`${rsUrl}/v1/search?${query}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const before = (await ownerLive.snapshot())["app-reads"];
+    async function appReadRevision(): Promise<string | undefined> {
+      const result = await fetchJson<{ data: { revisions: Record<string, string> } }>(`${rsUrl}/v1/owner/live/revisions`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(result.status, 200);
+      return result.body?.data.revisions["app-reads"];
+    }
+    const before = await appReadRevision();
+    assert.equal(before, "absent");
     const ownerResult = await search(ownerToken, "q=clover");
     assert.equal(ownerResult.status, 200);
-    assert.equal((await ownerLive.snapshot())["app-reads"], before);
+    assert.equal(await appReadRevision(), before);
     const result = await search(approved.token, "q=clover&streams=posts");
     assert.equal(result.status, 200);
     assert.equal(result.body?.data.length, 15);
@@ -1184,12 +1191,13 @@ test("app read stores a bounded reference sample, omits search text and advances
       connection_id: record.connection_id, stream: record.stream, record_id: record.record_key,
     })));
     assert.ok(["clover", "report payload", "2026-04-09"].every(value => !stored.includes(value)));
-    const afterSample = (await ownerLive.snapshot())["app-reads"];
+    const afterSample = await appReadRevision();
+    assert.equal(typeof afterSample, "string");
     assert.notEqual(afterSample, before);
     const empty = await search(approved.token, "q=unmatched");
     assert.deepEqual(empty.body?.data, []);
     assert.equal("records_sample" in JSON.parse(event().data_json), false);
-    assert.equal((await ownerLive.snapshot())["app-reads"], afterSample, "a stored read without records does not advance the topic");
+    assert.equal(await appReadRevision(), afterSample, "a stored read without records does not advance the topic");
   });
 });
 

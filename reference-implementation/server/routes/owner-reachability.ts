@@ -17,7 +17,7 @@ import {
 } from "../reachability/projection.ts";
 import type { ReachabilityService } from "../reachability/service.ts";
 import { type StatePathReport, unsafeStatePathCause } from "../reachability/state-paths.ts";
-import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
+import { assertRouteGuards, type MiddlewareHandler, type RouteArg } from "./_route-contract.ts";
 
 interface Request {
   body?: unknown;
@@ -41,6 +41,8 @@ export type OwnerReachabilityContext = {
   requireToken: MiddlewareHandler;
   requireOwner: MiddlewareHandler;
   requireAdmin: MiddlewareHandler;
+  /** Refuses a bearer that is not an admin's. Runs after `requireToken` and `requireOwner`. */
+  requireAdminBearer: MiddlewareHandler;
   usage: (kind: string) => Usage;
   /** The folders Gozar's safety check refuses, and the one repair for those inside the data directory. */
   statePaths?: { inspect: () => Promise<StatePathReport>; fix: () => Promise<StatePathReport> };
@@ -153,6 +155,7 @@ function generation(input: unknown): number {
   return input as number;
 }
 export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext): void {
+  assertRouteGuards("Owner reachability", ctx, ["requireToken", "requireOwner", "requireAdmin", "requireAdminBearer"]);
   function service(): ReachabilityService {
     if (!ctx.service) {
       throw new ReachabilityError("host_runtime_unavailable");
@@ -210,7 +213,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     const records: Records = new Map((known ?? []).map((record) => [record.operationId, Promise.resolve(record)]));
     return Promise.all(routes.map((route) => projectOwnedRoute(route, records, ownerStopped(route, known), readMissing)));
   }
-  const guarded = [ctx.requireToken, ctx.requireOwner];
+  const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireAdminBearer];
   function get(path: string, run: (request: Request) => Promise<unknown>, notFoundCode?: string) {
     app.get(`/v1/owner/reachability${path}`, ...guarded, wrap(run, notFoundCode));
   }

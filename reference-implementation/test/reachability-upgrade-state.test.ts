@@ -101,6 +101,7 @@ async function boot(root: string, journal = "reachability-setups") {
       } as never,
       passwordSet: async () => true,
       requireAdmin: pass,
+      requireAdminBearer: pass,
       requireOwner: pass,
       requireToken: pass,
       service,

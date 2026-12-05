@@ -11,7 +11,7 @@
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppHistory ( app , { requireOwnerSession : ownerAuth": 1,
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
-			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , handleError": 1,
+			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , getOwnerSessionIdHash": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRunObservations ( app , { createRequestConnectorInstanceStore , getOwnerSubjectId": 1,
@@ -22,8 +22,6 @@
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretSetupStatus ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ providerAuthCtx = { canonicalConnectorKey , configuredProviderAuthConnectorKeys : opts": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refDeviceExportersContext = { acceptedCollectorProtocolVersions , canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
-			"fn buildAsApp | resolveSourceName : createConsentSourceNameLookup ( { ... consentPickerCaps , getConnectorManifest } as unknown as ConsentPickerCapabilities , ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID ) @ mountAsConsent ( app , { agentConnectAttemptStore , buildPendingConsentRequestUri": 2,
-			"fn buildRsApp | rsOwnerSubjectId = rsOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsMutationContext = { activateDraftConnection : ( connectorInstanceId :": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsReadContext = { AmbiguousConnectionError , aggregateRecordsAcrossBindings , buildClientSourceDescriptor": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ ownerConnectionsContext = { buildOwnerConnectionSupportedActions , canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
@@ -41,10 +39,10 @@
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionIntent ( app , { canonicalConnectorKey , createTraceContext": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectorTemplates ( app , { canonicalConnectorKey , configuredProviderAuthConnectorKeys": 1,
 			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerShowOnToday ( app , { handleError , ownerSubjectId": 1,
+			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerLiveRs ( app , { live : resolveOwnerLive": 1,
 			"fn startServer | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
 			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
-			"fn startServer > fn onDeviceSilenceOpened | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ await notifyDeviceSilenceOpened ( result , { config :": 1,
 			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , schedulerClearInterval , schedulerSetInterval , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; schedulerClearInterval ? : ServerOpts [ \"schedulerClearInterval\" ] ; schedulerSetInterval ? : ServerOpts [ \"schedulerSetInterval\" ] ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ export function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver": 1
 		},
 		"server/manifest-resolution.ts": {
@@ -80,12 +78,6 @@
 			"fn listAllConnectorSummariesByPaging | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
 			"fn getConnectorSummaryForRoute#4 | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
 			"fn getConnectorDetail | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1
-		},
-		"server/routes/as-authorize.ts": {
-			"fn ownerSubjectIdFromRequest | return req . ownerAuth ?. subjectId || \"owner_local\"": 1,
-			"fn renderHostedMcpPickerValidationPage | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1,
-			"fn handleHostedMcpPackageApproval | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1,
-			"fn mountAsAuthorize > app.get(\"/oauth/authorize\") > fn <arg 2 of app.get> | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1
 		},
 		"server/routes/owner-connection-collection-scope.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
@@ -238,7 +230,6 @@
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
 			"<top level> | getOwnerSubjectId": 1,
 			"fn resolveLexicalConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1,
-			"fn resolveLexicalBackfillConnectorInstanceIds | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ bindings = await listActiveOwnerBindingsForConnectors ( { connectorIds :": 1,
 			"fn deriveLexicalSearchInvocationContext | { isOwner , tokenInfo , getOwnerSubjectId } : { isOwner : boolean ; tokenInfo : SearchTokenInfo ; getOwnerSubjectId : (  ) => string | null ; } @ function deriveLexicalSearchInvocationContext ( { isOwner , tokenInfo ,": 2,
 			"fn deriveLexicalSearchInvocationContext | ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId (  ) : OWNER_AUTH_DEFAULT_SUBJECT_ID": 3,
 			"fn createLexicalSearchNativeDependencies > fn resolveClientBindings | ownerSubjectIdForGrant = tokenInfo . grant ?. subject ?. id || tokenInfo . subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
@@ -263,10 +254,6 @@
 		"server/stores/connector-detail-gap-store.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
 			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1
-		},
-		"server/stores/device-silence-stage.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
-			"fn buildSilenceAttention | connectionId = connectorInstanceId ?? makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , instance . connectorId )": 1
 		},
 		"server/stores/run-history-backfill-stage.ts": {
 			"<top level> | import { getConnectorInstanceStore , isPublicReferenceConnector , listRegisteredConnectorRows , REFERENCE_OWNER_SUBJECT_ID , resolveSummaryManifest } from \"../ref-control.ts\"": 1,

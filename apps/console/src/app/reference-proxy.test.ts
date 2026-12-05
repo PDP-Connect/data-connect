@@ -6,6 +6,7 @@ import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { POST as postOwner } from "./owner/[...path]/route.ts";
 import { buildProxyHeaders, proxyReferenceRequest } from "./reference-proxy.ts";
 
 const UNREACHABLE_AS = "http://127.0.0.1:1";
@@ -78,6 +79,39 @@ test("the console distinguishes reference startup from a failed service", async 
   assert.equal(body.error?.code, "reference_unreachable");
   assert.equal(typeof body.error?.detail, "string");
   assert.equal(body.error?.message, "Cannot reach PDPP AS service.");
+});
+
+test("ordinary shell sign-out forwards the form and both clear cookies", async (t) => {
+  const previousAsUrl = process.env.PDPP_AS_URL;
+  process.env.PDPP_AS_URL = "http://127.0.0.1:18437";
+  t.after(() => {
+    if (previousAsUrl === undefined) delete process.env.PDPP_AS_URL;
+    else process.env.PDPP_AS_URL = previousAsUrl;
+  });
+  const cookie = "pdpp_owner_session=synthetic-session; pdpp_owner_csrf=synthetic-token";
+  const clearedCookies = ["pdpp_owner_session=; Path=/; Max-Age=0", "pdpp_owner_csrf=; Path=/; Max-Age=0"];
+  const forward = t.mock.method(globalThis, "fetch", async (url: URL, request: RequestInit) => {
+    assert.equal(url.href, "http://127.0.0.1:18437/owner/logout");
+    assert.equal(request.method, "POST");
+    assert.equal(request.redirect, "manual");
+    const headers = new Headers(request.headers);
+    assert.equal(headers.get("accept"), "text/html");
+    assert.equal(headers.get("cookie"), cookie);
+    assert.equal(new TextDecoder().decode(request.body as ArrayBuffer), "_csrf=synthetic-token");
+    const responseHeaders = new Headers({ Location: "/owner/login" });
+    for (const clearedCookie of clearedCookies) responseHeaders.append("Set-Cookie", clearedCookie);
+    return new Response(null, { headers: responseHeaders, status: 302 });
+  });
+
+  const response = await postOwner(new Request("https://console.test/owner/logout", {
+    body: new URLSearchParams({ _csrf: "synthetic-token" }),
+    headers: { Accept: "text/html", Cookie: cookie },
+    method: "POST",
+  }), { params: Promise.resolve({ path: ["logout"] }) });
+  assert.equal(forward.mock.callCount(), 1);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), "/owner/login");
+  assert.deepEqual(response.headers.getSetCookie(), clearedCookies);
 });
 
 test("owner login proxy stamps Cloudflare CF-Connecting-IP for the private limiter marker", (t) => {

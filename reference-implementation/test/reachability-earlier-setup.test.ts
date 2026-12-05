@@ -122,6 +122,7 @@ async function fixture(
     service,
     requireToken: pass,
     requireOwner: pass,
+    requireAdminBearer: pass,
     requireAdmin: pass,
     operations: {} as never,
     setups: {} as never,

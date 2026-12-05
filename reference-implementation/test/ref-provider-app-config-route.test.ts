@@ -115,6 +115,7 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
       throw err;
     },
     requireOwnerSession: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
+    requireServerAdmin: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
     resolveProviderIdentityGroup: (identityGroup) =>
       Promise.resolve(identityGroup === FIXTURE_GROUP.identityGroup ? FIXTURE_GROUP : null),
     ...overrides,

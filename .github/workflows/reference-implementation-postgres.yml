@@ -5,7 +5,8 @@ name: reference-implementation postgres
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
 # the pg_dump/psql backup tests. It is a scheduled backstop rather than a
 # per-PR check because it takes far longer than the PR gate. It also runs on
-# every PR into `integration` or a design/set1-on-integration-* branch (a
+# every PR into `integration`, `feat/people`, a feat/people-* branch or a
+# `people/*` stack branch, or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
 # (a merge that breaks it is seen on the merge commit), and on PRs that change
 # the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
@@ -184,6 +185,28 @@ jobs:
             rm -f "${RUNNER_TEMP}/postgres-lane.success"
             npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
             printf "%s\\n" success > "${RUNNER_TEMP}/postgres-lane.success"
+          '
+
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts), and this is the lane's only PostgreSQL run of
+      # it. As in reference-implementation.yml, sudo creates an empty network namespace and setpriv returns to
+      # the runner user with no capabilities before anything else starts. The disposable cluster is then
+      # started by test-sandbox inside that namespace, so it listens on that namespace's own 127.0.0.1.
+      - name: Test the files that need a private network (postgres)
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+          PDPP_TEST_TIMING: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:postgres:private-network
           '
 
       - name: Upload shard accounting receipt

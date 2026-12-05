@@ -183,6 +183,7 @@ export const config = {
     "/",
     // First-run setup must pass the same public Host allowlist as other routes.
     "/setup",
+    "/invite",
     // Clean owner-console sections (redesign-owner-console-product-experience §10.B).
     "/settings",
     "/settings/:path*",

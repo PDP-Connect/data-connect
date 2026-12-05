@@ -7,12 +7,13 @@
 # its diff from the first parent. With POSTGRES_LANE_GATE_PATHS=stdin it reads
 # the changed paths from standard input instead (for the test).
 # Schedule, manual and push runs always run the lane. A pull request runs it when
-# its base is integration or a design/set1-on-integration-* branch, or when it
-# changes one of the lane's inputs below, whatever its base.
+# its base is integration, feat/people, a feat/people-* or people/* branch or a
+# design/set1-on-integration-* branch, or when it changes one of the lane's
+# inputs below, whatever its base.
 set -euo pipefail
 event="$1"
 base="$2"
-if [[ "$event" != pull_request || "$base" == integration || "$base" == design/set1-on-integration-* ]]; then
+if [[ "$event" != pull_request || "$base" == integration || "$base" == feat/people || "$base" == feat/people-* || "$base" == people/* || "$base" == design/set1-on-integration-* ]]; then
   echo run=true
   exit 0
 fi

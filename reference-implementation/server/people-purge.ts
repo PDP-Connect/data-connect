@@ -131,6 +131,13 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     record(`DELETE FROM run_history WHERE connector_instance_id IN (${formerConnections})`, [subject]);
     record(`DELETE FROM spine_events WHERE subject_id = ? OR connector_instance_id IN (${formerConnections})`, [subject, subject]);
     record("DELETE FROM connector_instance_tombstones WHERE owner_subject_id = ?", [subject]);
+    record("DELETE FROM people_oidc_identities WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
+    record(
+      `UPDATE people_oidc_config SET tested_person_id = NULL, tested_oidc_subject = NULL,
+         tested_session_id_hash = NULL, tested_until = NULL
+       WHERE tested_person_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
+      [subject]
+    );
     // Keep only the inactive identity as a tombstone. For the original admin,
     // this also preserves the link to the install's adoption record.
     record(
@@ -153,7 +160,7 @@ async function finishPurge(subject: string, cutoff: number, now: number): Promis
     });
     return;
   }
-  await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
+  await createPeopleStore().withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
     if (!(await tx.query(PURGE_READY, [subject, cutoff]))[0]) return;
     for (const [sql, params] of purgeOperations(subject, now)) await tx.exec(sql, params);
   });

@@ -43,7 +43,8 @@ import {
   shardSetupForProfile,
   withoutShardEnvironment,
 } from "./run-tests-shard.ts";
-import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import { containedPath, RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import { namedSkipRowsOwedBy } from "./test-accounting/named-skip-files.ts";
 import { type StructuredSummary, StructuredSummaryError } from "./test-accounting/receipt.ts";
 import {
   accountingResultLine,
@@ -567,8 +568,21 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
 }
 
 const filesFromIndex = effectiveArgs.indexOf("--files-from");
+const privateNetworkIndex = effectiveArgs.indexOf("--private-network-files");
 let testFiles = await discoverSelectedTestFiles(repoRoot, testDir, accountingAuthority?.files);
-if (filesFromIndex !== -1) {
+if (privateNetworkIndex !== -1) {
+  // Exactly the files discovery leaves out because they need a loopback-only network. The caller supplies that
+  // network; the fixture inside each file refuses to start without it.
+  if (filesFromIndex !== -1 || accountingAuthority || process.env.PDPP_TEST_SHARD_INDEX !== undefined || process.env.PDPP_TEST_SHARD_COUNT !== undefined) {
+    throw new Error("--private-network-files runs alone: no shard, accounting authority or --files-from");
+  }
+  effectiveArgs.splice(privateNetworkIndex, 1);
+  const { PRIVATE_NETWORK_TEST_FILES } = await import("./run-tests-discovery.ts");
+  testFiles = PRIVATE_NETWORK_TEST_FILES.map((file) => {
+    containedPath(repoRoot, file, { existing: true, label: "private-network test file" });
+    return file;
+  });
+} else if (filesFromIndex !== -1) {
   const path = effectiveArgs[filesFromIndex + 1];
   if (!path) throw new Error("--files-from requires PATH");
   effectiveArgs.splice(filesFromIndex, 2);
@@ -773,9 +787,17 @@ if (
     );
   } else {
     try {
+      const configured = riConfiguredNamedSkipMappingIdentities(selectedProfile);
+      // A run of some files owes only the rows those files emit; a row nothing emits is owed by every run.
+      const { discoverTestFiles, PRIVATE_NETWORK_TEST_FILES } = await import("./run-tests-discovery.ts");
+      const sources = new Map<string, string>();
+      for (const file of [...(await discoverTestFiles(repoRoot, testDir)), ...PRIVATE_NETWORK_TEST_FILES]) {
+        sources.set(file, await readFile(join(repoRoot, file), "utf8"));
+      }
       assertNamedSkipMappingsFullyConsumed(
         consumedMappingIdentities,
-        riConfiguredNamedSkipMappingIdentities(selectedProfile)
+        configured,
+        namedSkipRowsOwedBy(configured, new Set(testFiles), sources)
       );
     } catch (error) {
       runnerErrors.push(error);

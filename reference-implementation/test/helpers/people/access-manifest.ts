@@ -1,0 +1,74 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** The people access manifest: its entry types and loader, shared by the manifest and replay tests. */
+
+import { readFileSync } from "node:fs";
+
+import type { CannotDriveCode, RouteClass } from "./generic-replay.ts";
+
+export type { RouteClass };
+
+export type Entry = {
+	class: RouteClass;
+	/**
+	 * How a server route reaches the read authority function (server/read-authority.ts).
+	 * `function`: its middleware chain includes it, checked against the route table.
+	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
+	 */
+	readAuthority?: "function" | "pending:S2" | "pending:S3";
+	/**
+	 * An admin route whose refusal people-admin-gate.test.ts replays with a member's credential:
+	 * `bearer` for a route the console reads with its owner bearer, `session` for one it changes with the cookie session.
+	 */
+	adminGate?: "bearer" | "session";
+	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
+	upstream?: string;
+	kind?: string;
+	evidence?: string;
+} & (
+	| {
+			note?: string;
+			result: "refused";
+			status: number;
+			/** B's answer for A's real id differs from its answer for an id that names nothing. */
+			existence?: "discloses";
+	  }
+	| { reason: string; result: "not_applicable"; status?: number }
+	| {
+			note: string;
+			result: "known_red";
+			slice: string;
+			/** The store or table the route reads. */
+			reads: string;
+	  }
+	| {
+			/** What B gets: only B's own answer. */
+			reason: string;
+			result: "green_guard";
+			status?: number;
+			/** A two-person test that also proves it: a file under test/ and a test name in that file. */
+			test?: { file: string; name: string };
+	  }
+	| {
+			code: CannotDriveCode;
+			reason: string;
+			result: "cannot_drive";
+	  }
+	| { question: string; result: "needs_decision" }
+	| { exposes: string; result: "conflict" }
+);
+
+export interface Manifest {
+	entries: Record<string, Entry>;
+	jobKinds: string[];
+}
+
+export function loadManifest(): Manifest {
+	return JSON.parse(
+		readFileSync(
+			new URL("../../fixtures/people/access-manifest.json", import.meta.url),
+			"utf8",
+		),
+	) as Manifest;
+}

@@ -28,6 +28,7 @@ import {
 import { createOwnerPasswordVerifierStore, setOwnerPassword } from "../server/stores/owner-password-verifier-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { startPeopleWorld } from "./helpers/people/world.ts";
 
 // The instance identity file lives under PDPP_DATA_DIR; keep it out of the working tree.
 const IDENTITY_DATA_DIR = mkdtempSync(join(tmpdir(), "pdpp-desktop-pairing-identity-"));
@@ -288,6 +289,46 @@ test("desktop pairing: redeem mints an owner session the server accepts, listed 
     assert.equal(paired.current, false);
     assert.doesNotMatch(JSON.stringify(list), new RegExp(session, "u"), "the list never carries the session id");
   });
+});
+
+test("desktop pairing: a person's second computer signs in as that person", async () => {
+  const world = await startPeopleWorld();
+  try {
+    const { A: admin, B: person } = world.people;
+    const pairing = await createPairing(world.asUrl, person.sessionCookie);
+    assert.equal(pairing.status, 201);
+
+    const label = "Second computer";
+    const paired = await redeem(world.asUrl, { code: pairing.body.code, label });
+    assert.equal(paired.status, 200);
+    const session = paired.body.session;
+    assert.ok(typeof session === "string");
+
+    async function sessionsFor(cookie: string) {
+      const response = await fetch(`${world.asUrl}/owner/sessions`, {
+        headers: { Accept: "application/json", Cookie: cookie },
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()) as {
+        isAdmin: boolean;
+        sessions: Array<{ current: boolean; id: string; label: string }>;
+      };
+    }
+
+    const secondComputer = await sessionsFor(`pdpp_owner_session=${session}`);
+    assert.equal(secondComputer.isAdmin, false);
+    const current = secondComputer.sessions.find((entry) => entry.current);
+    assert.ok(current);
+    assert.equal(current.label, label);
+
+    const original = await sessionsFor(person.sessionCookie);
+    assert.ok(original.sessions.some((entry) => entry.id === current.id && !entry.current));
+    const adminSessions = await sessionsFor(admin.sessionCookie);
+    assert.equal(adminSessions.isAdmin, true);
+    assert.ok(adminSessions.sessions.every((entry) => entry.id !== current.id));
+  } finally {
+    await world.close();
+  }
 });
 
 test("desktop pairing: the label defaults and is clamped to 80 characters", async () => {
