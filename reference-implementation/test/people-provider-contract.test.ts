@@ -731,6 +731,62 @@ peopleTest("provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside
 	assert.equal(await linkedMaya(), true);
 })));
 
+peopleTest("provider-link-deadline-uses-the-server-clock-alone-whatever-the-database-clock-says", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const password = "a password for split clocks";
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const person = async (name: string) => {
+		await people.createPerson({
+			isAdmin: false, name, signInName: name.toLowerCase(), subjectId: `person_${name.toLowerCase()}_split`,
+			verifier: await createOwnerPasswordVerifier(password),
+		});
+		const session = await signInAs(world.origin, name.toLowerCase(), password);
+		return {
+			subject: `household-${name.toLowerCase()}-split`,
+			input: (subject: string, deadline: number) => ({
+				revision: active.revision, identity: { issuer: fixture.issuer, subject, email: null },
+				subjectId: `person_${name.toLowerCase()}_split`, sessionHash: sessionHash(session), deadline,
+			}),
+		};
+	};
+	const linked = (subject: string) => isOidcIdentityLinked({ issuer: fixture.issuer, subject, email: null });
+
+	// The server clock runs past the deadline while the write waits; the database's clock (the real one) is
+	// still before it. The server's clock alone decides: refused, and nothing is written.
+	const ahead = await person("Ann");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		const jumpsPastDeadline = {
+			...people,
+			withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
+				people.withPeopleWriteFence(tables, (tx) => body({
+					...tx,
+					query: async (sql: string, params?: readonly unknown[]) => {
+						const rows = await tx.query(sql, params);
+						if (/FROM people_oidc_identities WHERE issuer = \? AND person_id/u.test(sql)) mock.timers.tick(120_000);
+						return rows;
+					},
+				} as typeof tx)),
+		} as typeof people;
+		assert.equal(await linkOidcIdentity(jumpsPastDeadline, ahead.input(ahead.subject, Date.now() + 60_000)), "expired");
+	} finally {
+		mock.timers.reset();
+	}
+	assert.equal(await linked(ahead.subject), false, "the database's clock said there was time, the server's said there was not");
+
+	// The server clock is an hour behind the database's. The deadline, set on the server's clock, is a minute
+	// away; the database's clock is long past it. A good link is not refused for a clock it never used.
+	const behind = await person("Ben");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() - 3_600_000 });
+	try {
+		assert.equal(await linkOidcIdentity(people, behind.input(behind.subject, Date.now() + 60_000)), "linked");
+	} finally {
+		mock.timers.reset();
+	}
+	assert.equal(await linked(behind.subject), true);
+})));
+
 peopleTest("provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { fixture, people } = world;
 	const password = "a password for the expiring session";

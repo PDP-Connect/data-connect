@@ -269,7 +269,7 @@
 		},
 		"provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "The identity insert itself refuses once the attempt has ended by the database clock, even when a statement inside the fence was slow after the earlier checks passed.",
+			"reason": "The identity insert itself refuses once the attempt has ended by the server clock read after the locks, even when a statement inside the fence was slow after the earlier checks passed.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -324,6 +324,12 @@
 		"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "The provider cannot be turned off while anyone has only the provider to sign in with; the page can name them, and once nobody is left out it turns off and passwords still work.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"provider-link-deadline-uses-the-server-clock-alone-whatever-the-database-clock-says": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The link deadline is judged on the server's clock alone, read after the locks: a database clock that runs ahead or behind the server's neither lets a late link through nor refuses a good one.",
 			"slice": "S5",
 			"status": "green_guard"
 		},

@@ -149,6 +149,7 @@ const GREEN_GUARD_BASELINE = [
 	"people-signing-in-together-share-one-fetch-of-the-providers-keys",
 	"the-password-page-never-waits-on-the-providers-settings",
 	"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved",
+	"provider-link-deadline-uses-the-server-clock-alone-whatever-the-database-clock-says",
 	"a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is",
 	"turning-the-provider-off-rechecks-the-admin-and-their-session-inside-the-fence",
 	"turning-the-provider-off-needs-the-admins-password-not-just-their-session",

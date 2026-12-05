@@ -283,7 +283,7 @@ export async function linkOidcIdentity(people: PeopleStore, input: {
 	identity: OidcIdentity;
 	subjectId: string;
 	sessionHash: string;
-	/** Epoch ms when the attempt's password proof runs out. The insert refuses past it, by the database's clock. */
+	/** Epoch ms, on the server's clock, when the attempt's password proof runs out. The write refuses at or past it. */
 	deadline: number;
 }): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
 	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
@@ -317,25 +317,16 @@ export async function linkOidcIdentity(people: PeopleStore, input: {
 			[input.identity.issuer, person.person_id],
 		);
 		if (own) return "already_linked";
-		// The cutoff is the insert itself: the database's own clock, read by the
-		// statement that writes the row. Every query above may have been slow, so
-		// a check made on the way in cannot stand for the moment of the write. A row
-		// lock keeps other writers out but does not stop the clock, so the cutoff is
-		// whichever comes first: the end of the password proof, or the end of this
-		// sign-in session.
+		// One clock decides: the server's. It is read here, after the locks are held and every read above is done,
+		// so waiting for the fence or a slow query cannot stand in for the moment of the write; nothing about the
+		// database's own clock is compared with the deadline, so the two cannot disagree. The cutoff is whichever
+		// comes first: the end of the password proof, or the end of this sign-in session.
 		const cutoff = Math.min(input.deadline, Number(session.expires_at) * 1000);
-		const written = await tx.exec(
-			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id)
-			 SELECT ?, ?, ? WHERE ${databaseNowMs()} < ?`,
-			[input.identity.issuer, input.identity.subject, person.person_id, cutoff],
+		if (Date.now() >= cutoff) return "expired";
+		await tx.exec(
+			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
+			[input.identity.issuer, input.identity.subject, person.person_id],
 		);
-		return written === 1 ? "linked" : "expired";
+		return "linked";
 	});
-}
-
-/** The database's current time in epoch milliseconds, read when the statement runs. */
-function databaseNowMs(): string {
-	return isPostgresStorageBackend()
-		? "(extract(epoch FROM clock_timestamp()) * 1000)"
-		: "((julianday('now') - 2440587.5) * 86400000.0)";
 }
