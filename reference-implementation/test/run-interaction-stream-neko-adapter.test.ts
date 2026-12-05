@@ -1190,6 +1190,41 @@ test("n.eko image screens fit a phone held sideways within the crop limit, so th
   }
 });
 
+test("n.eko image gives every portrait phone stage a screen near the browser window minimum, not a high-density one", async () => {
+  const xorg = await readFile(new URL("../../docker/neko/xorg.conf", import.meta.url), "utf8");
+  const shippedScreens = [...xorg.matchAll(/Modeline "(\d+)x(\d+)_30\.00"/g)].map((m) => ({
+    height: Number(m[2]),
+    rate: 30,
+    width: Number(m[1]),
+  }));
+  // What the server hands the adapter for a phone: CSS size only (`mobile` and DPR are stripped for n.eko).
+  // A 412 px wide phone offers a stage 1.5x to 2.5x as tall as it is wide (address bar shown or hidden).
+  const cssWidth = 412;
+  const tooWide: string[] = [];
+  for (let ratio = 1.5; ratio <= 2.5; ratio += 0.01) {
+    const height = Math.round(cssWidth * ratio);
+    const applied = await postedScreenFor(
+      { deviceScaleFactor: 1, height, screenHeight: height, screenWidth: cssWidth, width: cssWidth },
+      shippedScreens
+    );
+    // Same cover-fit crop the adapter ranks by: n.eko captures whole multiples of 8 px of width; cropping the
+    // height counts double.
+    const capturedWidth = applied.width - (applied.width % 8);
+    const scale = Math.max(cssWidth / capturedWidth, height / applied.height);
+    const horizontalCrop = Math.max(0, capturedWidth * scale - cssWidth) * height;
+    const verticalCrop = Math.max(0, applied.height * scale - height) * cssWidth;
+    const crop = (horizontalCrop + 2 * verticalCrop) / (cssWidth * height);
+    if (applied.width > 520 || crop > 0.02) {
+      tooWide.push(`${cssWidth}x${height} -> ${applied.width}x${applied.height}`);
+    }
+  }
+  assert.deepEqual(
+    tooWide,
+    [],
+    "phone stages must get a screen at most 520 wide (text stays near CSS size) within the 2% crop limit"
+  );
+});
+
 test("n.eko adapter emits explicit screen-configuration telemetry for mobile viewport updates", async () => {
   const fetchImpl = makeFetch([
     {
