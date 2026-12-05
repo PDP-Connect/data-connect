@@ -520,3 +520,38 @@ test("a display_name that holds the stored id, plain or encoded, is omitted; a c
 	assert.equal(clean.display_name, "Work account");
 });
 
+
+// A record with nothing to screen serializes as it always did: members keep their stored order, instance_id takes
+// the place it had, and goes last only when the stored record had none.
+test("the answer keeps the stored member order, with instance_id in its own place or last", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const stored = {
+		object: "record",
+		id: "p-1",
+		stream: "p",
+		data: { z: 1, a: 2 },
+		emitted_at: "2026-01-01T00:00:00Z",
+		display_name: "Public name",
+		record_json_bytes: 12,
+		connector_instance_id: "cin_a",
+		instance_id: "cin_a",
+		meta: {},
+	};
+	const projected = projectPairwiseDetailRecord(stored, readMap);
+	assert.equal(
+		JSON.stringify(projected),
+		JSON.stringify({
+			object: "record",
+			id: "p-1",
+			stream: "p",
+			data: { z: 1, a: 2 },
+			emitted_at: "2026-01-01T00:00:00Z",
+			display_name: "Public name",
+			record_json_bytes: 12,
+			instance_id: "public-a",
+			meta: {},
+		}),
+	);
+	const noInstanceId = projectPairwiseDetailRecord({ connection_id: "cin_a", id: "p-2", object: "record" }, readMap);
+	assert.equal(JSON.stringify(noInstanceId), JSON.stringify({ id: "p-2", object: "record", instance_id: "public-a" }));
+});

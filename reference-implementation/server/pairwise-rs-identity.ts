@@ -467,6 +467,24 @@ function envelopeMember(key: string): "pass" | "screen" | "rebuild" | "drop" {
 	return Object.hasOwn(ENVELOPE_MEMBERS, key) ? ENVELOPE_MEMBERS[key as keyof typeof ENVELOPE_MEMBERS] : "drop";
 }
 
+type RebuiltMember = {
+	[K in keyof typeof ENVELOPE_MEMBERS]: (typeof ENVELOPE_MEMBERS)[K] extends "rebuild" ? K : never;
+}[keyof typeof ENVELOPE_MEMBERS];
+
+interface RebuildContext {
+	handle: string;
+	internalId: string;
+	readMap: PairwiseReadMap;
+}
+
+/** How each rebuilt member is made from its stored value; undefined leaves the member out. Keyed by the same table. */
+const REBUILD: Record<RebuiltMember, (item: unknown, context: RebuildContext) => unknown> = {
+	expanded: (item, { internalId, readMap }) => projectExpandedRelations(item, readMap, internalId),
+	instance_id: (_item, { handle }) => handle,
+	links: (item, { handle, internalId }) => publicProtocolLinks(item, handle, internalId),
+	meta: (item, { internalId }) => publicProtocolMeta(item, internalId),
+};
+
 /** Project record envelopes and expanded children without changing application data. */
 export function projectPairwiseDetailRecord(
 	value: unknown,
@@ -517,26 +535,27 @@ export function projectPairwiseDetailRecord(
 		);
 	}
 	// The envelope is built from the classified members only (see ENVELOPE_MEMBERS): anything else on the stored
-	// record, including a field a producer adds later, is left out.
+	// record, including a field a producer adds later, is left out. Members keep the stored order, so a record with
+	// nothing to screen serializes exactly as it did; instance_id takes its own place, or the end if it had none.
+	const rebuild = { handle, internalId, readMap };
 	const entries: Array<[string, unknown]> = [];
 	for (const [key, item] of Object.entries(record)) {
 		// An absent value (an own key holding undefined) is not serialized, so there is nothing to project.
-		if (item === undefined || envelopeMember(key) === "drop") continue;
-		if (key === "links") {
-			entries.push([key, publicProtocolLinks(item, handle, internalId)]);
-		} else if (key === "meta") {
-			const meta = publicProtocolMeta(item, internalId);
-			if (meta !== undefined) entries.push([key, meta]);
-		} else if (key === "expanded") {
-			entries.push([key, projectExpandedRelations(item, readMap, internalId)]);
-		} else if (envelopeMember(key) === "screen") {
+		if (item === undefined) continue;
+		const member = envelopeMember(key);
+		if (member === "drop") continue;
+		if (member === "rebuild") {
+			const rebuilt = REBUILD[key as RebuiltMember](item, rebuild);
+			if (rebuilt === undefined) continue;
+			entries.push([key, rebuilt]);
+		} else if (member === "screen") {
 			if (typeof item === "string" && !holdsStoredId(item, internalId)) entries.push([key, item]);
-		} else if (key !== "instance_id") {
+		} else {
 			entries.push([key, item]);
 		}
 	}
 	const projected: Record<string, unknown> = Object.fromEntries(entries);
-	projected.instance_id = handle;
+	if (!Object.hasOwn(projected, "instance_id")) projected.instance_id = handle;
 	return projected;
 }
 
