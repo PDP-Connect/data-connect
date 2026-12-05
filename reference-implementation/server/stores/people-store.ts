@@ -519,6 +519,8 @@ function hashInviteToken(token: string): string {
 
 /** What an admin's client sends to make "try again" safe: a random key per attempt, kept by the client. */
 export const INVITE_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{32,64}$/u;
+/** The label the server derives its invitation-link key under (HKDF context; see InstanceIdentity.deriveKey). */
+export const INVITE_LINK_KEY_LABEL = "pdpp/people-invite-link/v1";
 
 export interface CreatedInvite {
 	readonly id: string;
@@ -527,46 +529,57 @@ export interface CreatedInvite {
 	readonly token: string;
 }
 
-function hashIdempotencyKey(key: string): string {
-	return createHash("sha256").update("pdpp-invite-key-v1\0").update(key).digest("hex");
+/** One attempt at making an invitation: the client's key, and the server-only key it is bound to. */
+export interface InviteAttempt {
+	readonly key: string;
+	readonly linkKey: Buffer;
+}
+
+/** Stored in place of the key. Without the server's link key a guessed key cannot be checked against it. */
+function attemptKeyHash(attempt: InviteAttempt): string {
+	return createHmac("sha256", attempt.linkKey).update(`people-invite-key-v1\0${attempt.key}`).digest("hex");
 }
 
 /**
- * With a key, the link's token is derived from the key and the invitation's id, so a retry
- * recomputes the same link instead of the server having to keep it. Only the hash of the token and
- * the hash of the key are stored: reading the database gives neither. The key is a random value the
- * admin's own client made, so the token is as hard to guess as one the server draws itself.
+ * The link's token for an attempt: HMAC-SHA256 under the server-only link key of the invitation id
+ * and the attempt's key. A replay recomputes the same token, so the server keeps no copy of it. The
+ * strength is the server's (a 256-bit key the client never sees); the client's key only makes the
+ * token specific to the attempt, so a weak client key cannot weaken the link, and the id, which a
+ * roster reader can see, adds nothing an attacker can use.
  */
-function inviteTokenFor(key: string, inviteId: string): string {
-	return createHmac("sha256", key).update(`pdpp-invite-token-v1\0${inviteId}`).digest("base64url");
+function attemptToken(attempt: InviteAttempt, inviteId: string): string {
+	return createHmac("sha256", attempt.linkKey).update(`people-invite-v1\0${inviteId}\0${attempt.key}`).digest("base64url");
 }
 
 /**
- * Make an invitation. With an `idempotencyKey`, a second request from the same admin with the same
- * key and name returns the same invitation: same id, expiry and link, as the first answer would have
- * (the model Stripe uses: a replay returns the original result). A link that already reached
- * the admin keeps working. The unique index on (inviter, key hash) makes racing requests agree on
- * one row. The same key with another name is refused. Returns null when inviting is off or the
- * caller is not an active admin.
+ * Make an invitation. With an `attempt`, a second request from the same admin with the same key and
+ * name returns the same invitation: same id, expiry and link, as the first answer would have (a
+ * replay returns the original result). A link that already reached the admin keeps working. The
+ * unique index on (inviter, key hash) makes racing requests agree on one row. The same key with
+ * another name is refused. Returns null when inviting is off or the caller is not an active admin.
  */
 export async function createPeopleInvite(adminSubject: string, name: string): Promise<CreatedInvite | null>;
 export async function createPeopleInvite(
 	adminSubject: string,
 	name: string,
-	idempotencyKey: string | undefined,
+	attempt: InviteAttempt | undefined,
 ): Promise<CreatedInvite | { readonly reused: true } | null>;
 export async function createPeopleInvite(
 	adminSubject: string,
 	name: string,
-	idempotencyKey?: string,
+	attempt?: InviteAttempt,
 ): Promise<CreatedInvite | { readonly reused: true } | null> {
 	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
-	const token = idempotencyKey ? inviteTokenFor(idempotencyKey, inviteId) : randomBytes(32).toString("base64url");
-	const keyHash = idempotencyKey ? hashIdempotencyKey(idempotencyKey) : null;
+	const token = attempt ? attemptToken(attempt, inviteId) : randomBytes(32).toString("base64url");
+	const keyHash = attempt ? attemptKeyHash(attempt) : null;
 	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
+	const INVITER = `(SELECT person_id FROM people WHERE subject_id = ?)`;
 	if (keyHash) {
-		// A lapsed invitation from the same attempt would otherwise hold the key forever.
-		await run("DELETE FROM people_invites WHERE idempotency_key_hash = ? AND expires_at <= ?", [keyHash, nowSeconds()]);
+		// A lapsed invitation from this admin's own earlier attempt would otherwise hold the key forever.
+		await run(
+			`DELETE FROM people_invites WHERE idempotency_key_hash = ? AND expires_at <= ? AND inviter_id = ${INVITER}`,
+			[keyHash, nowSeconds(), adminSubject],
+		);
 	}
 	// Check the ownership mark and the actor's role in the write itself.
 	const changed = await run(
@@ -578,7 +591,7 @@ export async function createPeopleInvite(
 		[inviteId, hashInviteToken(token), name, expiresAt, keyHash, adminSubject],
 	);
 	if (changed === 1) return { id: inviteId, name, expiresAt, token };
-	if (!(idempotencyKey && keyHash)) return null;
+	if (!(attempt && keyHash)) return null;
 	const existing = await first<{ invite_id: string; name: string; expires_at: number | string }>(
 		`SELECT invite_id, name, expires_at FROM people_invites
 		 WHERE idempotency_key_hash = ? AND expires_at > ?
@@ -591,7 +604,7 @@ export async function createPeopleInvite(
 		id: existing.invite_id,
 		name,
 		expiresAt: Number(existing.expires_at),
-		token: inviteTokenFor(idempotencyKey, existing.invite_id),
+		token: attemptToken(attempt, existing.invite_id),
 	};
 }
 

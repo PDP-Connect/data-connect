@@ -82,3 +82,15 @@ test("instance identity: an unparseable file is an error and is left untouched",
     assert.equal(await readFile(file, "utf8"), "not json");
   });
 });
+
+test("a purpose key is derived from the identity file: 32 bytes, stable across loads, different per label and per install", async () => {
+  await withDir(async (dir) => {
+    const first = loadOrCreateInstanceIdentity(join(dir, "a"));
+    const key = first.deriveKey("pdpp/people-invite-link/v1");
+    assert.equal(key.length, 32);
+    assert.deepEqual(loadOrCreateInstanceIdentity(join(dir, "a")).deriveKey("pdpp/people-invite-link/v1"), key);
+    assert.notDeepEqual(first.deriveKey("pdpp/another-purpose/v1"), key);
+    assert.notDeepEqual(loadOrCreateInstanceIdentity(join(dir, "b")).deriveKey("pdpp/people-invite-link/v1"), key);
+    assert.throws(() => first.deriveKey(""), /label/u);
+  });
+});

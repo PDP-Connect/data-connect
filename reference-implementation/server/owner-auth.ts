@@ -2018,6 +2018,7 @@ export function createOwnerAuthPlaceholder({
       findPersonToSignIn,
       finishSignIn: (req, res, person) => finishOwnerSignIn(req, res, context, person),
       hasOutsideAddress,
+      instanceIdentity,
       loginRateLimiter,
       passwordMatches,
       ...(onPersonAccessChanged ? { onPersonAccessChanged } : {}),

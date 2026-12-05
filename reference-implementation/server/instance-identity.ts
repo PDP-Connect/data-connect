@@ -17,6 +17,7 @@ export const INSTANCE_PROOF_DOMAIN = "dataconnect-instance-proof-v1";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const FINGERPRINT_BYTES = 10;
+const KEY_DERIVATION_SALT = "pdpp-instance-key-derivation-v1";
 
 export interface InstanceIdentity {
   /** 32 raw bytes, base64url, no padding. */
@@ -25,6 +26,12 @@ export interface InstanceIdentity {
   readonly fingerprint: string;
   /** Ed25519 signature of `message`, base64url. */
   readonly sign: (message: string) => string;
+  /**
+   * 32 bytes for one named purpose, derived from the private key with HKDF-SHA256 and the label as
+   * its context, so a purpose key reveals neither the identity key nor another purpose's key. The
+   * identity file lives in the data directory, outside the database, and is made on first use.
+   */
+  readonly deriveKey: (label: string) => Buffer;
 }
 
 /** RFC 4648 base32 without padding. */
@@ -68,6 +75,11 @@ function fromPrivateKey(privateKey: crypto.KeyObject): InstanceIdentity {
     publicKey: raw.toString("base64url"),
     fingerprint: instanceFingerprint(raw),
     sign: (message) => crypto.sign(null, Buffer.from(message, "utf8"), privateKey).toString("base64url"),
+    deriveKey: (label) => {
+      if (!label) throw new Error("instance identity: a derived key needs a label");
+      const material = privateKey.export({ format: "der", type: "pkcs8" });
+      return Buffer.from(crypto.hkdfSync("sha256", material, KEY_DERIVATION_SALT, label, 32));
+    },
   };
 }
 

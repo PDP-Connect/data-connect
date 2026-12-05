@@ -9,9 +9,10 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
-import { type SoloOwnerWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: SoloOwnerWorld;
 let admin: string;
@@ -79,12 +80,29 @@ test("three racing requests with one key make one invitation and all return the 
 	assert.equal(await preview(tokenOf(bodies[0]?.link ?? "")), 200);
 });
 
-test("the stored row cannot give the link back: it holds a hash of the key and a hash of the token", async () => {
+test("a database leak alone gives neither the link nor a way to check a guessed key", async () => {
 	const rows = await sqlAll<Record<string, string | null>>("SELECT * FROM people_invites WHERE name = ?", ["Alex"]);
 	const stored = JSON.stringify(rows);
+	const link = await (await post("/owner/people/invites", { idempotencyKey: key, name: "Alex" })).json() as { id: string; link: string };
+	const token = tokenOf(link.link);
 	assert.ok(!stored.includes(key), "the key is not stored");
-	const link = await (await post("/owner/people/invites", { idempotencyKey: key, name: "Alex" })).json() as { link: string };
-	assert.ok(!stored.includes(tokenOf(link.link)), "the token is not stored");
+	assert.ok(!stored.includes(token), "the token is not stored");
+	// Everything a database reader has: the invitation id and the stored hashes. A guessed key must not
+	// reproduce them without the server's own key, so a weak key cannot be checked offline.
+	const guesses = [
+		createHash("sha256").update(key).digest("hex"),
+		createHash("sha256").update("pdpp-invite-key-v1\0").update(key).digest("hex"),
+		createHash("sha256").update(createHmac("sha256", key).update(`pdpp-invite-token-v1\0${link.id}`).digest("base64url")).digest("hex"),
+		createHash("sha256").update(createHmac("sha256", key).update(`people-invite-v1\0${link.id}`).digest("base64url")).digest("hex"),
+	];
+	for (const guess of guesses) assert.ok(!stored.includes(guess), "a hash computed from the key alone is not what is stored");
+});
+
+test("the link is 32 bytes of the server's own strength: it differs for another attempt key and another invitation", async () => {
+	const one = await (await post("/owner/people/invites", { idempotencyKey: "strength-one-0123456789abcdef0123456789", name: "S1" })).json() as { link: string };
+	const two = await (await post("/owner/people/invites", { idempotencyKey: "strength-two-0123456789abcdef0123456789", name: "S1" })).json() as { link: string };
+	assert.equal(Buffer.from(tokenOf(one.link), "base64url").length, 32);
+	assert.notEqual(tokenOf(one.link), tokenOf(two.link));
 });
 
 test("a key is for one name; another key, or none, makes another invitation", async () => {
@@ -102,4 +120,43 @@ test("a malformed key is refused", async () => {
 	const response = await post("/owner/people/invites", { idempotencyKey: "short", name: "Alex" });
 	assert.equal(response.status, 400);
 	assert.equal((await response.json() as { error: { code: string } }).error.code, "invalid_idempotency_key");
+});
+
+test("two admins using one key never touch each other's invitations, including an expired one", async () => {
+	const shared = "shared-0123456789abcdef0123456789abcdef";
+	const password = "a password specific to the second admin";
+	const made = await (await post("/owner/people/invites", { name: "Bo" })).json() as { link: string };
+	const accepted = await fetch(new URL("/owner/invite/accept", world.asUrl), {
+		body: JSON.stringify({ password, signInName: "bo", token: tokenOf(made.link) }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		method: "POST",
+	});
+	assert.equal(accepted.status, 201);
+	const roster = await (await fetch(new URL("/owner/people?view=management", world.asUrl), {
+		headers: { Accept: "application/json", Cookie: admin },
+	})).json() as { people: { id: string; signInName: string }[] };
+	const bo = roster.people.find((person) => person.signInName === "bo");
+	assert.ok(bo);
+	const promoted = await post(`/owner/people/${bo.id}/role`, { role: "admin" });
+	assert.equal(promoted.status, 204);
+	const boCookie = await signInAs(world.asUrl, "bo", password);
+	const asBo = (path: string, body: object) =>
+		fetch(new URL(path, world.asUrl), {
+			body: JSON.stringify(body),
+			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: boCookie },
+			method: "POST",
+		});
+
+	const mine = await (await post("/owner/people/invites", { idempotencyKey: shared, name: "Cy" })).json() as { id: string };
+	await sqlAll("UPDATE people_invites SET expires_at = ? WHERE invite_id = ? RETURNING invite_id", [1, mine.id]);
+	// The other admin uses the same key: their request must not remove the first admin's lapsed row.
+	const theirs = await asBo("/owner/people/invites", { idempotencyKey: shared, name: "Cy" });
+	assert.equal(theirs.status, 201);
+	const stillThere = await sqlAll("SELECT invite_id FROM people_invites WHERE invite_id = ?", [mine.id]);
+	assert.equal(stillThere.length, 1, "another admin's request leaves a lapsed invitation alone");
+	// The first admin trying again clears only their own lapsed row and makes a fresh invitation.
+	const again = await post("/owner/people/invites", { idempotencyKey: shared, name: "Cy" });
+	assert.equal(again.status, 201);
+	assert.equal((await sqlAll("SELECT invite_id FROM people_invites WHERE invite_id = ?", [mine.id])).length, 0);
+	assert.equal((await sqlAll("SELECT invite_id FROM people_invites WHERE name = ?", ["Cy"])).length, 2);
 });
