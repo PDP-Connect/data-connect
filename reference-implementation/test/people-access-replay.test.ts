@@ -141,7 +141,9 @@ test("every driven route behaves as its manifest entry says", (t) => {
 		else if (kind === "undriven") observed.undriven += 1;
 		else observed.clean += 1;
 	}
-	const tally = { ...observed, not_driven: open.cannotDrive, passed: problems.length === 0 };
+	// Requests that carried parameters or a body but none of A's ids: no unknown-id twin was made for them.
+	const controlMissing = [...observations].filter(([, seen]) => seen.controlMissing).map(([key]) => key).sort();
+	const tally = { ...observed, control_missing: controlMissing.length, not_driven: open.cannotDrive, passed: problems.length === 0 };
 	// What no marker or hash can certify: tables with no owner path, and ids both people hold.
 	const uncertified = {
 		sharedIds: seeded?.scope.sharedIds,
@@ -149,7 +151,7 @@ test("every driven route behaves as its manifest entry says", (t) => {
 		valuesKeptUnderBroadShapes: seeded?.scope.witnessed,
 	};
 	t.diagnostic(
-		`observed: ${tally.clean} clean, ${tally.known_red_leaks} known leaks, ${tally.new_leaks} new leaks, ${tally.undriven} undriven, ${tally.not_driven} not driven; UNCERTIFIED: ${uncertified.tablesWithNoOwnerPath?.length ?? "?"} tables with no owner path, ${uncertified.sharedIds?.length ?? "?"} shared ids`,
+		`observed: ${tally.clean} clean, ${tally.known_red_leaks} known leaks, ${tally.new_leaks} new leaks, ${tally.undriven} undriven, ${tally.not_driven} not driven, ${tally.control_missing} with no unknown-id twin; UNCERTIFIED: ${uncertified.tablesWithNoOwnerPath?.length ?? "?"} tables with no owner path, ${uncertified.sharedIds?.length ?? "?"} shared ids`,
 	);
 	if (process.env.PEOPLE_REPLAY_OUT)
 		writeFileSync(
@@ -158,6 +160,7 @@ test("every driven route behaves as its manifest entry says", (t) => {
 				{
 					...out,
 					_open: open,
+					_controlMissing: controlMissing,
 					_uncertified: uncertified,
 					_scope: {
 						ids: {
@@ -240,6 +243,7 @@ function observation(over: Partial<Observation>): Observation {
 		anonLeaked: [],
 		anonStatus: 200,
 		changedA: false,
+		changedRows: [],
 		leaked: [],
 		ownSaw: ["a"],
 		ownSawB: [],
@@ -315,6 +319,17 @@ test("a public route is clean only when its anonymous leg was observed, and a ch
 	const { anonStatus: _missing, ...noAnon } = observation({});
 	assert.equal(judge("public", key, noAnon).kind, "undriven");
 	assert.equal(judge("public", key, observation({})).kind, "public_clean");
+});
+
+test("a changing request is judged only with before and after evidence for A's rows, and a request with no unknown-id twin says so", () => {
+	const { changedRows: _none, ...noRows } = observation({});
+	// Without a row comparison a POST that answered nothing of A's proves nothing about writes.
+	assert.equal(judge("person", "AS POST /example", noRows).kind, "undriven");
+	assert.equal(judge("public", "AS POST /public-example", noRows).kind, "undriven");
+	// The same observation for a read does not need one.
+	assert.equal(judge("public", "AS GET /public-example", noRows).kind, "public_clean");
+	// A request that named none of A's ids is flagged, and what it found still counts.
+	assert.equal(judge("person", "AS GET /example", observation({ controlMissing: true, leaked: ["a"] })).kind, "leak");
 });
 
 test("a leg that was not observed makes only its own claim undriven: what the other legs saw still counts", () => {
