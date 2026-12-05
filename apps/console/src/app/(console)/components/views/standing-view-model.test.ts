@@ -1252,6 +1252,25 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
   assert.equal(home.reads,appReadsPhrase(app));
 });
+test("Home counts apps the way Apps does: client ids on one verified origin are one app, and a lookalike stays apart", async () => {
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const inputs = base({ grants: [grant("a", "Atlas")] });
+  const [template] = appsReadsOf(inputs).appRegistrations!;
+  const named = (client_id: string, client_name: string, verified: boolean) => ({
+    ...template!, client_id, client_name, return_host: "chatgpt.com", domain_control_verified: verified,
+    sources: template!.sources.map((row) => ({ ...row, grant_ids: [client_id], active_grant_ids: [client_id] })),
+  });
+  const appRegistrations = [
+    named("https://chatgpt.com/metadata/a", "ChatGPT", true),
+    named("https://chatgpt.com/metadata/b", "ChatGPT", true),
+    named("https://chatgpt.com/metadata/c", "ChatGPT", true),
+    named("cli_lookalike", "ChatGPT", false),
+  ];
+  const home = buildHomeViewModel(withApps(inputs, { appRegistrations }));
+  const apps = groupGrantAccessByApp(appRegistrations, NOW.getTime()).filter((app) => app.state === "reading");
+  assert.equal(apps.length, 2);
+  assert.equal(home.apps.length, apps.length);
+});
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
   for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
     const inputs = base({ grants: [grant("g", id)] });
@@ -1470,6 +1489,7 @@ test("Home and Apps show active service access and omit removed connections", as
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
   const { appReadsPhrase, appRowData } = await import("../../apps/app-rows.tsx");
   const { appSourceCount } = await import("../../apps/unused-apps.ts");
+  const { renderToStaticMarkup } = await import("react-dom/server");
   const inputs = base({ grants: [grant("a", "Atlas")] });
   const [registration] = appsReadsOf(inputs).appRegistrations ?? [];
   assert.ok(registration);
@@ -1484,7 +1504,8 @@ test("Home and Apps show active service access and omit removed connections", as
     const [home] = buildHomeViewModel(withApps(inputs, { projectedApps })).apps;
     assert.ok(app && home);
     assert.equal(home.reads, appReadsPhrase(app));
-    assert.ok(String(appRowData(app, { now: NOW.getTime() }).second).includes(home.reads));
+    const second = appRowData(app, { now: NOW.getTime() }).second;
+    assert.ok((typeof second === "string" ? second : renderToStaticMarkup(second as never)).includes(home.reads));
     assert.equal(home.lastRead, "2 hours ago");
     assert.equal(app.sourceAccess.length, 1);
     assert.equal(appSourceCount(app), 1);
