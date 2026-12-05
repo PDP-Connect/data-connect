@@ -121,7 +121,7 @@ test("expired invites are absent from the list and their tokens are refused", as
   assert.deepEqual(await expired.json(), await madeUp.json());
 });
 
-test("the preview says what the recovery kit unlocks: nothing without a credential key, the saved sign-ins with one, and the stored data too with a database key on SQLite", async () => {
+test("the preview says what the recovery kit unlocks: nothing without a credential key, unreadable for a key file that cannot be read, the saved sign-ins with one, and the stored data too with a database key on SQLite", async () => {
   const names = [CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV, DATABASE_ENCRYPTION_KEY_ENV];
   const saved = names.map((name) => [name, process.env[name]] as const);
   const { token } = await issue("Kit check");
@@ -142,8 +142,8 @@ test("the preview says what the recovery kit unlocks: nothing without a credenti
     assert.equal(await scope({}), "none");
     assert.equal(
       await scope({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
-      "none",
-      "an unreadable key file is a no kit, not an error",
+      "unreadable",
+      "an unreadable key file is not a missing key, and not an error",
     );
   } finally {
     for (const [name, value] of saved) {

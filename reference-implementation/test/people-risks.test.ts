@@ -2209,6 +2209,14 @@ test("A's live session token cannot open a stream for B", async () => {
 	assert.notEqual(response.status, 200, "B cannot attach A's live token");
 });
 
+test("B's request to A's live events path is refused", async () => {
+	const minted = await actAs(world, personActor(world, "A")).as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201);
+	const token = (minted.body as { events_path: string }).events_path.split("/")[3];
+	const reply = await asB().as(`/_ref/owner-live/${token}/events`);
+	assert.equal(reply.status, 401);
+});
+
 registerCompletenessCheck("people-risks.test.ts");
 
 // Last in the file: it spends the admin's sign-in attempt budget.

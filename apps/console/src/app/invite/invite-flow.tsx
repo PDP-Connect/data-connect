@@ -12,7 +12,7 @@ import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 
 const isKitScope = (value: unknown): value is KitScope =>
-  value === "none" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
+  value === "none" || value === "unreadable" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
 
 interface Invite {
   /** Seconds since the epoch, as the server sends it. */
@@ -47,11 +47,26 @@ function rememberedToken(): string {
     return "";
   }
 }
+/**
+ * The invite the tab sent to the sign-in service. The service's pages are the server's own, so the tab
+ * cannot see how that ends; it learns it from the next time this page asks and finds the person signed
+ * in. Until then the invite stays saved, so Back or a navigation that failed finds it again.
+ */
+const PROVIDER_SENT_KEY = "dataconnect-invite-provider-token";
+function sentToProvider(token?: string): string {
+  try {
+    if (token !== undefined) window.sessionStorage.setItem(PROVIDER_SENT_KEY, token);
+    return window.sessionStorage.getItem(PROVIDER_SENT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 /** Forget the saved invite; with `only`, just when the saved one is that token. */
 function forgetToken(only?: string) {
   try {
     if (only !== undefined && window.sessionStorage.getItem(TOKEN_KEY) !== only) return;
     window.sessionStorage.removeItem(TOKEN_KEY);
+    if (only === undefined || window.sessionStorage.getItem(PROVIDER_SENT_KEY) === only) window.sessionStorage.removeItem(PROVIDER_SENT_KEY);
   } catch {
     // Nothing was kept.
   }
@@ -178,11 +193,15 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   return { kind: "intro", invite: { name, invitedBy, expiresAt, kit: recoveryKit } };
 }
 
-/** Ask the server about a token, then keep it for a refresh unless the server says it is unavailable. */
+/**
+ * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable.
+ * A person who is signed in after this tab sent that token to the sign-in service has joined with it,
+ * so that token ends too; a signed-in person who sent nothing keeps it (an admin trying their own link).
+ */
 async function previewAndRemember(token: string, signal?: AbortSignal): Promise<PreviewScreen> {
   const result = await previewInvite(token, signal);
   if (token && !signal?.aborted) {
-    if (result.kind === "unavailable") forgetToken(token);
+    if (result.kind === "unavailable" || (result.kind === "signed-in" && sentToProvider() === token)) forgetToken(token);
     else rememberToken(token);
   }
   return result;
@@ -408,7 +427,7 @@ export function InviteFlow() {
         >
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
-              <form action="/owner/provider/invite" method="post" onSubmit={() => forgetToken(token.current)}>
+              <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token.current)}>
                 <input name="_csrf" type="hidden" value={provider.csrfToken} />
                 <input name="token" type="hidden" value={token.current} />
                 <button className={buttonClass({ tone: "filled" })} type="submit">

@@ -154,9 +154,9 @@ test("one rule says what the kit holds, what it unlocks, and whether the exporte
   }
 })
 
-test("an unreadable credential key file means no kit can be exported, without throwing", () => {
+test("an unreadable credential key file is told apart from no key, and does not throw", () => {
   const env = { [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", ...{ [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" } }
-  assert.equal(recoveryKitScope(env, () => "sqlite"), "none")
+  assert.equal(recoveryKitScope(env, () => "sqlite"), "unreadable")
   assert.throws(() => createServerRecoveryKitExporter({ env, getStorageBackend: () => "sqlite" }).exportCode())
 })
 
