@@ -8,6 +8,7 @@ import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
 import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
 import { LiveProvider } from "./components/live-provider.tsx";
+import { PasswordWindowScrim } from "./components/password-window-scrim.tsx";
 import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
 import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
 
@@ -36,6 +37,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     <DashboardPaletteProvider>
       <AskNavProvider enabled={isAskEnabled()}>
         <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+        <PasswordWindowScrim />
       </AskNavProvider>
     </DashboardPaletteProvider>
   );

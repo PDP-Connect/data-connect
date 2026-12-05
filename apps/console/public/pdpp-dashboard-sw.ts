@@ -148,6 +148,7 @@ const PDPP_LEGACY_URL_PREFIXES: readonly (readonly [string, string])[] = [
 ];
 const PDPP_URL_PATH_END = /[?#]/;
 const PDPP_ENCODED_SEPARATORS = /%(?:2f|5c)/i;
+const PDPP_GRANT_REVOKE_PATH = /^\/grants\/[^/]+\/revoke$/;
 
 function pdppPathOf(url: string): string {
   return url.split(PDPP_URL_PATH_END, 1)[0] ?? "";
@@ -155,7 +156,7 @@ function pdppPathOf(url: string): string {
 
 function pdppCurrentDashboardPath(path: string): string {
   // `/grants/<id>/revoke` is the server's protocol address, not a page, so it is not carried over.
-  if (path.endsWith("/revoke")) {
+  if (PDPP_GRANT_REVOKE_PATH.test(path)) {
     return path;
   }
   for (const [legacy, current] of PDPP_LEGACY_URL_PREFIXES) {
