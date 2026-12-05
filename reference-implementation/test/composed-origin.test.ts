@@ -674,10 +674,14 @@ test("composed browser origin carries metadata, owner session, console, device f
     assert.ok(ownerCookieLookup, "owner login should issue a session cookie");
     assert.ok(ownerCookieLookup.startsWith("pdpp_owner_session="), "owner login should issue a session cookie");
     const ownerCookie = ownerCookieLookup;
+    // A browser that signed in holds both cookies: the session and the CSRF token it was given at the login
+    // page. The console draws a signed-in page on the server only when the browser holds the CSRF token the
+    // server read returns, so the pages the journey opens as the browser send both.
+    const browserCookies = `${ownerCookie}; ${csrfCookie}`;
 
     const consoleResp = await fetch(`${webOrigin}/`, {
       headers: {
-        Cookie: ownerCookie,
+        Cookie: browserCookies,
       } satisfies Record<string, string>,
     });
     assert.equal(consoleResp.status, 200);
@@ -721,7 +725,7 @@ test("composed browser origin carries metadata, owner session, console, device f
       }
     );
     const exploreResp = await fetch(`${webOrigin}/explore`, {
-      headers: { Accept: "text/html", Cookie: ownerCookie },
+      headers: { Accept: "text/html", Cookie: browserCookies },
     });
     assert.equal(exploreResp.status, 200);
     const exploreHtml = await exploreResp.text();
@@ -742,7 +746,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     const [workDetailHref] = emittedHrefsForPath(exploreHtml, webOrigin, workDetailPath);
     assert.ok(workDetailHref, "Explore should emit the work record href that the journey follows");
     const detailResp = await fetch(new URL(workDetailHref, webOrigin), {
-      headers: { Accept: "text/html", Cookie: ownerCookie },
+      headers: { Accept: "text/html", Cookie: browserCookies },
     });
     assert.equal(detailResp.status, 200);
     const detailHtml = await detailResp.text();
