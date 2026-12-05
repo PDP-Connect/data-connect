@@ -132,17 +132,42 @@ function syncDirectory(dir: string): void {
   }
 }
 
+/** Flush an existing file's contents. */
+function syncFile(file: string): void {
+  const handle = fs.openSync(file, "r");
+  try {
+    fs.fsyncSync(handle);
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+/**
+ * Read an identity that is already visible under its name, and make it durable before returning it.
+ * Another start-up may have made the name a moment ago and not yet flushed its directory; the database
+ * records the fingerprint of whatever this returns, so every process that hands out a visible identity
+ * flushes the file and the directory itself first. A pin must never outlive the identity it names.
+ */
+function readDurable(dataDir: string, file: string): crypto.KeyObject | null {
+  const key = readExisting(file);
+  if (!key) return null;
+  syncFile(file);
+  syncDirectory(dataDir);
+  return key;
+}
+
 /**
  * Loads the identity from `<dataDir>/instance-identity.json`, creating it on
  * first use. A file that exists but does not parse is an error: replacing it
  * would silently change the server's identity for every attached desktop.
+ * What it returns is on disk, name included: the caller records its fingerprint in the database.
  */
 export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity {
   const file = path.join(dataDir, INSTANCE_IDENTITY_FILE);
-  const existing = readExisting(file);
+  const existing = readDurable(dataDir, file);
   if (existing) return fromPrivateKey(existing);
 
-  fs.mkdirSync(dataDir, { recursive: true });
+  const madeFolder = fs.mkdirSync(dataDir, { recursive: true });
   const { privateKey } = crypto.generateKeyPairSync("ed25519");
   const body = JSON.stringify({
     version: 1,
@@ -165,13 +190,24 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
     fs.linkSync(temp, file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const winner = readExisting(file);
+    // Another start-up won the name. It may not have flushed the directory yet, so this one does.
+    const winner = readDurable(dataDir, file);
     if (winner) return fromPrivateKey(winner);
     throw error;
   } finally {
     fs.rmSync(temp, { force: true });
   }
   syncDirectory(dataDir);
+  // Folders made just now are new entries in their parents, up to the first one this call made.
+  if (madeFolder !== undefined) {
+    for (let dir = dataDir; ; ) {
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      syncDirectory(parent);
+      if (parent === path.dirname(madeFolder)) break;
+      dir = parent;
+    }
+  }
   return fromPrivateKey(privateKey);
 }
 

@@ -232,3 +232,96 @@ test("a new identity file is flushed to disk, then given its name, then its dire
 		fs.rmSync(dir, { force: true, recursive: true });
 	}
 });
+
+/**
+ * The database records the fingerprint of whatever identity a start-up returns. Risk: a second start-up
+ * sees the file the first one has just named, returns its fingerprint, and saves the pin before the first
+ * has flushed the directory; a crash then leaves a durable pin and no durable file. Oracle: the order of
+ * flushes and returns, with the first start-up held at the moment before its own directory flush.
+ */
+function holdCreatorBeforeDirectoryFlush(otherStartUp: () => void): { events: string[]; restore: () => void } {
+	const events: string[] = [];
+	let who = "creator";
+	let held = false;
+	const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
+		const kind = fs.fstatSync(fd).isDirectory() ? "directory" : "file";
+		events.push(`${who} fsync ${kind}`);
+		if (who === "creator" && kind === "directory" && !held) {
+			held = true;
+			who = "second";
+			try {
+				otherStartUp();
+				events.push("second returned");
+			} finally {
+				who = "creator";
+			}
+		}
+	});
+	return { events, restore: () => fsync.mock.restore() };
+}
+
+test("a start-up that sees a file another start-up has just named flushes the directory before it returns", () => {
+	const dir = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-race-"));
+	let secondFingerprint = "";
+	const held = holdCreatorBeforeDirectoryFlush(() => {
+		secondFingerprint = loadOrCreateInstanceIdentity(dir).fingerprint;
+	});
+	try {
+		const creator = loadOrCreateInstanceIdentity(dir);
+		assert.equal(secondFingerprint, creator.fingerprint, "both start-ups got the same identity");
+		const second = held.events.slice(held.events.indexOf("second fsync file"));
+		assert.deepEqual(second.slice(0, 3), ["second fsync file", "second fsync directory", "second returned"], "the second flushed before it returned");
+		assert.ok(held.events.indexOf("second fsync directory") < held.events.indexOf("second returned"));
+	} finally {
+		held.restore();
+		fs.rmSync(dir, { force: true, recursive: true });
+	}
+});
+
+test("a start-up that loses the race for the name flushes the directory before it returns the winner's identity", () => {
+	const dir = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-race-"));
+	const events: string[] = [];
+	let who = "loser";
+	const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
+		events.push(`${who} fsync ${fs.fstatSync(fd).isDirectory() ? "directory" : "file"}`);
+	});
+	let winnerFingerprint = "";
+	const link = mock.method(fs, "linkSync", (existing: fs.PathLike, target: fs.PathLike) => {
+		link.mock.restore();
+		// The winner names the file first, and has not flushed anything more than its staged file when the loser looks.
+		who = "winner";
+		winnerFingerprint = loadOrCreateInstanceIdentity(dir).fingerprint;
+		who = "loser";
+		events.push("loser link");
+		fs.linkSync(existing, target); // fails: the name is taken
+	});
+	try {
+		const loser = loadOrCreateInstanceIdentity(dir);
+		assert.equal(loser.fingerprint, winnerFingerprint);
+		const after = events.slice(events.indexOf("loser link") + 1);
+		assert.deepEqual(after, ["loser fsync file", "loser fsync directory"], "the loser flushed the file and directory itself");
+	} finally {
+		fsync.mock.restore();
+		link.mock.restore();
+		fs.rmSync(dir, { force: true, recursive: true });
+	}
+});
+
+test("a folder the start-up made is flushed into its parent", () => {
+	const parent = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-parent-"));
+	const dir = join(parent, "made", "here");
+	const synced: string[] = [];
+	const realOpen = fs.openSync;
+	const open = mock.method(fs, "openSync", (target: fs.PathLike, flags: fs.OpenMode = "r", mode?: fs.Mode | null) => {
+		const handle = realOpen(target, flags, mode);
+		if (flags === "r") synced.push(String(target));
+		return handle;
+	});
+	try {
+		loadOrCreateInstanceIdentity(dir);
+		for (const folder of [dir, join(parent, "made"), parent]) assert.ok(synced.includes(folder), `${folder} was flushed`);
+	} finally {
+		open.mock.restore();
+		fs.rmSync(parent, { force: true, recursive: true });
+	}
+});
