@@ -1622,8 +1622,8 @@
 					"name": "a pairing code belongs to the person who made it",
 					"asserts": [
 						"redeemed.status, 200",
-						"!idsNew.has(row.id)",
-						"!idsViaB.has(row.id)"
+						"!idsOfB.some((id) => idsNew.has(id))",
+						"!bOwn.some((row) => idsViaB.has(row.id))"
 					]
 				}
 			]
