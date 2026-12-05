@@ -54,5 +54,7 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
 export const serviceName = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "the service";
 /** The way's name in the list, or null when this console has no words for it. */
 export const wayTitle = (providerId: string): string | null => WAY_TEXT[providerId]?.title ?? null;
+/** The way's name where a capital starts it (a heading, the start of a sentence). A way with no text of ours is "The service". */
+export const serviceHeading = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "The service";
 /** Who may read what passes through, as the subject of a sentence. */
-export const readerName = (providerId: string): string => WAY_TEXT[providerId]?.reader ?? serviceName(providerId);
+export const readerName = (providerId: string): string => WAY_TEXT[providerId]?.reader ?? serviceHeading(providerId);

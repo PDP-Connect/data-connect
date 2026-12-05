@@ -388,7 +388,7 @@ test("the turn-on card shows unreadable route and step disclosures, open, above 
         // One line per kind above the button, in the approved order.
         words: [
           /People who open the address must sign in with your password\. Apps also need your permission\./,
-          /Workshop can see what passes through\./,
+          /The service can see what passes through\./,
           /Free\. The address stays the same and stays on while DataConnect runs\./,
         ],
         // Every other classified line moved into Details, one click below the button.
