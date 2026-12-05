@@ -173,6 +173,8 @@ const malformedListings: Array<[string, unknown]> = [
   ["a matching row has an empty instance_id", { data: [{ connection_id: "cin_stored", instance_id: "" }] }],
   ["a matching row has a whitespace-only instance_id", { data: [{ connection_id: "cin_stored", instance_id: "   " }] }],
   ["a matching row has a tab-and-newline instance_id", { data: [{ connection_id: "cin_stored", instance_id: "\t\n" }] }],
+  ["a matching row has an instance_id with leading whitespace", { data: [{ connection_id: "cin_stored", instance_id: " inst_handle" }] }],
+  ["a matching row has an instance_id with trailing whitespace", { data: [{ connection_id: "cin_stored", instance_id: "inst_handle\n" }] }],
   ["the body is an array", [{ connection_id: "cin_stored", instance_id: "inst_handle" }]],
 ];
 

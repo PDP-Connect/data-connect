@@ -512,7 +512,8 @@ async function lookupOwnerInstanceHandle(connectorId: string, connectionId: stri
   for (const row of rows) {
     if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
       const handle = (row as { instance_id?: unknown }).instance_id;
-      if (typeof handle === "string" && handle.trim() !== "") {
+      // A handle is an opaque id the server issued; one with surrounding whitespace is malformed, not something to trim.
+      if (typeof handle === "string" && handle !== "" && handle === handle.trim()) {
         return handle;
       }
     }

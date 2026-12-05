@@ -6,6 +6,7 @@ import {
 	type ValidatedPairwiseInstanceBindings,
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
+import type { ResponseRecord } from "./records.ts";
 
 type IdentityError = Error & { code: string; param?: string };
 
@@ -433,32 +434,36 @@ const INTERNAL_SELECTOR_KEYS = [
 	"connector_instance_id",
 ] as const;
 
-/** The top-level members of a record the protocol defines and that carry no identity; they pass as they are. */
-const PROTOCOL_ENVELOPE_FIELDS: ReadonlySet<string> = new Set([
-	"data",
-	"deleted",
-	"deleted_at",
-	"display_name",
-	"emitted_at",
-	"id",
-	"object",
-	"record_json_bytes",
-	"removal",
-	"stream",
-]);
+/**
+ * What a record read does with each top-level member of the stored envelope. The answer is deny-by-default: it is
+ * built from the members classified here and nothing else, so a field a producer adds that this code has not
+ * classified never reaches the app. The table is keyed by the envelope type, so adding a member to the type fails
+ * the compiler until someone decides which of the three it is:
+ *   pass    the protocol's own member, carrying no identity; copied as it is (`data` is the application's, never inspected)
+ *   rebuild links, meta, expanded and instance_id are rebuilt from validated parts and the public handle
+ *   drop    the stored selectors; the app is given the handle instead
+ */
+const ENVELOPE_MEMBERS = {
+	connection_id: "drop",
+	connector_instance_id: "drop",
+	data: "pass",
+	deleted: "pass",
+	deleted_at: "pass",
+	display_name: "pass",
+	emitted_at: "pass",
+	expanded: "rebuild",
+	id: "pass",
+	instance_id: "rebuild",
+	links: "rebuild",
+	meta: "rebuild",
+	object: "pass",
+	record_json_bytes: "pass",
+	removal: "pass",
+	stream: "pass",
+} as const satisfies Record<keyof ResponseRecord | "links", "pass" | "rebuild" | "drop">;
 
-/** Whether a name, or anything inside the value, holds the stored id (in any decoded form) or is a stored selector key. */
-function holdsStoredIdOrSelector(name: string, value: unknown, internalId: string): boolean {
-	if (holdsStoredId(name, internalId)) return true;
-	if (typeof value === "string") return holdsStoredId(value, internalId);
-	if (Array.isArray(value)) return value.some((item) => holdsStoredIdOrSelector("", item, internalId));
-	if (value && typeof value === "object") {
-		return Object.entries(value as Record<string, unknown>).some(
-			([key, item]) =>
-				(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) || holdsStoredIdOrSelector(key, item, internalId),
-		);
-	}
-	return false;
+function envelopeMember(key: string): "pass" | "rebuild" | "drop" {
+	return Object.hasOwn(ENVELOPE_MEMBERS, key) ? ENVELOPE_MEMBERS[key as keyof typeof ENVELOPE_MEMBERS] : "drop";
 }
 
 /** Project record envelopes and expanded children without changing application data. */
@@ -510,14 +515,12 @@ export function projectPairwiseDetailRecord(
 			"Stored record envelope names a different instance",
 		);
 	}
-	// The envelope is rebuilt field by field, never spread whole. A field the protocol defines passes as it is (`data`
-	// is the application's own and is never inspected); links, meta and expanded are rebuilt from validated parts; the
-	// selector fields are dropped; and a field this code does not know, such as one a producer adds later, is kept only
-	// if neither its name nor anything inside it holds the stored id or a selector key.
+	// The envelope is built from the classified members only (see ENVELOPE_MEMBERS): anything else on the stored
+	// record, including a field a producer adds later, is left out.
 	const entries: Array<[string, unknown]> = [];
 	for (const [key, item] of Object.entries(record)) {
 		// An absent value (an own key holding undefined) is not serialized, so there is nothing to project.
-		if (item === undefined || (INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) || key === "instance_id") continue;
+		if (item === undefined || envelopeMember(key) === "drop") continue;
 		if (key === "links") {
 			entries.push([key, publicProtocolLinks(item, handle, internalId)]);
 		} else if (key === "meta") {
@@ -525,9 +528,7 @@ export function projectPairwiseDetailRecord(
 			if (meta !== undefined) entries.push([key, meta]);
 		} else if (key === "expanded") {
 			entries.push([key, projectExpandedRelations(item, readMap, internalId)]);
-		} else if (PROTOCOL_ENVELOPE_FIELDS.has(key)) {
-			entries.push([key, item]);
-		} else if (!holdsStoredIdOrSelector(key, item, internalId)) {
+		} else if (key !== "instance_id") {
 			entries.push([key, item]);
 		}
 	}
@@ -550,6 +551,9 @@ function projectExpandedRelations(expanded: unknown, readMap: PairwiseReadMap, i
 	// Built as entries, as before, so a relation named "__proto__" stays an own property.
 	const relations: Array<[string, unknown]> = [];
 	for (const [name, relation] of Object.entries(expanded as Record<string, unknown>)) {
+		// A relation name is protocol-owned (it comes from the manifest), so one that holds the stored id is not a
+		// relation of this record: it is dropped, as a link name is.
+		if (holdsStoredId(name, internalId)) continue;
 		if (relation === null) {
 			relations.push([name, null]);
 		} else if (
