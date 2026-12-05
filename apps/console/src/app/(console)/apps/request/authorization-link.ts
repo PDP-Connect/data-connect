@@ -1,9 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// Only a dotted IPv4 address in 127.0.0.0/8 counts. A name such as "127.example.com" merely starts with "127.".
+// The URL parser has already written any other IPv4 spelling (127.1, 0x7f.1) in this dotted form.
+const LOOPBACK_IPV4 = /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/u;
+
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host === "::1" || host.startsWith("127.");
+  return host === "localhost" || host === "::1" || LOOPBACK_IPV4.test(host);
 }
 
 /**

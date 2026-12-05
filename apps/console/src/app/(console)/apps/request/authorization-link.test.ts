@@ -43,3 +43,14 @@ test("plain http is a link only on this computer", () => {
   assert.equal(stagedConsentHref("http://[::1]:7662", REQUEST), `http://[::1]:7662/consent?request_uri=${encodeURIComponent(REQUEST)}`);
   assert.equal(stagedConsentHref("http://as.example.test", REQUEST), null);
 });
+
+// Risk: a host name that only starts with "127." (a name anyone can register) counted as this computer, so a plain
+// http link to another machine was offered. Oracle: only 127.0.0.0/8 addresses, "localhost" and ::1 qualify.
+test("a host name that only begins with 127. is not this computer", () => {
+  for (const origin of ["http://127.example.com", "http://127.0.0.1.example.com", "http://127.0.0.1.nip.io:7662", "http://127.evil.test"]) {
+    assert.equal(stagedConsentHref(origin, REQUEST), null, origin);
+  }
+  assert.equal(stagedConsentHref("http://127.0.0.2:7662", REQUEST), `http://127.0.0.2:7662/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.equal(stagedConsentHref("http://127.1:7662", REQUEST), `http://127.0.0.1:7662/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.equal(stagedConsentHref("http://128.0.0.1:7662", REQUEST), null);
+});
