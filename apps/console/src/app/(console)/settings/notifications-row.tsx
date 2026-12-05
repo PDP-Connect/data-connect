@@ -34,11 +34,15 @@ export interface NotificationEnvironment {
 /** How long to wait for the subscription before saying the answer is unknown. */
 export const NOTIFICATION_CHECK_LIMIT_MS = 5000;
 
-export async function checkNotifications(env: NotificationEnvironment, limitMs = NOTIFICATION_CHECK_LIMIT_MS): Promise<Check> {
+/** `signal` ends the wait at once (the row went away): no timer outlives it. */
+export async function checkNotifications(env: NotificationEnvironment, limitMs = NOTIFICATION_CHECK_LIMIT_MS, signal?: AbortSignal): Promise<Check> {
   if (!env.secure) return "insecure";
   if (!env.supported) return "unavailable";
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<Check>(resolve => { timer = setTimeout(() => resolve("unknown"), limitMs); });
+  const limit = new Promise<Check>(resolve => {
+    timer = setTimeout(() => resolve("unknown"), limitMs);
+    signal?.addEventListener("abort", () => resolve("unknown"), { once: true });
+  });
   const answer = env.subscribed().then<Check, Check>(on => (on && env.granted() ? "on" : "off"), () => "failed");
   try { return await Promise.race([answer, limit]); } finally { clearTimeout(timer); }
 }
@@ -58,9 +62,9 @@ export function NotificationsRow({ practice = false }: { practice?: boolean }) {
   const desktop = useDesktopWebview();
   useEffect(() => {
     if (practice) return;
-    let active = true;
-    void checkNotifications(pageEnvironment()).then(result => { if (active) setCheck(result); });
-    return () => { active = false; };
+    const abort = new AbortController();
+    void checkNotifications(pageEnvironment(), NOTIFICATION_CHECK_LIMIT_MS, abort.signal).then(result => { if (!abort.signal.aborted) setCheck(result); });
+    return () => { abort.abort(); };
   }, [practice, attempt]);
   const shown: Check = practice ? "off" : check;
   const tryAgain = () => { setCheck("checking"); setAttempt(count => count + 1); };

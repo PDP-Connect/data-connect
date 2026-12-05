@@ -4071,7 +4071,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     if (!list) return;
     event.preventDefault();
     list.scrollIntoView?.({ block: "start" });
-    const choice = sourceBoxes().find((box) => !box.disabled && !box.closest("[hidden]"));
+    // Not a choice inside a disabled fieldset (:disabled), nor one that is hidden or collapsed.
+    const choice = sourceBoxes().find((box) => box.matches(":not(:disabled)") && (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")));
     (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
   };
   const showNeedsSource = () => {

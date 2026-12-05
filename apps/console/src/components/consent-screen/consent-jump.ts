@@ -16,8 +16,10 @@ export function jumpToSourceList(event: { preventDefault(): void }, listId: stri
   }
   event.preventDefault();
   list.scrollIntoView({ block: "start" });
-  const choice = Array.from(list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(
-    (box) => !box.disabled && !box.closest("[hidden]"),
+  // `:not(:disabled)` also skips a choice inside a disabled fieldset; `checkVisibility` skips one that is
+  // hidden or collapsed (jsdom has none, so it falls back to the `hidden` attribute).
+  const choice = Array.from(list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')).find(
+    (box) => (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")),
   );
   (choice ?? list).focus({ preventScroll: true });
 }

@@ -73,3 +73,10 @@ test("a check that never settles shows an unknown state with a way to try again,
     assert.equal([...container.querySelectorAll('button')].some(button => button.textContent === 'Try again'), false);
   } finally { globalThis.setTimeout = realSetTimeout; await act(async () => root.unmount()); dom.window.close(); }
 });
+
+test("a check stops waiting the moment the row goes away", async () => {
+  const controller = new AbortController();
+  const waiting = checkNotifications(usable({ subscribed: () => new Promise<boolean>(() => undefined) }), 60_000, controller.signal);
+  controller.abort();
+  assert.equal(await waiting, "unknown", "ended by the abort, not by the 60 second limit");
+});

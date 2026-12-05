@@ -47,3 +47,10 @@ test("with no list on the page, the click is left alone and the link keeps its j
   assert.equal(scrolled.length, 0);
   assert.equal(document.activeElement, document.body);
 });
+
+test("a source inside a disabled fieldset is not a place to focus", () => {
+  const { document, click } = page(`${hint}<section id="list" tabindex="-1">
+    <fieldset disabled><input type="checkbox" id="a" /></fieldset><input type="checkbox" id="b" /></section>`);
+  click();
+  assert.equal(document.activeElement?.id, "b");
+});
