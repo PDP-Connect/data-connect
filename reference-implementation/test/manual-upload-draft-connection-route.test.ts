@@ -960,9 +960,10 @@ test("a roughly 200 MiB WhatsApp .txt upload streams to disk and validates succe
 
     const targetBytes = 200 * 1024 * 1024; // Exercise a large streamed body without a multi-GiB fixture.
     const oneMessage =
-      "[6/5/24, 9:15:22 AM] Alice: Hello there, this is a realistically-sized conversational message for the test.\n";
-    const chunkText = oneMessage.repeat(1000); // ~120 KB per chunk
-    const chunkBytes = Buffer.byteLength(chunkText, "utf8");
+      `[6/5/24, 9:15:22 AM] Alice: ${"Hello there, this is a realistically-sized conversational message for the test. ".repeat(48)}\n`;
+    // Keep the same 200 MiB HTTP stream, but validate about 55,000 longer messages instead of 1.7 million short ones.
+    const chunkBuffer = Buffer.from(oneMessage.repeat(256), "utf8");
+    const chunkBytes = chunkBuffer.byteLength;
     let sent = 0;
     const bodyStream = new ReadableStream({
       pull(controller) {
@@ -970,7 +971,7 @@ test("a roughly 200 MiB WhatsApp .txt upload streams to disk and validates succe
           controller.close();
           return;
         }
-        controller.enqueue(Buffer.from(chunkText, "utf8"));
+        controller.enqueue(chunkBuffer);
         sent += chunkBytes;
       },
     });

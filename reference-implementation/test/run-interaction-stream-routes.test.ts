@@ -137,6 +137,7 @@ interface StartServerOptions {
     setTimeout: (callback: () => void, delayMs: number) => unknown;
   };
   onInteractionPending?: (pending: PendingInteractionProjection) => void;
+  onAssistanceRequestRecordedForTest?: (input: { runId: string; assistanceRequestId: string }) => void;
   makeStreamingBrowserSessionId?: (() => string) | undefined;
   nekoProxyAutoLogin?: unknown;
   nekoWindowSettleProbe?: (endpoint: string) => Promise<unknown>;
@@ -437,12 +438,20 @@ interface PendingInteractionEvent extends TimelineEvent {
 
 const pendingInteractions = new Map<string, PendingInteractionProjection>();
 const pendingInteractionWaiters = new Map<string, Set<(pending: PendingInteractionProjection) => void>>();
+const assistanceRequestIds = new Map<string, string>();
+const assistanceRequestWaiters = new Map<string, Set<(assistanceRequestId: string) => void>>();
 const serversByAsUrl = new Map<string, ClosableServer>();
 
 function observePendingInteraction(pending: PendingInteractionProjection): void {
   pendingInteractions.set(pending.run_id, pending);
   for (const resolve of pendingInteractionWaiters.get(pending.run_id) ?? []) resolve(pending);
   pendingInteractionWaiters.delete(pending.run_id);
+}
+
+function observeAssistanceRequest(input: { runId: string; assistanceRequestId: string }): void {
+  assistanceRequestIds.set(input.runId, input.assistanceRequestId);
+  for (const resolve of assistanceRequestWaiters.get(input.runId) ?? []) resolve(input.assistanceRequestId);
+  assistanceRequestWaiters.delete(input.runId);
 }
 
 function waitForPendingInteractionSignal(runId: string, timeoutMs = 5_000): Promise<PendingInteractionProjection> {
@@ -490,16 +499,41 @@ async function waitForPendingInteraction(
 }
 
 async function waitForAssistanceRequest(asUrl: string, runId: string, timeoutMs = 5000): Promise<TimelineEvent> {
-  const signaled = await waitForPendingInteractionSignal(runId, timeoutMs);
+  const assistanceRequestId = await new Promise<string>((resolve, reject) => {
+    const existing = assistanceRequestIds.get(runId);
+    if (existing) {
+      resolve(existing);
+      return;
+    }
+    const waiters = assistanceRequestWaiters.get(runId) ?? new Set();
+    let timer: NodeJS.Timeout;
+    const onAssistanceRequest = (id: string) => {
+      clearTimeout(timer);
+      waiters.delete(onAssistanceRequest);
+      if (waiters.size === 0) assistanceRequestWaiters.delete(runId);
+      resolve(id);
+    };
+    timer = setTimeout(() => {
+      waiters.delete(onAssistanceRequest);
+      if (waiters.size === 0) assistanceRequestWaiters.delete(runId);
+      reject(new Error(`no recorded assistance-request event for run ${runId} within ${timeoutMs}ms`));
+    }, timeoutMs);
+    waiters.add(onAssistanceRequest);
+    assistanceRequestWaiters.set(runId, waiters);
+    const raced = assistanceRequestIds.get(runId);
+    if (raced) onAssistanceRequest(raced);
+  });
   const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
   const timeline = body as Partial<TimelineBody> | null;
-  const requested = timeline?.data?.find((event) =>
-    event.event_type === "run.assistance_requested" && event.interaction_id === signaled.interaction_id
-  );
+  const requested = timeline?.data?.find((event) => {
+    if (event.event_type !== "run.assistance_requested") return false;
+    const data = event.data as Record<string, unknown> | undefined;
+    return event.interaction_id === assistanceRequestId || data?.assistance_request_id === assistanceRequestId;
+  });
   if (requested) {
     return requested;
   }
-  throw new Error(`run ${runId} emitted a pending-interaction signal without its assistance timeline event`);
+  throw new Error(`run ${runId} recorded assistance request ${assistanceRequestId} without its timeline event`);
 }
 
 async function waitForRunTerminal(asUrl: string, runId: string): Promise<TimelineBody> {
@@ -942,6 +976,7 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
       : buildManualActionConnector(tmpDir, harnessOptions);
   const companions: HarnessCompanionRecord[] = [];
   const observedPendingRunIds = new Set<string>();
+  const observedAssistanceRunIds = new Set<string>();
   const streamingCompanionFactory = ({
     browser_session_id,
     run_id,
@@ -977,6 +1012,10 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
     onInteractionPending: (pending: PendingInteractionProjection) => {
       observedPendingRunIds.add(pending.run_id);
       observePendingInteraction(pending);
+    },
+    onAssistanceRequestRecordedForTest: (input) => {
+      observedAssistanceRunIds.add(input.runId);
+      observeAssistanceRequest(input);
     },
     ...(harnessOptions.ownerAuthPassword ? { ownerAuthPassword: harnessOptions.ownerAuthPassword } : {}),
     nekoWindowSettleProbe:
@@ -1035,6 +1074,10 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
         for (const runId of observedPendingRunIds) {
           pendingInteractions.delete(runId);
           pendingInteractionWaiters.delete(runId);
+        }
+        for (const runId of observedAssistanceRunIds) {
+          assistanceRequestIds.delete(runId);
+          assistanceRequestWaiters.delete(runId);
         }
         __resetControllerInteractionStateForTests();
         rmSync(tmpDir, { force: true, recursive: true });
@@ -3596,6 +3639,7 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
     signalAllAcks = resolve;
   });
   const companionRef: { current: MockCompanion | null } = { current: null };
+  const observedPendingRunIds = new Set<string>();
   const failingFactory = ({ browser_session_id }: { browser_session_id: string }): MockCompanion => {
     const base = createMockCompanion({ browser_session_id });
     let frameCount = 0;
@@ -3627,6 +3671,10 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
       connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
       connectorPathResolver: () => connectorPath,
       dbPath: ":memory:",
+      onInteractionPending: (pending) => {
+        observedPendingRunIds.add(pending.run_id);
+        observePendingInteraction(pending);
+      },
       quiet: true,
       rsPort: 0,
       streamingCompanionFactory: failingFactory,
@@ -3707,6 +3755,10 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
       }
       await cancelRun(asUrl, started.run_id, pending.interaction_id);
     } finally {
+      for (const runId of observedPendingRunIds) {
+        pendingInteractions.delete(runId);
+        pendingInteractionWaiters.delete(runId);
+      }
       await closeServer(server);
     }
   } finally {
@@ -3723,12 +3775,17 @@ test("mint fails closed with 503 streaming_companion_unavailable when no compani
   // fail-closed branch.
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-ref-stream-unavail-"));
   const connectorPath = buildManualActionConnector(tmpDir, {});
+  const observedPendingRunIds = new Set<string>();
   try {
     const server = await startServer({
       asPort: 0,
       connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
       connectorPathResolver: () => connectorPath,
       dbPath: ":memory:",
+      onInteractionPending: (pending) => {
+        observedPendingRunIds.add(pending.run_id);
+        observePendingInteraction(pending);
+      },
       quiet: true,
       rsPort: 0,
       streamingCompanionFactory: null,
@@ -3749,6 +3806,10 @@ test("mint fails closed with 503 streaming_companion_unavailable when no compani
       assert.match((mint.body as MintBody).error?.message ?? "", REGEXP_19);
       await cancelRun(asUrl, started.run_id, pending.interaction_id);
     } finally {
+      for (const runId of observedPendingRunIds) {
+        pendingInteractions.delete(runId);
+        pendingInteractionWaiters.delete(runId);
+      }
       await closeServer(server);
     }
   } finally {

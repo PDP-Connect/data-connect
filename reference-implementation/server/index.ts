@@ -908,6 +908,8 @@ interface ServerOpts {
   schedulerClearInterval?: SchedulerOptions["clearInterval"];
   /** Test-visible completion signal for a controller interaction that is now pending. */
   onInteractionPending?: import("../runtime/controller.ts").ControllerOptions["onInteractionPending"];
+  /** Test-visible signal after a run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: import("../runtime/controller.ts").ControllerOptions["onAssistanceRequestRecordedForTest"];
   /** Test-visible signal for a viewport request entering the session's serialized dispatch queue. */
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
@@ -8962,6 +8964,9 @@ export async function startServer(
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
     ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
+    ...(opts.onAssistanceRequestRecordedForTest
+      ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
+      : {}),
     ...(opts.interactionTimeoutTimers ? { interactionTimeoutTimers: opts.interactionTimeoutTimers } : {}),
     ...(configuredAsPublicUrl === null ? {} : { asPublicUrl: configuredAsPublicUrl }),
     ...(connectorEnvironmentPolicy.approvedBindings.length > 0
@@ -9298,6 +9303,9 @@ export async function startServer(
     isNekoProxyTargetApproved: opts.isNekoProxyTargetApproved,
     makePresentationAttachmentId: opts.makePresentationAttachmentId,
     makeStreamingBrowserSessionId: opts.makeStreamingBrowserSessionId,
+    ...(opts.onStreamingViewportQueued
+      ? { onStreamingViewportQueued: opts.onStreamingViewportQueued }
+      : {}),
     maxRecordRejectionPageSize: opts.maxRecordRejectionPageSize,
     nativeManifest: nativeConfig?.nativeManifest || null,
     nekoProxyAllowedHosts: opts.nekoProxyAllowedHosts,

@@ -4052,9 +4052,11 @@ rl.on('line', (line) => {
     status: 'failed',
     records_emitted: 0,
     error: { message: 'Temporary upstream outage', retryable: true },
-  }) + '\\n');
-  rl.close();
-  process.exit(1);
+  }) + '\\n', () => {
+    process.exitCode = 1;
+    rl.close();
+    process.stdin.destroy();
+  });
 });
 `,
     "utf8"

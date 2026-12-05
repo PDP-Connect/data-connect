@@ -643,6 +643,8 @@ export interface RuntimeRunConnectorOptions {
   manifest: ConnectorManifest;
   onInteraction?: ((interaction: ConnectorMessage) => unknown) | null;
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
+  /** Test-visible signal after the run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: (input: { runId: string; assistanceRequestId: string }) => void;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
   /** Test-only notification when Node reports that the connector child spawned. */
@@ -2998,6 +3000,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     rsUrl = process.env.RS_URL || "http://localhost:7663",
     onInteraction = defaultInteractionHandler,
     onInteractionTerminal = null,
+    onAssistanceRequestRecordedForTest,
     onProgress = defaultOnProgress,
     onStarted = null,
     // Mode-A streaming registration: per-run shared secret the parent
@@ -5762,6 +5765,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
       scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.timeout_seconds as number | null | undefined);
       onProgress(assistanceMsg);
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's assistance handling.
+      }
     }
 
     async function handleStateMessage(msg: ConnectorMessage): Promise<void> {
@@ -6774,6 +6782,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await attentionWriter.recordInteractionRequest(
         msg as unknown as Parameters<typeof attentionWriter.recordInteractionRequest>[0]
       );
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId: interactionRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's interaction handling.
+      }
 
       const response = await waitForInteractionResponse(
         msg,

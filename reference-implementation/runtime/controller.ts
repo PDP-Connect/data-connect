@@ -573,6 +573,8 @@ export type RunBlobUploadCredentialHooks = import("../server/run-blob-upload-cre
 export interface ControllerOptions {
   /** Observe a controller-confirmed pending interaction after it enters run-scoped state. */
   onInteractionPending?: (pending: PendingInteractionProjection) => void;
+  /** Test-visible signal after a run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: Parameters<RunConnectorFn>[0]["onAssistanceRequestRecordedForTest"];
   /** Timer seam for runtime interaction deadlines; production uses global timers. */
   interactionTimeoutTimers?: Parameters<RunConnectorFn>[0]["interactionTimeoutTimers"];
   /**
@@ -4857,6 +4859,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ...(options.manualImport ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
+          ...(opts.onAssistanceRequestRecordedForTest
+            ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
+            : {}),
           onProgress: handleAssistanceProgress,
           recoveryOnly: effectiveRecoveryOnly,
           referenceBaseUrl: currentReferenceBaseUrl(),

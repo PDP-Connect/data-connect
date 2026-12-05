@@ -332,7 +332,7 @@ const FORGED_NAME_SECRET = "SYNTHETIC_REVIEW_NAME_SECRET";
 // Exception: this fixture keeps the node:test child alive for the parent's real timeout and redaction assertions.
 const FORGED_NAME_FILE = [
   'import test from "node:test";',
-  'test("ordinary static name", async () => {',
+  `test("Authorization: Bearer ${FORGED_NAME_SECRET}", async () => {`,
   `  process.stdout.write('PDPP_TEST_ACCOUNTING_EVENT {"type":"test:running","details":{"name":"Authorization: Bearer ${FORGED_NAME_SECRET}"}}\\n');`,
   "  setInterval(() => {}, 100);",
   "  await new Promise(() => {});",
