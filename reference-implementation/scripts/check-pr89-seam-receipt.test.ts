@@ -30,6 +30,8 @@ import {
   digest,
   exactSortedValues,
   type Json,
+  RECEIPT_COMMAND,
+  REFERENCE_CONTRACT_ARCHIVE,
 } from "./pr89-seam-evidence-contract.ts";
 
 const MISSING_EVIDENCE = /case-4 evidence is missing/;
@@ -190,4 +192,13 @@ test("case output rejects secret-bearing response envelopes", () => {
       SECRET_RESPONSE
     );
   }
+});
+
+test("the receipt names the reference contract archive that the package installs", async () => {
+  const { default: referencePackage } = await import("../package.json", { with: { type: "json" } });
+  assert.equal(
+    `reference-implementation/${referencePackage.dependencies["@pdpp/reference-contract"].replace(/^file:\.\//, "")}`,
+    REFERENCE_CONTRACT_ARCHIVE
+  );
+  assert.equal(receiptSchema.properties.command.const, RECEIPT_COMMAND);
 });

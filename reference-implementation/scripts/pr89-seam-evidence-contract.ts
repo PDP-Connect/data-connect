@@ -4,23 +4,20 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import referencePackage from "../package.json" with { type: "json" };
-import receiptSchema from "../test/seam-spike/pr89-receipt.schema.json" with { type: "json" };
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export const CASE_OUTPUT_SCHEMA = "pdpp.pr89.case-output.v1";
 export const CASE_EVIDENCE_SCHEMA = "pdpp.pr89.case-evidence.v1";
 export const RECEIPT_SCHEMA = "pdpp.pr89.receipt.v2";
-export const RECEIPT_COMMAND = receiptSchema.properties.command.const;
+// pr89-receipt.schema.json pins the same command; receipt validation fails if they differ.
+export const RECEIPT_COMMAND = "npm run test:seam:pr89 -- --backend postgresql";
 export const FIXED_CLOCK = "2026-08-11T12:00:00Z";
 
 const REPORTER_PATH = "reference-implementation/scripts/test-accounting/node-reporter.ts";
-const referenceContract = referencePackage.dependencies["@pdpp/reference-contract"];
-if (!referenceContract.startsWith("file:./vendor/")) {
-  throw new Error("PR89 receipts require a checked-in reference contract archive");
-}
-const REFERENCE_CONTRACT_ARCHIVE = `reference-implementation/${referenceContract.slice("file:./".length)}`;
+// The checked-in archive that reference-implementation/package.json installs;
+// check-pr89-seam-receipt.test.ts holds the two to the same path.
+export const REFERENCE_CONTRACT_ARCHIVE = "reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz";
 
 export type CaseOracle =
   | "authorization_state.unsupported_legacy_shape"
