@@ -20,7 +20,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import {
   approveOwnerDeviceAuthorization,
@@ -365,8 +365,8 @@ test("owner-device wrong-code budget on PostgreSQL", {
         },
       };
       await runScenarios(pgBackend);
-      // Expiry is judged by the statement's own clock at write time, not by a time sampled before the statement
-      // waited for the row lock: a wrong code that waits behind a lock while the request expires counts nothing.
+      // Expiry is judged by the server's clock, read after the row lock is taken, not by a time sampled before
+      // the wait: a wrong code that waits behind a lock while the request expires counts nothing.
       {
         const r = await startRequest(pgBackend);
         let counted: Promise<unknown> = Promise.resolve("never ran");
@@ -383,6 +383,29 @@ test("owner-device wrong-code budget on PostgreSQL", {
         });
         assert.equal(await counted, null, "the request expired while the wrong code waited, so it counted nothing");
         assert.deepEqual(await pgBackend.row(r.deviceCode), { status: "pending", token_id: null, wrong_attempts: 0 });
+      }
+      // One clock: the server's, which wrote expires_at. A database clock that is years away from the server's (here
+      // the server's clock is set back to 2020; the database keeps real time) must not change how long a request
+      // lives, for a wrong code or for an approval.
+      {
+        mock.timers.enable({ apis: ["Date"], now: Date.parse("2020-01-01T00:00:00Z") });
+        try {
+          const early = await startRequest(pgBackend);
+          assert.deepEqual(await recordOwnerDeviceWrongCode(early.approvalId), { closed: false }, "counted inside its lifetime");
+          mock.timers.tick(60_000);
+          await approveOwnerDeviceAuthorization(early.userCode, "owner_local");
+          assert.equal((await pgBackend.row(early.deviceCode)).status, "approved");
+
+          const late = await startRequest(pgBackend);
+          mock.timers.tick(6 * 60_000);
+          assert.equal(await recordOwnerDeviceWrongCode(late.approvalId), null, "past its lifetime by the server's clock");
+          await assert.rejects(
+            approveOwnerDeviceAuthorization(late.userCode, "owner_local"),
+            (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found"
+          );
+        } finally {
+          mock.timers.reset();
+        }
       }
       // A database from before the column existed gains it, with zero for the old rows.
       const started = await initiateOwnerDeviceAuthorization(CLIENT_ID, { expiresIn: 300, interval: 1 });

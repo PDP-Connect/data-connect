@@ -728,7 +728,7 @@ interface OwnerDeviceAuthStore {
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
   /**
    * Count one wrong user code against a request, in one conditional update: it changes the row only while
-   * the row is pending, unexpired (by the statement's own clock) and under `limit`, and the `limit`-th wrong code moves it to expired in
+   * the row is pending, unexpired (by the server's clock, read after the row is locked) and under `limit`, and the `limit`-th wrong code moves it to expired in
    * the same statement. Returns null when the row did not change (unknown, no longer pending, expired, or
    * already out of attempts); otherwise whether this code closed the request.
    */
@@ -2972,9 +2972,6 @@ function requireDynamicClientSubject(registeredClient: RegisteredClient, subject
   return registeredClient;
 }
 
-/** The statement's own clock as the ISO text `expires_at` holds, so expiry is judged at write time. */
-const POSTGRES_NOW_ISO = `to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-
 const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     withPostgresTransaction(async (client) => {
@@ -3124,6 +3121,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await postgresEmitSpineEventInTransaction(client, input.tokenIssuedEvent as SpineEventInput);
       }
+      // The row was locked (FOR UPDATE) above, so the clock is read after the lock, as SQLite reads it inside its
+      // write transaction. It is the server's clock, the one that wrote expires_at.
       const approved = await client.query<OwnerDeviceAuthRow>(
         `UPDATE owner_device_auth
          SET status = 'approved',
@@ -3132,7 +3131,7 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
              approved_at = $4
          WHERE device_code = $1
            AND status = 'pending'
-           AND expires_at > ${POSTGRES_NOW_ISO}
+           AND expires_at > $4
         RETURNING *`,
         [input.deviceCode, input.subjectId, tokenId, nowIso()]
       );
@@ -3227,20 +3226,28 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     pgExec("UPDATE owner_device_auth SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
-  recordWrongCode: async ({ approvalId, limit }) => {
-    const row = await pgOne<{ status: string }>(
-      `UPDATE owner_device_auth
-       SET wrong_attempts = wrong_attempts + 1,
-           status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
-       WHERE approval_id = $1
-         AND status = 'pending'
-         AND wrong_attempts < $2
-         AND expires_at > ${POSTGRES_NOW_ISO}
-       RETURNING status`,
-      [approvalId, limit]
-    );
-    return row ? { closed: row.status !== "pending" } : null;
-  },
+  recordWrongCode: ({ approvalId, limit }) =>
+    withPostgresTransaction(async (client) => {
+      // Take the row lock first, then read the server clock, then decide and write: a wrong code that waited
+      // behind a lock is judged by the time after the wait. The clock is the server's, the one that wrote expires_at.
+      const locked = await client.query("SELECT 1 FROM owner_device_auth WHERE approval_id = $1 FOR UPDATE", [approvalId]);
+      if (locked.rowCount !== 1) {
+        return null;
+      }
+      const counted = await client.query<{ status: string }>(
+        `UPDATE owner_device_auth
+         SET wrong_attempts = wrong_attempts + 1,
+             status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
+         WHERE approval_id = $1
+           AND status = 'pending'
+           AND wrong_attempts < $2
+           AND expires_at > $3
+         RETURNING status`,
+        [approvalId, limit, nowIso()]
+      );
+      const [row] = counted.rows;
+      return row ? { closed: row.status !== "pending" } : null;
+    }),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE owner_device_auth SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
