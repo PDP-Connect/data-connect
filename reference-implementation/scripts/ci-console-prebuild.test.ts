@@ -312,12 +312,12 @@ test("each reference lane builds only in shards that read console output and cle
 
 test("the installed-tree cache includes verified connector outputs and avoids duplicate workspace builds", async () => {
   const action = await readFile(REFERENCE_DEPENDENCY_ACTION_PATH, "utf8");
-  const restoredLifecycle = action.match(/- name: Run install lifecycle scripts on a restored tree[\s\S]*?(?=\n    - name:|$)/)?.[0] ?? "";
-  const prepareSave = action.match(/- name: Install Patchright Chromium before saving[\s\S]*?(?=\n    - name:|$)/)?.[0] ?? "";
+  const restoredLifecycle = action.match(/- name: Run install lifecycle scripts on a restored tree[\s\S]*?(?=\n {4}- name:|$)/)?.[0] ?? "";
+  const prepareSave = action.match(/- name: Install Patchright Chromium before saving[\s\S]*?(?=\n {4}- name:|$)/)?.[0] ?? "";
   const prepareSaveCondition = prepareSave.match(/^ {6}if:.*$/m)?.[0]?.trim() ?? "";
 
   assert.match(action, /node-modules-v6-/);
-  assert.match(action, /outputs:\n  cache-hit:[\s\S]*?value: \$\{\{ steps\.installed\.outputs\.cache-hit \}\}/);
+  assert.match(action, /outputs:\n {2}cache-hit:[\s\S]*?value: \$\{\{ steps\.installed\.outputs\.cache-hit \}\}/);
   assert.match(action, /connectors\/lock\.json/);
   assert.match(action, /readFileSync\("connectors\/lock\.json"/);
   assert.match(action, /artifactKind === "pdpp-collection-profile"/);

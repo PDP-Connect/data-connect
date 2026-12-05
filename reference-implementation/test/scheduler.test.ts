@@ -423,7 +423,7 @@ function waitForAttempt(path: string, count: number, timeoutMs = 5000): Promise<
   return new Promise((resolve, reject) => {
     let settled = false;
     // biome-ignore lint/style/useConst: assigned after finish is defined; finish closes it for cleanup.
-    let watcher: ReturnType<typeof watch> | undefined;
+    let watcher: ReturnType<typeof watch> | undefined; // eslint-disable-line prefer-const -- finish closes the handle assigned after it is defined
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;

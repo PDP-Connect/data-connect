@@ -506,7 +506,7 @@ async function waitForAssistanceRequest(asUrl: string, runId: string, timeoutMs 
       return;
     }
     const waiters = assistanceRequestWaiters.get(runId) ?? new Set();
-    let timer: NodeJS.Timeout;
+    let timer: NodeJS.Timeout; // eslint-disable-line prefer-const -- the listener closes over this handle before it is assigned
     const onAssistanceRequest = (id: string) => {
       clearTimeout(timer);
       waiters.delete(onAssistanceRequest);
