@@ -506,7 +506,7 @@ export function projectPairwiseDetailRecord(
 
 /**
  * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
- * path and query: the stored selectors are replaced by the handle, and the link is dropped if the stored id still
+ * path and query (its fragment is dropped): the stored selectors are replaced by the handle, and the link is dropped if the stored id still
  * appears anywhere else in it (a path segment, another query key or value).
  */
 function publicProtocolLinks(links: unknown, handle: string, internalId: string): Record<string, string> | undefined {
@@ -518,8 +518,10 @@ function publicProtocolLinks(links: unknown, handle: string, internalId: string)
 			const url = new URL(link, "http://link.invalid");
 			for (const key of INTERNAL_SELECTOR_KEYS) url.searchParams.delete(key);
 			url.searchParams.delete("instance_id");
+			// A fragment is never sent to a server and means nothing in a protocol link, so it is dropped: it cannot
+			// carry the stored id, raw or percent-encoded, into the answer.
+			url.hash = "";
 			const safe = !holdsStoredId(decodeURIComponent(url.pathname), internalId)
-				&& !holdsStoredId(url.hash, internalId)
 				&& [...url.searchParams].every(([key, value]) => !holdsStoredId(key, internalId) && !holdsStoredId(value, internalId));
 			if (!safe) continue;
 			url.searchParams.set("instance_id", handle);

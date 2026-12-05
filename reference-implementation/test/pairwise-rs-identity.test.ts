@@ -210,6 +210,28 @@ test("a record with nested relationships carries no stored id in any protocol-ow
 	assert.match(String(((comments?.data[0]?.links as Record<string, string>) ?? {}).self), /instance_id=public-a/);
 });
 
+// A fragment is never sent to a server and has no meaning in a protocol link, so a rebuilt link carries none. Before,
+// a fragment holding the stored id percent-encoded passed the check, and an absolute link kept it.
+test("a stored id in a link fragment, raw or percent-encoded, does not reach the answer", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		id: "p-1",
+		links: {
+			absolute_encoded: "https://rs.example/v1/streams/p/records/p-1#cin%5Fa",
+			absolute_plain: "https://rs.example/v1/streams/p/records/p-1#section",
+			relative_encoded: "/v1/streams/p/records/p-1?k=1#cin%5Fa",
+			relative_raw: "/v1/streams/p/records/p-1?k=1#cin_a",
+		},
+		object: "record",
+	};
+	const links = (projectPairwiseDetailRecord(record, readMap) as Record<string, Record<string, string>>).links ?? {};
+	assert.doesNotMatch(JSON.stringify(links), /cin_a|cin%5Fa|#/);
+	assert.match(links.absolute_encoded ?? "", /^https:\/\/rs\.example\/v1\/streams\/p\/records\/p-1\?instance_id=public-a$/);
+	assert.match(links.relative_raw ?? "", /k=1&instance_id=public-a$/);
+});
+
 // A stored id can sit where no selector key names it: in a link's path or another query value, or in a metadata
 // value. Protocol-owned parts are validated by value, so none of those survives; the application's data does.
 test("a stored id outside the named selector keys, in a protocol-owned part, does not reach the answer", () => {
