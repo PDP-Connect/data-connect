@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
-import { jsonObject, type AppAccess } from "./app-access.ts";
+import { CLIENT_DOMAIN_VERIFICATIONS_SQL, hasDomainControlEvidence, jsonObject, type AppAccess } from "./app-access.ts";
 import { isPostgresReadIndexValid, postgresQueryWithoutJit, SERVED_COMBINATION_INDEX_NAME, SERVED_COMBINATION_KEY_COLUMNS } from "../server/postgres-storage.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export interface AppHistoryInput extends HistoryInput { client_ids?: string[] }
@@ -165,11 +165,14 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const decisions = [...byDecision.values()];
   const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
   const metadata = ids.length ? await historyRows<{client_id: string; metadata_json: unknown}>(`SELECT client_id, metadata_json FROM oauth_clients WHERE client_id IN (${ids.map(()=>"?").join(",")})`,ids,backend,query) : [];
+  // The same evidence Apps uses: a trust signal the server stored on one of this person's grants for the client.
+  const signals = ids.length ? await historyRows<{client_id: string; trust_signal_json: unknown}>(`SELECT client_id, trust_signal_json FROM grants WHERE subject_id = ? AND trust_signal_json IS NOT NULL AND client_id IN (${ids.map(()=>"?").join(",")})`,[subjectId,...ids],backend,query) : [];
+  const recorded = new Set((await historyRows<{client_id: string}>(CLIENT_DOMAIN_VERIFICATIONS_SQL,[],backend,query)).map(row=>row.client_id));
   const identities: AppAccess[] = ids.map(id => {
     const data = jsonObject(metadata.find(row=>row.client_id===id)?.metadata_json);
     let host: string | null = null;
     try { if (Array.isArray(data.redirect_uris) && typeof data.redirect_uris[0] === "string") host = new URL(data.redirect_uris[0]).hostname; } catch { /* unknown address */ }
-    return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: false, sources: [], reads_last_7_days: 0 };
+    return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: hasDomainControlEvidence(id,null,recorded) || signals.some(row=>row.client_id===id && hasDomainControlEvidence(id,row.trust_signal_json)), sources: [], reads_last_7_days: 0 };
   });
   const allData=[...days.values()].sort((a,b)=>b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? "") || a.client_id.localeCompare(b.client_id));
   const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
