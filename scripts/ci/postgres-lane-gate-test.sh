@@ -29,7 +29,18 @@ for base in main people/session-isolation-group4-1203; do
   expect true pull_request "$base" apps/console/next.config.mjs
   expect true pull_request "$base" docs/unrelated.md apps/console/next.config.mjs
   expect false pull_request "$base" docs/unrelated.md
-  expect false pull_request "$base" apps/console/src/app/page.tsx
+  # Console styles and docs are not People inputs; its TypeScript sources are (next block).
+  expect false pull_request "$base" apps/console/src/styles/ink-carbon.css
+  expect false pull_request "$base" apps/console/README.md
+done
+# A Console-only change selects the lane on any base: the access replay reads the Console's pages,
+# routes, actions and the modules they import, and no other lane runs for it.
+for base in main people/session-isolation-group4-1203 some/unlisted-base; do
+  expect true pull_request "$base" apps/console/src/app/page.tsx
+  expect true pull_request "$base" "apps/console/src/app/(console)/lib/owner-token.ts"
+  expect true pull_request "$base" "apps/console/src/app/(console)/apps/deny-pending-group-action.ts"
+  expect true pull_request "$base" "apps/console/src/app/api/people/route.ts"
+  expect true pull_request "$base" docs/unrelated.md apps/console/src/components/x.tsx
 done
 # The lane's own inputs select it on any base.
 for path in .github/workflows/reference-implementation-postgres.yml scripts/reachability/disk-floor.mjs \
@@ -73,6 +84,18 @@ for path in "${runner[@]}"; do
 done
 expect false pull_request main reference-implementation/scripts/shard-timings/memory-default.json
 expect false pull_request main reference-implementation/test/helpers/console-build.ts
+
+# People: every PR into feat/people or a feat/people-* branch runs the lane, and so does a change to People code on any base.
+for base in feat/people feat/people-s3-admin-1201; do
+  expect true pull_request "$base" docs/unrelated.md
+done
+for path in reference-implementation/lib/people.ts reference-implementation/server/people-upgrade.ts \
+  reference-implementation/test/people-access-replay.test.ts reference-implementation/test/helpers/people/generic-replay.ts \
+  reference-implementation/test/fixtures/people/access-manifest.json; do
+  expect true pull_request main "$path"
+done
+expect false pull_request main reference-implementation/test/helpers/console-build.ts reference-implementation/test/other.test.ts
+expect false pull_request main reference-implementation/test/helpers/not-people/x.ts
 
 # The gate reads a pull request's real merge-commit diff: a rename lists the old
 # path too, so moving a lane input away still selects the lane.

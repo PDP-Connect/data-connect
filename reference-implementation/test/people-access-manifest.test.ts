@@ -21,7 +21,8 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import ts from "typescript";
 
-import { replayRoutes } from "./helpers/people/access-replay.ts";
+import { loadManifest } from "./helpers/people/access-manifest.ts";
+import { CANNOT_DRIVE_CODES } from "./helpers/people/generic-replay.ts";
 import {
 	consoleKeys,
 	readAuthorityRouteKeys,
@@ -36,103 +37,53 @@ import {
 	unclaimedServerRoutes,
 } from "./helpers/people/world.ts";
 
-/** Who the route acts for. An admin route must never show another person's content. */
-type RouteClass = "person" | "admin" | "public";
-
-type Entry = {
-	class?: RouteClass;
-	/**
-	 * How a server route reaches the read authority function (server/read-authority.ts).
-	 * `function`: its middleware chain includes it, checked against the route table.
-	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
-	 */
-	readAuthority?: "function" | "pending:S2" | "pending:S3";
-	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
-	upstream?: string;
-} & (
-	| {
-			kind?: string;
-			evidence?: string;
-			note?: string;
-			result: "refused";
-			status: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			reason: string;
-			result: "not_applicable";
-			status?: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			note: string;
-			result: "known_red";
-			slice: string;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** Why the route acts only on the caller's own rows. */
-			reason: string;
-			result: "green_guard";
-			status?: number;
-			/** The two-person test that proves it: a file under test/ and a test name in that file. */
-			test: { file: string; name: string };
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** Why the route is believed to act only on the caller's own rows. No two-person test names it yet. */
-			reason: string;
-			result: "claimed_not_tested";
-			status?: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			question: string;
-			result: "needs_decision";
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** What this admin route returns that names a person's content or use. */
-			exposes: string;
-			result: "conflict";
-	  }
-);
-
-interface Manifest {
-	entries: Record<string, Entry>;
-	jobKinds: string[];
-}
-
-const manifest = JSON.parse(
-	readFileSync(
-		new URL("./fixtures/people/access-manifest.json", import.meta.url),
-		"utf8",
-	),
-) as Manifest;
+const manifest = loadManifest();
 
 /**
  * The reviewed red budget. Adding a known_red, conflict or needs_decision
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 250, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 21, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 58,
+	cannot_drive: 245,
+	green_guard: 70,
+	not_applicable: 82,
+	refused: 145,
+	sign_in_proof: 21,
+};
 
-	green_guard: 29,
-	not_applicable: 116,
-	refused: 131,
+/** How many entries each class holds. A route cannot change class without a reviewer changing this. */
+const CLASS_BUDGET = { admin: 77, person: 443, public: 64 };
+
+/**
+ * Entries the generic replay could not send a request to, by reason code. The
+ * list is short, explicit and checked: a new `cannot_drive` entry needs a
+ * reviewer to raise its count here, and its reason must be the code's text.
+ */
+const CANNOT_DRIVE_BUDGET: Record<string, number> = {
+ "capability_token": 24,
+ "console_other_server_path": 84,
+ "console_session_forward": 63,
+ "host_state_unavailable": 15,
+ "control_sees_no_seed": 14,
+ "needs_app_managed_password": 2,
+ "needs_credential_key": 1,
+ "needs_csrf_form_token": 1,
+ "needs_install_service": 3,
+ "needs_installed_connector": 1,
+ "needs_live_interaction": 10,
+ "needs_mcp_session": 2,
+ "needs_other_connector_kind": 7,
+ "needs_read_audit_events": 1,
+ "needs_unclaimed_install": 1,
+ "protocol_credential": 15,
+ "webhook_signature": 1
 };
 
 /**
@@ -141,7 +92,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 98, "pending:S2": 87, "pending:S3": 61 };
+const READ_AUTHORITY_BUDGET = { function: 98, "pending:S2": 161, "pending:S3": 61 };
 
 
 let world: PeopleWorld;
@@ -188,14 +139,26 @@ test("every route, console page and action, and job has a manifest entry, and no
 	);
 });
 
-test("every entry states its result with the field that result requires", () => {
+test("every entry has a class, and states its result with the field that result requires", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
+		assert.ok(
+			["person", "admin", "public"].includes(entry.class as string),
+			`${key}: class is required and must be person, admin or public (choose person when unsure)`,
+		);
 		switch (entry.result) {
 			case "refused":
 				assert.ok(
 					Number.isInteger(entry.status),
 					`${key}: refused needs a status`,
 				);
+				assert.notEqual(entry.class, "public", `${key}: a public route has nothing to refuse`);
+				break;
+			case "sign_in_proof":
+				assert.ok(
+					entry.reason.length > 10,
+					`${key}: sign_in_proof needs a reason`,
+				);
+				assert.ok(key.startsWith("console "), `${key}: only a console entry is covered by the sign-in proof`);
 				break;
 			case "not_applicable":
 				assert.ok(
@@ -209,6 +172,9 @@ test("every entry states its result with the field that result requires", () => 
 					/^S[0-6]$/,
 					`${key}: known_red needs the slice that fixes it`,
 				);
+				assert.ok(entry.reads.length > 5, `${key}: known_red names the store it reads`);
+				assert.ok(entry.note.length > 10, `${key}: known_red states what was observed`);
+				assert.notEqual(entry.class, "public", `${key}: a route that leaks is not public`);
 				break;
 			case "green_guard":
 				assert.equal(
@@ -218,20 +184,21 @@ test("every entry states its result with the field that result requires", () => 
 				);
 				assert.ok(
 					entry.reason.length > 10,
-					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
+					`${key}: green_guard needs the reason it answers only the caller's own rows`,
 				);
 				break;
-			case "claimed_not_tested":
-				assert.equal(
-					entry.class,
-					"person",
-					`${key}: a claimed route is a person route`,
+			case "cannot_drive": {
+				const code = entry.code as keyof typeof CANNOT_DRIVE_CODES;
+				assert.ok(
+					code in CANNOT_DRIVE_CODES,
+					`${key}: cannot_drive needs a code from CANNOT_DRIVE_CODES`,
 				);
 				assert.ok(
-					entry.reason.length > 10,
-					`${key}: claimed_not_tested needs the reason it is believed to act only on the caller's own rows`,
+					entry.reason.startsWith(CANNOT_DRIVE_CODES[code]),
+					`${key}: the reason must start with the text of code ${code}`,
 				);
 				break;
+			}
 			case "needs_decision":
 				assert.ok(
 					entry.question.length > 15 && !entry.question.includes("\n"),
@@ -248,11 +215,10 @@ test("every entry states its result with the field that result requires", () => 
 			default:
 				assert.fail(`${key}: unknown result`);
 		}
-		if (entry.class !== undefined)
-			assert.ok(
-				["person", "admin", "public"].includes(entry.class),
-				`${key}: class must be person, admin or public`,
-			);
+		assert.ok(
+			["person", "admin", "public"].includes(entry.class),
+			`${key}: class must be person, admin or public`,
+		);
 	}
 });
 
@@ -319,10 +285,11 @@ test("the reviewed settled counts hold", () => {
 			.length;
 	assert.deepEqual(
 		{
-			claimed_not_tested: count("claimed_not_tested"),
+			cannot_drive: count("cannot_drive"),
 			green_guard: count("green_guard"),
 			not_applicable: count("not_applicable"),
 			refused: count("refused"),
+			sign_in_proof: count("sign_in_proof"),
 		},
 		SETTLED_BUDGET,
 		"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",
@@ -359,85 +326,24 @@ test("each of the six background job kinds has an entry, and every job names its
 	}
 });
 
-test("replayed entries still behave as recorded when B acts on A's things", async () => {
-	const replayedKeys = Object.entries(manifest.entries)
-		.filter(
-			([key, entry]) => entry.evidence === "replayed" && /^(AS|RS) /.test(key),
-		)
-		.map(([key]) => key);
-	const results = await replayRoutes(world, replayedKeys);
-	const problems: string[] = [];
-	for (const key of replayedKeys) {
-		const entry = manifest.entries[key] as Entry;
-		const seen = results.get(key);
-		if (!seen) {
-			problems.push(`${key}: replay produced no result`);
-			continue;
-		}
-		const ok2xx =
-			typeof seen.status === "number" &&
-			seen.status >= 200 &&
-			seen.status < 300;
-		// A GET that A's own call finds nothing for proves nothing about B.
-		if (
-			entry.evidence === "replayed" &&
-			(entry.result === "green_guard" || entry.result === "refused") &&
-			seen.ownStatus !== undefined
-		) {
-			if (seen.ownStatus < 200 || seen.ownStatus >= 300) {
-				problems.push(
-					`${key}: vacuous, A's own request answers ${seen.ownStatus}; use evidence "read" with the code that scopes it`,
-				);
-			} else if (entry.result === "green_guard" && seen.ownSaw.length === 0) {
-				problems.push(
-					`${key}: vacuous, A's own answer holds none of A's names, so B finding none proves nothing; seed A's row or use evidence "read"`,
-				);
-			}
-		}
-		switch (entry.result) {
-			case "known_red":
-				if (!((ok2xx && seen.leaked.length > 0) || seen.changedA)) {
-					problems.push(
-						`${key}: known_red no longer leaks or changes A's things (status ${seen.status}). ${entry.slice} fixed it: flip the entry.`,
-					);
-				}
-				break;
-			case "refused":
-				if (
-					seen.status !== entry.status ||
-					seen.leaked.length > 0 ||
-					seen.changedA
-				) {
-					problems.push(
-						`${key}: expected refused ${entry.status}, got ${seen.status}${seen.leaked.length ? ` and leaked ${seen.leaked}` : ""}${seen.changedA ? " and changed A's things" : ""}`,
-					);
-				}
-				break;
-			case "green_guard":
-			case "claimed_not_tested":
-			case "not_applicable":
-				// A request error or a server error proves nothing, so it is not accepted.
-				if (
-					seen.status === "error" ||
-					seen.status >= 500 ||
-					(entry.status !== undefined && seen.status !== entry.status)
-				) {
-					problems.push(
-						`${key}: expected ${entry.status ?? "a non-error answer"}, got ${seen.status}`,
-					);
-				}
-				if (seen.leaked.length > 0) {
-					problems.push(`${key}: answered B with A's objects: ${seen.leaked}`);
-				}
-				if (seen.changedA) {
-					problems.push(`${key}: changed A's things`);
-				}
-				break;
-			default:
-				break;
-		}
+test("the class counts hold, and cannot_drive stays short and explicit", () => {
+	const classes = { admin: 0, person: 0, public: 0 };
+	const codes: Record<string, number> = {};
+	for (const entry of Object.values(manifest.entries)) {
+		classes[entry.class] += 1;
+		if (entry.result === "cannot_drive")
+			codes[entry.code] = (codes[entry.code] ?? 0) + 1;
 	}
-	assert.deepEqual(problems, []);
+	assert.deepEqual(
+		classes,
+		CLASS_BUDGET,
+		"the number of entries in a class changed: a reviewer must change CLASS_BUDGET in this file",
+	);
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(codes).sort()),
+		CANNOT_DRIVE_BUDGET,
+		"the cannot_drive entries changed: a reviewer must change CANNOT_DRIVE_BUDGET in this file",
+	);
 });
 
 test("a server route that reads a person's data goes through the read authority function, and the manifest says so truthfully", () => {
@@ -446,12 +352,7 @@ test("a server route that reads a person's data goes through the read authority 
 	const counts: Record<string, number> = {};
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (!/^(AS|RS) /.test(key)) continue;
-		const readsData =
-			entry.class === "person" ||
-			entry.class === "admin" ||
-			entry.result === "known_red" ||
-			entry.result === "claimed_not_tested" ||
-			entry.result === "green_guard";
+		const readsData = entry.class !== "public";
 		if (!readsData) {
 			if (entry.readAuthority !== undefined)
 				problems.push(`${key}: reads no person data, so it needs no readAuthority`);
@@ -673,8 +574,11 @@ test("a green entry names a test that asserts a request to its route", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "green_guard") continue;
 		const named = (entry as { test?: { file?: string; name?: string } }).test;
+		// A replayed green needs no named test: people-access-replay.test.ts sends
+		// the request. Only a green that names a test is held to that test.
 		if (!named?.file || !named.name) {
-			problems.push(`${key}: green names no test; name one, or mark it claimed_not_tested`);
+			if ((entry as { evidence?: string }).evidence !== "replayed")
+				problems.push(`${key}: green names no test and is not replayed`);
 			continue;
 		}
 		let text: string;

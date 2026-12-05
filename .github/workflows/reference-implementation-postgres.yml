@@ -11,6 +11,15 @@ name: reference-implementation postgres
 # the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
+# Every PR into feat/people or a feat/people-* branch runs the lane, and so does
+# every PR that touches People code (owner auth, invite and People routes and
+# stores, the people-*.test.ts files, their helpers and fixtures, and the Console's
+# TypeScript sources, which the access replay reads). The PR gate
+# runs those tests on SQLite alone, so this lane is the only per-PR PostgreSQL
+# check for invite redemption races and expiry, and for the route-by-route access
+# replay (test/people-access-replay.test.ts). scripts/ci/postgres-lane-gate.sh
+# decides.
+#
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
 # (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
 # network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
