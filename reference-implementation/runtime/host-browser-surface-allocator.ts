@@ -42,6 +42,9 @@ export interface HostBrowserSurfaceAllocator extends BrowserSurfaceAllocator {
 		runId: string,
 	) => HostBrowserSurfaceStartFailure | undefined;
 	readonly releaseRun: (runId: string) => Promise<void>;
+	readonly stopSurface: (
+		request: HostStopBrowserSurfaceRequest,
+	) => Promise<BrowserSurface | null>;
 }
 
 // Bound so a hostile/misbehaving host cannot use the error body to exhaust memory.
@@ -112,6 +115,15 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		}
 	}
 }
+
+/**
+ * A stop of a surface, optionally on behalf of one run. The run that gave up
+ * on a start names itself, so its late stop cannot tear down the browser of
+ * the run the surface was handed to meanwhile.
+ */
+export type HostStopBrowserSurfaceRequest = StopBrowserSurfaceRequest & {
+	readonly runId?: string;
+};
 
 interface HostLeaseRecord {
 	/** Null while a lease POST for the run has had no answer. */
@@ -257,6 +269,24 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				"host_browser_surface_missing_lease_context",
 				`no connection id was bound for browser surface ${request.surfaceId}`,
 			);
+		}
+		// The surface still holds another run's unanswered start. Recording this
+		// run's lease over it would lose the only record of that start, so the
+		// host would keep a browser nobody releases. Release that run by its own
+		// id first. If the host cannot confirm, this start fails and asks again,
+		// and the record stays.
+		if (existing && existing.hostSurfaceId === null && existing.runId !== runId) {
+			try {
+				await this.releaseRun(existing.runId);
+			} catch (error) {
+				if (error instanceof HostBrowserSurfaceAllocatorError) {
+					this.#lastStartFailureByRunId.set(runId, {
+						code: error.hostError ?? error.code,
+						message: error.knownMessage ?? error.message,
+					});
+				}
+				throw error;
+			}
 		}
 		let hostLease: HostSurfaceLeaseResponse;
 		try {
@@ -428,9 +458,17 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	}
 
 	async stopSurface(
-		request: StopBrowserSurfaceRequest,
+		request: HostStopBrowserSurfaceRequest,
 	): Promise<BrowserSurface | null> {
 		const record = this.#leasesBySurfaceId.get(request.surfaceId);
+		// A stop on behalf of a run touches only that run's state. When the
+		// surface now belongs to another run, or holds nothing, release the
+		// stopping run by its own id (the host answers 204 for a run it does not
+		// hold) and leave the record alone.
+		if (request.runId !== undefined && record?.runId !== request.runId) {
+			await this.releaseRun(request.runId);
+			return null;
+		}
 		if (!record) {
 			return null;
 		}

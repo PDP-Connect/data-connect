@@ -1707,3 +1707,118 @@ test("browser_profile_in_use for a run this side has no record of still releases
 		["POST", "DELETE"],
 	);
 });
+
+/**
+ * A host that records each request as text and tracks which runs hold a
+ * browser. A start answers 502 for a run in `unknownRuns` after creating its
+ * browser (the host accepted it, the answer is lost), and waits for
+ * `finishStart` for a run in `heldRuns`.
+ */
+function createRunTrackingHost() {
+	const live = new Map<string, string>();
+	const calls: string[] = [];
+	const unknownRuns = new Set<string>();
+	const heldRuns = new Set<string>();
+	const gates = new Map<string, () => void>();
+	const state = { terminationFails: false };
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		if (init?.method === "DELETE") {
+			const [, runId] = /\/browser-surface\/runs\/(.+)$/.exec(url) ?? [];
+			const [, leaseId] = /\/browser-surface\/leases\/(.+)$/.exec(url) ?? [];
+			calls.push(runId ? `DELETE run ${decodeURIComponent(runId)}` : `DELETE lease ${decodeURIComponent(leaseId ?? "")}`);
+			if (state.terminationFails) {
+				return Response.json({ error: "cleanup_pending" }, { status: 409 });
+			}
+			for (const [liveRunId, hostSurfaceId] of live) {
+				if (liveRunId === decodeURIComponent(runId ?? "") || hostSurfaceId === decodeURIComponent(leaseId ?? "")) {
+					live.delete(liveRunId);
+				}
+			}
+			return new Response(null, { status: 204 });
+		}
+		const { run_id: runId } = JSON.parse(String(init?.body)) as { run_id: string };
+		calls.push(`POST ${runId}`);
+		live.set(runId, `host-${runId}`);
+		if (heldRuns.has(runId)) {
+			await new Promise<void>((resolve) => gates.set(runId, resolve));
+		}
+		return unknownRuns.has(runId)
+			? Response.json({}, { status: 502 })
+			: Response.json({ cdp_url: `http://127.0.0.1:9222/${runId}`, surface_id: `host-${runId}` });
+	}) as typeof fetch;
+	return {
+		calls,
+		fetchImpl,
+		finishStart: (runId: string) => gates.get(runId)?.(),
+		heldRuns,
+		live,
+		state,
+		unknownRuns,
+	};
+}
+
+test("a surface handed to the next run releases the older run's unanswered start first, so no browser is left unreleased", async () => {
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "starting");
+	assert.deepEqual([...host.live.keys()], ["run-a"], "the host holds the start whose answer was lost");
+
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	const next = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+
+	assert.equal(next.health, "ready");
+	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a", "POST run-b"]);
+	assert.deepEqual([...host.live.keys()], ["run-b"], "run A's browser was released by its own id");
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, "http://127.0.0.1:9222/run-b");
+});
+
+test("a start for the next run waits, and keeps the older run's record, while the host cannot release the older run", async () => {
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	host.state.terminationFails = true;
+
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a"], "run B was not started over run A's browser");
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "starting", "run A's record is kept");
+
+	host.state.terminationFails = false;
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.deepEqual([...host.live.keys()], ["run-b"]);
+});
+
+test("a stop by a run that lost the surface releases that run and leaves the next run's lease alone", async () => {
+	const host = createRunTrackingHost();
+	host.heldRuns.add("run-a");
+	host.unknownRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const older = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	host.finishStart("run-a");
+	await older;
+
+	// Run A gives up on its start and stops the surface by id, after run B holds it.
+	assert.equal(await allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" }), null);
+
+	assert.deepEqual([...host.live.keys()], ["run-b"], "run A's browser is released, run B's is not");
+	assert.ok(!host.calls.includes("DELETE lease host-run-b"));
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, "http://127.0.0.1:9222/run-b");
+
+	// Run B stopping its own surface still works.
+	assert.equal(
+		(await allocator.stopSurface({ reason: "surface_failed", runId: "run-b", surfaceId: "surface_1" }))?.health,
+		"stopping",
+	);
+	assert.equal(host.live.size, 0);
+});

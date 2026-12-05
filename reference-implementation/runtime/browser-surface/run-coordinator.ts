@@ -20,6 +20,7 @@ import {
   type BrowserSurfaceLeaseManager,
   type BrowserSurfaceProjection,
   projectBrowserSurfaceLease,
+  type StopBrowserSurfaceRequest,
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
@@ -713,12 +714,23 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   // ─── Allocator operations ─────────────────────────────────────────────────
 
-  async function stopFailedAllocatorSurface(surfaceId: string, failure: string): Promise<void> {
+  /**
+   * `runId` names the run that gave up on the surface. An allocator that keys
+   * its state by run (the host allocator) then releases that run only, and
+   * leaves alone a run the surface was handed to meanwhile. Other allocators
+   * ignore it.
+   */
+  async function stopFailedAllocatorSurface(surfaceId: string, failure: string, runId?: string): Promise<void> {
     if (!replacementAwareAllocator) {
       return;
     }
+    const stopRequest: StopBrowserSurfaceRequest & { readonly runId?: string } = {
+      reason: "surface_failed",
+      surfaceId,
+      ...(runId === undefined ? {} : { runId }),
+    };
     await runBestEffort(
-      () => replacementAwareAllocator.stopSurface({ reason: "surface_failed", surfaceId }),
+      () => replacementAwareAllocator.stopSurface(stopRequest),
       (message) =>
         log.warn?.(`[controller] allocator stopSurface(${surfaceId}) after ${failure} failed: ${message}`)
     );
@@ -1374,7 +1386,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       if (readyResult.lease.surface_id) {
         await stopFailedAllocatorSurface(
           readyResult.lease.surface_id,
-          `start ${readyResult.lease.wait_reason ?? "failure"}`
+          `start ${readyResult.lease.wait_reason ?? "failure"}`,
+          runId
         );
       }
       if (browserSurfaceFailure) {
