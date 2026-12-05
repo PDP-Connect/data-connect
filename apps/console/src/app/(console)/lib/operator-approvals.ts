@@ -192,10 +192,16 @@ export async function approvePendingApproval(input: {
     return body;
   }
 
+  // An owner-device request is allowed by the code the person typed from their device, which the server
+  // checks against this exact request. Without one there is nothing to send.
+  if (!input.userCode?.trim()) {
+    throw new Error("Enter the code your device shows to allow this request");
+  }
   const response = await fetchAs("/device/approve", {
     body: asForm({
       approval_id: input.approvalId,
       subject_id: subjectId,
+      user_code: input.userCode.trim(),
     }),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",

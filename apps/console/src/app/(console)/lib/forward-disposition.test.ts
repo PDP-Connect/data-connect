@@ -16,7 +16,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatForwardDisposition } from "./connection-evidence.ts";
-import { UNKNOWN_VALUE_SENTENCE } from "./enum-labels.ts";
 import type { RefForwardDisposition } from "./ref-client.ts";
 
 const ALL_DISPOSITIONS: RefForwardDisposition[] = [
@@ -135,7 +134,7 @@ test("an unrecognized disposition is surfaced honestly, not dropped", () => {
     assert.ok(summary);
     assert.equal(summary.tone, "neutral");
     assert.equal(summary.ownerActionNeeded, false);
-    assert.equal(summary.title, `${UNKNOWN_VALUE_SENTENCE} Code: ${code}`);
+    assert.equal(summary.title, `Code: ${code}`);
   }
 });
 

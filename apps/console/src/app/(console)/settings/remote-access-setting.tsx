@@ -1419,7 +1419,7 @@ export function RemoteAccessSetting({
                   state.lifecycle?.stopRequested && state.lifecycle.confinement.known && state.lifecycle.confinement.value
                 )}
               />
-              <p>Cleanup: {route.cleanup.state}</p>
+              <p>Cleanup: <ValueReading value={route.cleanup.state} /></p>
               <p>
                 Lifecycle: {phase ?? "none"} · route{" "}
                 {route.routeState}

@@ -5,11 +5,12 @@
 // Best-effort Linux sampler for one CI test step. Samples every three seconds;
 // its helper process is the test wrapper itself and adds no child per sample.
 
+import { realpathSync } from 'node:fs';
 import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const INTERVAL_MS = 3000;
@@ -355,6 +356,17 @@ async function main() {
   process.exitCode = exit.code ?? 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+// Node runs a symlinked entry point from its real path, so compare real paths:
+// a plain path comparison skips main() and exits 0 without running the command.
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   main().catch((error) => { console.error(error.message); process.exitCode = 1; });
 }
