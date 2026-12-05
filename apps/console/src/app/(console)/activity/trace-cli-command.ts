@@ -4,17 +4,25 @@
 /** Characters that need no quoting in a POSIX shell word. */
 const SAFE_WORD = /^[A-Za-z0-9_.:@%+=,/-]+$/;
 
+/** A control character cannot be typed or pasted as part of one argument. */
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+
 /**
- * The command a person copies to open a trace from a terminal.
+ * The command a person copies to open a trace from a POSIX shell, or null when
+ * the id cannot be one argument of it.
  *
- * The trace id comes from the page address, so it can hold anything. A word
- * with a character the shell treats as syntax is wrapped in single quotes
- * (an embedded single quote is closed, escaped and reopened), so pasting the
- * command runs the one command with the id as its one argument.
+ * The trace id comes from the page address, so it can hold anything. An empty
+ * id, an id with a control character (a line break would split the command, a
+ * NUL cannot be an argument at all) and an id that starts with "-" (it would be
+ * read as an option) get no command. Any other id with a character the shell
+ * treats as syntax is wrapped in single quotes (an embedded single quote is
+ * closed, escaped and reopened), so pasting the command runs the one command
+ * with the id as its one argument.
  */
-export function traceCliCommand(traceId: string): string {
-  const word = SAFE_WORD.test(traceId)
-    ? traceId
-    : `'${traceId.replaceAll("'", `'\\''`)}'`;
+export function traceCliCommand(traceId: string): string | null {
+  if (!traceId || traceId.startsWith("-") || CONTROL_CHARACTER.test(traceId)) {
+    return null;
+  }
+  const word = SAFE_WORD.test(traceId) ? traceId : `'${traceId.replaceAll("'", `'\\''`)}'`;
   return `pdpp ref trace show ${word}`;
 }

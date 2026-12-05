@@ -461,6 +461,11 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <FactRow label="What" value={what} />
           <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at) : "Time not available"} />
         </dl>
+        {envelope.truncated ? (
+          <Caption className="mt-3 text-muted-foreground">
+            These facts come from the first page of a longer activity ({envelope.events.length} of {envelope.event_count} events).
+          </Caption>
+        ) : null}
         <div className="mt-4">
           <Link className={buttonClass({ tone: "filled" })} href={detailHref}>
             Full entry →

@@ -298,11 +298,15 @@ export default async function TraceDetailPage({
 
   const overall = traceOverall(events);
   const readFacts = traceEntryReadFacts(events, !(cursor || envelope.truncated));
-  const { actor: appWord, kind: firstKind, title } = traceEntryTitle(
+  const { actor: firstActor, kind: firstKind, title: firstTitle } = traceEntryTitle(
     first,
     readFacts,
     traceAppName(matchedTrace)
   );
+  // The first event of a page is the start of the trace only when the page is the whole trace. A page is
+  // introduced as a page, and its app comes from the whole-trace summary or is left out.
+  const title = partial ? "One page of a longer activity" : firstTitle;
+  const appWord = partial ? (matchedTrace ? traceAppName(matchedTrace) : null) : firstActor;
   const what = firstKind === "Data read" ? readFacts ?? "Data read" : firstKind;
 
   // Load-more
@@ -384,8 +388,8 @@ export default async function TraceDetailPage({
 
       {/* ─── Stat strip ─── */}
       <Band className="mb-6">
-        <BandCell k="events" v={String(envelope.event_count)} />
-        <BandCell k="page" v={String(events.length)} />
+        <BandCell k={partial ? "events in trace" : "events"} v={String(envelope.event_count)} />
+        <BandCell k={partial ? "events on this page" : "page"} v={String(events.length)} />
         {grantIds.length > 0 ? <BandCell k={`grants${partial ? " on this page" : ""}`} v={String(grantIds.length)} /> : null}
         {runIds.length > 0 ? <BandCell k={`runs${partial ? " on this page" : ""}`} v={String(runIds.length)} /> : null}
         {envelope.truncated ? <BandCell k="truncated" v="yes" /> : null}
@@ -438,7 +442,7 @@ export default async function TraceDetailPage({
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
-            {envelope.truncated ? `page · ${events.length} of ${envelope.event_count}` : `${events.length} events`}
+            {partial ? `this page · ${events.length} of ${envelope.event_count} events` : `${events.length} events`}
           </Caption>
         </header>
 
@@ -481,9 +485,13 @@ export default async function TraceDetailPage({
         </Eyebrow>
         <Sheet>
           <SheetBody>
-            <pre className="pdpp-caption overflow-x-auto font-mono">
-              {cliCommand}
-            </pre>
+            {cliCommand ? (
+              <pre className="pdpp-caption overflow-x-auto font-mono">
+                {cliCommand}
+              </pre>
+            ) : (
+              <p className="pdpp-caption">This id can't be used in a command.</p>
+            )}
           </SheetBody>
         </Sheet>
         <Caption className="mt-2 text-muted-foreground">

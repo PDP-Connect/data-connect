@@ -141,3 +141,34 @@ test("a short trace read in one page is not labelled as a page", async () => {
   assert.doesNotMatch(html, /this page/);
   assert.match(html, />complete</);
 });
+
+test("the last page reached by a cursor is still a page, not the whole trace", async () => {
+  summary = "no-match";
+  const events = [event("e9"), event("e10", { grant_id: "g1" })];
+  envelope = whole({ events, event_count: 40 }); // truncated is false: nothing follows this page
+  const html = unescape(await render("t1", { cursor: "c2" }));
+  assert.match(html, /complete \(this page\)/);
+  assert.match(html, /this page · 2 of 40 events/);
+  assert.match(html, /events in trace/);
+  assert.match(html, /grants on this page/);
+  assert.doesNotMatch(html, />complete</);
+  // With no whole-trace summary, the first event of this page is not promoted to the app or the intro.
+  assert.doesNotMatch(html, /<span class="pdpp-kv__k">App<\/span>/);
+  assert.doesNotMatch(html, /read your data/);
+  assert.match(html, /One page of a longer activity/);
+});
+
+test("a whole-trace summary, when there is one, names the app for a page", async () => {
+  summary = { status: "failed" };
+  envelope = whole({ events: [event("e9")], event_count: 40 });
+  const html = unescape(await render("t1", { cursor: "c2" }));
+  assert.match(html, /<span class="pdpp-kv__k">App<\/span><span class="pdpp-kv__v">Notes app</);
+});
+
+test("an id that cannot be a command argument gets no command", async () => {
+  summary = "no-match";
+  envelope = whole();
+  const html = unescape(await render("-rf"));
+  assert.doesNotMatch(html, /pdpp ref trace show/);
+  assert.match(html, /can't be used in a command/);
+});
