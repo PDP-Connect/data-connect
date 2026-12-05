@@ -8,9 +8,11 @@
  *
  * The backup-key sentence names its condition: the server's recovery kit always holds the key that
  * unlocks saved source sign-ins, and holds the database key only when the server stores data in SQLite
- * with an encryption key set (server/routes/owner-recovery-kit.ts).
+ * with an encryption key set (server/routes/owner-recovery-kit.ts). An invitee's page knows which
+ * (`kitOpensStoredData`, from the invite preview) and says only that; owner pages keep the technical
+ * wording about encrypted SQLite.
  */
-export function HouseholdPrivacy({ admin }: { admin?: string }) {
+export function HouseholdPrivacy({ admin, kitOpensStoredData = false }: { admin?: string; kitOpensStoredData?: boolean }) {
   return (
     <section className="rr-g-prose">
       <h2>Who can see your data</h2>
@@ -21,17 +23,6 @@ export function HouseholdPrivacy({ admin }: { admin?: string }) {
             be able to get at what it stores.
           </p>
           <p>{admin} can see your name, how you sign in and how much space you use, and can pause or remove you.</p>
-          <details className="rr-g-stack">
-            <summary>What that means</summary>
-            <div className="rr-g-stack">
-              <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
-              <p>DataConnect gives {admin} no page for reading your data.</p>
-              <p>
-                {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here. On
-                encrypted SQLite, the recovery kit can also include the database key.
-              </p>
-            </div>
-          </details>
         </>
       ) : (
         <>
@@ -43,18 +34,28 @@ export function HouseholdPrivacy({ admin }: { admin?: string }) {
             The people who manage this server can see your name, how you sign in and how much space you use. They can see your
             role and access status, and can pause or remove access.
           </p>
-          <details className="rr-g-stack">
-            <summary>What that means</summary>
-            <div className="rr-g-stack">
-              <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
-              <p>
-                The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
-                recovery kit can also include the database key.
-              </p>
-            </div>
-          </details>
         </>
       )}
+      <details className="rr-g-stack">
+        <summary>What that means</summary>
+        <div className="rr-g-stack">
+          <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
+          {admin ? (
+            <>
+              <p>DataConnect gives {admin} no page for reading your data.</p>
+              <p>
+                {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
+                {kitOpensStoredData ? " It can also open a copy of everything stored here." : null}
+              </p>
+            </>
+          ) : (
+            <p>
+              The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
+              recovery kit can also include the database key.
+            </p>
+          )}
+        </div>
+      </details>
     </section>
   );
 }

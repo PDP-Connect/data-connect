@@ -248,8 +248,13 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 		});
 		assert.equal(response.status, 200);
 		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
-		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown };
-		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope"]);
+		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; serverOwner?: unknown };
+		// A member also learns the admin's name (who runs this server); the admin's own account has no such line.
+		assert.deepEqual(
+			Object.keys(account).sort(),
+			name === "Admin" ? ["csrfToken", "name", "object", "preferencesScope"] : ["csrfToken", "name", "object", "preferencesScope", "serverOwner"],
+		);
+		if (name !== "Admin") assert.equal(account.serverOwner, "Admin");
 		assert.equal(account.object, "owner_account");
 		assert.equal(account.name, name);
 		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);

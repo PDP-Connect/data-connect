@@ -519,6 +519,14 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
   assert.deepEqual(home.needs, without.needs);
 });
 
+test("a person who joined someone's server is told whose server it is, and the person who runs it is not", () => {
+  assert.equal(
+    buildHomeViewModel({ ...base(), serverOwner: "Sam" }).title,
+    "DataConnect keeps a copy of your own data on Sam’s server."
+  );
+  assert.equal(buildHomeViewModel({ ...base(), serverOwner: null }).title, ADD_SOURCE_INTRO);
+});
+
 test("the title answers first run, one or many needs, sync, current data, and a neutral state", () => {
   // DIRECTION.md, Home § First run: no configured data sources gets its own title.
   assert.equal(buildHomeViewModel(base()).title, ADD_SOURCE_INTRO);

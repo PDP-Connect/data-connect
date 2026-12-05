@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import "server-only";
+import { cache } from "react";
 import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
 
 export interface DashboardOwnerAccountScope {
   kind: "open" | "signed";
   preferencesScope: string;
+  /** Who runs this server, when this person joined it by invitation; null for the person who runs it. */
+  serverOwner: string | null;
 }
 const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 
 /** Read the account scope for this request without making it an auth gate. */
-export async function readDashboardOwnerAccountScope(): Promise<DashboardOwnerAccountScope | null> {
+export const readDashboardOwnerAccountScope = cache(async (): Promise<DashboardOwnerAccountScope | null> => {
   try {
     const response = await fetch(
       `${getAsInternalUrl()}/owner/sessions?view=account`,
@@ -37,7 +40,7 @@ export async function readDashboardOwnerAccountScope(): Promise<DashboardOwnerAc
       return null;
     }
     if (value.csrfToken === null && value.name === null) {
-      return { preferencesScope: value.preferencesScope, kind: "open" };
+      return { preferencesScope: value.preferencesScope, kind: "open", serverOwner: null };
     }
     if (
       typeof value.csrfToken === "string" &&
@@ -45,10 +48,11 @@ export async function readDashboardOwnerAccountScope(): Promise<DashboardOwnerAc
       typeof value.name === "string" &&
       value.name.trim().length > 0
     ) {
-      return { preferencesScope: value.preferencesScope, kind: "signed" };
+      const owner = typeof value.serverOwner === "string" && value.serverOwner.trim() ? value.serverOwner : null;
+      return { preferencesScope: value.preferencesScope, kind: "signed", serverOwner: owner };
     }
     return null;
   } catch {
     return null;
   }
-}
+});

@@ -24,7 +24,7 @@ import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeSourcesSummary } from "./home-copy.ts";
+import { addSourceIntro, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeSourcesSummary } from "./home-copy.ts";
 
 
 export interface HomeHrefs {
@@ -208,6 +208,8 @@ export type HomeInputs = HomeReads & {
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
+  /** Whose server this is, for a person who joined it by invitation. */
+  serverOwner?: string | null;
 };
 
 interface PreparedSource extends HomeSourceRow {
@@ -464,7 +466,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
   let title = "Nothing needs you";
   if (firstRun || noSources) {
-    title = ADD_SOURCE_INTRO;
+    title = addSourceIntro(input.serverOwner);
   } else if (!sourceReadComplete || needsReadIncomplete) {
     title = "Data sources";
   } else if (needingSources.length || approvals.length) {

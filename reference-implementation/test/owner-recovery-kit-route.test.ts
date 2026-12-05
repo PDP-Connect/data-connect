@@ -9,6 +9,8 @@ import {
   createServerRecoveryKitExporter,
   mountOwnerRecoveryKit,
   recoveryKitAdminRefusal,
+  recoveryKitContents,
+  recoveryKitOpensStoredData,
   type OwnerPasswordCheck,
   type ServerRecoveryKitExporter,
 } from "../server/routes/owner-recovery-kit.ts"
@@ -125,6 +127,35 @@ test("server recovery-kit exporter omits the database key for SQLite when it is 
     credentialEncryptionKey: "credential-vault-key",
     databaseEncryptionKey: null,
   })
+})
+
+test("one rule says what the kit holds, whether it opens the stored data, and whether the exporter can run", () => {
+  const credential = { [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-vault-key" }
+  const database = { [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" }
+  const cases: Array<{ backend: string; env: NodeJS.ProcessEnv; opens: boolean; exports: boolean; why: string }> = [
+    { backend: "sqlite", env: { ...credential, ...database }, exports: true, opens: true, why: "SQLite with both keys" },
+    { backend: "sqlite", env: { ...credential }, exports: true, opens: false, why: "SQLite with only the credential key" },
+    { backend: "sqlite", env: { ...database }, exports: false, opens: false, why: "SQLite with only the database key: no kit can be exported" },
+    { backend: "sqlite", env: {}, exports: false, opens: false, why: "SQLite with neither key" },
+    { backend: "postgres", env: { ...credential, ...database }, exports: true, opens: false, why: "PostgreSQL has no database key in the kit" },
+    { backend: "postgres", env: { ...credential }, exports: true, opens: false, why: "PostgreSQL with only the credential key" },
+    { backend: "postgres", env: { ...database }, exports: false, opens: false, why: "PostgreSQL with only a database key" },
+    { backend: "postgres", env: {}, exports: false, opens: false, why: "PostgreSQL with neither key" },
+  ]
+  for (const { backend, env, exports, opens, why } of cases) {
+    assert.equal(recoveryKitOpensStoredData(env, () => backend), opens, why)
+    assert.equal(recoveryKitContents(env, () => backend) !== null, exports, why)
+    // The exporter and the answer cannot disagree: it runs exactly when there are contents.
+    const exporter = createServerRecoveryKitExporter({ env, getStorageBackend: () => backend })
+    if (exports) assert.doesNotThrow(() => exporter.exportCode(), why)
+    else assert.throws(() => exporter.exportCode(), /Credential encryption key/, why)
+  }
+})
+
+test("an unreadable credential key file means the kit cannot open the data, without throwing", () => {
+  const env = { [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", ...{ [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" } }
+  assert.equal(recoveryKitOpensStoredData(env, () => "sqlite"), false)
+  assert.throws(() => createServerRecoveryKitExporter({ env, getStorageBackend: () => "sqlite" }).exportCode())
 })
 
 test("POST recovery-kit export returns a display-ready code", async () => {

@@ -15,6 +15,8 @@ interface Invite {
   /** Seconds since the epoch, as the server sends it. */
   expiresAt: number;
   invitedBy: string;
+  /** Whether the server's recovery kit can open the stored data (it holds the database key). */
+  kitOpensStoredData: boolean;
   name: string;
 }
 
@@ -58,6 +60,9 @@ export function suggestSignInName(name: string): string {
     .slice(0, 32);
   return plain.length >= 2 ? plain : "";
 }
+
+/** How long the first page waits to learn whether a sign-in service is set up. */
+const PROVIDER_LOOKUP_MS = 5000;
 
 function expiryLine(expiresAt: number): string {
   return `This invite expires on ${new Date(expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.`;
@@ -157,11 +162,11 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     }
     return { kind: "preview-failed" };
   }
-  const { name, invitedBy, expiresAt } = await response.json();
+  const { name, invitedBy, expiresAt, recoveryKitOpensStoredData } = await response.json();
   if (typeof name !== "string" || typeof invitedBy !== "string" || typeof expiresAt !== "number") {
     return { kind: "preview-failed" };
   }
-  return { kind: "intro", invite: { name, invitedBy, expiresAt } };
+  return { kind: "intro", invite: { name, invitedBy, expiresAt, kitOpensStoredData: recoveryKitOpensStoredData === true } };
 }
 
 export function InviteFlow() {
@@ -200,19 +205,40 @@ export function InviteFlow() {
     };
   }, []);
 
-  async function readProvider() {
+  async function readProvider(): Promise<ProviderChoice | null> {
     providerRequest.current?.abort();
     const request = new AbortController();
     providerRequest.current = request;
     setProvider({ kind: "loading" });
-    const result = await availableProvider(request.signal);
-    if (request.signal.aborted) return;
+    // A lookup that never answers must not hold the person on the first page: it ends as a failed lookup.
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<ProviderChoice>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        request.abort();
+        resolve({ kind: "failed" });
+      }, PROVIDER_LOOKUP_MS);
+    });
+    const result = await Promise.race([availableProvider(request.signal), timeout]);
+    clearTimeout(timer);
+    if (request.signal.aborted && !timedOut) return null;
     setProvider(result);
+    return result;
   }
 
-  function chooseSignIn(invite: Invite) {
-    setScreen({ kind: "method", invite });
-    void readProvider();
+  /** The method step is only worth showing when there is a sign-in service to choose; otherwise it is the password step. */
+  async function chooseSignIn(invite: Invite) {
+    if (busy) return;
+    setBusy(true);
+    const result = await readProvider();
+    setBusy(false);
+    if (result) setScreen({ kind: result.kind === "unavailable" ? "password" : "method", invite });
+  }
+
+  async function retryProvider(invite: Invite) {
+    const result = await readProvider();
+    if (result?.kind === "unavailable") setScreen({ kind: "password", invite });
   }
 
   function makePassword(invite: Invite) {
@@ -345,18 +371,20 @@ export function InviteFlow() {
       return (
         <TaskPage
           intro="Your own private copy of your data from the services you use."
-          submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
+          submit={<Button disabled={busy} onClick={() => void chooseSignIn(screen.invite)}>
+              {busy ? "Checking…" : "Continue"}
+            </Button>}
           title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
         >
           <p>{expiryLine(screen.invite.expiresAt)}</p>
-          <HouseholdPrivacy admin={screen.invite.invitedBy} />
+          <HouseholdPrivacy admin={screen.invite.invitedBy} kitOpensStoredData={screen.invite.kitOpensStoredData} />
         </TaskPage>
       );
     case "method":
       return (
         <TaskPage
           intro={provider.kind === "available" ? "Use a sign-in service your home already uses, or set a password." : undefined}
-          title="How do you want to sign in?"
+          title="Choose how you’ll sign in"
         >
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
@@ -370,7 +398,7 @@ export function InviteFlow() {
             ) : provider.kind === "failed" ? (
               <div className="rr-g-stack">
                 <p role="status">Couldn’t check whether a sign-in service is set up.</p>
-                <Button onClick={() => void readProvider()}>Try again</Button>
+                <Button onClick={() => void retryProvider(screen.invite)}>Try again</Button>
               </div>
             ) : provider.kind === "loading" ? (
               <p role="status">Checking for a sign-in service…</p>
@@ -386,7 +414,7 @@ export function InviteFlow() {
       );
     case "password":
       return (
-        <TaskPage title="Choose how you’ll sign in">
+        <TaskPage title="Your name and password">
           <PasswordForm accept={accept} busy={busy} invite={screen.invite} problem={problem} />
         </TaskPage>
       );

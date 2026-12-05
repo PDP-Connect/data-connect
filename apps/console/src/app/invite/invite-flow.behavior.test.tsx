@@ -11,7 +11,6 @@ import { InviteFlow, suggestSignInName } from "./invite-flow.tsx";
 const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
-const expectedCopy2 = /Choose how you’ll sign in/;
 const expectedCopy3 = /signed in as Sam/;
 const expectedCopy4 = /can’t be used/;
 const expectedCopy5 = /Ask the person who invited you for a new one/;
@@ -121,11 +120,10 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(container.querySelector("details")?.open, false);
 
       await act(async () => button(container, "Continue").click());
-      assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");
+      // No sign-in service is set up, so there is nothing to choose: straight to name and password.
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
       assert.equal(container.querySelector('[role="status"]'), null);
-      await act(async () => button(container, "Set a password").click());
-      assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy2);
       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
       const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.ok(signInName && passwordField);
@@ -163,7 +161,7 @@ test("offers provider sign-in through a native same-origin form when configured"
     async (container) => {
       assert.equal(providerReads, 0);
       await act(async () => button(container, "Continue").click());
-      assert.match(container.querySelector("h1")?.textContent ?? "", /How do you want to sign in/);
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
       assert.equal(providerReads, 1);
       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
       assert.ok(form);
@@ -172,6 +170,8 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token);
       assert.equal(form.querySelector('button[type="submit"]')?.textContent?.trim(), "Continue with Vana");
       assert.equal(button(container, "Set a password").getAttribute("data-tone"), "outlined");
+      await act(async () => button(container, "Set a password").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
     },
     `#token=${token}`,
     () => {
@@ -206,8 +206,26 @@ test("provider lookup failure offers retry and leaves password sign-in available
   );
 });
 
-test("does not wait for provider lookup before allowing password sign-in", async () => {
-  let resolveProvider!: (response: Response) => void;
+test("a retry that finds no sign-in service moves on to name and password", async () => {
+  let providerReads = 0;
+  await withInvite(
+    () => Response.json(preview),
+    async (container) => {
+      await act(async () => button(container, "Continue").click());
+      assert.match(container.textContent ?? "", /Couldn’t check/);
+      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+    },
+    `#token=${token}`,
+    () => {
+      providerReads += 1;
+      return providerReads === 1 ? new Response(null, { status: 503 }) : Response.json({ provider: null });
+    }
+  );
+});
+
+test("a lookup that never answers ends after its time limit and leaves password sign-in available", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await withInvite(
     (path) => {
       assert.equal(path, previewPath);
@@ -215,15 +233,15 @@ test("does not wait for provider lookup before allowing password sign-in", async
     },
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      assert.match(container.textContent ?? "", /Checking for a sign-in service/);
-      await act(async () => button(container, "Set a password").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect", "it waits on the first page");
+      assert.equal(button(container, "Checking…").disabled, true);
+      await act(async () => t.mock.timers.tick(5000));
       assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
-      resolveProvider(Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" }));
-      await act(async () => Promise.resolve());
-      assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
+      assert.match(container.textContent ?? "", /Couldn’t check/);
+      assert.ok(button(container, "Set a password"));
     },
     `#token=${token}`,
-    () => new Promise((resolve) => (resolveProvider = resolve))
+    () => new Promise<Response>(() => undefined)
   );
 });
 
@@ -352,7 +370,6 @@ test("keeps the form after a taken name and shows unavailable if the invite then
     },
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      await act(async () => button(container, "Set a password").click());
       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
       const password = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.ok(signInName && password);
@@ -374,7 +391,7 @@ test("treats exact provider-origin errors as unavailable", async () => {
     [404, "provider_origin_unconfigured"],
     [400, "provider_origin_mismatch"],
   ] as const) {
-    let result: { title: string; statusText: string | null; providerForm: boolean; passwordChoice: boolean; passwordTone: string | null } | undefined;
+    let result: { title: string; statusText: string | null; providerForm: boolean; passwordField: boolean } | undefined;
     await withInvite(
       (path) => {
         assert.equal(path, previewPath);
@@ -386,18 +403,16 @@ test("treats exact provider-origin errors as unavailable", async () => {
           title: container.querySelector("h1")?.textContent ?? "",
           statusText: container.querySelector('[role="status"]')?.textContent ?? null,
           providerForm: container.querySelector('form[action="/owner/provider/invite"]') !== null,
-          passwordChoice: Array.from(container.querySelectorAll("button")).some((candidate) => candidate.textContent === "Set a password"),
-          passwordTone: button(container, "Set a password").getAttribute("data-tone"),
+          passwordField: container.querySelector('[name="password"]') !== null,
         };
       },
       `#token=${token}`,
       () => Response.json({ error: { code } }, { status })
     );
-    assert.equal(result?.title, "How do you want to sign in?");
+    assert.equal(result?.title, "Your name and password", "no sign-in service: the method step is skipped");
     assert.equal(result?.statusText, null, `HTTP ${status} ${code} should not show a provider error`);
     assert.equal(result?.providerForm, false);
-    assert.equal(result?.passwordChoice, true);
-    assert.equal(result?.passwordTone, "filled");
+    assert.equal(result?.passwordField, true);
   }
 });
 
@@ -461,7 +476,19 @@ test("the intro puts the promise and its exception in the open text and the deta
         /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./
       );
       assert.match(details.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
-      assert.match(details.textContent ?? "", /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. On encrypted SQLite, the recovery kit can also include the database key\./);
+      assert.match(details.textContent ?? "", /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\./);
+      assert.doesNotMatch(container.textContent ?? "", /SQLite|database key|open a copy/, "a kit that cannot open the data says nothing about it");
+    }
+  );
+});
+
+test("the intro says the backup key can open a copy of the data only when this server's kit can", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKitOpensStoredData: true }),
+    (container) => {
+      const text = container.querySelector("details")?.textContent ?? "";
+      assert.match(text, /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. It can also open a copy of everything stored here\./);
+      assert.doesNotMatch(container.textContent ?? "", /SQLite|database key/, "the invitee never sees the owner wording");
     }
   );
 });
@@ -522,7 +549,6 @@ test("a refused password or a taken name does not use up the invite, and only su
     },
     async (container, dom) => {
       await act(async () => button(container, "Continue").click());
-      await act(async () => button(container, "Set a password").click());
       const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.ok(passwordField);
       passwordField.value = "a synthetic password for the invite";
@@ -558,7 +584,6 @@ test("the sign-in name starts from the name", async () => {
     (path) => (path === previewPath ? Response.json({ ...preview, name: "María José Rivera" }) : assert.fail("no accept here")),
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      await act(async () => button(container, "Set a password").click());
       assert.equal(container.querySelector<HTMLInputElement>('[name="name"]')?.value, "María José Rivera");
       assert.equal(container.querySelector<HTMLInputElement>('[name="signInName"]')?.value, "maria");
     }
@@ -575,7 +600,6 @@ test("the password rule is stated before any error, and Show reveals the passwor
     () => Response.json(preview),
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      await act(async () => button(container, "Set a password").click());
       assert.equal(container.querySelector('[role="alert"]'), null);
       assert.match(container.textContent ?? "", /Use at least 15 characters\. Common passwords are not allowed\./);
       const password = container.querySelector<HTMLInputElement>('[name="password"]');
@@ -597,7 +621,6 @@ test("the recovery step says it is shown once, offers Copy and Download as two b
         : Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 }),
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      await act(async () => button(container, "Set a password").click());
       const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.ok(passwordField);
       passwordField.value = "a synthetic password for the invite";
