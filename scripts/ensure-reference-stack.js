@@ -596,7 +596,13 @@ function reachableKeys(project, roots) {
   const queue = []
   const reach = (name, version) => {
     if (typeof version !== "string" || version.startsWith("link:")) return
-    const key = /^[^()]*@/.test(version) ? version : `${name}@${version}`
+    // pnpm's rule for a lock reference: it names an aliased package in full only
+    // when an "@" comes before any ":". A git+ssh address has its "@" after one.
+    const base = version.replace(/\(.*$/, "")
+    const at = base.indexOf("@")
+    const colon = base.indexOf(":")
+    const aliased = at !== -1 && (colon === -1 || at < colon)
+    const key = aliased ? version : `${name}@${version}`
     if (!reached.has(key)) {
       reached.add(key)
       queue.push(key)

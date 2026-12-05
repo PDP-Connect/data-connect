@@ -148,6 +148,11 @@ export function lockExpectations(lockText: string): LockExpectations {
   return { importers, packages, snapshots }
 }
 
+const normalisedResolution = (resolution: string | undefined) => {
+  const text = resolution?.replace(/\s+/g, " ").trim()
+  return text && /^\{.*\}$/.test(text) ? text : undefined
+}
+
 /** pnpm's rule for `os`, `cpu` and `libc`: empty allows all, `!x` excludes, otherwise the value must be listed. */
 function platformAllows(list: readonly string[], value: string | undefined): boolean {
   if (list.length === 0 || value === undefined) return true
@@ -167,10 +172,21 @@ function hostPlatform(): HostPlatform {
   return { platform: process.platform, arch: process.arch, libc: process.platform === "linux" ? (header?.glibcVersionRuntime ? "glibc" : "musl") : undefined }
 }
 
-/** The package a lock edge points at, as `name@version` (a peer suffix removed, an alias resolved to its real name). */
-const packageId = (edge: LockedEdge) => (/^[^()]*@/.test(edge.version) ? edge.version : `${edge.name}@${edge.version}`).replace(/\(.*$/, "")
+/**
+ * pnpm's rule for a lock reference: it names an aliased package in full (`real@1.0.0`) only when an `@`
+ * comes before any `:`. A source address such as `git+ssh://git@host/repo` has its `@` after one, so it
+ * is a version of the dependency's own name.
+ */
+const isAliasReference = (reference: string) => {
+  const base = reference.replace(/\(.*$/, "")
+  const at = base.indexOf("@")
+  const colon = base.indexOf(":")
+  return at !== -1 && (colon === -1 || at < colon)
+}
 /** The snapshot key of an edge: its package with the peer suffix kept. */
-const snapshotKey = (edge: LockedEdge) => (/^[^()]*@/.test(edge.version) ? edge.version : `${edge.name}@${edge.version}`)
+const snapshotKey = (edge: LockedEdge) => (isAliasReference(edge.version) ? edge.version : `${edge.name}@${edge.version}`)
+/** The package a lock edge points at, as `name@version` (a peer suffix removed, an alias resolved to its real name). */
+const packageId = (edge: LockedEdge) => snapshotKey(edge).replace(/\(.*$/, "")
 
 const installedVersion = (packageDirectory: string): string | null => {
   try {
@@ -277,12 +293,25 @@ export function installProblems(source: string, lockText: string, host: HostPlat
       problems.push(`${id} is not in the installed lock (node_modules/.pnpm/lock.yaml)`)
       continue
     }
-    if (installedFrom.resolution !== packages.get(id)?.resolution) {
+    // The resolution says where the package came from. If either side has none the reader can use, the
+    // comparison would be undefined === undefined, so a missing or unparsed one fails instead.
+    const wantedResolution = normalisedResolution(packages.get(id)?.resolution)
+    const installedResolution = normalisedResolution(installedFrom.resolution)
+    if (wantedResolution === undefined || installedResolution === undefined) {
+      problems.push(`${id} has no readable resolution in ${wantedResolution === undefined ? "the lockfile" : "node_modules/.pnpm/lock.yaml"}, so where it was installed from cannot be compared`)
+      continue
+    }
+    if (installedResolution !== wantedResolution) {
       problems.push(`${id} was installed from a different source than the lockfile names`)
       continue
     }
-    const located = stored.filter(entry => entry.startsWith(`${name.replace("/", "+")}@`)).some(entry => installedVersion(join(store, entry, "node_modules", name)) === lockedVersion)
-    if (!located) problems.push(`${id} is in the lockfile but not in the install`)
+    // This source's own store folders. pnpm names a folder after the key with `/ : # ...` turned into `+`
+    // and, when that is long, keeps only its first 87 characters before a hash; so the first 80 identify
+    // the source, and a registry copy or another address for the same name and version is not a match.
+    const sourcePrefix = id.replace(/[\\/:*?"<>|#]/g, "+").slice(0, 80)
+    const copies = stored.filter(entry => entry.startsWith(sourcePrefix)).filter(entry => installedVersion(join(store, entry, "node_modules", name)) === lockedVersion)
+    if (copies.length === 0) problems.push(`${id} is in the lockfile but not in the install`)
+    else if (copies.length > 1) problems.push(`${id} has more than one store folder at ${lockedVersion}: ${copies.join(" and ")}`)
   }
   return problems
 }

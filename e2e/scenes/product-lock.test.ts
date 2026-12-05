@@ -463,3 +463,11 @@ snapshots:
     rmSync(root, { force: true, recursive: true })
   }
 })
+
+test("two source dependencies of one name and version, from different addresses, each match their own store folder", () => {
+  // The tarball and git sources both carry version 1.0.0 here, as the real lock's two data-connectors-tools do.
+  const sameVersion = SOURCES_LOCK.replace("    version: 2.0.0\n", "    version: 1.0.0\n")
+  withSources({ git: "1.0.0", installedLock: sameVersion }, root => {
+    assert.deepEqual(installProblems(root, sameVersion, HOST), [])
+  })
+})
