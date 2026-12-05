@@ -85,7 +85,7 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   assert.ok(exception, "the exception sits beside the promise");
   assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
   const detailCopy = details?.textContent ?? "";
-  assert.ok(detailCopy.includes("It may also open a copy of the database."));
+  assert.ok(detailCopy.includes("On encrypted SQLite, the recovery kit can also include the database key."));
 });
 
 test("Privacy tells people what signing out does on a shared device", () => {

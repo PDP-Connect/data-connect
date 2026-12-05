@@ -4,7 +4,7 @@
 /**
  * The browser pages around an invite, checked as a browser meets them.
  *
- * - The sign-in form once several people exist carries the help disclosure.
+ * - The sign-in form once several people exist has one "Forgot password?" line with the recovery code as its link.
  * - That form posts with the CSRF field the page itself renders (`_csrf`), and a
  *   form that sends any other field name is refused. The invite pages reach the
  *   same CSRF check: a form-encoded post needs the pair, a JSON post does not.
@@ -67,18 +67,17 @@ async function loginForm(page: ReturnType<typeof browser>) {
   return { csrf, html };
 }
 
-test("the sign-in form for several people has a closed help disclosure and the forgot link", async () => {
+test("the sign-in form for several people has one Forgot password? line, with the recovery code as its link", async () => {
   const { html } = await loginForm(browser());
-  assert.match(html, /<details class="hosted-ui-details">\s*<summary>Help signing in<\/summary>/u);
-  assert.doesNotMatch(html, /<details[^>]*\sopen/u);
+  assert.equal(html.match(/Forgot password\?/gu)?.length, 1, "Forgot password? appears once");
   assert.match(
     html,
-    /Use your recovery code to choose a new password\. If you turned on help from the person who manages this DataConnect, ask them\. Need an invite\? Ask them too\./u,
+    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">Use your recovery code<\/a> to choose a new password\. If you turned on help from the person who manages this DataConnect, ask them\. Need an invite\? Ask them too\.<\/p>/u,
   );
-  assert.match(html, /<a href="\/owner\/recover">Forgot password\?<\/a>/u);
+  assert.doesNotMatch(html, /<details/u, "nothing about signing in is folded away");
+  assert.doesNotMatch(html, /Help signing in/u);
   // The single-person hint names a person who may no longer be the one to ask.
   assert.doesNotMatch(html, /Ask whoever installed DataConnect/u);
-  assert.ok(html.indexOf("Forgot password?") < html.indexOf("Help signing in"));
 });
 
 test("the rendered sign-in form signs a person in, and a form with the wrong field name gets the 403", async () => {

@@ -6,9 +6,9 @@
  * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
  * page knows them) it says it of that person by name; without, of "the person who runs this server".
  *
- * The backup-key sentence is conditional about the database: the server's recovery kit always holds the
- * key that unlocks saved source sign-ins, and holds the database key only when the server stores data in
- * SQLite with an encryption key set (server/routes/owner-recovery-kit.ts).
+ * The backup-key sentence names its condition: the server's recovery kit always holds the key that
+ * unlocks saved source sign-ins, and holds the database key only when the server stores data in SQLite
+ * with an encryption key set (server/routes/owner-recovery-kit.ts).
  */
 export function HouseholdPrivacy({ admin }: { admin?: string }) {
   return (
@@ -27,8 +27,8 @@ export function HouseholdPrivacy({ admin }: { admin?: string }) {
               <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
               <p>DataConnect gives {admin} no page for reading your data.</p>
               <p>
-                {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here, and it may
-                also open a copy of the database.
+                {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here. On
+                encrypted SQLite, the recovery kit can also include the database key.
               </p>
             </div>
           </details>
@@ -48,8 +48,8 @@ export function HouseholdPrivacy({ admin }: { admin?: string }) {
             <div className="rr-g-stack">
               <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
               <p>
-                The server backup key can unlock everyone’s saved sign-ins for their data sources. It may also open a copy of
-                the database.
+                The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
+                recovery kit can also include the database key.
               </p>
             </div>
           </details>

@@ -6,14 +6,61 @@
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
-import { CopyField } from "../(console)/components/copy-field.tsx";
 import { Field } from "../(console)/components/field.tsx";
 import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
+import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 
 interface Invite {
+  /** Seconds since the epoch, as the server sends it. */
+  expiresAt: number;
   invitedBy: string;
   name: string;
+}
+
+/**
+ * The link's token comes in the address fragment, which never reaches a server. The page keeps it for
+ * this tab only, so a refresh finds the same invite: only a joined person, or a link the server calls
+ * unavailable, ends it. It is never kept beyond the tab, and never the recovery code.
+ */
+const TOKEN_KEY = "dataconnect-invite-token";
+function rememberToken(token: string) {
+  try {
+    window.sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // A browser without tab storage loses the invite on refresh, as before.
+  }
+}
+function rememberedToken(): string {
+  try {
+    return window.sessionStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+function forgetToken() {
+  try {
+    window.sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
+/** A sign-in name to start from: the first word of the name, lower case, in the letters the server accepts. */
+export function suggestSignInName(name: string): string {
+  const first = name.trim().split(/\s+/u)[0] ?? "";
+  const plain = first
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/gu, "")
+    .replace(/^[^a-z0-9]+/u, "")
+    .slice(0, 32);
+  return plain.length >= 2 ? plain : "";
+}
+
+function expiryLine(expiresAt: number): string {
+  return `This invite expires on ${new Date(expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.`;
 }
 type PreviewScreen =
   | { kind: "unavailable" | "preview-failed" }
@@ -105,15 +152,16 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
       return { kind: "signed-in", name: await signedInName(signal) };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
+      forgetToken();
       return { kind: "unavailable" };
     }
     return { kind: "preview-failed" };
   }
-  const { name, invitedBy } = await response.json();
-  if (typeof name !== "string" || typeof invitedBy !== "string") {
+  const { name, invitedBy, expiresAt } = await response.json();
+  if (typeof name !== "string" || typeof invitedBy !== "string" || typeof expiresAt !== "number") {
     return { kind: "preview-failed" };
   }
-  return { kind: "intro", invite: { name, invitedBy } };
+  return { kind: "intro", invite: { name, invitedBy, expiresAt } };
 }
 
 export function InviteFlow() {
@@ -129,6 +177,9 @@ export function InviteFlow() {
     if (hash) {
       token.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
       window.history.replaceState(window.history.state, "", pathname + search);
+      if (token.current) rememberToken(token.current);
+    } else {
+      token.current = rememberedToken();
     }
     const request = new AbortController();
     previewInvite(token.current, request.signal).then(
@@ -221,6 +272,7 @@ export function InviteFlow() {
           case "invite_unavailable":
           case "owner_auth_disabled":
             token.current = "";
+            forgetToken();
             setScreen({ kind: "unavailable" });
             return;
           case "sign_in_name_taken":
@@ -242,6 +294,7 @@ export function InviteFlow() {
         throw new Error("Invalid invite acceptance");
       }
       token.current = "";
+      forgetToken();
       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
     } catch {
       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
@@ -259,29 +312,31 @@ export function InviteFlow() {
       );
     case "unavailable":
       return (
-        <TaskPage intro="Ask the person who invited you for a new one." title="This invite can’t be used any more.">
-          <div className="rr-g-stack">
-            <p>If you refreshed this page, reopen the original link first.</p>
-            <Link href="/owner/login" prefetch={false}>
-              Sign in
-            </Link>
-          </div>
+        <TaskPage intro="Ask the person who invited you for a new one." title="This invite can’t be used any more">
+          <Link href="/owner/login" prefetch={false}>
+            Sign in
+          </Link>
         </TaskPage>
       );
     case "preview-failed":
       return (
-        <TaskPage submit={<Button onClick={retryPreview}>Try again</Button>} title="Couldn’t check this invitation." />
+        <TaskPage submit={<Button onClick={retryPreview}>Try again</Button>} title="Couldn’t check this invitation" />
       );
     case "signed-in":
       return (
         <TaskPage
-          intro="Sign out to accept this invite."
+          intro="This invite is for someone else. Send them the link, or sign out to use it yourself."
           submit={
-            <Button disabled={busy} onClick={signOut}>
-              {busy ? "Signing out…" : "Sign out"}
-            </Button>
+            <div className="rr-g-buttons">
+              <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
+                Back to DataConnect
+              </Link>
+              <Button disabled={busy} onClick={signOut} tone="outlined">
+                {busy ? "Signing out…" : "Sign out"}
+              </Button>
+            </div>
           }
-          title={screen.name ? `You’re signed in as ${screen.name}.` : "You’re already signed in."}
+          title={screen.name ? `You’re signed in as ${screen.name}` : "You’re already signed in"}
         >
           {problem ? <p role="alert">{problem}</p> : null}
         </TaskPage>
@@ -291,8 +346,9 @@ export function InviteFlow() {
         <TaskPage
           intro="Your own private copy of your data from the services you use."
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
-          title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
+          title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
         >
+          <p>{expiryLine(screen.invite.expiresAt)}</p>
           <HouseholdPrivacy admin={screen.invite.invitedBy} />
         </TaskPage>
       );
@@ -330,29 +386,8 @@ export function InviteFlow() {
       );
     case "password":
       return (
-        <TaskPage title="Set a password">
-          <form className="rr-g-form" onSubmit={accept}>
-            <Field id="invite-name" label="Name">
-              <input autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
-            </Field>
-            <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
-              <input
-                autoCapitalize="none"
-                autoComplete="username"
-                id="invite-sign-in-name"
-                name="signInName"
-                required
-                spellCheck={false}
-              />
-            </Field>
-            <Field id="invite-password" label="Password">
-              <input autoComplete="new-password" id="invite-password" name="password" required type="password" />
-            </Field>
-            {problem ? <p role="alert">{problem}</p> : null}
-            <Button disabled={busy} type="submit">
-              {busy ? "Joining…" : "Continue"}
-            </Button>
-          </form>
+        <TaskPage title="Choose how you’ll sign in">
+          <PasswordForm accept={accept} busy={busy} invite={screen.invite} problem={problem} />
         </TaskPage>
       );
     default:
@@ -360,11 +395,65 @@ export function InviteFlow() {
   }
 }
 
+/** Name, sign-in name (started from the name), and a password with its rule stated first. */
+function PasswordForm({
+  accept,
+  busy,
+  invite,
+  problem,
+}: {
+  accept: (event: FormEvent<HTMLFormElement>) => void;
+  busy: boolean;
+  invite: Invite;
+  problem: string;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <form className="rr-g-form" onSubmit={accept}>
+      <Field id="invite-name" label="Name">
+        <input autoComplete="name" defaultValue={invite.name} id="invite-name" name="name" required />
+      </Field>
+      <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
+        <input
+          autoCapitalize="none"
+          autoComplete="username"
+          defaultValue={suggestSignInName(invite.name)}
+          id="invite-sign-in-name"
+          name="signInName"
+          required
+          spellCheck={false}
+        />
+      </Field>
+      <Field help={PASSWORD_RULE} id="invite-password" label="Password">
+        <input
+          autoComplete="new-password"
+          id="invite-password"
+          name="password"
+          required
+          type={show ? "text" : "password"}
+        />
+      </Field>
+      <label className="rr-g-check">
+        <input checked={show} onChange={(event) => setShow(event.currentTarget.checked)} type="checkbox" /> Show password
+      </label>
+      {problem ? <p role="alert">{problem}</p> : null}
+      <Button disabled={busy} type="submit">
+        {busy ? "Joining…" : "Continue"}
+      </Button>
+    </form>
+  );
+}
+
+/** The server's rule (OWNER_PASSWORD_MIN_LENGTH and its common-password list), said before any refusal. */
+const PASSWORD_RULE = "Use at least 15 characters. Common passwords are not allowed.";
+
 function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean }) {
   const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState<CopyOutcome | null>(null);
+  const failure = copied ? copyFailureLine(copied) : null;
   return (
     <TaskPage
-      intro="If you lose your password and have no device still signed in, you’ll need this code."
+      intro="If you lose your password and have no device still signed in, you’ll need this code. This is the only time this code is shown."
       submit={
         saved ? (
           <Link
@@ -382,18 +471,26 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean 
       title="Save your recovery code"
     >
       <div className="rr-g-stack">
-        <CopyField label="Recovery code" value={code} />
-        <a
-          download="dataconnect-recovery-code.txt"
-          href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${code}\n`)}`}
-        >
-          Download
-        </a>
-        <label>
-          <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved
-          it
+        <div className="rr-g-copy">
+          <span className="sr-only">Recovery code: </span>
+          <code className="rr-g-copy__value">{code}</code>
+        </div>
+        <div className="rr-g-buttons">
+          <Button onClick={() => void copyText(code).then(setCopied)} tone="outlined">
+            {copied === "copied" ? "Copied" : "Copy"}
+          </Button>
+          <a
+            className={buttonClass({ tone: "outlined" })}
+            download="dataconnect-recovery-code.txt"
+            href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${code}\n`)}`}
+          >
+            Download as a file
+          </a>
+        </div>
+        {failure ? <p role="status">{failure}</p> : null}
+        <label className="rr-g-check">
+          <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved it
         </label>
-        <p>You can download a copy of your data any time from Settings.</p>
       </div>
     </TaskPage>
   );

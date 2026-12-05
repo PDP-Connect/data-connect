@@ -343,12 +343,8 @@ function renderLoginPage({
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
-    ${askSignInName ? '<a href="/owner/recover">Forgot password?</a>' : ""}
   </div>
-  ${askSignInName ? `<details class="hosted-ui-details">
-    <summary>Help signing in</summary>
-    <p class="hosted-ui-muted">Use your recovery code to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>
-  </details>` : ""}
+  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
 </form>`;
 
   const body = [
