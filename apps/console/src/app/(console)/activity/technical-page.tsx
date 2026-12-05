@@ -108,7 +108,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   let result: ListResponse<TraceSummary>;
   let peekEnvelope: TimelineEnvelope | null = null;
-  let peekUnreadable = false;
+  let peekFailed = false;
   try {
     result = await listTraces(filters);
   } catch (err) {
@@ -125,19 +125,20 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
   }
 
   // The peek is optional: if only it fails, the list that loaded stays and the
-  // panel says it could not be read. Redirect and notFound still escape
+  // page says so above the list. Redirect and notFound still escape
   // through unstable_rethrow.
   if (params.peek) {
     try {
       peekEnvelope = await getTraceTimeline(params.peek);
+      peekFailed = peekEnvelope === null;
     } catch (err) {
       unstable_rethrow(err);
-      peekUnreadable = true;
+      peekFailed = true;
     }
   }
 
   const hasFilters = hasActiveFilters(params);
-  const peekTraceId = params.peek && (peekEnvelope || peekUnreadable) ? params.peek : null;
+  const peekTraceId = params.peek && peekEnvelope ? params.peek : null;
   const isPeeking = Boolean(peekTraceId);
 
   return (
@@ -146,6 +147,11 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
       <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
+      {peekFailed ? (
+        <p className="rr-g-text-small text-destructive" role="alert">
+          That activity couldn’t be read. <a href={listHref(params)}>Try again</a> or <a href={listHref(params, { peek: undefined })}>close it</a>.
+        </p>
+      ) : null}
 
       <div
         className="rr-traces-split xl:grid xl:items-start xl:gap-6"
@@ -380,15 +386,8 @@ function TracePeekSlot({
   params: Params;
   traceId: string | null;
 }) {
-  if (!(isPeeking && traceId)) {
+  if (!(isPeeking && envelope && traceId)) {
     return null;
-  }
-  if (!envelope) {
-    return (
-      <div className="hidden xl:block">
-        <TracePeekUnreadable closeHref={listHref(params, { peek: undefined })} />
-      </div>
-    );
   }
 
   return (
@@ -445,7 +444,16 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
 
   return (
     <Sheet>
-      <PeekHead closeHref={closeHref} />
+      <SheetHead>
+        <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
+          <div className="min-w-0">
+            <SheetTitle as="h2">Activity</SheetTitle>
+          </div>
+          <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
+            ✕
+          </Link>
+        </div>
+      </SheetHead>
       <SheetBody>
         <dl className="grid gap-3 text-sm">
           {actor ? <FactRow label="Who" value={actor} /> : null}
@@ -462,32 +470,6 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
             Full entry →
           </Link>
         </div>
-      </SheetBody>
-    </Sheet>
-  );
-}
-
-function PeekHead({ closeHref }: { closeHref: string }) {
-  return (
-    <SheetHead>
-      <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
-        <div className="min-w-0">
-          <SheetTitle as="h2">Activity</SheetTitle>
-        </div>
-        <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
-          ✕
-        </Link>
-      </div>
-    </SheetHead>
-  );
-}
-
-function TracePeekUnreadable({ closeHref }: { closeHref: string }) {
-  return (
-    <Sheet>
-      <PeekHead closeHref={closeHref} />
-      <SheetBody>
-        <Body className="text-foreground">This activity couldn't be read. Try again in a moment.</Body>
       </SheetBody>
     </Sheet>
   );

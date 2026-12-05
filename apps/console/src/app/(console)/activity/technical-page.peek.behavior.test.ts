@@ -51,22 +51,24 @@ test("a peek that cannot be read leaves the loaded trace list in place", async (
     const html = await render({ peek: "trace_1" });
     assert.doesNotMatch(html, /UNREACHABLE-MARKER/);
     assert.match(html, /Nothing has happened yet/);
+    // The failed peek is said, not silently dropped; both links keep the page's other filters.
+    assert.match(html, /That activity couldn’t be read/);
   }
 });
 
-test("a peek that cannot be read says so and offers a way to close it", async () => {
+test("a peek that is not found says so too, with a way to retry and a way to close it", async () => {
   listFailure = null;
-  peekFailure = new Error("peek read failed");
-  const html = (await render({ peek: "trace_1", status: "failed" })).replaceAll("&amp;", "&").replaceAll("&#x27;", "'");
-  assert.match(html, /couldn't be read/);
-  // The close control returns to the list with the filters kept and the peek dropped.
-  const close = html.match(/<a[^>]*href="([^"]*)"[^>]*>\s*(?:✕|Close)/);
-  assert.ok(close, "a close control is shown");
-  assert.doesNotMatch(close[1] ?? "", /peek=/);
-  assert.match(close[1] ?? "", /status=failed/);
-  assert.match(html, /Nothing matches these filters/);
-  // A peek that was never asked for shows nothing.
-  assert.doesNotMatch(await render({}), /couldn't be read/);
+  peekFailure = null; // the double returns null: the activity is not there
+  const html = await render({ peek: "trace_1", status: "succeeded" });
+  assert.match(html, /That activity couldn’t be read/);
+  assert.match(html, /href="\/activity\/technical\?peek=trace_1&amp;status=succeeded"[^>]*>Try again/);
+  assert.match(html, /href="\/activity\/technical\?status=succeeded"[^>]*>close it/);
+});
+
+test("no peek asked, no failure line", async () => {
+  listFailure = null;
+  peekFailure = null;
+  assert.doesNotMatch(await render({}), /couldn’t be read/);
 });
 
 test("a peek of a long activity says its facts come from the first page", async () => {
