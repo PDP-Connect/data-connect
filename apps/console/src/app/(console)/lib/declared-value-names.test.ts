@@ -219,12 +219,14 @@ test("every value each way's definition declares has a name, and every declarati
   assert.deepEqual(unnamed(declared), [], "values with no name in lib/enum-labels.ts");
 });
 
-/** The page's own source: every console and operator-ui file that is not a test. */
-function pageSources(): string[] {
-  const roots = [
-    new URL("../../../", import.meta.url).pathname,
-    new URL("../../../../../../reference-implementation/vendor/operator-ui/src/", import.meta.url).pathname,
-  ];
+/** The trees of page source the scan walks: the console, and the operator UI it shares pages with. */
+const SCANNED_ROOTS = [
+  new URL("../../../", import.meta.url).pathname,
+  new URL("../../../../../../reference-implementation/vendor/operator-ui/src/", import.meta.url).pathname,
+];
+
+/** The page's own source: every file under a scanned root that is not a test. */
+function pageSources(roots: readonly string[] = SCANNED_ROOTS): string[] {
   const files: string[] = [];
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -242,56 +244,163 @@ function pageSources(): string[] {
 
 /**
  * Reads of a property called `state`, `reach` or `transport` that belong to a type outside the contract, so no
- * name is owed. Keyed by file, then the expression as written.
+ * name is owed. Keyed by file, then the read as written (a property access, or a destructured name).
  */
 const UNRELATED_READS = new Map<string, string>([
   ["record-inspector.tsx|field.state", "the state of a record field's editor"],
+  ["page-kinds.tsx|state", "the page frame's `state` slot: a node the caller built, not a contract value"],
 ]);
 
 const NAMING_CALLS = new Set(["enumLabel", "enumReading", "enumText"]);
 
-/** A watched property is printed when the value itself lands in a sentence, a JSX child or a concatenation, with no name read for it first. */
-function printedRaw(node: ts.Node): boolean {
+type Flow = { printed: true } | { alias: ts.Identifier } | null;
+
+/**
+ * Where a value goes from the place it is read. It is printed when it lands in a sentence, a JSX child or a
+ * concatenation with no name read for it first. It moves on under another name when it is assigned to a
+ * variable, which the caller follows to every use of that variable.
+ */
+function flowOf(node: ts.Node): Flow {
   let child: ts.Node = node;
   for (let parent = node.parent; parent; child = parent, parent = parent.parent) {
     // `<ValueReading value={x.state} />` hands the value to a component that names it; only a JSX child prints it.
-    if (ts.isJsxExpression(parent)) return !ts.isJsxAttribute(parent.parent);
+    if (ts.isJsxExpression(parent)) return ts.isJsxAttribute(parent.parent) ? null : { printed: true };
     // A template in an attribute (a React `key`) is an identity, never shown.
-    if (ts.isTemplateSpan(parent)) return !ts.findAncestor(parent, ts.isJsxAttribute);
-    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent)) continue;
+    if (ts.isTemplateSpan(parent)) return ts.findAncestor(parent, ts.isJsxAttribute) ? null : { printed: true };
+    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent)) continue;
     if (ts.isConditionalExpression(parent)) {
-      if (parent.condition === child) return false;
+      if (parent.condition === child) return null;
       continue;
     }
+    if (ts.isVariableDeclaration(parent)) return parent.initializer === child && ts.isIdentifier(parent.name) ? { alias: parent.name } : null;
     if (ts.isBinaryExpression(parent)) {
       const operator = parent.operatorToken.kind;
-      if (operator === ts.SyntaxKind.PlusToken) return true;
+      if (operator === ts.SyntaxKind.PlusToken) return { printed: true };
+      if (operator === ts.SyntaxKind.EqualsToken) return parent.right === child && ts.isIdentifier(parent.left) ? { alias: parent.left } : null;
       if (operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.AmpersandAmpersandToken) continue;
-      return false;
+      return null;
     }
-    if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && NAMING_CALLS.has(parent.expression.text)) return false;
-    return false;
+    if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && NAMING_CALLS.has(parent.expression.text)) return null;
+    return null;
   }
-  return false;
+  return null;
 }
 
-test("no page prints a watched value raw: it reaches a sentence only through a name, so the places listed as not printed stay unprinted", () => {
+const WATCHED_KEYS = (name: string | undefined): boolean => name !== undefined && WATCHED.has(name);
+
+/**
+ * The reads of a watched value that reach a page raw, found with the checker: a watched property access
+ * (`x.state`, `x["state"]`) or destructured name (`const { state } = x`, `{ state: s }`), followed through
+ * any variable it is assigned to, to every place that variable is rendered. Each is `file:line read`.
+ */
+function rawPrints(files: { path: string; text: string }[]): { printed: string[]; excused: Set<string> } {
+  const texts = new Map(files.map((file) => [file.path, file.text]));
+  const options: ts.CompilerOptions = {
+    allowJs: false,
+    jsx: ts.JsxEmit.Preserve,
+    noLib: true,
+    noResolve: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.Latest,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  const original = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, languageVersion, ...rest) =>
+    texts.has(name) ? ts.createSourceFile(name, texts.get(name)!, languageVersion, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS) : original(name, languageVersion, ...rest);
+  const program = ts.createProgram({ rootNames: [...texts.keys()], options, host });
+  const checker = program.getTypeChecker();
   const printed: string[] = [];
   const excused = new Set<string>();
-  for (const file of pageSources()) {
-    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  for (const file of files) {
+    const source = program.getSourceFile(file.path);
+    assert.ok(source, `the program has no source for ${file.path}`);
+    const report = (read: ts.Node, text: string) => {
+      const key = `${basename(file.path)}|${text}`;
+      if (UNRELATED_READS.has(key)) excused.add(key);
+      else printed.push(`${file.path.replace(/^.*\/src\//, "")}:${source.getLineAndCharacterOfPosition(read.getStart()).line + 1} ${text}`);
+    };
+    // Every read of the variable, wherever it is rendered; a variable assigned to another is followed too.
+    const followed = new Set<ts.Symbol>();
+    const follow = (alias: ts.Identifier, origin: string): void => {
+      const symbol = checker.getSymbolAtLocation(alias);
+      if (!symbol || followed.has(symbol)) return;
+      followed.add(symbol);
+      const uses: ts.Identifier[] = [];
+      const collect = (node: ts.Node) => {
+        if (ts.isIdentifier(node) && node !== alias && checker.getSymbolAtLocation(node) === symbol) uses.push(node);
+        ts.forEachChild(node, collect);
+      };
+      collect(source);
+      for (const use of uses) {
+        const flow = flowOf(use);
+        if (flow && "printed" in flow) report(use, origin);
+        else if (flow) follow(flow.alias, origin);
+      }
+    };
     const visit = (node: ts.Node) => {
-      const read = ts.isPropertyAccessExpression(node) && WATCHED.has(node.name.text) && printedRaw(node) ? `${basename(file)}|${node.getText()}` : null;
-      if (read && UNRELATED_READS.has(read)) excused.add(read);
-      else if (read) {
-        printed.push(`${file.replace(/^.*\/src\//, "")}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${node.getText()}`);
+      if (ts.isPropertyAccessExpression(node) && WATCHED_KEYS(node.name.text)) {
+        const flow = flowOf(node);
+        if (flow && "printed" in flow) report(node, node.getText());
+        else if (flow) follow(flow.alias, node.getText());
+      } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && WATCHED_KEYS(node.argumentExpression.text)) {
+        const flow = flowOf(node);
+        if (flow && "printed" in flow) report(node, node.getText());
+        else if (flow) follow(flow.alias, node.getText());
+      } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && ts.isIdentifier(node.name)) {
+        const read = node.propertyName ?? node.name;
+        if ((ts.isIdentifier(read) || ts.isStringLiteralLike(read)) && WATCHED_KEYS(read.text)) follow(node.name, node.getText());
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
   }
+  return { printed, excused };
+}
+
+const readFiles = (paths: string[]) => paths.map((path) => ({ path, text: readFileSync(path, "utf8") }));
+
+test("no page prints a watched value raw: it reaches a sentence only through a name, so the places listed as not printed stay unprinted", () => {
+  const { printed, excused } = rawPrints(readFiles(pageSources()));
   assert.deepEqual([...UNRELATED_READS.keys()].filter((read) => !excused.has(read)), [], "an excused read is gone from the pages: remove it from UNRELATED_READS");
   assert.deepEqual(printed, [], "a page prints a watched property raw; read it through enumLabel/enumReading/enumText, or add its place to CONTRACT_SITES with names");
+});
+
+// The scan must catch what it says it catches: each case is a page that prints a watched value raw, in a file
+// the scan would walk. A scan that stops finding these has stopped looking.
+const SEEDED_PAGES: { name: string; text: string }[] = [
+  { name: "a property read in a sentence", text: "export const A = (v: { state: string }) => <p>Now {v.state}</p>;" },
+  { name: "a property read joined into a string", text: "export const A = (v: { reach: string }) => <p title={'at ' + v.reach}>x</p>;" },
+  { name: "a property read in a template that is rendered", text: "export const A = (v: { transport: string }) => <p>{`via ${v.transport}`}</p>;" },
+  { name: "a bracket read", text: "export const A = (v: Record<string, string>) => <p>{v['state']}</p>;" },
+  { name: "a value assigned to a local, then rendered", text: "export const A = (v: { state: string }) => { const s = v.state; return <p>{s}</p>; };" },
+  { name: "a value assigned twice over, then rendered", text: "export const A = (v: { state: string }) => { const s = v.state; const t = s ?? 'x'; return <p>{t}</p>; };" },
+  { name: "a value assigned later, then rendered", text: "export const A = (v: { state: string }) => { let s = ''; s = v.state; return <p>{s}</p>; };" },
+  { name: "a destructured name, then rendered", text: "export const A = (v: { state: string }) => { const { state } = v; return <p>{state}</p>; };" },
+  { name: "a renamed destructured name, then rendered", text: "export const A = (v: { reach: string }) => { const { reach: where } = v; return <p>{where}</p>; };" },
+  { name: "a destructured parameter, then rendered", text: "export const A = ({ transport }: { transport: string }) => <p>{transport}</p>;" },
+];
+
+test("the scan catches a watched value printed raw, directly, through a local, and through destructuring, in every tree it walks", () => {
+  for (const root of SCANNED_ROOTS) {
+    assert.ok(pageSources([root]).length > 20, `${root} has pages in it, so the scan walks it`);
+    for (const seeded of SEEDED_PAGES) {
+      const path = join(root, "seeded-page.tsx");
+      const { printed } = rawPrints([{ path, text: seeded.text }]);
+      assert.equal(printed.length, 1, `${seeded.name} in ${root}: ${JSON.stringify(printed)}`);
+    }
+  }
+});
+
+test("the scan leaves alone a watched value that goes through a name, a prop or a test", () => {
+  const quiet = [
+    "export const A = (v: { state: string }) => <p>{enumLabel(v.state)}</p>;",
+    "export const A = (v: { state: string }) => { const s = v.state; return <ValueReading value={s} />; };",
+    "export const A = (v: { state: string }) => { const { state } = v; return <p>{enumText(state)}</p>; };",
+    "export const A = (v: { state: string }) => <p>{v.state === 'x' ? 'Yes' : 'No'}</p>;",
+    "export const A = (v: { state: string }) => <li key={`${v.state}`}>x</li>;",
+  ];
+  for (const text of quiet) assert.deepEqual(rawPrints([{ path: join(SCANNED_ROOTS[0]!, "quiet-page.tsx"), text }]).printed, [], text);
 });
 
 test("the setup card has a sentence for every state a setup operation can be in, and no other", () => {
