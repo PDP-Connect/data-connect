@@ -177,7 +177,7 @@ advanced deployment-wide headless/minimal path. n.eko remains optional and
 headed: when configured, the runtime attaches to its remote CDP browser.
 `reference` and `reference-browser` remain split-runtime compatibility images.
 
-**The `reference` image keeps the server's identity on a volume.** The server's identity file,
+**The `reference` and `reference-browser` images keep the server's identity on a volume.** The server's identity file,
 `instance-identity.json`, lives in `PDPP_DATA_DIR` (`/var/lib/pdpp`). Invitation links and attached
 desktops depend on it, so it must sit on a volume: in the container's own folder it is new for every
 new container. The image's `VOLUME` line alone makes an anonymous volume, which is gone when the

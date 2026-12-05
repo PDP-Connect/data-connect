@@ -8,18 +8,47 @@ import { test } from "vitest";
 
 const root = path.resolve(import.meta.dirname, "..");
 
-/** The lines of the stage that starts `FROM base AS reference`, up to the next FROM. */
-function referenceStage(file: string): string[] {
-  const lines = readFileSync(path.join(root, file), "utf8").replace(/\\\n/gu, " ").split("\n");
-  const start = lines.findIndex((line) => /^FROM base AS reference\s*$/u.test(line));
-  assert.notEqual(start, -1, `${file} has a reference stage`);
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^FROM /u.test(line));
-  return end === -1 ? rest : rest.slice(0, end);
+interface Stage {
+  readonly name: string;
+  /** The stage this one is built FROM, when that is another stage of the same file. */
+  readonly parent: string | undefined;
+  readonly lines: string[];
 }
 
-// The server's identity file lives in PDPP_DATA_DIR, so a reference image whose data folder is not on a
-// volume cannot keep the identity across a redeploy.
+/** Every stage of a Dockerfile, with its own lines (continuations joined, comments dropped). */
+function stages(file: string): Stage[] {
+  const lines = readFileSync(path.join(root, file), "utf8")
+    .replace(/\\\n/gu, " ")
+    .split("\n")
+    .filter((line) => !/^\s*#/u.test(line));
+  const found: Stage[] = [];
+  const names = new Set<string>();
+  for (const line of lines) {
+    const from = /^FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$/iu.exec(line);
+    if (from) {
+      const name = from[2] ?? from[1] ?? "";
+      found.push({ lines: [], name, parent: names.has(from[1] ?? "") ? from[1] : undefined });
+      names.add(name);
+    } else {
+      found.at(-1)?.lines.push(line);
+    }
+  }
+  return found;
+}
+
+/** The stage's own lines after those of every stage it is built on, oldest first. */
+function effectiveLines(all: readonly Stage[], stage: Stage): string[] {
+  const parent = stage.parent ? all.find((candidate) => candidate.name === stage.parent) : undefined;
+  return [...(parent ? effectiveLines(all, parent) : []), ...stage.lines];
+}
+
+const lastCommand = (lines: readonly string[]) => lines.filter((line) => /^CMD\b/u.test(line)).at(-1) ?? "";
+const runsServer = (lines: readonly string[]) => /reference-implementation\/server\/index\.ts/u.test(lastCommand(lines));
+const runsSupervisor = (lines: readonly string[]) => /core-supervisor\.ts/u.test(lastCommand(lines));
+
+// The server's identity file lives in PDPP_DATA_DIR, so a runnable image that starts the server with a data
+// folder that is not on a volume cannot keep the identity across a redeploy. Every such stage is checked:
+// this walks the files' stages, so a new one is covered without being added to a list.
 const images = [
   { file: "Dockerfile", declaresVolume: true },
   { file: "deploy/docker/Dockerfile", declaresVolume: true },
@@ -28,14 +57,41 @@ const images = [
 ];
 
 for (const { file, declaresVolume } of images) {
-  test(`${file}: the reference image keeps its data folder at /var/lib/pdpp`, () => {
-    const stage = referenceStage(file);
-    assert.ok(stage.some((line) => /^\s*ENV\b.*\bPDPP_DATA_DIR=\/var\/lib\/pdpp(\s|$)/u.test(line)), "PDPP_DATA_DIR is set");
-    assert.ok(stage.some((line) => /^RUN mkdir -p \/var\/lib\/pdpp\s*$/u.test(line)), "the folder exists in the image");
-    const volume = stage.some((line) => /^VOLUME\s+(\["\/var\/lib\/pdpp"\]|\/var\/lib\/pdpp)\s*$/u.test(line));
-    assert.equal(volume, declaresVolume, declaresVolume ? "the folder is a declared volume" : "no VOLUME line (Railway attaches its own)");
+  test(`${file}: every stage that starts the server keeps its data folder at /var/lib/pdpp`, () => {
+    const all = stages(file);
+    const servers = all.filter((stage) => runsServer(effectiveLines(all, stage)));
+    assert.ok(servers.length > 0, `${file} has a runnable stage that starts the server`);
+    for (const stage of servers) {
+      const lines = effectiveLines(all, stage);
+      const where = `${file} stage ${stage.name}`;
+      assert.ok(lines.some((line) => /^\s*ENV\b.*\bPDPP_DATA_DIR=\/var\/lib\/pdpp(\s|$)/u.test(line)), `${where}: PDPP_DATA_DIR is set`);
+      assert.ok(lines.some((line) => /^RUN mkdir -p \/var\/lib\/pdpp\s*$/u.test(line)), `${where}: the folder exists in the image`);
+      const volume = lines.some((line) => /^VOLUME\s+(\["\/var\/lib\/pdpp"\]|\/var\/lib\/pdpp)\s*$/u.test(line));
+      assert.equal(volume, declaresVolume, `${where}: ${declaresVolume ? "the folder is a declared volume" : "no VOLUME line (Railway attaches its own)"}`);
+    }
+  });
+
+  test(`${file}: a stage run by the Core supervisor leaves the data folder to the supervisor`, () => {
+    // core-first-boot.ts picks the folder next to the database only when PDPP_DATA_DIR is empty or unset, so a
+    // supervisor stage built on a server stage must clear what that stage set.
+    const all = stages(file);
+    for (const stage of all.filter((candidate) => runsSupervisor(effectiveLines(all, candidate)))) {
+      const lines = effectiveLines(all, stage);
+      const assigned = lines.flatMap((line) => (/^\s*ENV\b/u.test(line) ? [...line.matchAll(/\bPDPP_DATA_DIR=(\S*)/gu)].map((match) => match[1] ?? "") : []));
+      assert.equal(assigned.at(-1) ?? "", "", `${file} stage ${stage.name} leaves PDPP_DATA_DIR empty`);
+    }
   });
 }
+
+test("the stage walk finds the stages that start the server", () => {
+  const servers = (file: string) => {
+    const all = stages(file);
+    return all.filter((stage) => runsServer(effectiveLines(all, stage))).map((stage) => stage.name).sort();
+  };
+  assert.deepEqual(servers("Dockerfile"), ["reference", "reference-browser"]);
+  assert.deepEqual(servers("deploy/docker/Dockerfile"), ["reference", "reference-browser"]);
+  assert.deepEqual(servers("deploy/railway/reference.Dockerfile"), ["reference"]);
+});
 
 test("the Railway runbook tells the operator to attach a volume at the data folder", () => {
   const readme = readFileSync(path.join(root, "deploy/railway/README.md"), "utf8");
