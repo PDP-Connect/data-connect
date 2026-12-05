@@ -918,11 +918,12 @@ interface MutationContext {
 
 interface ServerOpts {
   /**
-   * Called with the handle that stops the pairwise identity work and waits for it, before any of that work touches
-   * storage. A host that installs signal handlers before `startServer` resolves uses it for its own shutdown, so a
-   * signal during boot still drains the work.
+   * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
+   * it calls `startServer` makes the handle first, uses it in those handlers, and passes it here, so a signal at any
+   * point (even before `startServer` runs) reaches the drain, and a boot that begins after the signal never starts
+   * its storage work. Without one, `startServer` makes its own and returns its drain as `drainPairwiseBackfill`.
    */
-  onPairwiseShutdownHandle?: (handle: PairwiseShutdownHandle) => void;
+  pairwiseShutdown?: PairwiseShutdownHandle;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
@@ -9305,9 +9306,8 @@ export async function startServer(
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
   const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
-  // Made and published before any pairwise storage work starts (see createPairwiseShutdownHandle).
-  const pairwiseShutdown = createPairwiseShutdownHandle();
-  opts.onPairwiseShutdownHandle?.(pairwiseShutdown);
+  // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
+  const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
@@ -11055,6 +11055,21 @@ export async function closeStartedServerStorage(
   });
 }
 
+/**
+ * The CLI's guarded storage close: abort the pairwise work through the handle the CLI made before it registered its
+ * signal listeners, wait for it, drain the deferred index work, and close storage only if both finished. The handle
+ * is the CLI's own, not one published by `startServer`, so the drain is present whenever the signal arrives.
+ */
+export async function closeStorageOnCliShutdown(
+  handle: PairwiseShutdownHandle,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): Promise<ShutdownStorageCloseOutcome> {
+  return await closeStartedServerStorage(
+    { abortStartupBackfill: (reason) => handle.abort(reason), drainPairwiseBackfill: (ms) => handle.drain(ms) },
+    deps
+  );
+}
+
 const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
   "work still running did not stop before shutdown; skipping storage close to avoid closing a handle under an active write";
 
@@ -11069,6 +11084,8 @@ const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
 // run directly as `node server/index.ts`.
 if (isMainModule(import.meta.url, process.argv[1])) {
   const cliLogger = buildLogger();
+  // Made before any listener below is registered and handed to startServer, so the close path always has it.
+  const pairwiseShutdown = createPairwiseShutdownHandle();
   let shuttingDown = false;
   let pipeWarnEmitted = false;
   // Every containment is logged (not deduplicated like the pipe warning):
@@ -11135,7 +11152,6 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     asServer: StartServerResult["asServer"] | null;
     rsServer: StartServerResult["rsServer"] | null;
     abortStartupBackfill: StartServerResult["abortStartupBackfill"] | null;
-    drainPairwiseBackfill: StartServerResult["drainPairwiseBackfill"] | null;
     startupBackfillDone: StartServerResult["startupBackfillDone"] | null;
     startupRunHistoryBackfillDone: StartServerResult["startupRunHistoryBackfillDone"] | null;
     startupSummaryEvidenceSweepDone: StartServerResult["startupSummaryEvidenceSweepDone"] | null;
@@ -11149,7 +11165,6 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   } = {
     abortStartupBackfill: null,
     asServer: null,
-    drainPairwiseBackfill: null,
     controller: null,
     rsServer: null,
     schedulerManager: null,
@@ -11234,6 +11249,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // checks the abort flag between page transactions and at the
     // top of each connector iteration, so this releases on a clean
     // boundary. Bounded await with a 2s timeout matches the HTTP drain.
+    pairwiseShutdown.abort("shutdown");
     try {
       server.abortStartupBackfill?.("shutdown");
       // biome-ignore lint/suspicious/noEmptyBlockStatements: The empty handler intentionally absorbs this best-effort cleanup failure.
@@ -11285,11 +11301,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // invariant and why exit(1) here does not mean the in-flight job
     // finishes safely -- only that this process is not the one that raced
     // it with a controlled close.
-    const closeOutcome = await shutdownStorageClose({
-      closeDb,
-      closePostgresStorage,
-      drainConnectorInstanceIndexWork,
-      ...(server.drainPairwiseBackfill ? { drainPairwiseBackfill: server.drainPairwiseBackfill } : {}),
+    const closeOutcome = await closeStorageOnCliShutdown(pairwiseShutdown, {
       onDrainTimeout: (err) => {
         cliLogger.warn({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
       },
@@ -11301,11 +11313,8 @@ if (isMainModule(import.meta.url, process.argv[1])) {
 
   startServer({
     ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
-    // Published before the pairwise work touches storage, so a SIGTERM during boot still drains it. The listeners
-    // above are already installed; the `.then` below only runs once startServer has resolved.
-    onPairwiseShutdownHandle: (handle) => {
-      server.drainPairwiseBackfill = (timeoutMs) => handle.drain(timeoutMs);
-    },
+    // The handle made above, before the listeners: a SIGTERM at any point drains the pairwise work.
+    pairwiseShutdown,
     logger: cliLogger,
     warmConnectorCatalog: true,
     // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
