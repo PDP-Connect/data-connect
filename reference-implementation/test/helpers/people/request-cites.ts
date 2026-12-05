@@ -17,15 +17,21 @@
  * over literal arrays and `??` / `?:` defaults are followed. A request counts only when its answer reaches an
  * assertion: it sits inside an `assert.*` call, or the name it is bound to is read by one.
  *
- * Code that does not run does not count: a branch whose condition is statically false, the right side of `false && x`,
- * and a function that nothing calls. A callback is read only where its caller is known to run it (`.map`, `.forEach`,
- * `.then`, `assert.rejects`, `new Promise`, an immediately invoked function). An assignment (`p = "/b"`, `p += "/x"`,
- * `config.path = "/b"`) changes what the name holds from then on; inside a branch, loop or callback that may not run it
- * adds a value and keeps the old one. Array pushes and element writes are not tracked.
+ * Fail closed: a request counts only where the walk can prove it runs. That is straight-line code: the top level of the
+ * test body, the body of a function it calls there, a branch whose condition it can evaluate to one value, a loop or
+ * array callback (`.map`, `.forEach`, `.filter`, `.flatMap`) over an array literal with at least one item (the body is
+ * read once per item, so each read sees one value), the first call of `.some`, `.every`, `.find`, `.findIndex`, and a
+ * callback its caller runs once (`.then`, `.finally`, `assert.rejects`, `assert.throws`, `new Promise`, an immediately
+ * invoked function). Anything else may not run and is not cited: a branch on a condition it cannot evaluate, the right
+ * side of `&&`, `||` and `??` it cannot decide, a loop over a list it cannot see or an empty one, a `catch`, a `switch`
+ * case, a callback handed to a function it does not know, and every statement after one that may return, throw, break
+ * or continue. The method and the path must each resolve to one value; a name that two branches might have set is not
+ * one value. An assignment in code that may not run makes the name unknown from then on, and so does a mutation of an
+ * array (`push`, `splice`, an element or `length` write); an assertion counts only where it is proven to run too.
  *
  * What it does not follow: a path built by a function it cannot read (another file, a computed key), or a loop over a
  * list it cannot see. Those requests are not found, so a proof that relies on them fails loudly instead of passing.
- * Where a method depends on something it cannot evaluate, the method is left unknown and does not match.
+ * It does not see an array changed by a function it passes the array to.
  */
 
 import ts from "typescript";
@@ -36,7 +42,7 @@ type Val =
 	| { k: "undef" }
 	| { k: "opaque" }
 	| { k: "obj"; props: Map<string, Alts> }
-	| { k: "arr"; items: Alts[] }
+	| { k: "arr"; items: Alts[]; tainted?: boolean }
 	| { k: "fn"; node: ts.FunctionLikeDeclaration; env: Env };
 type Alts = Val[];
 
@@ -57,33 +63,35 @@ class Env {
 	get(name: string): Alts | undefined {
 		return this.vars.get(name) ?? this.parent?.get(name);
 	}
-	/** Give an existing name a new value where it is declared; `merge` keeps the old values too (the assignment may not run). */
-	assign(name: string, value: Alts, merge: boolean): boolean {
-		const old = this.vars.get(name);
-		if (old) {
-			this.vars.set(name, merge ? uniq([...old, ...value]) : value);
+	/** Give an existing name a new value where it is declared. */
+	assign(name: string, value: Alts): boolean {
+		if (this.vars.has(name)) {
+			this.vars.set(name, value);
 			return true;
 		}
-		return this.parent?.assign(name, value, merge) ?? false;
+		return this.parent?.assign(name, value) ?? false;
 	}
 }
 
-/** What the walk knows about where it is: whether the answer feeds an assertion, and whether this code may not run. */
+/** What the walk knows about where it is: whether the answer feeds an assertion, and whether this code is proven to run. */
 interface Ctx {
 	asserted: boolean;
 	bound: Set<string> | null;
-	/** True inside a branch, loop body or callback that may not run: an assignment there adds a value, it does not replace. */
-	conditional: boolean;
+	/** False in code that may not run: it sends nothing the walk may cite, and an assignment there makes a name unknown. */
+	certain: boolean;
 	depth: number;
 }
 
-/** Callees that run the function they are given, so a request inside it is sent. */
-const RUNS_CALLBACK =
-	/(?:^|\.)(?:map|forEach|filter|flatMap|some|every|find|findIndex|reduce|then|catch|finally|test|it|before|after|beforeEach|afterEach|rejects|doesNotReject|throws|doesNotThrow)$/;
-/** Of those, the ones that may run it zero times or only on failure. */
-const MAY_NOT_RUN = /(?:^|\.)(?:map|forEach|filter|flatMap|some|every|find|findIndex|reduce|catch)$/;
-/** Of those, the ones that call it once per item of the array they are called on. */
-const PER_ITEM = /(?:^|\.)(?:map|forEach|filter|flatMap|some|every|find|findIndex)$/;
+/** Callees that call the function they are given once, when the call itself runs. */
+const RUNS_ONCE = /(?:^|\.)(?:then|finally|test|it|rejects|doesNotReject|throws|doesNotThrow)$/;
+/** Callees that call it once for each item of the array they are called on. */
+const RUNS_PER_ITEM = /(?:^|\.)(?:map|forEach|filter|flatMap)$/;
+/** Callees that call it for the first item for certain, and for the rest only until they have an answer. */
+const RUNS_FOR_FIRST_ITEM = /(?:^|\.)(?:some|every|find|findIndex)$/;
+/** Array methods that change the array they are called on. */
+const MUTATES_ARRAY = /\.(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$/;
+/** The most items of an array literal that a loop or callback is read for. */
+const MAX_ITEMS = 16;
 
 export interface SentRequest {
 	method: string;
@@ -308,7 +316,48 @@ class Reader {
 	/** Walk a branch that runs only when `flag` holds; skip it when the condition can never take that value. */
 	private branch(node: ts.Node | undefined, flags: Set<boolean>, wanted: boolean, env: Env, ctx: Ctx): void {
 		if (!node || !flags.has(wanted)) return;
-		this.walk(node, env, { ...ctx, conditional: ctx.conditional || flags.size > 1 });
+		this.walk(node, env, { ...ctx, certain: ctx.certain && flags.size === 1 });
+	}
+
+	/** Walk statements in order. Once one may leave early (return, throw, break, continue) the rest is not proven to run. */
+	private statements(list: readonly ts.Statement[], env: Env, ctx: Ctx): void {
+		let current = ctx;
+		for (const statement of list) {
+			this.walk(statement, env, current);
+			if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return;
+			if (current.certain && mayLeaveEarly(statement, false)) current = { ...current, certain: false };
+		}
+	}
+
+	/** A function that may run, or not, makes every outer name it assigns unknown. */
+	private invalidateAssigned(fn: ts.Node, env: Env): void {
+		const visit = (node: ts.Node): void => {
+			if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+				const target = unwrap(node.left);
+				if (ts.isIdentifier(target)) env.assign(target.text, OPAQUE);
+				else this.mutate(target, env, true);
+			}
+			if (ts.isCallExpression(node)) this.taintMutated(node, env);
+			ts.forEachChild(node, visit);
+		};
+		visit(fn);
+	}
+
+	/** An array that a call or a write changes is no longer the literal it was made from. */
+	private taintMutated(node: ts.CallExpression, env: Env): void {
+		const callee = text(node.expression, this.file);
+		if (MUTATES_ARRAY.test(callee) && ts.isPropertyAccessExpression(node.expression)) {
+			for (const value of this.ev(node.expression.expression, env)) if (value.k === "arr") value.tainted = true;
+		}
+	}
+
+	/** A write to a property or an element: an object property takes the new value, an array is tainted. */
+	private mutate(target: ts.Node, env: Env, unknown: boolean): void {
+		if (!(ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) return;
+		for (const value of this.ev(target.expression, env)) {
+			if (value.k === "arr") value.tainted = true;
+			else if (value.k === "obj" && unknown && ts.isPropertyAccessExpression(target)) value.props.set(target.name.text, OPAQUE);
+		}
 	}
 
 	/** Collect the requests in a node; `ctx.asserted` is whether the enclosing expression feeds an assertion. */
@@ -323,23 +372,41 @@ class Reader {
 			this.declare(node.declarationList, env);
 			return;
 		}
+		if (ts.isBlock(node)) {
+			this.statements(node.statements, env, ctx);
+			return;
+		}
 		if (ts.isForOfStatement(node) && ts.isVariableDeclarationList(node.initializer)) {
 			const declaration = node.initializer.declarations[0];
-			const iterable = this.ev(node.expression, env);
-			const inner = new Env(env);
-			if (declaration && ts.isIdentifier(declaration.name)) {
-				const items = iterable.flatMap((value) => (value.k === "arr" ? value.items.flat() : OPAQUE));
-				inner.set(declaration.name.text, uniq(items.length > 0 ? items : OPAQUE));
+			const known = this.literalItems(node.expression, env);
+			this.walk(node.expression, env, ctx);
+			if (known && !mayLeaveEarly(node.statement, false)) {
+				// Read the body once for each item, so each read sees one value.
+				for (const item of known) {
+					const inner = new Env(env);
+					if (declaration) this.bindLoopVariable(declaration.name, item, inner);
+					this.walk(node.statement, inner, ctx);
+				}
+				return;
 			}
-			this.walk(node.statement, inner, { ...ctx, conditional: true });
+			const inner = new Env(env);
+			if (declaration) this.bindOpaque(declaration.name, inner);
+			this.walk(node.statement, inner, { ...ctx, certain: false });
 			return;
 		}
 		if (ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
-			ts.forEachChild(node, (child) => this.walk(child, env, { ...ctx, conditional: true }));
+			ts.forEachChild(node, (child) => this.walk(child, env, { ...ctx, certain: false }));
 			return;
 		}
-		if (ts.isCatchClause(node)) {
-			ts.forEachChild(node, (child) => this.walk(child, env, { ...ctx, conditional: true }));
+		if (ts.isTryStatement(node)) {
+			// With a `catch`, an error part way through the `try` skips the rest of it.
+			this.walk(node.tryBlock, env, { ...ctx, certain: ctx.certain && !node.catchClause });
+			if (node.catchClause) this.walk(node.catchClause, env, { ...ctx, certain: false });
+			if (node.finallyBlock) this.walk(node.finallyBlock, env, ctx);
+			return;
+		}
+		if (ts.isCatchClause(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
+			ts.forEachChild(node, (child) => this.walk(child, env, { ...ctx, certain: false }));
 			return;
 		}
 		if (ts.isIfStatement(node)) {
@@ -347,6 +414,7 @@ class Reader {
 			this.walk(node.expression, env, ctx);
 			this.branch(node.thenStatement, flags, true, env, ctx);
 			this.branch(node.elseStatement, flags, false, env, ctx);
+			// The branch left out is never run, but the one taken may assign names the other would not.
 			return;
 		}
 		if (ts.isConditionalExpression(node)) {
@@ -363,8 +431,10 @@ class Reader {
 				const left = this.ev(node.left, env);
 				const flags = new Set(left.flatMap(truthy));
 				if (op === ts.SyntaxKind.QuestionQuestionToken) {
-					// The right side runs only when the left is undefined.
-					if (left.some((value) => value.k === "undef" || value.k === "opaque")) this.walk(node.right, env, { ...ctx, conditional: true });
+					// The right side runs only when the left is undefined: for certain when it always is.
+					if (left.some((value) => value.k === "undef" || value.k === "opaque")) {
+						this.walk(node.right, env, { ...ctx, certain: ctx.certain && left.every((value) => value.k === "undef") });
+					}
 				} else {
 					this.branch(node.right, flags, op === ts.SyntaxKind.AmpersandAmpersandToken, env, ctx);
 				}
@@ -378,8 +448,11 @@ class Reader {
 		}
 		if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) {
 			// A function that is only defined is not a call, and nothing here says it is called. Where the callee is known
-			// to run it (`.map(...)`, an immediately invoked function, `new Promise(...)`) the call below expands it.
+			// to run it (`.map(...)` on a literal array, an immediately invoked function, `new Promise(...)`) the call
+			// below expands it. A declaration is expanded where it is called; any other function that may run later
+			// makes the names it assigns unknown.
 			if (ts.isFunctionDeclaration(node) && node.name) env.set(node.name.text, [{ env, k: "fn", node }]);
+			else this.invalidateAssigned(node, env);
 			return;
 		}
 		if (ts.isNewExpression(node) && text(node.expression, this.file) === "Promise") {
@@ -402,89 +475,150 @@ class Reader {
 				this.callRequest(node, env, inner, callee);
 				this.walk(node.expression, env, inner);
 			}
-			if (isAssert) this.assertions.push(text(node, this.file).replace(/\s+/g, " "));
-			const runs = RUNS_CALLBACK.test(callee);
+			if (isAssert && ctx.certain) {
+				this.assertions.push(text(node, this.file).replace(/\s+/g, " "));
+				if (this.assertRange && node.pos >= this.assertRange.pos && node.end <= this.assertRange.end) identifiersIn(node, this.read);
+			}
+			this.taintMutated(node, env);
+			const receiver = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : null;
 			for (const argument of node.arguments) {
 				const inline = unwrap(argument);
-				if (ts.isArrowFunction(inline) || ts.isFunctionExpression(inline)) {
-					if (!runs) continue;
-					const receiver = ts.isPropertyAccessExpression(node.expression) ? this.ev(node.expression.expression, env) : [];
-					const items = PER_ITEM.test(callee) ? uniq(receiver.flatMap((value) => (value.k === "arr" ? value.items.flat() : OPAQUE))) : OPAQUE;
-					this.expand({ env, k: "fn", node: inline }, [items.length > 0 ? items : OPAQUE, OPAQUE, OPAQUE], { ...inner, conditional: inner.conditional || MAY_NOT_RUN.test(callee) });
-				} else {
+				if (!(ts.isArrowFunction(inline) || ts.isFunctionExpression(inline))) {
 					this.walk(argument, env, inner);
+					continue;
+				}
+				const items = RUNS_PER_ITEM.test(callee) || RUNS_FOR_FIRST_ITEM.test(callee) ? (receiver ? this.literalItems(receiver, env) : null) : null;
+				if (RUNS_ONCE.test(callee)) {
+					this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE, OPAQUE], inner);
+				} else if (items) {
+					// Each call sees one item. `.some` and its kind may stop after the first.
+					for (const item of RUNS_FOR_FIRST_ITEM.test(callee) ? items.slice(0, 1) : items) {
+						this.expand({ env, k: "fn", node: inline }, [item, OPAQUE, OPAQUE], inner);
+					}
+					if (RUNS_FOR_FIRST_ITEM.test(callee) && items.length > 1) {
+						this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE, OPAQUE], { ...inner, certain: false });
+					}
+				} else {
+					// It may run, so what it assigns is unknown, and what it sends is not cited.
+					this.invalidateAssigned(inline, env);
 				}
 			}
+			return;
+		}
+		if (ts.isSwitchStatement(node)) {
+			this.walk(node.expression, env, ctx);
+			for (const clause of node.caseBlock.clauses) this.walk(clause, env, { ...ctx, certain: false });
 			return;
 		}
 		ts.forEachChild(node, (child) => this.walk(child, env, ctx));
 	}
 
-	/** An assignment gives its target a new value (`p = x`, `p += x`), or adds one when it may not run. */
+	/** The items of an array literal this expression is, one entry per item, or null when it is not one the walk can trust. */
+	private literalItems(node: ts.Node, env: Env): Alts[] | null {
+		const values = this.ev(node, env);
+		const [only] = values;
+		if (values.length !== 1 || only?.k !== "arr" || only.tainted || only.items.length === 0 || only.items.length > MAX_ITEMS) return null;
+		return only.items;
+	}
+
+	private bindLoopVariable(name: ts.BindingName, item: Alts, env: Env): void {
+		if (ts.isIdentifier(name)) env.set(name.text, item);
+		else this.bindOpaque(name, env);
+	}
+
+	/** An assignment gives its target a new value (`p = x`, `p += x`); in code that may not run, an unknown one. */
 	private assign(node: ts.BinaryExpression, env: Env, ctx: Ctx): void {
 		const op = node.operatorToken.kind;
 		const right = this.ev(node.right, env);
 		const target = unwrap(node.left);
 		const compute = (current: Alts): Alts => {
+			if (!ctx.certain) return OPAQUE;
 			if (op === ts.SyntaxKind.EqualsToken) return right;
 			if (op === ts.SyntaxKind.PlusEqualsToken)
 				return uniq(current.flatMap((a) => right.map((b): Val => ({ k: "str", s: (a.k === "str" ? a.s : UNKNOWN) + (b.k === "str" ? b.s : UNKNOWN) }))));
 			return OPAQUE;
 		};
 		if (ts.isIdentifier(target)) {
-			env.assign(target.text, compute(env.get(target.text) ?? OPAQUE), ctx.conditional);
+			env.assign(target.text, compute(env.get(target.text) ?? OPAQUE));
 		} else if (ts.isPropertyAccessExpression(target)) {
 			for (const value of this.ev(target.expression, env)) {
+				if (value.k === "arr") value.tainted = true;
 				if (value.k !== "obj") continue;
-				const old = value.props.get(target.name.text) ?? [{ k: "undef" }];
-				const next = compute(old);
-				value.props.set(target.name.text, ctx.conditional ? uniq([...old, ...next]) : next);
+				value.props.set(target.name.text, compute(value.props.get(target.name.text) ?? [{ k: "undef" }]));
 			}
+		} else {
+			this.mutate(target, env, true);
 		}
 	}
 
 	private callRequest(node: ts.CallExpression, env: Env, ctx: Ctx, callee: string): void {
 		const asserted = ctx.asserted;
 		const record = (method: string, path: string): void => {
+			// Code that may not run sends nothing the walk may cite.
+			if (!ctx.certain) return;
 			this.requests.push({ asserted, method, path });
 			if (!asserted && ctx.bound) this.pending.push({ bound: ctx.bound, index: this.requests.length - 1 });
 		};
 		if (/(?:^|\.)(?:fetch|get|post|as|rs)$/.test(callee)) {
 			const [target, init] = node.arguments;
 			if (!target) return;
-			const paths = this.ev(target, env).filter((value): value is Extract<Val, { k: "str" }> => value.k === "str");
-			let methods: string[];
+			// The path and the method must each be one value: a name that two branches might have set is not.
+			const paths = this.ev(target, env);
+			const [path] = paths;
+			if (paths.length !== 1 || path?.k !== "str") return;
+			let method: string;
 			if (/(?:^|\.)post$/.test(callee)) {
-				methods = ["POST"];
+				method = "POST";
 			} else if (!init) {
-				methods = ["GET"];
+				method = "GET";
 			} else {
-				methods = this.ev(init, env).flatMap((value) => {
-					if (value.k !== "obj") return [UNKNOWN];
-					const method = value.props.get("method");
-					if (!method) return ["GET"];
-					return method.map((m) => (m.k === "str" ? m.s.toUpperCase() : UNKNOWN));
-				});
+				const options = this.ev(init, env);
+				const [only] = options;
+				if (options.length !== 1 || only?.k !== "obj") return;
+				const given = only.props.get("method");
+				if (!given) {
+					method = "GET";
+				} else {
+					const [name] = given;
+					if (given.length !== 1 || name?.k !== "str") return;
+					method = name.s.toUpperCase();
+				}
 			}
-			for (const path of paths) for (const method of new Set(methods)) record(method, path.s);
+			record(method, path.s);
 			return;
 		}
-		if (ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression)) {
-			const target = ts.isIdentifier(node.expression) ? env.get(node.expression.text) : undefined;
-			for (const value of target ?? []) {
-				if (value.k !== "fn") continue;
-				const before = this.requests.length;
-				const args = node.arguments.map((argument) => this.ev(argument, env));
-				this.expand(value, args, ctx);
-				if (!ctx.asserted && ctx.bound)
-					for (let index = before; index < this.requests.length; index += 1)
-						if (!this.requests[index]?.asserted) this.pending.push({ bound: ctx.bound, index });
-			}
+		if (ts.isIdentifier(node.expression)) {
+			const target = env.get(node.expression.text) ?? [];
+			const [fn] = target;
+			if (target.length !== 1 || fn?.k !== "fn") return;
+			const before = this.requests.length;
+			const args = node.arguments.map((argument) => this.ev(argument, env));
+			this.expand(fn, args, ctx);
+			if (!ctx.asserted && ctx.bound)
+				for (let index = before; index < this.requests.length; index += 1)
+					if (!this.requests[index]?.asserted) this.pending.push({ bound: ctx.bound, index });
 		}
 	}
 
 	/** Requests whose answer is bound to names; they count when an assertion reads one of the names. */
 	readonly pending: { bound: Set<string>; index: number }[] = [];
+	/** The names read by assertions that are proven to run, inside the test's own body. */
+	readonly read = new Set<string>();
+	/** The test's own body, so an assertion in a helper elsewhere does not credit a name that it happens to share. */
+	assertRange: { pos: number; end: number } | null = null;
+}
+
+/** Can this statement end the function it is in, or the loop or switch it is in, before its last line? */
+function mayLeaveEarly(node: ts.Node, enclosed: boolean): boolean {
+	if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
+	if ((ts.isBreakStatement(node) || ts.isContinueStatement(node)) && (!enclosed || node.label)) return true;
+	if (ts.isFunctionLike(node) && !ts.isSourceFile(node)) return false;
+	const nowEnclosed = enclosed || ts.isIterationStatement(node, false) || ts.isSwitchStatement(node);
+	let found = false;
+	ts.forEachChild(node, (child) => {
+		if (!found && mayLeaveEarly(child, nowEnclosed)) found = true;
+	});
+	return found;
 }
 
 function unwrap(node: ts.Node): ts.Node {
@@ -529,20 +663,12 @@ export function requestsInTest(source: string, name: string): TestRequests | nul
 	if (!found) return null;
 	const callback = (found as ts.CallExpression).arguments[1] as ts.ArrowFunction | ts.FunctionExpression;
 	const env = new Env(reader.global);
-	reader.expand({ env, k: "fn", node: callback }, [], { asserted: false, bound: null, conditional: false, depth: 0 });
-	// A request bound to a name counts when some assertion in the test reads that name.
-	const read = new Set<string>();
-	const gather = (node: ts.Node): void => {
-		if (ts.isCallExpression(node)) {
-			const callee = text(node.expression, file);
-			if (callee.startsWith("assert.") || callee === "assert") identifiersIn(node, read);
-		}
-		ts.forEachChild(node, gather);
-	};
-	gather(callback);
+	reader.assertRange = { end: callback.end, pos: callback.pos };
+	reader.expand({ env, k: "fn", node: callback }, [], { asserted: false, bound: null, certain: true, depth: 0 });
+	// A request bound to a name counts when an assertion that is proven to run, in the test's own body, reads that name.
 	for (const { bound, index } of reader.pending) {
 		const request = reader.requests[index];
-		if (request && [...bound].some((name) => read.has(name))) request.asserted = true;
+		if (request && [...bound].some((name) => reader.read.has(name))) request.asserted = true;
 	}
 	return { assertions: reader.assertions, requests: reader.requests };
 }
