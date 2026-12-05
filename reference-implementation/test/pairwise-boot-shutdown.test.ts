@@ -205,3 +205,86 @@ test("a failed start whose boot write outlasts the deadline leaves storage open 
   assert.deepEqual(calls, []);
   write.release();
 });
+
+// A real failure to close a storage backend must not hide the startup error, and must not throw out of the close:
+// the CLI then ends in an explicit failing result that keeps both errors.
+test("shutdownStorageClose reports a storage close that throws instead of throwing", async () => {
+  const calls: string[] = [];
+  const closeError = new Error("database is locked");
+  const outcome = await shutdownStorageClose({
+    closeDb: () => {
+      throw closeError;
+    },
+    closePostgresStorage: async () => void calls.push("closePostgresStorage"),
+    drainConnectorInstanceIndexWork: async () => undefined,
+  });
+  assert.deepEqual(outcome, { closeFailed: true, closed: false, err: closeError });
+  assert.deepEqual(calls, ["closePostgresStorage"]);
+});
+
+test("shutdownStorageClose reports a rejected Postgres close and does not go on to closeDb", async () => {
+  const calls: string[] = [];
+  const closeError = new Error("pool is gone");
+  const outcome = await shutdownStorageClose({
+    closeDb: () => void calls.push("closeDb"),
+    closePostgresStorage: async () => {
+      throw closeError;
+    },
+    drainConnectorInstanceIndexWork: async () => undefined,
+  });
+  assert.deepEqual(outcome, { closeFailed: true, closed: false, err: closeError });
+  assert.deepEqual(calls, []);
+});
+
+test("a failed start whose storage close also fails keeps both errors and ends in a failing result", async () => {
+  const calls: string[] = [];
+  const closeError = new Error("database is locked");
+  const startError = new Error("listen failed");
+  const handle = createPairwiseShutdownHandle();
+  const closeStorage = createCliStorageClose(handle, {
+    ...storage(calls),
+    closeDb: () => {
+      throw closeError;
+    },
+    onDrainTimeout: () => undefined,
+  });
+  const seen: Array<{ closeErr: unknown; err: unknown }> = [];
+  const result = await runCliStartup({
+    closeStorage,
+    onFailed: (err, outcome) => void seen.push({ closeErr: outcome.closed ? undefined : outcome.err, err }),
+    onStarted: () => undefined,
+    start: async () => {
+      throw startError;
+    },
+  });
+  assert.deepEqual(seen, [{ closeErr: closeError, err: startError }]);
+  assert.equal(result.ok, false);
+});
+
+test("a close function that itself rejects still reaches onFailed with the original error", async () => {
+  const startError = new Error("listen failed");
+  const closeError = new Error("close blew up");
+  const seen: Array<{ closeErr: unknown; err: unknown }> = [];
+  const result = await runCliStartup({
+    closeStorage: async () => {
+      throw closeError;
+    },
+    onFailed: (err, outcome) => void seen.push({ closeErr: outcome.closed ? undefined : outcome.err, err }),
+    onStarted: () => undefined,
+    start: async () => {
+      throw startError;
+    },
+  });
+  assert.deepEqual(seen, [{ closeErr: closeError, err: startError }]);
+  assert.equal(result.ok, false);
+});
+
+test("a startup that succeeds ends in an explicit ok result", async () => {
+  const result = await runCliStartup({
+    closeStorage: async () => ({ closed: true }),
+    onFailed: () => undefined,
+    onStarted: () => undefined,
+    start: async () => "ready",
+  });
+  assert.equal(result.ok, true);
+});

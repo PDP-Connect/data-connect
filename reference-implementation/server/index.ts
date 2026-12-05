@@ -9318,10 +9318,7 @@ export async function startServer(
         ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
       const store = createRequestConnectorInstanceStore();
-      return rows.map((row) => ({
-        instances: async () => await store.listByOwner(row.owner_subject_id),
-        label: row.owner_subject_id,
-      }));
+      return rows.map((row) => ({ instances: async () => await store.listByOwner(row.owner_subject_id) }));
     },
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
@@ -9329,9 +9326,9 @@ export async function startServer(
     onAttachError: (_info, err) => {
       logger.error?.({ err }, "pairwise bindings: could not build one binding; the answer went on without it");
     },
-    onBackfillError: ({ instance, owner }, err) => {
+    onBackfillError: ({ connectorId, connectorInstanceId, ownerOrdinal }, err) => {
       logger.error?.(
-        { connectorId: instance?.connectorId, connectorInstanceId: instance?.connectorInstanceId, owner, err },
+        { connectorId, connectorInstanceId, ownerOrdinal, err },
         "pairwise bindings: could not record one owner's or instance's authority; the others went on"
       );
     },
@@ -9437,7 +9434,7 @@ export async function startServer(
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
           logger.info?.(
-            { instances: outcome.undeclared.map((instance) => instance.connectorInstanceId) },
+            { instances: outcome.undeclared },
             "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
           );
         }
@@ -10991,7 +10988,14 @@ export interface ShutdownStorageCloseDependencies {
   readonly onDrainTimeout?: (err: unknown) => void;
 }
 
-export type ShutdownStorageCloseOutcome = { readonly closed: true } | { readonly closed: false; readonly err: unknown };
+export type ShutdownStorageCloseOutcome =
+  | { readonly closed: true }
+  | {
+      readonly closed: false;
+      readonly err: unknown;
+      /** Set when a storage backend's own close failed, as opposed to a drain that did not finish. */
+      readonly closeFailed?: true;
+    };
 
 /**
  * Pure (dependency-injected, no process.exit/no module-scope state) decision
@@ -11029,8 +11033,15 @@ export async function shutdownStorageClose(
     deps.onDrainTimeout?.(err);
     return { closed: false, err };
   }
-  await deps.closePostgresStorage();
-  deps.closeDb();
+  // A backend that fails to close is reported, not thrown: a caller that is already handling another failure (a
+  // startup error) must not lose it to this one. closeDb is not attempted after a Postgres close failure, so a
+  // failed close never leaves the process half closed under work it did not wait for.
+  try {
+    await deps.closePostgresStorage();
+    deps.closeDb();
+  } catch (err) {
+    return { closeFailed: true, closed: false, err };
+  }
   return { closed: true };
 }
 
@@ -11092,22 +11103,31 @@ export function createCliStorageClose(
 /**
  * The CLI's startup, with `startServer` passed in as `start`: a result goes to `onStarted`; a failure first closes
  * storage through the guarded close (which waits for pairwise work already running) and then goes to `onFailed`
- * with the close outcome, so the process never closes storage under a running identity write on this path either.
+ * with the original error and the close outcome, so the process never closes storage under a running identity write
+ * on this path either. A close that fails, or rejects, becomes a failed outcome carrying its own error, so the
+ * startup error is never lost. It always ends in an explicit result.
  */
 export async function runCliStartup<T>(steps: {
   closeStorage: () => Promise<ShutdownStorageCloseOutcome>;
   onFailed: (error: unknown, closeOutcome: ShutdownStorageCloseOutcome) => void;
   onStarted: (result: T) => void;
   start: () => Promise<T>;
-}): Promise<void> {
+}): Promise<{ readonly ok: boolean }> {
   let result: T;
   try {
     result = await steps.start();
   } catch (error) {
-    steps.onFailed(error, await steps.closeStorage());
-    return;
+    let closeOutcome: ShutdownStorageCloseOutcome;
+    try {
+      closeOutcome = await steps.closeStorage();
+    } catch (closeError) {
+      closeOutcome = { closeFailed: true, closed: false, err: closeError };
+    }
+    steps.onFailed(error, closeOutcome);
+    return { ok: false };
   }
   steps.onStarted(result);
+  return { ok: true };
 }
 
 const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
@@ -11348,6 +11368,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // finishes safely -- only that this process is not the one that raced
     // it with a controlled close.
     const closeOutcome = await closeCliStorage();
+    if (!closeOutcome.closed && closeOutcome.closeFailed) {
+      cliLogger.error({ err: closeOutcome.err }, "storage close failed during shutdown");
+    }
     process.exit(closeOutcome.closed ? 0 : 1);
   };
   process.on("SIGTERM", exitOnSignal("SIGTERM"));
@@ -11358,8 +11381,12 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   // biome-ignore lint/complexity/noVoid: the CLI entrypoint is fire-and-forget; every path inside exits the process.
   void runCliStartup({
     closeStorage: closeCliStorage,
-    onFailed: (err) => {
-      cliLogger.fatal({ err }, "startup failed");
+    onFailed: (err, closeOutcome) => {
+      // Both errors are kept: the startup failure, and a storage close that also failed.
+      cliLogger.fatal(
+        { closeErr: closeOutcome.closed ? undefined : closeOutcome.err, err, storageClosed: closeOutcome.closed },
+        "startup failed"
+      );
       process.nextTick(() => process.exit(1));
     },
     onStarted: (result) => {

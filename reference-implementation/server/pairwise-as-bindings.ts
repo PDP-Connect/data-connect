@@ -86,22 +86,27 @@ export interface PairwiseBindingProducer {
 export interface PairwiseBackfillOwner {
   /** Every instance of this owner. */
   instances(): Promise<readonly PairwiseBindingInstance[]>;
-  /** Names the owner in diagnostics only. */
-  label: string;
 }
 
 export interface PairwiseBackfillOutcome {
   /** How many owners or instances could not be listed or recorded this pass. */
   failures: number;
-  /** Instances whose connector declares no source. That is not a failure: there is nothing to record for them. */
-  undeclared: readonly PairwiseBindingInstance[];
+  /**
+   * The stored ids of the instances whose connector declares no source. That is not a failure: there is nothing to
+   * record for them. Ids only: what this returns is logged, and an instance object carries its owner's subject id.
+   */
+  undeclared: readonly string[];
 }
 
-/** What a failed backfill step was working on: an owner whose instances could not be listed, or one instance. */
+/**
+ * What a failed backfill step was working on: an owner whose instances could not be listed, or one instance. It is
+ * what gets logged, so it names no account: the owner is its place in this pass (1-based), and the instance is its
+ * stored connector and instance ids.
+ */
 export interface PairwiseBackfillScope {
-  instance?: PairwiseBindingInstance;
-  /** The label of the owner whose instances could not be listed, or whose instance failed. */
-  owner?: string;
+  connectorId?: string;
+  connectorInstanceId?: string;
+  ownerOrdinal?: number;
 }
 
 export interface PairwiseBindingProducerOptions {
@@ -315,7 +320,7 @@ export function createPairwiseBindingProducer(
     },
     async backfill(signal) {
       let failures = 0;
-      const undeclared: PairwiseBindingInstance[] = [];
+      const undeclared: string[] = [];
       if (signal?.aborted) {
         return { failures, undeclared };
       }
@@ -326,16 +331,18 @@ export function createPairwiseBindingProducer(
         reportBackfillError({}, error);
         return { failures: 1, undeclared };
       }
+      let ownerOrdinal = 0;
       for (const owner of owners) {
         if (signal?.aborted) {
           break;
         }
+        ownerOrdinal += 1;
         let instances: readonly PairwiseBindingInstance[];
         try {
           instances = await owner.instances();
         } catch (error) {
           failures += 1;
-          reportBackfillError({ owner: owner.label }, error);
+          reportBackfillError({ ownerOrdinal }, error);
           continue;
         }
         for (const instance of instances) {
@@ -344,11 +351,14 @@ export function createPairwiseBindingProducer(
           }
           try {
             if ((await recordAuthority(instance)) === "undeclared") {
-              undeclared.push(instance);
+              undeclared.push(instance.connectorInstanceId);
             }
           } catch (error) {
             failures += 1;
-            reportBackfillError({ instance, owner: owner.label }, error);
+            reportBackfillError(
+              { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId, ownerOrdinal },
+              error
+            );
           }
         }
       }

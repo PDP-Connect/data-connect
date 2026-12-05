@@ -13,7 +13,7 @@ import {
   retryPairwiseBackfill,
 } from "../server/pairwise-as-bindings.ts";
 
-const ownerOf = (label: string, instances: () => Promise<PairwiseBindingInstance[]>) => ({ instances, label });
+const ownerOf = (_label: string, instances: () => Promise<PairwiseBindingInstance[]>) => ({ instances });
 
 const instance = (id: string): PairwiseBindingInstance => ({
   connectorId: `connector-${id}`,
@@ -51,7 +51,7 @@ test("one instance whose authority cannot be recorded does not stop the backfill
   const { seen, sources: s } = sources({ failFor: "b" });
   const failures: string[] = [];
   const producer = createPairwiseBindingProducer(s, {
-    onBackfillError: (failed, error) => void failures.push(`${failed.instance?.connectorInstanceId}: ${(error as Error).message}`),
+    onBackfillError: (failed, error) => void failures.push(`${failed.connectorInstanceId}: ${(error as Error).message}`),
   });
   await producer.backfill();
   assert.deepEqual(seen, ["connector-a", "connector-b", "connector-c"], "every instance is tried, the one after the failure too");
@@ -150,7 +150,7 @@ const ownedBy = (id: string, owner: string): PairwiseBindingInstance => ({ ...in
 
 test("one owner whose instances cannot be listed does not stop the other owners, and is handed on by owner", async () => {
   const { seen, sources: s } = sources({});
-  const failures: Array<string | undefined> = [];
+  const failures: string[] = [];
   const producer = createPairwiseBindingProducer(
     {
       ...s,
@@ -168,11 +168,11 @@ test("one owner whose instances cannot be listed does not stop the other owners,
           })
         ),
     },
-    { onBackfillError: (scope) => void failures.push(scope.owner) }
+    { onBackfillError: (scope) => void failures.push(String(scope.ownerOrdinal)) }
   );
   const result = await producer.backfill();
   assert.deepEqual(seen, ["connector-1", "connector-3"], "the owners after the failure are still backfilled");
-  assert.deepEqual(failures, ["owner-2"]);
+  assert.deepEqual(failures, ["2"], "reported by its place in the pass, not by an account id");
   assert.equal(result.failures, 1);
 });
 
@@ -204,12 +204,9 @@ test("an instance whose connector declares no source is reported apart from one 
     listInstanceOwners: async () => [ownerOf("owner-a", async () => [instance("a"), instance("b")])],
   });
   const result = await createPairwiseBindingProducer(s, {
-    onBackfillError: (scope) => void errors.push(scope.instance?.connectorInstanceId ?? "?"),
+    onBackfillError: (scope) => void errors.push(scope.connectorInstanceId ?? "?"),
   }).backfill();
-  assert.deepEqual(
-    result.undeclared.map((undeclared) => undeclared.connectorInstanceId),
-    ["cin_a"]
-  );
+  assert.deepEqual(result.undeclared, ["cin_a"]);
   assert.equal(result.failures, 1);
   assert.deepEqual(errors, ["cin_b"], "only the failed resolution is an error; undeclared is not");
 });
@@ -420,4 +417,73 @@ test("an attach hook that throws does not drop the bindings after the failed ins
   } finally {
     closeDb();
   }
+});
+
+// The scope and the outcome handed to callers are what ends up in logs. They must not carry an account's subject id:
+// not as an owner label, and not inside an instance object that holds one.
+test("a backfill hands out no owner subject id in any failure scope, undeclared entry or serialized error", async () => {
+  const SENTINEL = "SENTINEL-owner-subject-7f3a";
+  const scopes: unknown[] = [];
+  const errors: unknown[] = [];
+  const owned = (id: string): PairwiseBindingInstance => ({ ...instance(id), ownerSubjectId: SENTINEL });
+  const { sources: s } = sources({});
+  const producer = createPairwiseBindingProducer(
+    {
+      ...s,
+      declaredSource: async (connectorId) => {
+        if (connectorId === "connector-undeclared") {
+          return null;
+        }
+        if (connectorId === "connector-empty") {
+          return { declarationVersion: "v1", sourceId: "" };
+        }
+        throw new Error("manifest unreadable");
+      },
+      listInstanceOwners: async () => [
+        ownerOf(SENTINEL, async () => {
+          throw new Error("rows unreadable");
+        }),
+        ownerOf(SENTINEL, async () => [owned("a"), owned("empty"), owned("undeclared")]),
+      ],
+    },
+    {
+      onBackfillError: (scope, error) => {
+        scopes.push(scope);
+        errors.push(error);
+      },
+    }
+  );
+  const result = await producer.backfill();
+  const everything = JSON.stringify({
+    errors: errors.map((error) => ({ message: (error as Error).message, stack: (error as Error).stack ?? "" })),
+    result,
+    scopes,
+  });
+  assert.equal(scopes.length, 3, "the failures were reported");
+  assert.doesNotMatch(everything, new RegExp(SENTINEL, "u"));
+  assert.deepEqual(result.undeclared, ["cin_undeclared"], "undeclared entries are instance ids");
+});
+
+test("a failure scope names the owner by its place in this pass, and the instance by its stored id", async () => {
+  const scopes: unknown[] = [];
+  const { sources: s } = sources({});
+  await createPairwiseBindingProducer(
+    {
+      ...s,
+      declaredSource: async () => {
+        throw new Error("manifest unreadable");
+      },
+      listInstanceOwners: async () => [
+        ownerOf("a", async () => {
+          throw new Error("rows unreadable");
+        }),
+        ownerOf("b", async () => [instance("x")]),
+      ],
+    },
+    { onBackfillError: (scope) => void scopes.push(scope) }
+  ).backfill();
+  assert.deepEqual(scopes, [
+    { ownerOrdinal: 1 },
+    { connectorId: "connector-x", connectorInstanceId: "cin_x", ownerOrdinal: 2 },
+  ]);
 });
