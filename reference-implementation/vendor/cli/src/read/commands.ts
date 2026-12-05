@@ -97,7 +97,6 @@ export async function runRead(
 
     const request = buildReadRequest(command, positionals.slice(1), flags, normalizedProviderUrl);
     const { body, requestId, status } = await fetchReadJson(request, credential.access_token, fetchImpl);
-    writeData(projectOutput(body, flags), format, out);
     const envelope = body as { has_more?: unknown; next_cursor?: unknown } | null;
     const usableCursor = typeof envelope?.next_cursor === "string" && envelope.next_cursor.trim() !== "";
     const partialWarning = extractEnvelopeWarnings(body).some((warning) => warning.code === "partial_results");
@@ -106,6 +105,8 @@ export async function runRead(
       throw new PdppCliError("Returned rows are incomplete. Select a connection or use --allow-partial to accept them.", 7,
         { code: "incomplete_results", request_id: requestId, status });
     }
+    // Decide clean or partial first: stdout carries rows only for a read that is whole or accepted as partial.
+    writeData(projectOutput(body, flags), format, out);
     writeEnvelopeWarnings(body, err);
     if (incomplete && !partialWarning) {
       err.write("warning: incomplete_results: has_more without a usable next_cursor\n");
