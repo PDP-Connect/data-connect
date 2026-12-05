@@ -1098,7 +1098,7 @@ export async function driveRoutes(
 		} catch {
 			clearTimeout(guard);
 			// A call failed. What the others showed, and any change to A's things, is still read.
-			let changedAfter: boolean | "unknown" = false;
+			let changedAfter: boolean | "unknown";
 			try {
 				changedAfter = mutating ? (await snapshotA()) !== before : false;
 			} catch {
