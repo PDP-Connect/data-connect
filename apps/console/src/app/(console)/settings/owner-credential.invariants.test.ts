@@ -46,7 +46,7 @@ test("the desktop's own window is told apart by the proof cookie, not by request
   assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)
   assert.match(client, /timingSafeEqual\(expectedBytes, presentedBytes\)/)
   assert.match(client, /"pdpp_desktop_window"/)
-  assert.match(client, /EARLIER_LOCAL_PROOF_COOKIE = "pdpp_owner_credential_reveal"/, "a window opened before the update still works")
+  assert.doesNotMatch(client, /pdpp_owner_credential_reveal/, "the proof is new for every app process, so an older window's cookie can never match")
   assert.doesNotMatch(client, /headers\(\)/)
   assert.doesNotMatch(client, /x-forwarded-host/)
 })
@@ -74,7 +74,7 @@ test("the verified local proof gates a change before any request is written", as
 test("one prompt and one button ask for the password everywhere, and the native window says the same words", async () => {
   const html = (await readFile(`${ROOT}public/owner-password.html`, "utf8")).replace(/\s+/g, " ")
   assert.ok(html.includes(PASSWORD_PROMPT), "the native password window uses the same prompt")
-  assert.equal(PASSWORD_EFFECT, "Other browsers are signed out. Apps you've allowed keep their access.")
+  assert.equal(PASSWORD_EFFECT, "Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.")
   assert.ok(html.includes(`<p id="password-effect">${PASSWORD_EFFECT}</p>`), "the native password window says what choosing a password does, in the same words")
   const dialog = await readFile(`${ROOT}public/passphrase/dialog.js`, "utf8")
   assert.doesNotMatch(dialog, /password-origin|origin/)

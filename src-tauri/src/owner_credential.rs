@@ -73,8 +73,6 @@ struct OwnerPasswordRequestState {
     grant_consumed_request_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     purpose: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    origin: Option<String>,
     /// On a stack-restart request: the RI must revoke every owner session
     /// and bearer when it starts again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1106,7 +1104,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &state,
                     "owner-password window request",
                 );
-                open_owner_password_window(&app, state.origin.as_deref());
+                open_owner_password_window(&app);
             }
             let recovery_path = match owner_password_recovery_window_request_path(&app) {
                 Ok(path) => path,
@@ -1138,7 +1136,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &recovery_state,
                     "owner-password recovery request",
                 );
-                open_owner_password_window(&app, None);
+                open_owner_password_window(&app);
             }
         }
     });
@@ -1430,14 +1428,8 @@ async fn owner_os_reauthenticate(_deadline_unix_ms: u64) -> Result<&'static str,
     Err("OS re-auth is unavailable on this platform.".to_string())
 }
 
-fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
+fn open_owner_password_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(OWNER_PASSWORD_WINDOW_LABEL) {
-        let event = if origin == Some("connect") {
-            "window.dispatchEvent(new CustomEvent('dataconnect:password-origin', {detail: 'connect'}))"
-        } else {
-            "window.dispatchEvent(new CustomEvent('dataconnect:password-origin'))"
-        };
-        let _ = window.eval(event);
         let _ = window.show();
         let _ = window.set_focus();
         return;
@@ -1445,14 +1437,7 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
     let result = WebviewWindowBuilder::new(
         app,
         OWNER_PASSWORD_WINDOW_LABEL,
-        WebviewUrl::App(
-            if origin == Some("connect") {
-                "owner-password.html?origin=connect"
-            } else {
-                "owner-password.html"
-            }
-            .into(),
-        ),
+        WebviewUrl::App("owner-password.html".into()),
     )
     .title("DataConnect - Choose a password")
     .inner_size(520.0, 420.0)

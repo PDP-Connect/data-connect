@@ -17,7 +17,7 @@ export async function canOpenOwnerPasswordWindowAction(): Promise<boolean> {
   return process.env.PDPP_MANAGED_DESKTOP_HOST === "1" && (await hasValidDesktopWindowProofCookie());
 }
 
-export async function requestOwnerPasswordWindowAction(origin?: "connect"): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function requestOwnerPasswordWindowAction(): Promise<{ ok: true } | { ok: false; message: string }> {
   await requireDashboardAccess("/settings");
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
     return {
@@ -42,7 +42,6 @@ export async function requestOwnerPasswordWindowAction(origin?: "connect"): Prom
     }
     await requestOwnerPasswordWindow(process.env.PDPP_DATA_DIR || "data", {
       purpose: "initial_setup",
-      ...(origin === "connect" ? { origin } : {}),
     });
     return { ok: true };
   } catch (err) {

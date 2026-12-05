@@ -41,26 +41,20 @@ describe("the owner password window", () => {
     expect(native).toContain('.title("DataConnect - Choose a password")');
   });
 
-  it("says one thing, whichever way the window was opened", () => {
+  it("says one thing", () => {
     const said = "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.";
-    for (const origin of ["connect", "remote", "unknown", undefined]) {
-      document.body.innerHTML = body;
-      mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
-      window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: origin }));
-      expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe(said);
-    }
+    document.body.innerHTML = body;
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
+    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe(said);
   });
 
-  it("says what choosing a password does, before the form, whichever way the window was opened", () => {
-    for (const origin of ["connect", "remote", "unknown", undefined]) {
-      document.body.innerHTML = body;
-      mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
-      window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: origin }));
-      const effect = document.getElementById("password-effect");
-      expect(effect?.textContent?.trim()).toBe("Other browsers are signed out. Apps you've allowed keep their access.");
-      const form = document.getElementById("password-form")!;
-      expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    }
+  it("says what choosing a password does, before the form", () => {
+    document.body.innerHTML = body;
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
+    const effect = document.getElementById("password-effect");
+    expect(effect?.textContent?.trim()).toBe("Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.");
+    const form = document.getElementById("password-form")!;
+    expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("does not leave the length check to the browser's own bubble", () => {
