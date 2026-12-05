@@ -21,8 +21,8 @@
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { loadAll } from "js-yaml"
 import { isMainModule } from "./is-main-module.js"
+import { lockPackages } from "./pnpm-lock-packages.mjs"
 
 export const LOCKS = [
   { path: "pnpm-lock.yaml", packages: ["patchright", "patchright-core"] },
@@ -37,11 +37,11 @@ export const LOCKS = [
 ]
 
 /**
- * The lock's `packages` map. pnpm writes the lock as two YAML documents (the
- * pinned pnpm itself, then the project), so read the last one.
+ * The lock's `packages` map. This runs before any install, so it reads the lock
+ * without a YAML library (see pnpm-lock-packages.mjs).
  */
 export function parseLock(text) {
-  return loadAll(text).at(-1) ?? {}
+  return { packages: Object.fromEntries(lockPackages(text)) }
 }
 
 /**

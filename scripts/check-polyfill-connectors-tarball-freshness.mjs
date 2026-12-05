@@ -40,7 +40,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-import { loadAll } from "js-yaml"
+import { lockPackages } from "./pnpm-lock-packages.mjs"
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const VENDOR_DIR = join(ROOT, "reference-implementation", "vendor")
@@ -66,10 +66,8 @@ const HOST_PROVIDED_DEPENDENCIES = [
 const PIN_PATTERN = /pin moved.*?commit\s*\n?`([0-9a-f]{40})`/gs
 const TAG = "[check-polyfill-connectors-tarball-freshness]"
 
-// pnpm writes the lockfile as two YAML documents; the package table is in the last.
 export function lockedTarballIntegrity(lockText) {
-  const lock = loadAll(lockText).at(-1)
-  return lock?.packages?.[LOCK_KEY]?.resolution?.integrity
+  return lockPackages(lockText).get(LOCK_KEY)?.integrity
 }
 
 export function currentPin(readmeText) {

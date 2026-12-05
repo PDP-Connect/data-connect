@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { dump, load } from "js-yaml"
 
 const root = new URL("../", import.meta.url)
 
@@ -28,12 +27,15 @@ const POLICY_KEYS = [
 ]
 
 export function fixtureWorkspaceYaml(policyText, { without = [] } = {}) {
-  const policy = load(policyText)
-  const settings = { packages: ["vendor/*"] }
+  // This test runs before any install, so it reads the policy lines directly
+  // instead of through a YAML library. Each policy key is a one-line scalar.
+  const lines = ["packages:", '  - "vendor/*"']
   for (const key of POLICY_KEYS) {
-    if (!without.includes(key) && key in policy) settings[key] = policy[key]
+    if (without.includes(key)) continue
+    const setting = new RegExp(`^${key}:[ \t]*(.+?)[ \t]*$`, "m").exec(policyText)
+    if (setting) lines.push(`${key}: ${setting[1]}`)
   }
-  return dump(settings)
+  return `${lines.join("\n")}\n`
 }
 
 function installFixture({ without = [] } = {}) {
