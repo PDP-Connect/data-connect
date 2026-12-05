@@ -2685,7 +2685,8 @@ export async function prepareDeviceFinalRecords(
   return await withConnectorInstanceWrite(
     connectorInstanceId,
     () => prepareDeviceFinalRecordsWithinCoordinator(storageTarget, plan, attemptContext, durablePrefixCount),
-    coordinatorOwnership
+    coordinatorOwnership,
+    { phase: "device-final-records" }
   );
 }
 

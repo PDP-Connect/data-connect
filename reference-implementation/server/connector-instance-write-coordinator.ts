@@ -133,6 +133,13 @@ interface KeyedGate {
   readonly waiters: Waiter[];
 }
 
+/**
+ * The writes that count as a record save: they save records or the blobs of records. Index upkeep waits for a
+ * quiet moment after these only. Other foreground writes (upkeep's own progress rows, repair, deletes) are not
+ * saves: counting them made each upkeep step wait out the quiet window behind the one before it.
+ */
+const RECORD_SAVE_PHASES: ReadonlySet<string> = new Set(["ingest-record", "ingest-blob", "device-final-records"]);
+
 export interface WriteOptions {
   /**
    * Index upkeep (search and meaning indexes built from saved records), not saving. Saving has priority:
@@ -647,6 +654,7 @@ export async function withConnectorInstanceWrite<T>(
   let heldSince = 0;
   let running: Promise<T> | null = null;
   const background = options.background === true;
+  const recordSave = !background && RECORD_SAVE_PHASES.has(options.phase ?? "");
   const requestedAt = monotonicMs();
   /** Gives back the admission slot, once: at the limit for a stuck writer (so other sources get in), else at the end. */
   const giveBackSlot = () => {
@@ -656,7 +664,7 @@ export async function withConnectorInstanceWrite<T>(
     slotReleased = true;
     if (background) {
       activeBackgroundWriters = Math.max(0, activeBackgroundWriters - 1);
-    } else {
+    } else if (recordSave) {
       noteSave(connectorInstanceId);
     }
     releaseAdmission();
@@ -685,7 +693,7 @@ export async function withConnectorInstanceWrite<T>(
     const acquired = await acquireKey(connectorInstanceId, background, requestedAt);
     releaseKey = acquired.release;
     heldSince = Date.now();
-    if (!background) {
+    if (recordSave) {
       noteSave(connectorInstanceId);
     }
     // The wait for a slot has its own bound (`waitBudgetMs`); the hold limit counts only from admission, so a

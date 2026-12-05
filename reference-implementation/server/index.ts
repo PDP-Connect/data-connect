@@ -4290,7 +4290,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob" });
 }
 
 async function persistContentAddressedBlobWithinFence({

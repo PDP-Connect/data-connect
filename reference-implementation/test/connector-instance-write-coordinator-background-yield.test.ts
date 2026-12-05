@@ -147,6 +147,19 @@ test("a save that queues behind two upkeep steps is handed the gate before the s
   assert.deepEqual(order, ["upkeep-1", "save", "upkeep-2"], "upkeep yields the gate to the waiting save");
 });
 
+test("a foreground write that is not a record save does not make upkeep wait for the quiet window", async () => {
+  // Upkeep writes its own progress through the gate too. If that counted as a record save, every upkeep step
+  // would wait out the quiet window behind the step before it, and a source's index would take minutes to build.
+  process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "400";
+  process.env.PDPP_INGEST_BACKGROUND_MAX_DEFER_MS = "600";
+  const instance = "cin_yield_not_a_save";
+  await withConnectorInstanceWrite(instance, async () => "progress", undefined, { phase: "backfill-progress" });
+  const startedAt = performance.now();
+  await withConnectorInstanceWrite(instance, async () => "step", undefined, { ...upkeep, phase: "semantic-backfill" });
+  const waitedMs = performance.now() - startedAt;
+  assert.ok(waitedMs < 300, `the upkeep step waited ${waitedMs} ms behind a write that saved no record`);
+});
+
 test("the record of when each source last saved keeps only sources inside the quiet window", async () => {
   process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "30";
   await withConnectorInstanceWrite("cin_prune_a", async () => "a", undefined, { phase: "ingest-record" });

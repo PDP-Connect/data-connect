@@ -3813,7 +3813,8 @@ export function postgresPersistContentAddressedBlob({
         ...(jsonPath ? { jsonPath } : {}),
         ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
       }),
-    coordinatorOwnership ?? undefined
+    coordinatorOwnership ?? undefined,
+    { phase: "ingest-blob" }
   );
 }
 
