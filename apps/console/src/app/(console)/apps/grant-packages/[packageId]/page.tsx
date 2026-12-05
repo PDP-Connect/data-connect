@@ -107,7 +107,7 @@ export default async function GrantPackageDetailPage({
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
-  const lastRead = newestKnownRead(summaries?.data ?? [], childIds, Date.now());
+  const lastRead = newestKnownRead(summaries?.data ?? [], childIds);
 
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
