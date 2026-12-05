@@ -1162,12 +1162,7 @@ test("n.eko strict mode leaves a desktop 1440x900 client on the 1440x900 screen"
 });
 
 test("n.eko image screens fit a phone held sideways within the crop limit, so the stream is never stretched", async () => {
-  const xorg = await readFile(new URL("../../docker/neko/xorg.conf", import.meta.url), "utf8");
-  const shippedScreens = [...xorg.matchAll(/Modeline "(\d+)x(\d+)_30\.00"/g)].map((m) => ({
-    height: Number(m[2]),
-    rate: 30,
-    width: Number(m[1]),
-  }));
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
   // The stage a phone offers sideways: the full width, the height under the app header.
   for (const stage of [
     { height: 357, width: 844 },
@@ -1190,39 +1185,122 @@ test("n.eko image screens fit a phone held sideways within the crop limit, so th
   }
 });
 
+const XORG_CONF = new URL("../../docker/neko/xorg.conf", import.meta.url);
+
+/**
+ * The screens the n.eko image offers. The dummy X driver copies its RandR modes from the modelines named in the
+ * Screen section's `Modes` list (xf86-video-dummy `dummy_output_get_modes` copies `pScrn->modes`, which
+ * `xf86ValidateModes` fills from that list), so a Modeline that is not named there is never offered.
+ */
+function driverOfferedScreens(xorg: string): Array<{ height: number; rate: number; width: number }> {
+  const modelines = new Map(
+    [...xorg.matchAll(/Modeline "((\d+)x(\d+)_(\d+)\.\d+)"/g)].map((m) => [
+      m[1],
+      { height: Number(m[3]), rate: Number(m[4]), width: Number(m[2]) },
+    ])
+  );
+  const modesLine = xorg.match(/^\s*Modes\s+((?:"[^"]+"\s*)+)$/m)?.[1] ?? "";
+  return [...modesLine.matchAll(/"([^"]+)"/g)].flatMap((m) => {
+    const screen = modelines.get(m[1] ?? "");
+    return screen ? [screen] : [];
+  });
+}
+
+// Same cover-fit crop the adapter ranks by: n.eko captures whole multiples of 8 px of width; cropping the height
+// counts double.
+function coverCrop(screen: { height: number; width: number }, stage: { height: number; width: number }): number {
+  const capturedWidth = screen.width - (screen.width % 8);
+  const scale = Math.max(stage.width / capturedWidth, stage.height / screen.height);
+  const horizontalCrop = Math.max(0, capturedWidth * scale - stage.width) * stage.height;
+  const verticalCrop = Math.max(0, screen.height * scale - stage.height) * stage.width;
+  return (horizontalCrop + 2 * verticalCrop) / (stage.width * stage.height);
+}
+
+// What the server hands the adapter for a client: CSS size only (`mobile` and DPR are stripped for n.eko).
+function stageViewport(width: number, height: number): Record<string, unknown> {
+  return { deviceScaleFactor: 1, height, screenHeight: height, screenWidth: width, width };
+}
+
+test("n.eko image offers every screen it defines: each Modeline is named in the Screen section's Modes list", async () => {
+  const xorg = await readFile(XORG_CONF, "utf8");
+  const defined = [...xorg.matchAll(/Modeline "([^"]+)"/g)].map((m) => m[1]);
+  const named = [...(xorg.match(/^\s*Modes\s+((?:"[^"]+"\s*)+)$/m)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    defined.filter((name) => !named.includes(name)),
+    [],
+    "a Modeline that is not in Modes is never offered by the driver"
+  );
+  assert.deepEqual(
+    named.filter((name) => !defined.includes(name)),
+    [],
+    "a Modes entry without a Modeline is not a mode"
+  );
+  assert.equal(driverOfferedScreens(xorg).length, defined.length);
+});
+
 test("n.eko image gives every portrait phone stage a screen near the browser window minimum, not a high-density one", async () => {
-  const xorg = await readFile(new URL("../../docker/neko/xorg.conf", import.meta.url), "utf8");
-  const shippedScreens = [...xorg.matchAll(/Modeline "(\d+)x(\d+)_30\.00"/g)].map((m) => ({
-    height: Number(m[2]),
-    rate: 30,
-    width: Number(m[1]),
-  }));
-  // What the server hands the adapter for a phone: CSS size only (`mobile` and DPR are stripped for n.eko).
-  // A 412 px wide phone offers a stage 1.5x to 2.5x as tall as it is wide (address bar shown or hidden).
-  const cssWidth = 412;
-  const tooWide: string[] = [];
-  for (let ratio = 1.5; ratio <= 2.5; ratio += 0.01) {
-    const height = Math.round(cssWidth * ratio);
-    const applied = await postedScreenFor(
-      { deviceScaleFactor: 1, height, screenHeight: height, screenWidth: cssWidth, width: cssWidth },
-      shippedScreens
-    );
-    // Same cover-fit crop the adapter ranks by: n.eko captures whole multiples of 8 px of width; cropping the
-    // height counts double.
-    const capturedWidth = applied.width - (applied.width % 8);
-    const scale = Math.max(cssWidth / capturedWidth, height / applied.height);
-    const horizontalCrop = Math.max(0, capturedWidth * scale - cssWidth) * height;
-    const verticalCrop = Math.max(0, applied.height * scale - height) * cssWidth;
-    const crop = (horizontalCrop + 2 * verticalCrop) / (cssWidth * height);
-    if (applied.width > 520 || crop > 0.02) {
-      tooWide.push(`${cssWidth}x${height} -> ${applied.width}x${applied.height}`);
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
+  // Phones 360 to 460 px wide, stages 600 to 1300 px tall (address bar shown or hidden, app header above), including
+  // the stages named in review: 412x600, 412x1100, 412x1300, 390x1030, 448x1300.
+  const stages: Array<[number, number]> = [
+    [412, 600],
+    [412, 1100],
+    [412, 1300],
+    [390, 1030],
+    [448, 1300],
+  ];
+  for (let width = 360; width <= 460; width += 4) {
+    for (let height = 600; height <= 1300; height += 25) {
+      stages.push([width, height]);
     }
   }
-  assert.deepEqual(
-    tooWide,
-    [],
-    "phone stages must get a screen at most 520 wide (text stays near CSS size) within the 2% crop limit"
-  );
+  const bad: string[] = [];
+  for (const [width, height] of stages) {
+    const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+    if (applied.width > 520 || coverCrop(applied, { height, width }) > 0.02) {
+      bad.push(`${width}x${height} -> ${applied.width}x${applied.height}`);
+    }
+  }
+  assert.deepEqual(bad, [], "phone stages must get a screen at most 520 wide within the 2% crop limit");
+});
+
+test("n.eko image: adding the 504 px phone screens leaves tablets and desktops on the screen they had", async () => {
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
+  // The screens the image had before the 504 px phone series (those are the only 504 px wide screens taller than 1104).
+  const phoneSeries = (screen: { height: number; width: number }) =>
+    screen.width === 504 && (screen.height < 1008 || screen.height > 1104);
+  const before = shippedScreens.filter((screen) => !phoneSeries(screen));
+  assert.ok(before.length < shippedScreens.length);
+  const sizes: Array<[number, number]> = [
+    [1280, 720],
+    [1440, 900],
+    [768, 1024],
+    [600, 960],
+    [800, 1280],
+  ];
+  const picks: string[] = [];
+  for (const [width, height] of sizes) {
+    const a = await postedScreenFor(stageViewport(width, height), before);
+    const b = await postedScreenFor(stageViewport(width, height), shippedScreens);
+    assert.deepEqual(b, a, `${width}x${height} was ${a.width}x${a.height}, now ${b.width}x${b.height}`);
+    picks.push(`${width}x${height} -> ${b.width}x${b.height}`);
+  }
+  // 600x960: the 800x1280 screen is an exact fit; 504 px wide screens also fit but would enlarge a 600 px client 19%.
+  assert.ok(picks.includes("600x960 -> 800x1280"), picks.join(", "));
+  // Wider grid: every client wider than a phone gets the same screen as before; clients just over 504 px (which may
+  // be enlarged up to 10%) may move to a 504 px screen, never to a wider one.
+  const moved: string[] = [];
+  for (let width = 521; width <= 2600; width += 37) {
+    for (let height = 400; height <= 1700; height += 61) {
+      const a = await postedScreenFor(stageViewport(width, height), before);
+      const b = await postedScreenFor(stageViewport(width, height), shippedScreens);
+      if (a.width !== b.width || a.height !== b.height) {
+        assert.ok(width <= 554 && b.width === 504, `${width}x${height} moved ${a.width}x${a.height} -> ${b.width}x${b.height}`);
+        moved.push(`${width}x${height}`);
+      }
+    }
+  }
+  assert.ok(moved.length > 0);
 });
 
 test("n.eko adapter emits explicit screen-configuration telemetry for mobile viewport updates", async () => {

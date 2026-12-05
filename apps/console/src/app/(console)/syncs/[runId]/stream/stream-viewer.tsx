@@ -3525,8 +3525,8 @@ function StreamStage({
       onPointerDownCapture={handleRemotePageTap}
     >
       {wayBackHref ? (
-        <div className="rr-g-text-body flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
-          <Link aria-label="Back to DataConnect" className="-ml-1 inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center font-medium" href={wayBackHref}>←</Link>
+        <div className="rr-g-text-body flex shrink-0 items-center gap-1 bg-background pr-3 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
+          <Link aria-label="Back to DataConnect" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center font-medium" href={wayBackHref}>←</Link>
           <span className="min-w-0 truncate font-medium">Signing in to {connectorName}</span>
         </div>
       ) : null}
