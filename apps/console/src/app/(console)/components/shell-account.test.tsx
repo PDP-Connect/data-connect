@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -19,8 +19,8 @@ function PreferenceScopeProbe() {
   return <output>{useOwnerPreferencesScope()}</output>;
 }
 
-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }) {
-  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, url = "http://localhost/") {
+  dom = new JSDOM("<!doctype html><html><body></body></html>", { url });
   host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
   const browserGlobals: Record<string, unknown> = {
@@ -402,4 +402,174 @@ test("a background recheck that cannot be answered replaces the page with the co
   await flush();
   assert.match(host?.textContent ?? "", /could not be verified/);
   assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+});
+
+// Risk: a remembered Explore page whose account answer had no usable scope returned early, so the page stayed on
+// "Checking your session" or blank with no way to try again. Oracle: the notice and its button.
+for (const [label, account] of [
+  ["no scope", { object: "owner_account", name: "Maya", csrfToken: "csrf-maya" }],
+  ["a malformed scope", { object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope maya!" }],
+  ["a null scope", { object: "owner_account", name: null, csrfToken: null, preferencesScope: null }],
+  ["no account at all", { object: "something_else" }],
+] as const) {
+  test(`a remembered view whose account answer has ${label} says the session could not be verified, with a retry`, async () => {
+    let sessionChanges = 0;
+    mount(async () => Response.json(account), () => { sessionChanges += 1; }, { kind: "signed", preferencesScope: "scope-maya" },
+      "http://localhost/explore?q=old-filter&saved_view_scope=person%3\u0061scope-maya");
+    await flush();
+    assert.equal(sessionChanges, 0, "reloading would meet the same answer");
+    assert.doesNotMatch(host?.textContent ?? "", /Home content|Checking your session/);
+    assert.match(host?.textContent ?? "", /could not be verified/);
+    assert.ok(host?.querySelector('button[type="button"]'), "there is a retry");
+  });
+}
+
+const SIGNED = { object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya", sessionRef: "ref-maya-1" };
+
+type Reply = (signal: AbortSignal | undefined) => Promise<Response>;
+/** The account read on mount, then whatever each sign-out post and each session check does. */
+function mountSignOutFlow(post: Reply, check: Reply) {
+  let nativeSubmissions = 0;
+  const posted: string[] = [];
+  const checks: string[] = [];
+  let mounted = false;
+  const browser = mount(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/owner/logout")) {
+      posted.push(String(init?.body));
+      return post(init?.signal as AbortSignal | undefined);
+    }
+    if (!mounted) {
+      mounted = true;
+      return Response.json(SIGNED);
+    }
+    checks.push(url);
+    return check(init?.signal as AbortSignal | undefined);
+  });
+  let submittedWith: string | null = null;
+  return {
+    browser,
+    checks,
+    posted,
+    nativeSubmissions: () => nativeSubmissions,
+    resentWith: () => submittedWith,
+    async submit(settle: () => Promise<void> = flush) {
+      await settle();
+      const form = host?.querySelector("form");
+      assert.ok(form);
+      Object.defineProperty(form, "submit", {
+        value: () => {
+          nativeSubmissions += 1;
+          submittedWith = (form.querySelector<HTMLInputElement>('input[name="session_ref"]'))?.value ?? null;
+        },
+      });
+      act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+      await settle();
+    },
+  };
+}
+const never: Reply = (signal) => new Promise((_resolve, reject) => {
+  signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+});
+/** Let queued promise work run without waiting on a timer, so a test can hold the clock still. */
+async function settleWithoutTimers() {
+  await act(async () => { for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve)); });
+}
+const ended = SIGNED && (async () => new Response(null, { status: 401 }));
+const sameSession = async () => Response.json(SIGNED);
+const replaced = async () => Response.json({ ...SIGNED, csrfToken: "csrf-new", sessionRef: "ref-new-2" });
+
+test("a sign-out names the session its page was drawn for, in the post and in the form", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), sameSession);
+  await flow.submit();
+  assert.match(flow.posted[0] ?? "", /session_ref=ref-maya-1/);
+  assert.match(flow.posted[0] ?? "", /_csrf=csrf-maya/);
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="session_ref"]')?.value, "ref-maya-1");
+  assert.deepEqual(flow.checks, [], "a clear success looks at nothing");
+  assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"));
+  assert.equal(flow.nativeSubmissions(), 0);
+});
+
+// Every answer that does not say the sign-out worked is treated the same way: look at the session, within a deadline,
+// and send the sign-out again only when the server says this is still the same session.
+for (const [label, post] of [
+  ["a dropped connection", async () => { throw new TypeError("connection dropped"); }],
+  ["an unexpected status", async () => new Response("oops", { status: 500 })],
+  ["a refusal", async () => new Response(null, { status: 403 })],
+] as const) {
+  test(`after ${label}, a session that has ended is not signed out again`, async () => {
+    const flow = mountSignOutFlow(post, ended);
+    await flow.submit();
+    assert.equal(flow.checks.length, 1, "the session was looked at before anything was sent again");
+    assert.equal(flow.nativeSubmissions(), 0);
+    assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"), "other tabs are told");
+  });
+
+  test(`after ${label}, a session that is the same one is signed out again, naming it`, async () => {
+    const flow = mountSignOutFlow(post, sameSession);
+    await flow.submit();
+    assert.equal(flow.checks.length, 1);
+    assert.equal(flow.nativeSubmissions(), 1);
+    assert.equal(flow.resentWith(), "ref-maya-1", "the resend carries the session the server confirmed");
+    assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  });
+
+  test(`after ${label}, a different session in the browser is never signed out`, async () => {
+    const flow = mountSignOutFlow(post, replaced);
+    await flow.submit();
+    assert.equal(flow.nativeSubmissions(), 0, "the replacement session is not this page's to end");
+  });
+
+  test(`after ${label}, a session that cannot be looked at says so and sends nothing`, async () => {
+    const flow = mountSignOutFlow(post, async () => new Response("down", { status: 503 }));
+    await flow.submit();
+    assert.equal(flow.nativeSubmissions(), 0);
+    assert.match(host?.textContent ?? "", /Couldn.t sign out/);
+    assert.equal(host?.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled, false);
+  });
+}
+
+test("a sign-out the server answers as being for another session ends nothing and loads the page again", async () => {
+  const flow = mountSignOutFlow(
+    async () => Response.json({ error: { code: "session_changed" } }, { status: 409 }),
+    sameSession
+  );
+  await flow.submit();
+  assert.deepEqual(flow.checks, [], "the server already said which session it holds");
+  assert.equal(flow.nativeSubmissions(), 0);
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+});
+
+test("a sign-out that gets no answer in time is cut off, and the session is looked at", async () => {
+  const flow = mountSignOutFlow(never, sameSession);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await flow.submit(settleWithoutTimers);
+    assert.equal(flow.checks.length, 0, "still waiting inside the deadline");
+    await act(async () => { mock.timers.tick(10_000); });
+    await settleWithoutTimers();
+    assert.equal(flow.checks.length, 1, "the deadline passed, so the session was looked at");
+    assert.equal(flow.nativeSubmissions(), 1);
+    assert.equal(flow.resentWith(), "ref-maya-1");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a session check that gets no answer in time ends as not known, and nothing is sent again", async () => {
+  const flow = mountSignOutFlow(async () => { throw new TypeError("connection dropped"); }, never);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await flow.submit(settleWithoutTimers);
+    assert.equal(flow.checks.length, 1);
+    assert.match(host?.textContent ?? "", /Sign out/);
+    assert.doesNotMatch(host?.textContent ?? "", /Couldn.t sign out/, "still waiting inside the deadline");
+    await act(async () => { mock.timers.tick(5000); });
+    await settleWithoutTimers();
+    assert.equal(flow.nativeSubmissions(), 0);
+    assert.match(host?.textContent ?? "", /Couldn.t sign out/);
+    assert.equal(host?.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled, false, "it can be tried again");
+  } finally {
+    mock.timers.reset();
+  }
 });
