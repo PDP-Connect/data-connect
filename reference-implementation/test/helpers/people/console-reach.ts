@@ -183,6 +183,15 @@ function fileOf(key: string, files: Map<string, string>): string {
 	throw new Error(`no file for ${key}`);
 }
 
+/** The file an inventory key lives in, and the function it names (`null` for a page or a route handler). */
+export function consoleEntry(key: string): { file: string; names: string[] | null } {
+	const file = fileOf(key, appFiles());
+	const name = key.startsWith("console action ") ? key.split("#")[1] : undefined;
+	return { file, names: name ? [name] : null };
+}
+
+export const CONSOLE_ALIAS_ROOT = join(CONSOLE, "src");
+
 /** Reach of every console page, route handler and server action in the inventory. */
 export function consoleReach(): Map<string, Reach> {
 	const files = appFiles();
