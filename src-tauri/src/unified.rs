@@ -3964,6 +3964,7 @@ pub(crate) fn stack_bootstrap_in_flight(app: &AppHandle) -> bool {
 pub(crate) async fn restart_after_remote_access_config(
     app: AppHandle,
     owner_session_reset: Option<OwnerSessionReset>,
+    notice: RestartNotice,
 ) -> Result<(), String> {
     if !remote_access_configuration_supported() {
         return Err("Remote access requires the managed desktop stack".into());
@@ -3973,7 +3974,7 @@ pub(crate) async fn restart_after_remote_access_config(
         if shutdown_has_been_requested(&app) {
             return Err("DataConnect is shutting down".into());
         }
-        restart_managed_stack_with_stack_guard(&app, |preserved_path| {
+        restart_managed_stack_with_stack_guard(&app, notice, |preserved_path| {
             replace_managed_stack(app.clone(), preserved_path, owner_session_reset)
         })
         .await
@@ -3981,8 +3982,74 @@ pub(crate) async fn restart_after_remote_access_config(
     .await
 }
 
+/// What the visible console window says while the managed stack restarts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RestartNotice {
+    /// The owner chose their first password.
+    SignInOn,
+    /// The owner replaced the password, or recovered with a new one.
+    SignInChanged,
+    /// Any other change that the servers read only at start.
+    Settings,
+}
+
+impl RestartNotice {
+    fn message(self) -> &'static str {
+        match self {
+            Self::SignInOn => "Turning on sign-in. A few seconds.",
+            Self::SignInChanged => "Updating sign-in. A few seconds.",
+            Self::Settings => "Applying your change. A few seconds.",
+        }
+    }
+}
+
+const RESTART_COVER_ID: &str = "dataconnect-restart-cover";
+
+/// A full-window cover for the page already on screen. The console server is
+/// about to stop, so the page cannot draw this itself; the window and its
+/// document stay, and the first navigation after the restart replaces both.
+/// `message` is one of the fixed `RestartNotice` strings.
+fn restart_cover_script(message: &str) -> String {
+    let message = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r##"(function () {{
+  var id = "{RESTART_COVER_ID}";
+  var text = {message};
+  var cover = document.getElementById(id);
+  if (!cover) {{
+    var style = document.createElement("style");
+    style.textContent = "#" + id + "{{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#fcfcfc;color:#1a1a1a;font:600 18px/1.4 system-ui,sans-serif;text-align:center;padding:24px}}"
+      + "#" + id + " i{{width:24px;height:24px;border:3px solid #cfcfcf;border-top-color:#1a1a1a;border-radius:50%;animation:" + id + "-spin 1s linear infinite}}"
+      + "@keyframes " + id + "-spin{{to{{transform:rotate(360deg)}}}}"
+      + "@media (prefers-color-scheme:dark){{#" + id + "{{background:#141414;color:#f2f2f2}}#" + id + " i{{border-color:#444;border-top-color:#f2f2f2}}}}"
+      + "@media (prefers-reduced-motion:reduce){{#" + id + " i{{animation:none}}}}";
+    document.head.appendChild(style);
+    cover = document.createElement("div");
+    cover.id = id;
+    cover.setAttribute("role", "status");
+    cover.appendChild(document.createElement("i"));
+    cover.appendChild(document.createElement("p"));
+    document.body.appendChild(cover);
+  }}
+  cover.querySelector("p").textContent = text;
+}})();"##
+    )
+}
+
+/// Cover the console window if it is on screen. False when there is no
+/// console window, it is hidden (in the tray), or the page refused the script:
+/// the caller then falls back to the small restart window.
+fn cover_visible_console<R: Runtime>(app: &AppHandle<R>, notice: RestartNotice) -> bool {
+    let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) else {
+        return false;
+    };
+    window.is_visible().unwrap_or(false)
+        && window.eval(restart_cover_script(notice.message())).is_ok()
+}
+
 async fn restart_managed_stack_with_stack_guard<Fut>(
     app: &AppHandle,
+    notice: RestartNotice,
     restart: impl FnOnce(Option<String>) -> Fut,
 ) -> Result<(), String>
 where
@@ -3990,9 +4057,14 @@ where
 {
     let preserved_path = console_path_before_restart(app);
     set_status(app, UnifiedStatus::Restarting);
-    let startup_opened = open_startup_window(app)
-        .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
-        .is_ok();
+    // A visible console stays on screen under a cover, so the app does not
+    // vanish while the servers restart. Without one, the small restart window
+    // opens and any hidden console stays hidden.
+    let covered = cover_visible_console(app, notice);
+    let startup_opened = !covered
+        && open_startup_window(app)
+            .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
+            .is_ok();
     if let (true, Some(window)) = (startup_opened, app.get_webview_window(CONSOLE_WINDOW_LABEL)) {
         // Wait for the UI thread to hide the window before stopping the server.
         let (hidden, wait_for_hide) = tokio::sync::oneshot::channel();
@@ -4011,6 +4083,13 @@ where
             BootstrapFailure::Recovery { message, .. }
             | BootstrapFailure::Other { message, .. } => message.clone(),
         };
+        if covered {
+            // The cover has nothing left to wait for. Hand the screen to the
+            // error window, as a restart without a cover does.
+            if let Some(console) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
+                let _ = console.hide();
+            }
+        }
         handle_bootstrap_failure(app, "Restarting DataConnect", failure);
         message
     })
@@ -4445,7 +4524,9 @@ pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
             }
             log::info!("Remote-access config changed on disk; restarting the managed stack");
             last_applied = current;
-            if let Err(error) = restart_after_remote_access_config(app.clone(), None).await {
+            if let Err(error) =
+                restart_after_remote_access_config(app.clone(), None, RestartNotice::Settings).await
+            {
                 log::error!(
                     "Automatic restart after a remote-access config change failed: {error}"
                 );
@@ -5697,7 +5778,10 @@ mod tests {
             wait_for_fixture_window(|| console.url().is_ok_and(|url| url.path() == "/settings"))
                 .await;
 
-            let result = restart_managed_stack_with_stack_guard(&app, |path| {
+            // A console hidden in the tray is restarted behind the small window.
+            console.hide().unwrap();
+            wait_for_fixture_window(|| !console.is_visible().unwrap()).await;
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |path| {
                 let app = app.clone();
                 async move {
                     assert_eq!(path.as_deref(), Some("/settings"));
@@ -5781,7 +5865,9 @@ mod tests {
             wait_for_fixture_window(|| console.url().is_ok_and(|url| url.path() == "/settings"))
                 .await;
 
-            let result = restart_managed_stack_with_stack_guard(&app, |_| async {
+            console.hide().unwrap();
+            wait_for_fixture_window(|| !console.is_visible().unwrap()).await;
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |_| async {
                 Err(BootstrapFailure::at(
                     StartupFailureKind::Server,
                     "fixture failure".into(),
@@ -5914,6 +6000,39 @@ mod tests {
         assert_eq!(with_preparing_note(starting(), UnifiedStatus::Starting, None).detail, None);
         fs::remove_file(&note).unwrap();
         fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn restart_notices_say_what_is_happening_and_for_how_long() {
+        assert_eq!(
+            RestartNotice::SignInOn.message(),
+            "Turning on sign-in. A few seconds."
+        );
+        assert_eq!(
+            RestartNotice::SignInChanged.message(),
+            "Updating sign-in. A few seconds."
+        );
+        assert_eq!(
+            RestartNotice::Settings.message(),
+            "Applying your change. A few seconds."
+        );
+    }
+
+    #[test]
+    fn the_restart_cover_carries_the_notice_and_is_reused() {
+        let script = restart_cover_script(RestartNotice::SignInOn.message());
+        assert!(script.contains(r#"var text = "Turning on sign-in. A few seconds.";"#));
+        assert!(script.contains(RESTART_COVER_ID));
+        // A second restart reuses the cover and only changes its words.
+        assert!(script.contains("document.getElementById(id)"));
+        assert!(script.contains("position:fixed;inset:0"));
+    }
+
+    #[test]
+    fn a_console_that_is_not_on_screen_is_not_covered() {
+        let app = tauri::test::mock_app();
+        app.manage(UnifiedRuntimeState::default());
+        assert!(!cover_visible_console(app.handle(), RestartNotice::SignInOn));
     }
 
     #[test]
