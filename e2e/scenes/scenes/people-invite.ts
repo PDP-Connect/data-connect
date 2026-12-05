@@ -25,7 +25,7 @@ export const peopleInviteScenes = [
     steps: [{ invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       { expect: "invited you to DataConnect.", name: "accept-intro", path: link, signedOut: true,
-        expectedConsole: refusedOnPurpose, also: ["Who can see your data", "runs the server this is stored on."], absent: ["Maya"] },
+        expectedConsole: refusedOnPurpose, also: ["Who can see your data", "may be able to get at what it stores."], absent: ["Maya"] },
       {
         expect: "keeps the server backup key.",
         name: "accept-intro-open",

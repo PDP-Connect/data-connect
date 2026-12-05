@@ -431,21 +431,29 @@ test("the signed-in guard names no one when the account read fails", async () =>
   }
 });
 
-test("the intro and its disclosure use the inviter's name and the approved words", async () => {
+test("the intro puts the promise and its exception in the open text and the detail in the fold", async () => {
   await withInvite(
     () => Response.json(preview),
     (container) => {
-      const text = container.textContent ?? "";
       assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect.");
-      assert.match(text, /Your own private copy of your data from the services you use\./);
-      assert.match(text, /Sam can’t see your data, your apps or your activity in DataConnect\./);
-      assert.match(text, /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./);
-      assert.match(text, /Sam runs the server this is stored on\./);
+      assert.match(container.textContent ?? "", /Your own private copy of your data from the services you use\./);
       const details = container.querySelector("details");
-      assert.equal(details?.open, false);
-      assert.equal(details?.querySelector("summary")?.textContent, "What that means");
-      assert.match(details?.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
-      assert.match(details?.textContent ?? "", /Sam keeps the server backup key\./);
+      assert.ok(details);
+      assert.equal(details.open, false);
+      assert.equal(details.querySelector("summary")?.textContent, "What that means");
+      const exception = Array.from(container.querySelectorAll("p")).find((item) =>
+        item.textContent?.includes(
+          "Sam can’t see your data, your apps or your activity in DataConnect. Sam runs this server, so they may be able to get at what it stores."
+        )
+      );
+      assert.ok(exception, "the promise and its exception are one visible sentence pair");
+      assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
+      assert.match(
+        container.textContent ?? "",
+        /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./
+      );
+      assert.match(details.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
+      assert.match(details.textContent ?? "", /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here, and it may also open a copy of the database\./);
     }
   );
 });

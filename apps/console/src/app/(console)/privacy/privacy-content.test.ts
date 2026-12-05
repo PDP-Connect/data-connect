@@ -73,15 +73,19 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   const section = heading?.closest("section");
   assert.ok(section, "the Privacy page shows the household disclosure");
   const copy = section.textContent ?? "";
-  assert.ok(copy.includes("each person sees only their own data, apps and activity in DataConnect"));
   assert.ok(copy.includes("your name, how you sign in and how much space you use"));
   assert.ok(copy.includes("your role and access status"));
   const details = section.querySelector("details");
   assert.equal(details?.querySelector("summary")?.textContent, "What that means");
   assert.equal(details?.open, false);
+  // The promise and its exception are both in the open text; the fold holds only detail.
+  const exception = [...section.querySelectorAll("p")].find((item) =>
+    item.textContent?.includes("No one can see your data through their DataConnect account. The person who runs this server may be able to get at what it stores.")
+  );
+  assert.ok(exception, "the exception sits beside the promise");
+  assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
   const detailCopy = details?.textContent ?? "";
-  assert.ok(detailCopy.includes("controls the server could get at what it stores"));
-  assert.ok(detailCopy.includes("encrypted database file"));
+  assert.ok(detailCopy.includes("It may also open a copy of the database."));
 });
 
 test("Privacy tells people what signing out does on a shared device", () => {
