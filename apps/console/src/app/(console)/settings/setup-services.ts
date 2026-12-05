@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { SetupReservation } from "./provider-setup.tsx"
-import { serviceName } from "./way-text.ts"
+import { serviceHeading } from "./way-text.ts"
 
 // A service as the host reports it in /state: its draft and its setup.
 export type ServiceEntry = {
@@ -14,6 +14,8 @@ export type ServiceEntry = {
     operationId: string
     actionId: string
     expectedConfigurationRevision: string
+    // The id of the console request that started this setup, when one did.
+    attemptId?: string
   } | null
   // Setup operations the host still holds for this service that it does not
   // use. Each one is shown so it can be cancelled.
@@ -40,7 +42,7 @@ export function setupCards(services: ServiceEntry[] | undefined): SetupReservati
         ...base,
         operationId: entry.setup.operationId,
         ...(entry.cleanup?.includes(entry.setup.operationId) ? { cleanup: true } : {}),
-        providerLabel: serviceName(entry.providerId),
+        providerLabel: serviceHeading(entry.providerId),
         actionId: entry.setup.actionId,
         expectedConfigurationRevision: entry.setup.expectedConfigurationRevision,
       })
@@ -51,7 +53,7 @@ export function setupCards(services: ServiceEntry[] | undefined): SetupReservati
       cards.push({
         ...base,
         operationId,
-        providerLabel: `${serviceName(entry.providerId)} (left over)`,
+        providerLabel: `${serviceHeading(entry.providerId)} (left over)`,
         cleanup: true,
         actionId: "",
         expectedConfigurationRevision: "",

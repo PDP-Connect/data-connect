@@ -283,15 +283,19 @@ test("choosing another way while the old draft is pending sends nothing further 
 // ---------- a setup request already sent is reconciled by its id ----------
 
 const cloudflareSignIn = (call: Call) => ok(draftOf(String(call.body?.providerId), call.body?.providerId === "cloudflare-named" ? [signIn] : []));
-const setupStarted = (operationId: string, created = true) => ok({ created, entry: { setup: { operationId } }, view: {} });
+const setupStarted = (operationId: string, created = true, attemptId?: unknown) => ok({ created, entry: { setup: { operationId, ...(attemptId ? { attemptId } : {}) } }, view: {} });
 const cancelsOf = (calls: Call[]) => calls.filter((call) => /^\/setup-operations\/.+\/cancel$/.test(call.url));
 const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 
 test("a setup reply that arrives after the deadline and after another way was chosen is cancelled by its id and changes nothing", async () => {
   const slow = deferred<Result>();
+  let attemptId: unknown;
   const handler = host(() => tailscaleReady, {
     "/drafts": cloudflareSignIn,
-    "/setups": () => slow.promise,
+    "/setups": (call) => {
+      attemptId = call.body?.attemptId;
+      return slow.promise;
+    },
     "/setup-operations/op-late/cancel": () => ok({ state: "cancelled" }),
   });
   await withScreen(
@@ -304,7 +308,7 @@ test("a setup reply that arrives after the deadline and after another way was ch
       assert.deepEqual(cancelsOf(calls), [], "the way is still on screen, so the host's one setup is left to resume");
       await pickRadio(/Temporary address/);
       const statesBefore = calls.filter((call) => call.url === "/state").length;
-      await act(async () => slow.resolve(setupStarted("op-late")));
+      await act(async () => slow.resolve(setupStarted("op-late", true, attemptId)));
       await settle();
       assert.deepEqual(
         cancelsOf(calls).map((call) => [call.url, call.body]),
@@ -336,14 +340,16 @@ test("a setup reply the host had already returned is left alone: it was not crea
 
 test("choosing another way while a setup request is in flight cancels the request's wait; with no reply read, the host's own record names the setup to cancel", async () => {
   let received = false;
+  let attemptId: unknown;
   const handler = host(() => tailscaleReady, {
     "/drafts": cloudflareSignIn,
     // The host receives the request, then the wait is cut: the page never reads the reply.
     "/setups": (call) => {
       received = true;
+      attemptId = call.body?.attemptId;
       return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
     },
-    "/state": () => ok({ ...idleState, services: received ? [{ providerId: "cloudflare-named", providerLabel: "x", draftId: "d-cloudflare-named", usage: null, committed: false, setup: { operationId: "op-hidden", actionId: "act-1", expectedConfigurationRevision: "r2" } }] : [] }),
+    "/state": () => ok({ ...idleState, services: received ? [{ providerId: "cloudflare-named", providerLabel: "x", draftId: "d-cloudflare-named", usage: null, committed: false, setup: { operationId: "op-hidden", actionId: "act-1", expectedConfigurationRevision: "r2", attemptId } }] : [] }),
     "/setup-operations/op-hidden/cancel": () => ok({ state: "cancelled" }),
   });
   await withScreen(
@@ -356,6 +362,62 @@ test("choosing another way while a setup request is in flight cancels the reques
       assert.deepEqual(
         cancelsOf(calls).map((call) => [call.url, call.body]),
         [["/setup-operations/op-hidden/cancel", { providerId: "cloudflare-named" }]]
+      );
+    },
+    /^\s*Cloudflare/
+  );
+});
+
+test("a setup another tab started is never cancelled by this page, whatever its own request did", async () => {
+  // The host's record holds a setup with someone else's attempt id: this page's request was refused or its wait cut.
+  let received = false;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      received = true;
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/state": () => ok({ ...idleState, services: !received ? [] : [{ providerId: "cloudflare-named", providerLabel: "x", draftId: "d-cloudflare-named", usage: null, committed: false, setup: { operationId: "op-other-tab", actionId: "act-1", expectedConfigurationRevision: "r2", attemptId: "another-tabs-attempt" } }] }),
+    "/setup-operations/op-other-tab/cancel": () => ok({ state: "cancelled" }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted);
+      assert.deepEqual(cancelsOf(calls), [], "another tab's setup stays");
+    },
+    /^\s*Cloudflare/
+  );
+});
+
+test("a setup the host confirmed is cancelled when the way is left while the page reads the host's state afterwards", async () => {
+  let answered = false;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      answered = true;
+      return setupStarted("op-confirmed", true, call.body?.attemptId);
+    },
+    // The follow-up read of the host's state (the one tied to the attempt) never answers until the page stops waiting for it.
+    "/state": (call) => {
+      if (!answered || !call.signal) return ok(idleState);
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setup-operations/op-confirmed/cancel": () => ok({ state: "cancelled" }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      await settle();
+      assert.deepEqual(cancelsOf(calls), [], "still on the way: the setup stays for Try again");
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.deepEqual(
+        cancelsOf(calls).map((call) => call.url),
+        ["/setup-operations/op-confirmed/cancel"],
+        "a confirmed setup is not lost when the attempt ends during the follow-up read"
       );
     },
     /^\s*Cloudflare/

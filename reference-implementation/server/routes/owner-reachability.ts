@@ -336,8 +336,11 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       const actionId = text(input.actionId);
       const expectedConfigurationRevision = text(input.expectedConfigurationRevision);
       const usage = typeof input.usage === "string" && input.usage ? input.usage : null;
+      // The console's own id for this request, kept with the setup so the console can tell it from another tab's.
+      const attemptId = typeof input.attemptId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(input.attemptId) ? input.attemptId : null;
       const known = await ctx.setups.get(providerId);
       const { entry, created } = await ctx.setups.reserveSetup({
+        attemptId,
         providerId,
         providerLabel: known?.providerLabel ?? (await current.providerLabel(providerId)),
         draftId,

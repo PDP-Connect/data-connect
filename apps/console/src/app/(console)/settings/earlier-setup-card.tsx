@@ -7,7 +7,7 @@ import {
   ReachabilityFailure,
   toDisplayError,
 } from "./diagnostics.tsx"
-import { serviceName } from "./way-text.ts"
+import { serviceHeading, serviceName } from "./way-text.ts"
 import type { requestReachability } from "./reachability-client.ts"
 import { Button } from "../components/button.tsx";
 
@@ -59,11 +59,11 @@ export function EarlierSetupCard({
   }
   return (
     <section
-      aria-label={`${serviceName(provider.providerId)}: Earlier setup needs attention`}
+      aria-label={`${serviceHeading(provider.providerId)}: Earlier setup needs attention`}
       className="grid gap-3 rounded-xl border p-4"
     >
       <h3 className="pdpp-label">Earlier setup needs attention</h3>
-      <p>{serviceName(provider.providerId)}</p>
+      <p>{serviceHeading(provider.providerId)}</p>
       {unavailable ? (
         <p role="status">
           Needs attention: no supported recovery action. Discarding a draft

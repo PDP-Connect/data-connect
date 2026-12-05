@@ -142,6 +142,36 @@ test("a second start for the same service reuses the setup operation id", async 
   }
 });
 
+test("a setup keeps the attempt id of the console request that created it, and a later start does not take it over", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, setups } = await harness(dir);
+    const first = (await call("POST", "/setups", { ...start, attemptId: "attempt-a" })).payload.data;
+    assert.equal(first.created, true);
+    assert.equal(first.entry.setup.attemptId, "attempt-a");
+    const second = (await call("POST", "/setups", { ...start, attemptId: "attempt-b" })).payload.data;
+    assert.equal(second.created, false);
+    assert.equal(second.entry.setup.attemptId, "attempt-a", "the setup stays the first attempt's");
+    const state = (await call("GET", "/state")).payload.data;
+    assert.equal(state.services[0].setup.attemptId, "attempt-a");
+    assert.equal((await setups.list())[0]!.setup!.attemptId, "attempt-a", "it is saved with the setup");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an attempt id that is not a short plain token is not kept", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call } = await harness(dir);
+    const started = (await call("POST", "/setups", { ...start, attemptId: "has spaces and <markup>" })).payload.data;
+    assert.equal(started.created, true);
+    assert.equal(started.entry.setup.attemptId, undefined);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
 test("concurrent starts for one service create one operation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
   try {

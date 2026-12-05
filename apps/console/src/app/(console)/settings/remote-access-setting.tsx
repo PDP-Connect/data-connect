@@ -54,6 +54,7 @@ import {
 } from "./prepare-remote-access.ts";
 import { wayList } from "./choose-way.ts";
 import { OriginForm, isOriginInput } from "./origin-form.tsx";
+import { type SetupStarted, startSetup } from "./setup-attempt.ts";
 import { WaysList } from "./choose-way.tsx";
 import {
   type Blocks,
@@ -106,8 +107,6 @@ type State = {
   passwordSet?: boolean;
   starting: boolean;
 };
-/** The host's answer to starting a setup: `created` is false when it returned the service's existing one. */
-type SetupStarted = { created: boolean; entry?: { setup?: { operationId: string } | null } };
 // What the preparation chain has produced for the way on screen.
 type Prep =
   | { status: "idle" }
@@ -759,64 +758,63 @@ export function RemoteAccessSetting({
       setPrep({ status: "idle" });
       setPrepError(toDisplayError(new ReachabilityFailure(publicError("prepare_timed_out")), "action", wayLabel, "prepare"));
     }, prepareDeadlineMs);
-    // This attempt ended with its setup request possibly already received by the host. While the way is
-    // still the one on screen, the host's one setup for it stays and Try again resumes it. Once nobody is
-    // looking at the way, a setup this attempt created is cancelled by its id, so it is not left behind.
-    const settleSetupSent = async (sent: SetupStarted | null, knownBefore: string | null) => {
-      if (mounted.current && wayIdNow.current === wayId) return;
-      const operationId = sent
-        ? sent.created
-          ? (sent.entry?.setup?.operationId ?? null)
-          : null
-        : await (async () => {
-            // The reply was never read: the host's own record says whether a setup was created.
-            const read = await request("/state").catch(() => null);
-            const current = read?.ok ? (read.data as State).services?.find((entry) => entry.providerId === wayId)?.setup?.operationId : undefined;
-            return current && current !== knownBefore ? current : null;
-          })();
-      if (operationId === null) return;
-      await request(`/setup-operations/${encodeURIComponent(operationId)}/cancel`, { providerId: wayId }).catch(() => undefined);
-    };
+    // Set once the host has been asked to start a setup, until the attempt's result is delivered.
+    let unsettledSetup: (() => Promise<void>) | null = null;
     void prepare(wayId, wayUsage, isCurrent, attemptRequest)
       .then(async (result) => {
         if (result.kind === "sign-in") {
           // The host keeps one setup per service and returns it if one exists.
           // Positive: only while this preparation is current and the password is set.
           if (!isCurrent() || passwordMissingNow.current) throw new PreparationStopped();
-          const knownBefore = stateNow.current.services?.find((entry) => entry.providerId === wayId)?.setup?.operationId ?? null;
-          let sent: SetupStarted;
-          try {
-            sent = await send<SetupStarted>(
-              "/setups",
-              {
-                providerId: wayId,
-                draftId: result.draft.draftId,
-                actionId: result.action.id,
-                expectedConfigurationRevision: result.draft.configuration.revision,
-                usage: wayUsage,
-              },
-              attempt.signal
-            );
-          } catch (failure) {
-            if (!isCurrent()) {
-              await settleSetupSent(null, knownBefore);
-              throw new PreparationStopped();
-            }
-            throw failure;
-          }
-          // The whole generation again, not only the timer: the way, the password and the card may have changed.
-          if (!isCurrent() || passwordMissingNow.current) {
-            await settleSetupSent(sent, knownBefore);
-            throw new PreparationStopped();
-          }
-          const ticket = beginStateRead();
-          const fresh = await attemptRequest("/state");
-          if (isCurrent() && fresh.ok) applyState(ticket, fresh.data as State);
+          // The host keeps one setup per service, and another tab may have started it. This attempt's own id
+          // goes with the request; a setup is cancelled only when the host says this attempt created it.
+          const attemptId = crypto.randomUUID();
+          const wanted = () => isCurrent() && !passwordMissingNow.current;
+          const started = await startSetup<{ ticket: ReturnType<typeof beginStateRead>; data: State } | null>({
+            attemptId,
+            providerId: wayId,
+            start: () =>
+              send<SetupStarted>(
+                "/setups",
+                {
+                  providerId: wayId,
+                  draftId: result.draft.draftId,
+                  actionId: result.action.id,
+                  expectedConfigurationRevision: result.draft.configuration.revision,
+                  usage: wayUsage,
+                  attemptId,
+                },
+                attempt.signal
+              ),
+            readFresh: async () => {
+              const ticket = beginStateRead();
+              const fresh = await attemptRequest("/state");
+              return fresh.ok ? { ticket, data: fresh.data as State } : null;
+            },
+            readServices: async () => {
+              const read = await request("/state");
+              return read.ok ? (read.data as State) : null;
+            },
+            isCurrent: wanted,
+            // Nobody is looking once the card is gone or another way is on screen.
+            looking: () => mounted.current && wayIdNow.current === wayId,
+            cancel: async (operationId) => {
+              await request(`/setup-operations/${encodeURIComponent(operationId)}/cancel`, { providerId: wayId });
+            },
+          });
+          if (started.stopped) throw new PreparationStopped();
+          // Until the result reaches the person, ending this attempt settles the setup it started.
+          unsettledSetup = started.abandon;
+          if (started.failed) throw started.failure;
+          if (!wanted()) throw new PreparationStopped();
+          if (started.fresh) applyState(started.fresh.ticket, started.fresh.data);
         }
         return result;
       })
       .then((result) => {
         if (!isCurrent()) return;
+        // Delivered: the setup now belongs to the setup card, which has its own way to cancel it.
+        unsettledSetup = null;
         clearTimeout(deadline);
         refreshing.current = null;
         // "Check and turn on" turns on only from the ready result of its own check, never from a later one.
@@ -843,6 +841,11 @@ export function RemoteAccessSetting({
     return () => {
       end();
       clearTimeout(deadline);
+      // A setup this attempt started that never reached the person is settled now: cancelled when nobody
+      // looks at the way any more, kept for "Try again" when they still do.
+      const settle = unsettledSetup;
+      unsettledSetup = null;
+      if (settle) void settle();
     };
   }, [readyToPrepare, wayId, wayUsage, prepRun, request]);
 

@@ -38,7 +38,7 @@ test("settings sources keep no setup or draft state in browser storage", () => {
 function entry(providerId: string, operationId: string): ServiceEntry {
   return {
     providerId,
-    providerLabel: "Tunnel service",
+    providerLabel: "The service",
     draftId: "draft-1",
     usage: "durable",
     committed: false,
@@ -72,12 +72,12 @@ test("active setup takes precedence and cleanup operation ids are unique", () =>
   assert.deepEqual(cards, [
     {
       providerId: "svc", draftId: "draft-1", usage: "durable",
-      operationId: "A", providerLabel: "Tunnel service", cleanup: true,
+      operationId: "A", providerLabel: "The service", cleanup: true,
       actionId: "sign-in", expectedConfigurationRevision: "config",
     },
     {
       providerId: "svc", draftId: "draft-1", usage: "durable",
-      operationId: "B", providerLabel: "Tunnel service (left over)", cleanup: true,
+      operationId: "B", providerLabel: "The service (left over)", cleanup: true,
       actionId: "", expectedConfigurationRevision: "",
     },
   ])
@@ -89,7 +89,7 @@ test("cleanup-only setup cards retain input order", () => {
     cards.map(({ operationId, providerLabel, actionId, expectedConfigurationRevision }) =>
       ({ operationId, providerLabel, actionId, expectedConfigurationRevision })),
     ["B", "C"].map(operationId => ({
-      operationId, providerLabel: "Tunnel service (left over)",
+      operationId, providerLabel: "The service (left over)",
       actionId: "", expectedConfigurationRevision: "",
     }))
   )
@@ -115,7 +115,7 @@ function memoryStore(initial: Record<string, string> = {}) {
 const legacy = (operationId: string) => ({
   operationId,
   providerId: "svc",
-  providerLabel: "Tunnel service",
+  providerLabel: "The service",
   draftId: "draft-1",
   actionId: "sign-in",
   expectedConfigurationRevision: "config",
