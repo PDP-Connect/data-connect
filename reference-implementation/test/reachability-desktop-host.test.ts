@@ -27,7 +27,7 @@ test("desktop host accepts the owned console port only with the current parent l
   const env = {
     PDPP_DATA_DIR: dataDir,
     PDPP_MANAGED_DESKTOP_HOST: "1",
-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
     PORT: "",
     PDPP_OWNER_PASSWORD: randomBytes(32).toString("hex"),
@@ -162,7 +162,7 @@ test("desktop host accepts an exec'd launcher whose lease names the server's own
   const env = {
     PDPP_DATA_DIR: dataDir,
     PDPP_MANAGED_DESKTOP_HOST: "1",
-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
     PDPP_LAUNCHER_PID: String(process.pid),
     HOSTNAME: "127.0.0.1",
     PORT: "",
@@ -214,7 +214,7 @@ test("desktop host reports loopback confinement once the service is created", as
   const env = {
     PDPP_DATA_DIR: dataDir,
     PDPP_MANAGED_DESKTOP_HOST: "1",
-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
     PORT: "",
     PDPP_OWNER_PASSWORD: randomBytes(32).toString("hex"),
@@ -268,7 +268,7 @@ test("desktop host repairs group- and other-writable state folders inside the da
   const env = {
     PDPP_DATA_DIR: dataDir,
     PDPP_MANAGED_DESKTOP_HOST: "1",
-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
     PORT: "",
     PDPP_OWNER_PASSWORD: randomBytes(32).toString("hex"),

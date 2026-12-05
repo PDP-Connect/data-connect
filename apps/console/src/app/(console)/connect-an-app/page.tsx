@@ -22,7 +22,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         key={`${app || "chooser"}:${request || ""}`}
         practice={practice}
         desktop={home === "desktop"}
-        openPasswordWindow={requestOwnerPasswordWindowAction.bind(null, "connect")}
+        openPasswordWindow={requestOwnerPasswordWindowAction}
         remoteAccess={home === "desktop"
           ? <RemoteAccessSetting assistantName={namedAssistantName(selectedAssistant(app))} assistantReach={selectedAssistant(app)?.runsOn === "internet" ? "internet" : undefined} home={home} />
           : undefined}

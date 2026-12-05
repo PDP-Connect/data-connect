@@ -43,7 +43,7 @@ export interface Stack {
   readonly dataDir: string
   readonly dbPath: string
   readonly password: string
-  readonly localRevealProof?: string
+  readonly desktopWindowProof?: string
   readonly clockFile: string
   readonly codeRoot: string
   /** Dials, the call log and the published registry of this world. */
@@ -140,7 +140,7 @@ async function startStackOn(
   const dataDir = join(root, "data")
   await mkdir(dataDir, { mode: 0o700, recursive: true })
   const password = randomBytes(24).toString("hex")
-  const localRevealProof = localDesktop ? randomBytes(24).toString("hex") : undefined
+  const desktopWindowProof = localDesktop ? randomBytes(24).toString("hex") : undefined
   const clockFile = join(dataDir, "clock.json")
   await writeFile(clockFile, JSON.stringify({ offsetMs: 0 }))
   const baseUrl = `http://127.0.0.1:${webPort}`
@@ -167,7 +167,7 @@ async function startStackOn(
     // SCENES_SELF_HOSTED=1 photographs the same scene as a server someone else runs: no desktop app.
     ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1", CONSOLE_PUBLIC_URL: baseUrl }),
     PDPP_OWNER_PASSWORD: password,
-    ...(localRevealProof ? { PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: localRevealProof } : {}),
+    ...(desktopWindowProof ? { PDPP_DESKTOP_WINDOW_PROOF: desktopWindowProof } : {}),
     PDPP_REFERENCE_MODE: "composed",
     PDPP_REFERENCE_ORIGIN: advertisedOrigin ?? baseUrl,
     ...(advertisedOrigin ? { PDPP_TRUSTED_HOSTS: `localhost,127.0.0.1,${new URL(advertisedOrigin).hostname}` } : {}),
@@ -246,7 +246,7 @@ async function startStackOn(
     dbPath: shared.PDPP_DB_PATH,
     diagnostic: () => `server:\n${server.diagnostic()}\nconsole:\n${web.diagnostic()}`,
     password,
-    ...(localRevealProof ? { localRevealProof } : {}),
+    ...(desktopWindowProof ? { desktopWindowProof } : {}),
     ports,
     proxies,
     restart,

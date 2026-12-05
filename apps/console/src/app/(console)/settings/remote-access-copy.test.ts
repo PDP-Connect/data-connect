@@ -577,7 +577,7 @@ test("a failed first load says what to do, keeps the code in Details, and clears
     async ({ container, act: run }) => {
       const text = visibleText(container);
       assertClean("failed load", text);
-      assert.match(text, /Set a password first/);
+      assert.match(text, /Choose a password first/);
       // The service answered, so it is reachable: the paused line says why changes wait.
       assert.doesNotMatch(text, /Can't reach DataConnect's background service/);
       assert.doesNotMatch(text, /Changes are paused until remote access can be checked\./);
@@ -814,7 +814,7 @@ test("a failed background poll does not replace an action error, and a good poll
     await run(async () => t.mock.timers.tick(3000));
     await settle();
     assert.match(alertText(container), /couldn.t turn on/, "the poll failure took over the action error");
-    assert.doesNotMatch(alertText(container), /Set a password first/);
+    assert.doesNotMatch(alertText(container), /Choose a password first/);
     catalog = null;
     await run(async () => t.mock.timers.tick(3000));
     await settle();
@@ -844,7 +844,7 @@ test("a poll that started before an action cannot overwrite the action's error w
     await run(async () => release(fail("owner_password_required"))); // the old poll lands late, as a failure
     await settle();
     assert.match(alertText(container), /couldn.t turn on/);
-    assert.doesNotMatch(alertText(container), /Set a password first/);
+    assert.doesNotMatch(alertText(container), /Choose a password first/);
   });
 });
 

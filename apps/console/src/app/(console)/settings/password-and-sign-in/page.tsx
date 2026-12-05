@@ -4,7 +4,7 @@ import type { Metadata } from "next"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "../owner-password-data.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
@@ -17,9 +17,9 @@ export const metadata: Metadata = { title: "Password and sign-in" }
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const practice = settingsPracticeFor((await searchParams)?.demo)
   const managedDesktop = isManagedDesktopHost(practice)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
-    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
-      hasValidLocalOwnerCredentialRevealProofCookie(),
+  const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+    practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
+      hasValidDesktopWindowProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordSource(),
       loadOwnerPasswordSet(),
@@ -30,7 +30,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {ownerPasswordSource ? (
           <RowGroup id="owner-password" label="Password">
             <OwnerPasswordSetting
-              canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              inDesktopApp={ownerPasswordSource === "desktop" && inDesktopApp}
               managedDesktop={managedDesktop}
               passwordSet={ownerPasswordSet}
               practice={!!practice}

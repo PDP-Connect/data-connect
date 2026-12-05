@@ -172,7 +172,7 @@ export function RecoveryKeySetting({
       {view === "asking" ? (
         <form className="rr-g-form" onSubmit={runExport}>
           <Field
-            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
+            help={passwordSource === "desktop" ? <>You can change your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
             id="recovery-password"
             label="Enter your password to show your recovery code"
           >

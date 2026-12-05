@@ -112,8 +112,8 @@ static DESKTOP_LAUNCH_ID: LazyLock<String> =
 // "the desktop generated the current value".
 const OWNER_PASSWORD_SOURCE_ENV: &str = "PDPP_OWNER_PASSWORD_SOURCE";
 const OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED: &str = "desktop_generated";
-const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF";
-const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
+const DESKTOP_WINDOW_PROOF_ENV: &str = "PDPP_DESKTOP_WINDOW_PROOF";
+const DESKTOP_WINDOW_PROOF_COOKIE: &str = "pdpp_desktop_window";
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1190,7 +1190,7 @@ pub(crate) fn prepare_ri_start(
     data_dir: &Path,
     owner_password: &str,
     owner_password_source: OwnerPasswordSource,
-    owner_credential_reveal_proof: &str,
+    desktop_window_proof: &str,
     credential_encryption_key: &str,
     database_encryption_key: &str,
     owner_session_reset: Option<OwnerSessionReset>,
@@ -1208,7 +1208,7 @@ pub(crate) fn prepare_ri_start(
         data_dir,
         owner_password,
         owner_password_source,
-        owner_credential_reveal_proof,
+        desktop_window_proof,
         credential_encryption_key,
         database_encryption_key,
         owner_session_reset.is_some(),
@@ -1248,7 +1248,7 @@ fn ri_environment(
     data_dir: &Path,
     owner_password: &str,
     owner_password_source: OwnerPasswordSource,
-    owner_credential_reveal_proof: &str,
+    desktop_window_proof: &str,
     credential_encryption_key: &str,
     database_encryption_key: &str,
     revoke_existing_sessions: bool,
@@ -1273,8 +1273,8 @@ fn ri_environment(
             OsString::from(database_encryption_key),
         ),
         (
-            OsString::from(OWNER_CREDENTIAL_REVEAL_PROOF_ENV),
-            OsString::from(owner_credential_reveal_proof),
+            OsString::from(DESKTOP_WINDOW_PROOF_ENV),
+            OsString::from(desktop_window_proof),
         ),
         (
             OsString::from("PDPP_BIND_HOST"),
@@ -1313,7 +1313,7 @@ fn ri_environment(
 /// console. One source keeps the two processes in agreement about who
 /// manages the owner password and where the request files the desktop
 /// watchers read are. In v0.7.59 only the RI got the flags: the console fell
-/// back to the RI's "env" answer, hid "Reveal password", and refused every
+/// back to the RI's "env" answer, hid the owner-password controls, and refused every
 /// desktop-mediated action.
 fn managed_desktop_environment(
     data_dir: &Path,
@@ -1349,7 +1349,7 @@ fn console_process_spec(
     rs_origin: &str,
     owner_password: &str,
     owner_password_source: OwnerPasswordSource,
-    owner_credential_reveal_proof: &str,
+    desktop_window_proof: &str,
     data_dir: &Path,
     remote_access: &RemoteAccessConfig,
     stable_port: u16,
@@ -1385,8 +1385,8 @@ fn console_process_spec(
             OsString::from(origin_proof_key()),
         ),
         (
-            OsString::from(OWNER_CREDENTIAL_REVEAL_PROOF_ENV),
-            OsString::from(owner_credential_reveal_proof),
+            OsString::from(DESKTOP_WINDOW_PROOF_ENV),
+            OsString::from(desktop_window_proof),
         ),
         (
             OsString::from(crate::console_port::STABLE_PORT_ENV),
@@ -1537,12 +1537,12 @@ fn start_managed_stack(
         .app_data_dir()
         .map_err(|error| format!("Failed to resolve DataConnect app-data directory: {error}"))?
         .join(UNIFIED_DB_DIRECTORY);
-    let owner_credential_reveal_proof = owner_credential_reveal_proof_key()?;
+    let desktop_window_proof = desktop_window_proof_key()?;
     let mut ri_env = prepare_ri_start(
         &data_dir,
         owner_password,
         owner_password_source,
-        owner_credential_reveal_proof,
+        desktop_window_proof,
         credential_encryption_key,
         database_encryption_key,
         owner_session_reset,
@@ -1617,7 +1617,7 @@ fn start_managed_stack(
             &rs_origin,
             owner_password,
             owner_password_source,
-            owner_credential_reveal_proof,
+            desktop_window_proof,
             &data_dir,
             remote_access,
             console_port_plan.stable,
@@ -2033,17 +2033,18 @@ fn origin_proof_key() -> &'static str {
     })
 }
 
-/// A random proof generated once per app process for owner-password reveal.
-/// Unlike `origin_proof_key`, this is authorization material: the RI accepts
-/// it before returning the generated owner password. If the OS RNG fails,
+/// A random proof generated once per app process. It marks a console request as coming from the desktop's own
+/// window (cookie `pdpp_desktop_window`, env `PDPP_DESKTOP_WINDOW_PROOF`).
+/// Unlike `origin_proof_key`, this is authorization material: the console and the RI
+/// accept it for desktop-only actions. If the OS RNG fails,
 /// startup must fail closed rather than fall back to a predictable value.
-fn owner_credential_reveal_proof_key() -> Result<&'static str, String> {
+fn desktop_window_proof_key() -> Result<&'static str, String> {
     static KEY: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
     KEY.get_or_init(|| {
         let mut bytes = [0_u8; 32];
         getrandom::fill(&mut bytes)
             .map(|()| hex::encode(bytes))
-            .map_err(|error| format!("Could not generate the owner credential reveal proof: {error}"))
+            .map_err(|error| format!("Could not generate the desktop window proof: {error}"))
     })
     .as_deref()
     .map_err(ToString::to_string)
@@ -3474,8 +3475,8 @@ async fn finish_bootstrap(
             return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
         }
     };
-    let reveal_cookie = if managed {
-        match owner_credential_reveal_proof_key().and_then(|proof| owner_credential_reveal_cookie(&console_origin, proof)) {
+    let desktop_window_cookie = if managed {
+        match desktop_window_proof_key().and_then(|proof| desktop_window_proof_cookie(&console_origin, proof)) {
             Ok(cookie) => Some(cookie),
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
@@ -3514,7 +3515,7 @@ async fn finish_bootstrap(
     // come from here and never from `preserved_path`.
     let navigate_to = console_url_preserving_path(&console_origin, preserved_path.as_deref());
     let mut cookies = vec![owner_cookie];
-    if let Some(cookie) = reveal_cookie {
+    if let Some(cookie) = desktop_window_cookie {
         cookies.push(cookie);
     }
 
@@ -4858,7 +4859,7 @@ fn owner_session_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>
         .build())
 }
 
-fn owner_credential_reveal_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>, String> {
+fn desktop_window_proof_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "Console URL has no cookie host".to_string())?
@@ -4866,7 +4867,7 @@ fn owner_credential_reveal_cookie(url: &tauri::Url, value: &str) -> Result<Cooki
     // wry turns a missing domain into "" and WebKitGTK then never sends the
     // cookie, so the domain is required here, as for the session cookie.
     Ok(
-        Cookie::build((OWNER_CREDENTIAL_REVEAL_COOKIE, value.to_string()))
+        Cookie::build((DESKTOP_WINDOW_PROOF_COOKIE, value.to_string()))
             .domain(host)
             .path("/")
             .http_only(true)
@@ -7932,7 +7933,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             "http://127.0.0.1:2",
             "owner-password",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof",
+            "window-proof",
             Path::new("/tmp/unified"),
             &crate::remote_access::off_remote_access_config(),
             crate::console_port::DEFAULT_CONSOLE_PORT,
@@ -7943,8 +7944,8 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             "the console must be started with {ORIGIN_PROOF_KEY_ENV}; env was {debug}"
         );
         assert!(
-            debug.contains(OWNER_CREDENTIAL_REVEAL_PROOF_ENV),
-            "the console must receive the dedicated owner reveal proof; env was {debug}"
+            debug.contains(DESKTOP_WINDOW_PROOF_ENV),
+            "the console must receive the dedicated desktop window proof; env was {debug}"
         );
         assert_eq!(origin_proof_key().len(), 64);
         assert_eq!(
@@ -7970,7 +7971,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 data_dir,
                 "owner-password-test",
                 source,
-                "reveal-proof-test",
+                "window-proof-test",
                 "credential-key-test",
                 "database-key-test",
                 false,
@@ -7982,7 +7983,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 "http://127.0.0.1:2",
                 "owner-password-test",
                 source,
-                "reveal-proof-test",
+                "window-proof-test",
                 data_dir,
                 &crate::remote_access::off_remote_access_config(),
                 crate::console_port::DEFAULT_CONSOLE_PORT,
@@ -8033,7 +8034,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             "http://127.0.0.1:2",
             "owner-password",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             Path::new("/tmp/unified"),
             &remote_access,
             crate::console_port::DEFAULT_CONSOLE_PORT,
@@ -8051,12 +8052,12 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         let owner_password = "owner-password-test";
         let credential_key = "credential-key-test";
         let database_key = "database-key-test";
-        let reveal_proof = "reveal-proof-test";
+        let desktop_window_proof = "window-proof-test";
         let environment = ri_environment(
             Path::new("/tmp/unified"),
             owner_password,
             OwnerPasswordSource::DesktopGenerated,
-            reveal_proof,
+            desktop_window_proof,
             credential_key,
             database_key,
             false,
@@ -8072,7 +8073,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         );
         let debug = format!("{:?}", EnvironmentSpec::cleared(environment));
         assert!(!debug.contains(owner_password));
-        assert!(!debug.contains(reveal_proof));
+        assert!(!debug.contains(desktop_window_proof));
         assert!(!debug.contains(credential_key));
         assert!(!debug.contains(database_key));
     }
@@ -8083,7 +8084,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             Path::new("/tmp/unified"),
             "owner-password-test",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             "credential-key-test",
             "database-key-test",
             false,
@@ -8102,7 +8103,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 Path::new("/tmp/unified"),
                 "owner-password-test",
                 OwnerPasswordSource::DesktopGenerated,
-                "reveal-proof-test",
+                "window-proof-test",
                 "credential-key-test",
                 "database-key-test",
                 revoke,
@@ -8272,7 +8273,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             data_dir,
             "owner-password-test-0927",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             credential_key,
             database_key,
             recovery.then_some(OwnerSessionReset::Recovery),
@@ -8485,7 +8486,7 @@ setInterval(() => {}, 1000);
             data_dir,
             owner_password,
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             "credential-key-test",
             "database-key-test-0928",
             None,
@@ -8586,7 +8587,7 @@ setInterval(() => {}, 1000);
                 root.path(),
                 "owner-password-test",
                 OwnerPasswordSource::DesktopGenerated,
-                "reveal-proof-test",
+                "window-proof-test",
                 "credential-key-test",
                 "database-key-test",
                 Some(reset),
@@ -8671,7 +8672,7 @@ setInterval(() => {}, 1000);
             &data_dir,
             &saved,
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             "credential-key-test",
             "database-key-test-0928",
             Some(OwnerSessionReset::PasswordChange),
@@ -8789,7 +8790,7 @@ setInterval(() => {}, 1000);
             &data_dir,
             &saved,
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             "credential-key-test",
             "wrong-database-key-0928",
             reset,
@@ -8814,7 +8815,7 @@ setInterval(() => {}, 1000);
             &data_dir,
             &saved,
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             "credential-key-test",
             "database-key-test-0928",
             reset,
@@ -9060,7 +9061,7 @@ setInterval(() => {}, 1000);
             "http://127.0.0.1:7663",
             "owner-password-test",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             Path::new("/tmp/unified"),
             &remote_access,
             4310,
@@ -9074,7 +9075,7 @@ setInterval(() => {}, 1000);
             "http://127.0.0.1:7663",
             "owner-password-test",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             Path::new("/tmp/unified"),
             &off_remote_access_config(),
             crate::console_port::DEFAULT_CONSOLE_PORT,
@@ -9093,7 +9094,7 @@ setInterval(() => {}, 1000);
             "http://127.0.0.1:7663",
             "owner-password-test",
             OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             Path::new("/tmp/unified"),
             &off_remote_access_config(),
             38739,
@@ -9650,7 +9651,7 @@ setInterval(() => {}, 1000);
 
     /// The console webview must send both cookies the desktop sets on it.
     /// wry turns a cookie with no domain into a WebKitGTK cookie with domain
-    /// "", which WebKitGTK stores and never sends; the reveal cookie had no
+    /// "", which WebKitGTK stores and never sends; the desktop window cookie had no
     /// domain until this test was written. This builds a real WebKitGTK
     /// webview, sets the two cookies through wry, and records the Cookie header
     /// at a local HTTP server.
@@ -9660,12 +9661,12 @@ setInterval(() => {}, 1000);
     ///
     /// ```text
     /// xvfb-run -a dbus-run-session -- cargo test --lib -- --ignored --exact \
-    ///     unified::tests::the_console_webview_sends_the_session_and_reveal_cookies --nocapture
+    ///     unified::tests::the_console_webview_sends_the_session_and_desktop_window_cookies --nocapture
     /// ```
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs a display: run under xvfb-run and dbus-run-session"]
-    fn the_console_webview_sends_the_session_and_reveal_cookies() {
+    fn the_console_webview_sends_the_session_and_desktop_window_cookies() {
         use gtk::prelude::*;
         use std::io::{BufRead, BufReader, Write};
         use std::sync::{
@@ -9831,7 +9832,7 @@ setInterval(() => {}, 1000);
         let url: tauri::Url = format!("http://127.0.0.1:{port}/").parse().expect("url");
         for (index, cookie) in [
             owner_session_cookie(&url, "session-value").expect("session cookie"),
-            owner_credential_reveal_cookie(&url, "reveal-value").expect("reveal cookie"),
+            desktop_window_proof_cookie(&url, "window-value").expect("desktop window cookie"),
         ]
         .into_iter()
         .enumerate()
@@ -9885,8 +9886,8 @@ setInterval(() => {}, 1000);
             "{cookie}"
         );
         assert!(
-            pairs.contains(&format!("{OWNER_CREDENTIAL_REVEAL_COOKIE}=reveal-value").as_str()),
-            "the reveal cookie was not sent: {cookie:?}"
+            pairs.contains(&format!("{DESKTOP_WINDOW_PROOF_COOKIE}=window-value").as_str()),
+            "the desktop window cookie was not sent: {cookie:?}"
         );
         mark(21);
         mark(22);
@@ -9902,11 +9903,11 @@ setInterval(() => {}, 1000);
     }
 
     #[test]
-    fn owner_credential_reveal_cookie_sets_the_console_host_and_is_http_only() {
+    fn desktop_window_proof_cookie_sets_the_console_host_and_is_http_only() {
         let url: tauri::Url = "http://127.0.0.1:4310/".parse().expect("test url");
-        let cookie = owner_credential_reveal_cookie(&url, "reveal-proof").expect("reveal cookie");
-        assert_eq!(cookie.name(), OWNER_CREDENTIAL_REVEAL_COOKIE);
-        assert_eq!(cookie.value(), "reveal-proof");
+        let cookie = desktop_window_proof_cookie(&url, "window-proof").expect("desktop window cookie");
+        assert_eq!(cookie.name(), DESKTOP_WINDOW_PROOF_COOKIE);
+        assert_eq!(cookie.value(), "window-proof");
         assert_eq!(cookie.domain(), Some("127.0.0.1"));
         let session = owner_session_cookie(&url, "session").expect("session cookie");
         assert_eq!(cookie.domain(), session.domain());

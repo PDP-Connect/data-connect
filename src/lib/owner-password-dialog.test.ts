@@ -35,21 +35,26 @@ function open(invoke = vi.fn(async () => undefined)) {
 describe("the owner password window", () => {
   it("asks the owner to set a password", () => {
     const page = new DOMParser().parseFromString(html, "text/html");
-    expect(page.title).toBe("DataConnect - Set a password");
-    expect(page.querySelector("h1")?.textContent).toBe("Set a password");
+    expect(page.title).toBe("DataConnect - Choose a password");
+    expect(page.querySelector("h1")?.textContent).toBe("Choose a password");
     const native = readFileSync(resolve(process.cwd(), "src-tauri/src/owner_credential.rs"), "utf8");
-    expect(native).toContain('.title("DataConnect - Set a password")');
+    expect(native).toContain('.title("DataConnect - Choose a password")');
   });
 
-  it("uses Connect wording only for the Connect origin", () => {
+  it("says one thing", () => {
+    const said = "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.";
     document.body.innerHTML = body;
-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "connect" });
-    expect(document.getElementById("password-explanation")?.textContent).toBe("Your assistant's sign-in page asks for this password. You also use it to sign in from a browser.");
-    window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: "remote" }));
-    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
+    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe(said);
+  });
+
+  it("says what choosing a password does, before the form", () => {
     document.body.innerHTML = body;
-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "unknown" });
-    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
+    const effect = document.getElementById("password-effect");
+    expect(effect?.textContent?.trim()).toBe("Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.");
+    const form = document.getElementById("password-form")!;
+    expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("does not leave the length check to the browser's own bubble", () => {

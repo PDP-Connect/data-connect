@@ -29,17 +29,6 @@ function loadSetting(): Promise<Setting> {
       new URL("./owner-password-first-setup-actions.ts", import.meta.url).href,
       { namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) } }
     )
-    mock.module(
-      new URL("./owner-credential-actions.ts", import.meta.url).href,
-      {
-        namedExports: {
-          revealOwnerCredentialAction: async () => ({
-            ok: true,
-            password: "unused",
-          }),
-        },
-      }
-    )
     return await import("./owner-password-setting.tsx")
   })()
   return loaded
@@ -52,20 +41,25 @@ async function render(
   return renderToStaticMarkup(createElement(OwnerPasswordSetting, props))
 }
 
-test("generated and chosen desktop passwords have distinct states and local actions", async () => {
-  const generated = await render({ canReveal: true, passwordSet: false, source: "desktop" })
-  assert.match(generated, /You haven’t set a password/)
-  assert.match(generated, /Show password/)
-  assert.match(generated, /Set a password/)
-  assert.doesNotMatch(generated, /Change password/)
-  const chosen = await render({ canReveal: true, passwordSet: true, source: "desktop" })
+test("the desktop password has one state and one action each way, and nothing shows it", async () => {
+  const unset = await render({ inDesktopApp: true, passwordSet: false, source: "desktop" })
+  assert.match(unset, /You haven’t chosen a password yet\. DataConnect asks for one when you turn on remote access\./)
+  assert.match(unset, /Choose a password/)
+  assert.doesNotMatch(unset, /Change password/)
+  const chosen = await render({ inDesktopApp: true, passwordSet: true, source: "desktop" })
   assert.match(chosen, /You chose this password/)
   assert.match(chosen, /Change password/)
+  for (const html of [unset, chosen]) {
+    assert.doesNotMatch(html, /Show password|Reveal|Copy to clipboard|DataConnect made|one DataConnect made/)
+    assert.equal(html.match(/<button/g)?.length, 1)
+  }
 })
 test("a browser reaching the desktop gets directions without unusable controls", async () => {
-  const html = await render({ canReveal: false, source: "desktop" })
-  assert.match(html, /Change or show the password in the DataConnect app/)
-  assert.doesNotMatch(html, /<button/)
+  const chosen = await render({ inDesktopApp: false, passwordSet: true, source: "desktop" })
+  assert.match(chosen, /You chose a password\. Change it in the DataConnect app on the computer that runs it\./)
+  const unset = await render({ inDesktopApp: false, passwordSet: false, source: "desktop" })
+  assert.match(unset, /You haven’t chosen a password yet\. Choose one in the DataConnect app on the computer that runs it\./)
+  for (const html of [chosen, unset]) assert.doesNotMatch(html, /<button|show/i)
 })
 test("environment passwords say where to change them without technical names or folds", async () => {
   for (const managedDesktop of [true, false]) {

@@ -29,7 +29,7 @@ const STEP_GONE = "That step is no longer available. Reload this page and try ag
 const KEYCHAIN = "DataConnect couldn't use your saved sign-in details. Enter them again.";
 
 export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  owner_password_required: "Set a password first so only you can sign in.",
+  owner_password_required: "Choose a password first so only you can sign in.",
   provider_unavailable: "Couldn't reach the service. It may be busy or down. Try again.",
   verification_failed: "The address isn't working from the internet yet. Try again.",
   proof_refresh_unsupported:

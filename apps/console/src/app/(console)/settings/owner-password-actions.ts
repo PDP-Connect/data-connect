@@ -5,14 +5,14 @@
 
 import { revalidatePath } from "next/cache"
 import {
-  ownerOsReauthAllowsReveal,
+  ownerOsReauthAllowsChange,
   ownerOsReauthSucceeded,
   readOwnerOsReauthRequest,
   requestOwnerOsReauth,
   requestOwnerPasswordWindow,
 } from "pdpp-reference-implementation/owner-password-owner-set"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
 
@@ -51,9 +51,7 @@ type OwnerOsReauthResult =
 // so it must come from the desktop's own webview: the verified local proof
 // cookie, checked before any request file is written. A browser reaching
 // the console over remote access cannot start either. Linux has no verified
-// OS prompt yet (polkit), so there the proof is the whole gate for reveal
-// and change. Change adds no disclosure: whoever can reveal already holds
-// the password.
+// OS prompt yet (polkit), so there the proof is the whole gate for a change.
 async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
   await requireDashboardAccess("/settings")
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
@@ -62,11 +60,11 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
       message: "Open the DataConnect desktop app to confirm this action.",
     }
   }
-  if (!(await hasValidLocalOwnerCredentialRevealProofCookie())) {
+  if (!(await hasValidDesktopWindowProofCookie())) {
     return {
       ok: false,
       message:
-        "Open Settings from the local desktop app to reveal or change the owner password.",
+        "Open Settings from the local desktop app to change the owner password.",
     }
   }
   const { requestId } = await requestOwnerOsReauth(dataDir())
@@ -77,7 +75,7 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
       if (state.error) return { ok: false, message: state.error }
       const reauthSucceeded =
         process.platform === "linux"
-          ? ownerOsReauthAllowsReveal(state, requestId)
+          ? ownerOsReauthAllowsChange(state, requestId)
           : ownerOsReauthSucceeded(state, requestId)
       if (!reauthSucceeded) {
         return {
@@ -96,14 +94,6 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
     await sleep(OWNER_OS_REAUTH_POLL_MS)
   }
   return { ok: false, message: "OS re-authentication did not finish." }
-}
-
-export async function requireOwnerOsReauthAction(): Promise<
-  { ok: true; linuxPolkitUnverified: boolean } | { ok: false; message: string }
-> {
-  const result = await requireOwnerOsReauthGrant()
-  if (!result.ok) return result
-  return { linuxPolkitUnverified: result.linuxPolkitUnverified, ok: true }
 }
 
 export async function requestReauthenticatedOwnerPasswordWindowAction(): Promise<ChangeOwnerPasswordResult> {

@@ -195,6 +195,9 @@ test("desktop password-change startup revokes owner sessions and logs a password
     const after = await start(dbPath, logLines);
     try {
       assert.equal(await sessionStatus(after.asUrl, oldSession), 401, "pre-change owner session is rejected");
+      // The desktop signs its own window in again with the saved password once the server is back (finish_bootstrap in unified.rs).
+      const fresh = await login(after.asUrl);
+      assert.equal(await sessionStatus(after.asUrl, fresh), 204, "the desktop's own window gets a new session after the restart");
     } finally {
       await stop(after.server);
     }

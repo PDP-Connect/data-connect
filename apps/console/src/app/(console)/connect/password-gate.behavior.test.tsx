@@ -28,7 +28,8 @@ test("failed password read can be retried and the native window keeps the Connec
     const retry = [...container.querySelectorAll("button")].find(button => button.textContent === "Check again")!;
     await act(async () => { retry.click(); });
     assert.doesNotMatch(container.innerHTML, /aria-label="Command"/);
-    const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Set password")!;
+    assert.ok((container.textContent ?? "").includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."));
+    const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Choose a password")!;
     await act(async () => { setPassword.click(); });
     assert.equal(openedAt, "/connect-an-app?app=claude-code#connect-password-set");
   } finally {

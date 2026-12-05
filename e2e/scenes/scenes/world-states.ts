@@ -91,7 +91,7 @@ export const worldStateScenes = [
     id: "settings-password-desktop",
     pages: [
       { expect: "No password yet", expectedConsole: [missingBackgroundReachability], name: "settings", path: "/settings" },
-      { expect: "Change or show the password in the DataConnect app", name: "sign-in", path: "/settings/password-and-sign-in" },
+      { expect: "Change the password in the DataConnect app on the computer that runs it", name: "sign-in", path: "/settings/password-and-sign-in" },
     ],
     steps: [],
     title: "Settings: the desktop app keeps the password (opened from another device)",

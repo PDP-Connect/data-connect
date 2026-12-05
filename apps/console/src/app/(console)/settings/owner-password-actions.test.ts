@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock, test } from "node:test"
@@ -10,7 +10,7 @@ import { mock, test } from "node:test"
 type OwnerPasswordActions = typeof import("./owner-password-actions.ts")
 type FirstPasswordActions = typeof import("./owner-password-first-setup-actions.ts")
 
-const PROOF = "desktop-reveal-proof-0928"
+const PROOF = "desktop-window-proof-0928"
 
 // The value of the local proof cookie on the next request; null sends none.
 let cookieValue: string | null = null
@@ -86,37 +86,31 @@ interface Desktop {
   platform: NodeJS.Platform
   proof: string | undefined
   cookie: string | null
-  posture?: string
 }
 
 // Runs `run` as the desktop console on `platform`, with the desktop-given
 // proof and the request's cookie, in a fresh data directory. Returns the
-// result, the request files written, and the stack-restart request.
+// result and the request files written.
 async function onDesktop<T>(
   desktop: Desktop,
   run: () => Promise<T>
-): Promise<{ result: T; files: string[]; restart?: unknown }> {
+): Promise<{ result: T; files: string[] }> {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")
   const names = [
     "PDPP_DATA_DIR",
     "PDPP_MANAGED_DESKTOP_HOST",
-    "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF",
+    "PDPP_DESKTOP_WINDOW_PROOF",
     "PDPP_OWNER_PASSWORD_SOURCE",
   ] as const
   const saved = new Map(names.map(name => [name, process.env[name]]))
   const dataDir = await mkdtemp(join(tmpdir(), "owner-password-actions-"))
-  if (desktop.posture)
-    await writeFile(
-      join(dataDir, "remote-access.json"),
-      JSON.stringify({ posture: desktop.posture })
-    )
   Object.defineProperty(process, "platform", { value: desktop.platform })
   process.env.PDPP_DATA_DIR = dataDir
   process.env.PDPP_MANAGED_DESKTOP_HOST = "1"
   process.env.PDPP_OWNER_PASSWORD_SOURCE = "desktop_generated"
   if (desktop.proof === undefined)
-    delete process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF
-  else process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF = desktop.proof
+    delete process.env.PDPP_DESKTOP_WINDOW_PROOF
+  else process.env.PDPP_DESKTOP_WINDOW_PROOF = desktop.proof
   cookieValue = desktop.cookie
   reauthStatus =
     desktop.platform === "linux" ? "skipped_linux_polkit_unverified" : "authenticated"
@@ -125,15 +119,7 @@ async function onDesktop<T>(
     const files = (await readdir(dataDir)).filter(
       name => name.startsWith("owner-") && !name.endsWith(".lock")
     )
-    const restart = files.includes("owner-password-stack-restart-request.json")
-      ? JSON.parse(
-          await readFile(
-            join(dataDir, "owner-password-stack-restart-request.json"),
-            "utf8"
-          )
-        )
-      : undefined
-    return { files: files.sort(), restart, result }
+    return { files: files.sort(), result }
   } finally {
     if (platform) Object.defineProperty(process, "platform", platform)
     for (const [name, value] of saved) {
@@ -182,17 +168,11 @@ for (const platform of ["linux", "darwin", "win32"] as const) {
       assert.equal(result.ok, false)
       assert.match(result.message ?? "", REFUSED)
       assert.deepEqual(files, [])
-
-      const reveal = await onDesktop({ ...desktop, platform }, () =>
-        owner.requireOwnerOsReauthAction()
-      )
-      assert.equal(reveal.result.ok, false)
-      assert.deepEqual(reveal.files, [])
     })
   }
 }
 
-test("the first-password window and the restart need the verified local proof", async () => {
+test("the first-password window needs the verified local proof", async () => {
   const { remote } = await loadActions()
   for (const cookie of ["forged-by-remote-browser", null]) {
     const window = await onDesktop(
@@ -201,12 +181,6 @@ test("the first-password window and the restart need the verified local proof", 
     )
     assert.equal(window.result.ok, false)
     assert.deepEqual(window.files, [])
-    const restart = await onDesktop(
-      { cookie, platform: "darwin", proof: PROOF },
-      () => remote.restartAfterOwnerPasswordSetAction()
-    )
-    assert.equal(restart.result.ok, false)
-    assert.deepEqual(restart.files, [])
   }
 
   const window = await onDesktop(
@@ -218,34 +192,4 @@ test("the first-password window and the restart need the verified local proof", 
     window.files.some(name => name.startsWith("owner-password-window-request-")),
     `${window.files}`
   )
-  const restart = await onDesktop(
-    { cookie: PROOF, platform: "darwin", proof: PROOF },
-    () => remote.restartAfterOwnerPasswordSetAction()
-  )
-  assert.deepEqual(restart.result, { ok: true })
-  assert.deepEqual(restart.files, ["owner-password-stack-restart-request.json"])
-})
-
-// The migration path: the owner picks their first password on an install
-// that had remote access on before the password gate. A phone may be signed
-// in with the generated password, so the restart revokes every session.
-// True first setup (remote access off) revokes nothing.
-test("the first-password restart revokes sessions only when remote access was already on", async () => {
-  const { remote } = await loadActions()
-  const on = await onDesktop(
-    { cookie: PROOF, platform: "darwin", posture: "public_url", proof: PROOF },
-    () => remote.restartAfterOwnerPasswordSetAction()
-  )
-  assert.deepEqual(on.result, { ok: true })
-  assert.deepEqual(on.restart, {
-    requestId: 1,
-    revokeReason: "password_change",
-    revokeSessions: true,
-  })
-  const off = await onDesktop(
-    { cookie: PROOF, platform: "darwin", posture: "off", proof: PROOF },
-    () => remote.restartAfterOwnerPasswordSetAction()
-  )
-  assert.deepEqual(off.result, { ok: true })
-  assert.deepEqual(off.restart, { requestId: 1 })
 })

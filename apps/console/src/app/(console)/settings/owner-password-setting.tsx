@@ -10,25 +10,24 @@ import {
   changeOwnerPasswordAction,
   requestDesktopOwnerPasswordChangeAction,
 } from "./owner-password-actions.ts"
-import { OwnerCredentialSetting } from "./owner-credential-setting.tsx"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
 
 /**
  * The one "Owner password" section. `source` comes from the RI
- * (`loadOwnerPasswordSource`). For "desktop", the DataConnect keychain holds
- * the password: reveal it for another device, or set a new one through the
- * native window. `canReveal` is true only in the desktop's own webview.
+ * (`loadOwnerPasswordSource`). For "desktop", the password is chosen or changed
+ * in the native window, and is never shown. `inDesktopApp` is true only in the
+ * desktop's own webview.
  */
 export function OwnerPasswordSetting({
-  canReveal = false,
+  inDesktopApp = false,
   passwordSet = true,
   source,
   practice = false,
 }: {
   practice?: boolean
-  canReveal?: boolean
+  inDesktopApp?: boolean
   managedDesktop?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
@@ -46,13 +45,13 @@ export function OwnerPasswordSetting({
   const submitting = useRef(false)
 
   useEffect(() => {
-    if (source !== "desktop" || !canReveal || practice) return
+    if (source !== "desktop" || !inDesktopApp || practice) return
     function onPasswordWindowClosed() {
       router.refresh()
     }
     window.addEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
     return () => window.removeEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
-  }, [canReveal, practice, router, source])
+  }, [inDesktopApp, practice, router, source])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -123,17 +122,22 @@ export function OwnerPasswordSetting({
     return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
   }
 
-  if (source === "desktop" && !canReveal) {
-    return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
+  if (source === "desktop" && !inDesktopApp) {
+    return (
+      <p className="rr-g-second">
+        {passwordSet
+          ? "You chose a password. Change it in the DataConnect app on the computer that runs it."
+          : "You haven’t chosen a password yet. Choose one in the DataConnect app on the computer that runs it."}
+      </p>
+    )
   }
 
   if (source === "desktop") {
     return (
       <div className="rr-g-stack">
         <p className="rr-g-second">
-          {passwordSet ? "You chose this password." : "You haven’t set a password. You can use the one DataConnect made to sign in from another device."}
+          {passwordSet ? "You chose this password." : "You haven’t chosen a password yet. DataConnect asks for one when you turn on remote access."}
         </p>
-        {canReveal ? <OwnerCredentialSetting practice={practice} /> : null}
         {message ? (
           <p className="rr-g-second" role="status">
             {message}
@@ -144,7 +148,7 @@ export function OwnerPasswordSetting({
           onClick={() => void requestDesktopChange()}
           type="button"
         >
-          {busy ? "Opening…" : passwordSet ? "Change password" : "Set a password"}
+          {busy ? "Opening…" : passwordSet ? "Change password" : "Choose a password"}
         </Button>
       </div>
     )
