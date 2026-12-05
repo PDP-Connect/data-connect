@@ -95,6 +95,9 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 

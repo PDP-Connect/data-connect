@@ -60,6 +60,11 @@ function installFixture({ without = [] } = {}) {
       JSON.stringify({
         name: "vendor-build-race-fixture",
         private: true,
+        // Corepack picks the pnpm version from this field; without it the
+        // fixture would run whichever version Corepack ships as its default.
+        packageManager: JSON.parse(
+          readFileSync(new URL("package.json", root), "utf8")
+        ).packageManager,
       })
     )
     // Keep the real prepare commands and MCP -> CLI invocation. Replace only
