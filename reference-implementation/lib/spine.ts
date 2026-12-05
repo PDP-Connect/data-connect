@@ -16,6 +16,7 @@ import {
   type AppAccessInstanceRow,
   type AppAccessMemberRow,
   attachGrantLastReads,
+  CLIENT_DOMAIN_VERIFICATIONS_SQL,
   projectAppAccess,
 } from "./app-access.ts";
 import { readAppReadingProjection } from "./app-history.ts";
@@ -101,7 +102,8 @@ export async function listAppAccessSqlite(
     "sqlite",
     async (sql, values) => ({ rows: db.prepare(sql).all(...values) })
   );
-  return projectAppAccess(grants, attachGrantLastReads(events, reading.grants), members, instances, now, connections);
+  const recorded = new Set((db.prepare(CLIENT_DOMAIN_VERIFICATIONS_SQL).all() as { client_id: string }[]).map((row) => row.client_id));
+  return projectAppAccess(grants, attachGrantLastReads(events, reading.grants), members, instances, now, connections, recorded);
 }
 
 export function listAppAccess(subjectId: string, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {

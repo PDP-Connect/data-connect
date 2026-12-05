@@ -25,11 +25,28 @@ on:
   merge_group: {}
   push:
     branches: [integration]
-  workflow_dispatch: {}
+  # Every run uploads its pictures. A manual run can also photograph every scene instead of the
+  # CI scope, in both themes, on any branch (`ref`) without adding this workflow to that branch.
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to photograph (default: the branch the run starts from)"
+        type: string
+        default: ""
+      all_scenes:
+        description: Run every scene, not only the ones in ci-scope.ts
+        type: boolean
+        default: false
+      theme:
+        description: Themes to photograph
+        type: choice
+        options: [light, dark, "light,dark"]
+        default: "light,dark"
 
 concurrency:
   # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
-  group: scene-checks-${{ github.ref == 'refs/heads/integration' && github.sha || github.ref }}
+  # A manual run is its own group: it neither cancels nor is cancelled by a CI run or another manual run.
+  group: ${{ github.event_name == 'workflow_dispatch' && format('scene-checks-manual-{0}', github.run_id) || format('scene-checks-{0}', github.ref == 'refs/heads/integration' && github.sha || github.ref) }}
   cancel-in-progress: true
 
 permissions:
@@ -105,11 +122,12 @@ jobs:
     # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
     # stay on one ABI.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.all_scenes && 120 || 25 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -219,16 +237,22 @@ jobs:
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
       - name: Check the scenes
-        run: npm --prefix e2e run -s scenes -- shoot --ci --size phone,desktop --theme light --jobs 2 --out "$RUNNER_TEMP/scenes"
+        env:
+          SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
+          THEME: ${{ inputs.theme || 'light' }}
+        run: |
+          scope=(--ci)
+          if [[ "$SCOPE" == "all" ]]; then scope=(); fi
+          npm --prefix e2e run -s scenes -- shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scene-checks-output
           path: ${{ runner.temp }}/scenes
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
 
   gate:
     name: scene checks gate
