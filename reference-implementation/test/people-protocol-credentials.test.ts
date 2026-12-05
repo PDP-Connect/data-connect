@@ -11,6 +11,10 @@ import { scopeFor } from "./helpers/scope-for.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
 import { gmailManifest, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
+/** A parsed JSON answer, read by field name; the shape differs per route, so the fields stay untyped. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Body = Record<string, any>;
+
 let world: PeopleWorld;
 before(async () => {
   world = await startPeopleWorld();
@@ -45,7 +49,7 @@ async function send(path: string, init: { body?: unknown; cookie?: string; form?
   } catch {
     // keep text
   }
-  return { body: body as Record<string, any>, headers: response.headers, status: response.status, text };
+  return { body: body as Body, headers: response.headers, status: response.status, text };
 }
 
 
@@ -125,7 +129,7 @@ async function introspectToken(token: string) {
     },
     method: "POST",
   });
-  return { body: (await response.json()) as Record<string, any>, status: response.status };
+  return { body: (await response.json()) as Body, status: response.status };
 }
 
 const AUTHORIZATION_CODE_PROOF = "an authorization code, its access token and its refresh token reach only the person who approved it";
@@ -147,7 +151,7 @@ test(AUTHORIZATION_CODE_PROOF, async () => {
   assert.equal(seenA.body.subject_id, A.subject);
   assert.equal(seenB.body.subject_id, B.subject);
   assert.notEqual(tokenA.body.grant_id, tokenB.body.grant_id);
-  const instances = (body: Record<string, any>) =>
+  const instances = (body: Body) =>
     (body.authorization_details as { streams: { instance_ids: string[] }[] }[]).flatMap((entry) =>
       entry.streams.flatMap((stream) => stream.instance_ids),
     );
