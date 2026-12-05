@@ -1097,7 +1097,7 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   // (the caller refuses it with this message) until it can be.
   const reckless = await recklessHome(target, dataDir, where);
   if (reckless !== null) throw mustFix(`DataConnect would keep remote access files at ${target}, which ${reckless}. Set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
-  type Saving = { won: true } | { won: false; winner: Recorded; ownFiles: boolean };
+  type Saving = { won: true; leftover: Leftover | null } | { won: false; winner: Recorded; ownFiles: boolean };
   let saved: Saving;
   try {
     // The record is the decision. Under the lock of the home the start chose (so two starts of one home do not
@@ -1106,8 +1106,10 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
     saved = await withMoveLock(target, async (): Promise<Saving> => {
       // Exactly what this attempt made, and nothing else, is what it may take back.
       const made: { created: boolean; folder: string | null; markId: string | null } = { created: false, folder: null, markId: null };
+      // The home is recorded, and the lock is still held: now what the move left (the custody folder, a note) goes.
+      const recorded = async (): Promise<Saving> => ({ won: true, leftover: await cleanUpAfterPublish(legacy, target, files).catch((error: unknown) => leftoverOf(legacy, error, target, EARLIER_NOTE)) });
       const lost = async (winner: Recorded): Promise<Saving> => {
-        if (winner.home === target) return { won: true }; // the same home: the lock above ordered the two starts
+        if (winner.home === target) return recorded(); // the same home: the lock above ordered the two starts
         if ((await placeOf(target, where)) === "files") return { won: false, winner, ownFiles: true };
         if (made.markId !== null && made.folder !== null && (await folderId(target)) === made.folder) { // the folder it was written in, and the mark it wrote
           const mark = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
@@ -1147,17 +1149,13 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
           throw error;
         }
       } finally { await rm(staged, { force: true }); }
-      return { won: true };
+      return recorded();
     }, waitMs);
   } catch (error) {
     if ((error as { code?: unknown }).code === HOME_UNUSABLE) throw error;
     throw mustFix(`DataConnect could not save where remote access keeps its files (${recordPath(dataDir)}): ${(error as Error).message}. Remote access stays off until it can; the rest of DataConnect works. Fix the folder's permissions or free some space, then start DataConnect again.`);
   }
-  if (saved.won) {
-    // The home is recorded: now the earlier folder in custody (or any note a move left) can go.
-    const left = (await occupied(legacy)) || (await present(join(target, MARKER))) ? await tidyAfterRecord(legacy, target, files) : null;
-    return left === null ? settled : { home: target, leftover: left };
-  }
+  if (saved.won) return saved.leftover === null ? settled : { home: target, leftover: saved.leftover };
   // Another start saved first, for another home: use that one, never this start's own.
   const { winner } = saved;
   const unusable = await recklessHome(winner.home, dataDir, where);

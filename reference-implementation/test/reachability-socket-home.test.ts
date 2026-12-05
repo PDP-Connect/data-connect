@@ -1515,6 +1515,15 @@ test("crash point 3: stopped after the copy was published, before the home was r
   assert.deepEqual(await tree(target), identity);
 });
 
+test("row 7: before the record, a marker left with no custody folder and no earlier folder: the new home is recorded and the marker removed", async (t) => {
+  const { dataDir, where, target, custody } = await publishedUnrecorded(t);
+  await rm(custody, { recursive: true }); // a start that stopped between removing the custody folder and the marker, before it recorded
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: target });
+  assert.equal(JSON.parse(await readFile(join(dataDir, RECORD), "utf8")).home, target);
+  assert.equal(await exists(join(target, MARKER_FILE)), false);
+  assert.deepEqual(await tree(target), identity);
+});
+
 test("crash point 3: the earlier folder is removed only after the home is recorded", async (t) => {
   const { dataDir, where, target, custody } = await publishedUnrecorded(t);
   let recordedWhenRemoved: boolean | undefined;
