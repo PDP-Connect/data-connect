@@ -253,6 +253,10 @@ function observation(over: Partial<Observation>): Observation {
 	};
 }
 
+/** An observation with one key not observed at all (as opposed to observed empty). */
+const without = (value: Observation, key: keyof Observation): Observation =>
+	Object.fromEntries(Object.entries(value).filter(([name]) => name !== key)) as unknown as Observation;
+
 test("the judge: what counts as a leak, a refusal and a green", () => {
 	const key = "AS GET /example";
 	assert.equal(judge("person", key, observation({ leaked: ["a"] })).kind, "leak");
@@ -316,13 +320,13 @@ test("a public route is clean only when its anonymous leg was observed, and a ch
 	for (const status of [500, 502])
 		assert.equal(judge("public", key, observation({ anonStatus: status })).kind, "undriven", `anon ${status}`);
 	assert.equal(judge("public", key, observation({ status: 503 })).kind, "undriven");
-	const { anonStatus: _missing, ...noAnon } = observation({});
+	const noAnon = without(observation({}), "anonStatus");
 	assert.equal(judge("public", key, noAnon).kind, "undriven");
 	assert.equal(judge("public", key, observation({})).kind, "public_clean");
 });
 
 test("a changing request is judged only with before and after evidence for A's rows, and a request with no unknown-id twin says so", () => {
-	const { changedRows: _none, ...noRows } = observation({});
+	const noRows = without(observation({}), "changedRows");
 	// Without a row comparison a POST that answered nothing of A's proves nothing about writes.
 	assert.equal(judge("person", "AS POST /example", noRows).kind, "undriven");
 	assert.equal(judge("public", "AS POST /public-example", noRows).kind, "undriven");
