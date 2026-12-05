@@ -14,16 +14,17 @@
  * body, and for every call that sends a request (`fetch`, `.get`, `.post`, `.as`, `.rs`) or calls a function declared in
  * the same file (a wrapper such as `send(path, init)`) it works out the method and path, binding each wrapper's
  * parameters to the call's arguments. Constants, template strings, `new URL(path, base)`, `.pathname`, loop variables
- * over literal arrays and `??` / `?:` defaults are followed. A request counts only when its answer reaches an
- * assertion: it sits inside an `assert.*` call, or the name it is bound to is read by one.
+ * over literal arrays and `??` / `?:` defaults are followed. A request counts only as a plain call: no `?.` in its
+ * callee or receiver, not inside a promise callback, its result bound with `const` (never `let` or `var`, which a later
+ * line may rebind), and read by an assertion through that same binding. An assertion on a namesake in another scope, an
+ * answer asserted inline, and a request nested in the arguments of the bound call do not count.
  *
  * Fail closed: a request counts only where the walk can prove it runs. That is straight-line code: the top level of the
  * test body, the body of a function it calls there, a branch whose condition it can evaluate to one value, a loop or
  * array callback (`.map`, `.forEach`, `.filter`, `.flatMap`) over an array literal with at least one item (the body is
  * read once per item, so each read sees one value), the first call of `.some`, `.every`, `.find`, `.findIndex`, and a
- * callback its caller runs once (`.then`, `.finally`, `assert.rejects`, `assert.throws`, `new Promise`, an immediately
- * invoked function). Anything else may not run and is not cited: a branch on a condition it cannot evaluate, the right
- * side of `&&`, `||` and `??` it cannot decide, a loop over a list it cannot see or an empty one, a `catch`, a `switch`
+ * callback its caller runs once (`test`, `it`, `new Promise`, an immediately invoked function). Anything else may not
+ * run and is not cited: a branch on a condition it cannot evaluate, the right side of `&&`, `||` and `??` it cannot decide, a loop over a list it cannot see or an empty one, a `catch`, a `switch`
  * case, a callback handed to a function it does not know, and every statement after one that may return, throw, break
  * or continue. The method and the path must each resolve to one value; a name that two branches might have set is not
  * one value. An assignment in code that may not run makes the name unknown from then on, and so does a mutation of an
@@ -53,6 +54,8 @@ const MAX_DEPTH = 5;
 
 class Env {
 	private readonly vars = new Map<string, Alts>();
+	/** Where each name of this scope is declared, so an assertion reads the binding a request was bound to and not a namesake. */
+	private readonly decls = new Map<string, ts.Node>();
 	private readonly parent: Env | null;
 	constructor(parent: Env | null = null) {
 		this.parent = parent;
@@ -62,6 +65,15 @@ class Env {
 	}
 	get(name: string): Alts | undefined {
 		return this.vars.get(name) ?? this.parent?.get(name);
+	}
+	/** Record where a name is declared in this scope. */
+	setDecl(name: string, at: ts.Node): void {
+		this.decls.set(name, at);
+	}
+	/** The declaration a name resolves to from here, or undefined when the walk never saw it declared. */
+	declOf(name: string): ts.Node | undefined {
+		if (this.vars.has(name)) return this.decls.get(name);
+		return this.parent?.declOf(name);
 	}
 	/** Give an existing name a new value where it is declared. */
 	assign(name: string, value: Alts): boolean {
@@ -73,17 +85,23 @@ class Env {
 	}
 }
 
-/** What the walk knows about where it is: whether the answer feeds an assertion, and whether this code is proven to run. */
+/** What the walk knows about where it is: which `const` the answer is bound to, and whether this code is proven to run. */
 interface Ctx {
-	asserted: boolean;
-	bound: Set<string> | null;
+	/** The `const` declarations an assertion must read to credit the request `boundCall`. */
+	bound: Set<ts.Node> | null;
+	/** The call whose answer is the initializer of a `const`: the only request `bound` may credit. */
+	boundCall: ts.Node | null;
 	/** False in code that may not run: it sends nothing the walk may cite, and an assignment there makes a name unknown. */
 	certain: boolean;
 	depth: number;
 }
 
-/** Callees that call the function they are given once, when the call itself runs. */
-const RUNS_ONCE = /(?:^|\.)(?:then|finally|test|it|rejects|doesNotReject|throws|doesNotThrow)$/;
+/**
+ * Callees that call the function they are given once, when the call itself runs: the test's own wrapper. A promise
+ * callback (`.then`, `.catch`, `.finally`) runs later, or not at all, and an `assert.rejects` or `assert.throws`
+ * callback is a request that must fail: neither is a request whose answer is asserted.
+ */
+const RUNS_ONCE = /(?:^|\.)(?:test|it)$/;
 /** Callees that call it once for each item of the array they are called on. */
 const RUNS_PER_ITEM = /(?:^|\.)(?:map|forEach|filter|flatMap)$/;
 /** Callees that call it for the first item for certain, and for the rest only until they have an answer. */
@@ -168,6 +186,7 @@ class Reader {
 				this.bindOpaque(declaration.name, env);
 				continue;
 			}
+			env.setDecl(declaration.name.text, declaration.name);
 			const initializer = declaration.initializer;
 			if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) {
 				env.set(declaration.name.text, [{ env, k: "fn", node: initializer }]);
@@ -178,8 +197,10 @@ class Reader {
 	}
 
 	private bindOpaque(name: ts.BindingName, env: Env): void {
-		if (ts.isIdentifier(name)) env.set(name.text, OPAQUE);
-		else for (const element of name.elements) if (ts.isBindingElement(element)) this.bindOpaque(element.name, env);
+		if (ts.isIdentifier(name)) {
+			env.set(name.text, OPAQUE);
+			env.setDecl(name.text, name);
+		} else for (const element of name.elements) if (ts.isBindingElement(element)) this.bindOpaque(element.name, env);
 	}
 
 	ev(node: ts.Node, env: Env): Alts {
@@ -305,6 +326,7 @@ class Reader {
 		const env = new Env(fn.env);
 		fn.node.parameters.forEach((param, index) => {
 			if (!ts.isIdentifier(param.name)) return this.bindOpaque(param.name, env);
+			env.setDecl(param.name.text, param.name);
 			const given = args[index];
 			if (given) env.set(param.name.text, given);
 			else env.set(param.name.text, param.initializer ? this.ev(param.initializer, env) : [{ k: "undef" }]);
@@ -360,20 +382,26 @@ class Reader {
 		}
 	}
 
-	/** Collect the requests in a node; `ctx.asserted` is whether the enclosing expression feeds an assertion. */
+	/** Collect the requests in a node. */
 	walk(node: ts.Node, env: Env, ctx: Ctx): void {
 		if (ts.isVariableStatement(node)) {
+			const isConst = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
 			for (const declaration of node.declarationList.declarations) {
 				const initializer = declaration.initializer;
 				if (initializer && !(ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) {
-					this.walk(initializer, env, { ...ctx, bound: namesIn(declaration.name) });
+					// Only the call that is itself the initializer of a `const` is bound: not a call inside its arguments, not a
+					// `let` or `var` (which a later line may rebind), and not the result of `.then(...)` on a request.
+					const call = unwrap(initializer);
+					const bound = isConst && ts.isCallExpression(call) ? declarationsIn(declaration.name) : null;
+					this.walk(initializer, env, { ...ctx, bound, boundCall: bound ? call : null });
 				}
 			}
 			this.declare(node.declarationList, env);
 			return;
 		}
 		if (ts.isBlock(node)) {
-			this.statements(node.statements, env, ctx);
+			// A block is a scope: a `const` declared in it is not the name outside it.
+			this.statements(node.statements, new Env(env), ctx);
 			return;
 		}
 		if (ts.isForOfStatement(node) && ts.isVariableDeclarationList(node.initializer)) {
@@ -458,45 +486,45 @@ class Reader {
 		if (ts.isNewExpression(node) && text(node.expression, this.file) === "Promise") {
 			for (const argument of node.arguments ?? []) {
 				const inline = unwrap(argument);
-				if (ts.isArrowFunction(inline) || ts.isFunctionExpression(inline)) this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE], ctx);
-				else this.walk(argument, env, ctx);
+				if (ts.isArrowFunction(inline) || ts.isFunctionExpression(inline)) this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE], { ...ctx, bound: null, boundCall: null });
+				else this.walk(argument, env, { ...ctx, bound: null, boundCall: null });
 			}
 			return;
 		}
 		if (ts.isCallExpression(node)) {
 			const callee = text(node.expression, this.file);
 			const isAssert = callee.startsWith("assert.") || callee === "assert";
-			const inner = isAssert ? { ...ctx, asserted: true } : ctx;
+			const around = { ...ctx, bound: null, boundCall: null };
 			const head = unwrap(node.expression);
 			if (ts.isArrowFunction(head) || ts.isFunctionExpression(head)) {
 				// An immediately invoked function.
-				this.expand({ env, k: "fn", node: head }, node.arguments.map((argument) => this.ev(argument, env)), inner);
+				this.expand({ env, k: "fn", node: head }, node.arguments.map((argument) => this.ev(argument, env)), around);
 			} else {
-				this.callRequest(node, env, inner, callee);
-				this.walk(node.expression, env, inner);
+				this.callRequest(node, env, ctx, callee);
+				this.walk(node.expression, env, around);
 			}
 			if (isAssert && ctx.certain) {
 				this.assertions.push(text(node, this.file).replace(/\s+/g, " "));
-				if (this.assertRange && node.pos >= this.assertRange.pos && node.end <= this.assertRange.end) identifiersIn(node, this.read);
+				if (this.assertRange && node.pos >= this.assertRange.pos && node.end <= this.assertRange.end) this.readBy(node, env);
 			}
 			this.taintMutated(node, env);
 			const receiver = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : null;
 			for (const argument of node.arguments) {
 				const inline = unwrap(argument);
 				if (!(ts.isArrowFunction(inline) || ts.isFunctionExpression(inline))) {
-					this.walk(argument, env, inner);
+					this.walk(argument, env, around);
 					continue;
 				}
 				const items = RUNS_PER_ITEM.test(callee) || RUNS_FOR_FIRST_ITEM.test(callee) ? (receiver ? this.literalItems(receiver, env) : null) : null;
 				if (RUNS_ONCE.test(callee)) {
-					this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE, OPAQUE], inner);
+					this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE, OPAQUE], around);
 				} else if (items) {
 					// Each call sees one item. `.some` and its kind may stop after the first.
 					for (const item of RUNS_FOR_FIRST_ITEM.test(callee) ? items.slice(0, 1) : items) {
-						this.expand({ env, k: "fn", node: inline }, [item, OPAQUE, OPAQUE], inner);
+						this.expand({ env, k: "fn", node: inline }, [item, OPAQUE, OPAQUE], around);
 					}
 					if (RUNS_FOR_FIRST_ITEM.test(callee) && items.length > 1) {
-						this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE, OPAQUE], { ...inner, certain: false });
+						this.expand({ env, k: "fn", node: inline }, [OPAQUE, OPAQUE, OPAQUE], { ...around, certain: false });
 					}
 				} else {
 					// It may run, so what it assigns is unknown, and what it sends is not cited.
@@ -522,8 +550,10 @@ class Reader {
 	}
 
 	private bindLoopVariable(name: ts.BindingName, item: Alts, env: Env): void {
-		if (ts.isIdentifier(name)) env.set(name.text, item);
-		else this.bindOpaque(name, env);
+		if (ts.isIdentifier(name)) {
+			env.set(name.text, item);
+			env.setDecl(name.text, name);
+		} else this.bindOpaque(name, env);
 	}
 
 	/** An assignment gives its target a new value (`p = x`, `p += x`); in code that may not run, an unknown one. */
@@ -551,13 +581,15 @@ class Reader {
 		}
 	}
 
-	private callRequest(node: ts.CallExpression, env: Env, ctx: Ctx, callee: string): void {
-		const asserted = ctx.asserted;
+	private callRequest(node: ts.CallExpression, env: Env, here: Ctx, callee: string): void {
+		// A call with `?.` in its callee or receiver may send nothing, and the walk cannot say which.
+		if (hasOptionalChain(node)) return;
+		const ctx: Ctx = node === here.boundCall ? here : { ...here, bound: null, boundCall: null };
 		const record = (method: string, path: string): void => {
 			// Code that may not run sends nothing the walk may cite.
 			if (!ctx.certain) return;
-			this.requests.push({ asserted, method, path });
-			if (!asserted && ctx.bound) this.pending.push({ bound: ctx.bound, index: this.requests.length - 1 });
+			this.requests.push({ asserted: false, method, path });
+			if (ctx.bound) this.pending.push({ bound: ctx.bound, index: this.requests.length - 1 });
 		};
 		if (/(?:^|\.)(?:fetch|get|post|as|rs)$/.test(callee)) {
 			const [target, init] = node.arguments;
@@ -594,16 +626,40 @@ class Reader {
 			const before = this.requests.length;
 			const args = node.arguments.map((argument) => this.ev(argument, env));
 			this.expand(fn, args, ctx);
-			if (!ctx.asserted && ctx.bound)
+			if (ctx.bound)
 				for (let index = before; index < this.requests.length; index += 1)
-					if (!this.requests[index]?.asserted) this.pending.push({ bound: ctx.bound, index });
+					this.pending.push({ bound: ctx.bound, index });
 		}
 	}
 
 	/** Requests whose answer is bound to names; they count when an assertion reads one of the names. */
-	readonly pending: { bound: Set<string>; index: number }[] = [];
-	/** The names read by assertions that are proven to run, inside the test's own body. */
-	readonly read = new Set<string>();
+	readonly pending: { bound: Set<ts.Node>; index: number }[] = [];
+	/** The declarations read by assertions that are proven to run, inside the test's own body. */
+	readonly read = new Set<ts.Node>();
+
+	/**
+	 * Note the declarations an assertion reads. Each name is resolved where the assertion stands, so a namesake in
+	 * another scope, or one declared inside the assertion itself (a callback parameter), is not the name a request was
+	 * bound to. A property name (`response.status`) is not a read of a variable.
+	 */
+	readBy(assertion: ts.Node, env: Env): void {
+		const own = new Set<string>();
+		const declared = (node: ts.Node): void => {
+			if ((ts.isParameter(node) || ts.isVariableDeclaration(node)) && node.name) for (const name of namesIn(node.name)) own.add(name);
+			ts.forEachChild(node, declared);
+		};
+		declared(assertion);
+		const visit = (node: ts.Node): void => {
+			if (ts.isIdentifier(node) && !own.has(node.text)) {
+				const parent = node.parent;
+				const isName = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isPropertyAssignment(parent) && parent.name === node);
+				const found = isName ? undefined : env.declOf(node.text);
+				if (found) this.read.add(found);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(assertion);
+	}
 	/** The test's own body, so an assertion in a helper elsewhere does not credit a name that it happens to share. */
 	assertRange: { pos: number; end: number } | null = null;
 }
@@ -637,9 +693,31 @@ function namesIn(name: ts.BindingName): Set<string> {
 	return names;
 }
 
-function identifiersIn(node: ts.Node, into: Set<string>): void {
-	if (ts.isIdentifier(node)) into.add(node.text);
-	ts.forEachChild(node, (child) => identifiersIn(child, into));
+/** The identifiers a binding declares (the nodes, not the names, so two declarations of one name differ). */
+function declarationsIn(name: ts.BindingName): Set<ts.Node> {
+	const found = new Set<ts.Node>();
+	const visit = (binding: ts.BindingName): void => {
+		if (ts.isIdentifier(binding)) found.add(binding);
+		else for (const element of binding.elements) if (ts.isBindingElement(element)) visit(element.name);
+	};
+	visit(name);
+	return found;
+}
+
+/** Does the callee or its receiver use `?.`? A call that may not happen is not a request the test is known to send. */
+function hasOptionalChain(call: ts.CallExpression): boolean {
+	let current: ts.Node = call;
+	while (true) {
+		if ((current.flags & ts.NodeFlags.OptionalChain) !== 0) return true;
+		if (ts.isCallExpression(current) || ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
+			if (current.questionDotToken) return true;
+			current = current.expression;
+		} else if (ts.isParenthesizedExpression(current) || ts.isNonNullExpression(current) || ts.isAwaitExpression(current) || ts.isAsExpression(current)) {
+			current = current.expression;
+		} else {
+			return false;
+		}
+	}
 }
 
 /** The requests sent by the test with this title, or null when the file has no such test. */
@@ -664,11 +742,11 @@ export function requestsInTest(source: string, name: string): TestRequests | nul
 	const callback = (found as ts.CallExpression).arguments[1] as ts.ArrowFunction | ts.FunctionExpression;
 	const env = new Env(reader.global);
 	reader.assertRange = { end: callback.end, pos: callback.pos };
-	reader.expand({ env, k: "fn", node: callback }, [], { asserted: false, bound: null, certain: true, depth: 0 });
+	reader.expand({ env, k: "fn", node: callback }, [], { bound: null, boundCall: null, certain: true, depth: 0 });
 	// A request bound to a name counts when an assertion that is proven to run, in the test's own body, reads that name.
 	for (const { bound, index } of reader.pending) {
 		const request = reader.requests[index];
-		if (request && [...bound].some((name) => reader.read.has(name))) request.asserted = true;
+		if (request && [...bound].some((declaration) => reader.read.has(declaration))) request.asserted = true;
 	}
 	return { assertions: reader.assertions, requests: reader.requests };
 }
