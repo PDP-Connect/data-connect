@@ -85,7 +85,14 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, type PeopleStore, type PersonRecord, serverOwnerName } from "./stores/people-store.ts";
+import {
+  createPeopleStore,
+  foundAtPasswordSignIn,
+  type PeopleStore,
+  type PersonRecord,
+  serverOwnerName,
+  signInNameRequiredFor,
+} from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
@@ -175,9 +182,11 @@ interface SignedInPageOptions {
  * Who supplies the owner password: "env" is an operator's
  * `PDPP_OWNER_PASSWORD`, "desktop" is the DataConnect desktop keychain
  * (delivered through the same variable), "app" is a verifier stored by
- * `/setup` or a password change.
+ * `/setup` or a password change. "provider" is a person who has no password
+ * of their own and signs in only through the install's sign-in provider; they
+ * can add one (`/owner/provider/password`). "disabled" is no password at all.
  */
-export type OwnerCredentialSource = "app" | "env" | "desktop" | "disabled";
+export type OwnerCredentialSource = "app" | "env" | "desktop" | "provider" | "disabled";
 
 export interface OwnerAuthPlaceholderOptions {
   hasOtherPersonPassword?: boolean;
@@ -1645,7 +1654,7 @@ export function createOwnerAuthPlaceholder({
   // (`reset-owner-password <sign-in-name>`, people-admin-reset.ts).
   async function signInNameRequired(): Promise<boolean> {
     await ensureInstallOwner();
-    return (await people.count()) > 1;
+    return signInNameRequiredFor(await people.count());
   }
 
   // One person: the sole person, whatever was typed. Several: only the person
@@ -1655,13 +1664,13 @@ export function createOwnerAuthPlaceholder({
     await ensureInstallOwner();
     const everyone = await people.list();
     const found =
-      everyone.length <= 1
+      !signInNameRequiredFor(everyone.length)
         ? (everyone[0] ?? null)
         : signInName
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null && found.pausedAt === null ? found : null;
+    return found && found.removedAt === null && found.pausedAt === null && foundAtPasswordSignIn(found, everyone.length) ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -1722,7 +1731,7 @@ export function createOwnerAuthPlaceholder({
 
   function credentialSourceFor(person: PersonRecord): OwnerCredentialSource {
     if (person.subjectId === resolvedSubjectId) return credentialSource;
-    return person.hasVerifier ? "app" : "disabled";
+    return person.hasVerifier ? "app" : "provider";
   }
 
   async function changeAppPassword(
@@ -1819,6 +1828,8 @@ export function createOwnerAuthPlaceholder({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
         is_admin: person?.isAdmin === true,
+        // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
+        sign_in_name: person?.signInName ?? null,
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
         // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
         credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
@@ -1856,6 +1867,15 @@ export function createOwnerAuthPlaceholder({
             code: "owner_password_env_managed",
             message:
               "This password is set by PDPP_OWNER_PASSWORD. Change that environment variable and restart the server.",
+          },
+        });
+        return;
+      }
+      if (source === "provider") {
+        res.status(409).json({
+          error: {
+            code: "owner_password_provider_only",
+            message: "You have no password yet. Add one from Settings, Sign-in, and confirm it with your provider.",
           },
         });
         return;
@@ -2135,6 +2155,11 @@ export function createOwnerAuthPlaceholder({
           );
         },
         passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
+        canAddFirstPassword: (person) => credentialSourceFor(person) === "provider",
+        async setFirstPassword(subjectId, verifier, keepSessionIdHash, signInName) {
+          if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
+          return await passwordVerifierStore.writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash, undefined, true, signInName);
+        },
       });
     }
 

@@ -286,6 +286,7 @@ export const coverage = {
     env: ["settings-sections"],
     desktop: ["settings-password-desktop", "desktop-password-unset", "desktop-password-chosen"],
     app: notYet("a server whose owner chose a password in the console (no environment password); no dial yet"),
+    provider: notYet("a person who joined through the household's sign-in service and has no password; the photograph world has no provider"),
   } satisfies Record<OwnerPasswordSource, Entry>,
   // Found by the review of build B (settings/diagnostics.tsx renders CopyOutcome; remote-access
   // sign-in renders SignInStage).

@@ -3,12 +3,15 @@
 
 import { readHostedThemeChoiceFromCookieHeader, renderActionRow, renderHostedDocument, renderPageIntro } from "./hosted-ui.ts";
 import { OWNER_CSRF_FIELD_NAME } from "./owner-csrf.ts";
+import { isBlockedOwnerPassword } from "./owner-password-blocklist.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+import { createOwnerPasswordVerifier, OWNER_PASSWORD_MIN_LENGTH, type OwnerPasswordVerifier } from "./owner-password-verifier.ts";
 import type { PeopleRouteApp } from "./owner-people-routes.ts";
 import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRecord } from "./owner-session.ts";
 import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
+import { SignInNameTakenError } from "./stores/owner-password-verifier-store.ts";
 import {
 	beginOidcTest,
 	disableOidc,
@@ -24,12 +27,20 @@ import {
 	saveOidcDraft,
 	unlinkOidcIdentity,
 } from "./stores/people-oidc-store.ts";
-import { type PeopleStore, type PersonRecord, previewPeopleInvite, redeemPeopleInvite } from "./stores/people-store.ts";
+import {
+	type PeopleStore,
+	type PersonRecord,
+	previewPeopleInvite,
+	redeemPeopleInvite,
+	SIGN_IN_NAME_PATTERN,
+} from "./stores/people-store.ts";
 
 const BASE = "/owner/provider";
 const SETTINGS = "/settings/how-people-sign-in";
 const MY_SIGN_IN = "/settings/sign-in";
 const ATTEMPT_SECONDS = 600;
+/** Confirming a first password is quicker than linking an account: the provider's fresh sign-in is only good this long. */
+const PASSWORD_PROOF_SECONDS = 300;
 const MAX_ATTEMPTS = 256;
 
 type Purpose =
@@ -38,6 +49,11 @@ type Purpose =
 	| { kind: "invite"; token: string }
 	/** `proofExpires`: when the typed password stops being proof, 600 s after it was checked, however long the rest takes. */
 	| { kind: "link"; session: OwnerSessionRecord; proofExpires: number }
+	/**
+	 * A first password for someone who signs in only through the provider, held (as a verifier, never the text) until the
+	 * provider confirms the same person with a fresh sign-in. `signInName` is the name to give them, when they have none.
+	 */
+	| { kind: "password"; session: OwnerSessionRecord; verifier: OwnerPasswordVerifier; signInName: string | null; proofExpires: number }
 	| { kind: "login"; returnTo: string };
 
 interface BoundAttempt {
@@ -79,6 +95,31 @@ type LinkFailure =
 	| "invalid_provider_response"
 	| "provider_verification_failed"
 	| "provider_person_unavailable";
+
+/** What a signed-in person is told when adding a first password, confirmed through the provider, fails. */
+type PasswordFailure =
+	| "provider_session_required"
+	| "provider_disabled"
+	| "provider_not_linked"
+	| "provider_password_unavailable"
+	| "provider_wrong_account"
+	| "owner_password_too_short"
+	| "owner_password_too_common"
+	| "owner_password_mismatch"
+	| "sign_in_name_invalid"
+	| "sign_in_name_taken"
+	| "stale_provider_config"
+	| "provider_discovery_failed"
+	| "provider_busy"
+	| "invalid_provider_attempt"
+	| "provider_cancelled"
+	| "invalid_provider_response"
+	| "provider_verification_failed";
+
+const passwordFailures: ReadonlySet<string> = new Set<PasswordFailure>([
+	"stale_provider_config", "provider_discovery_failed", "provider_busy", "invalid_provider_attempt",
+	"provider_cancelled", "invalid_provider_response", "provider_verification_failed",
+]);
 
 const linkFailures: ReadonlySet<string> = new Set<LinkFailure>([
 	"stale_provider_config", "provider_discovery_failed", "provider_busy", "invalid_provider_attempt",
@@ -132,6 +173,11 @@ function returnToSettings(res: Response, outcome: "success" | TestFailure): void
 
 function returnToMySignIn(res: Response, outcome: "success" | "unlinked" | LinkFailure): void {
 	res.status(303).setHeader("Location", `${MY_SIGN_IN}?link=${outcome}`).end();
+}
+
+function replyPasswordFailure(req: Request, res: Response, status: number, failure: PasswordFailure): void {
+	if (returnsHtml(req)) res.status(303).setHeader("Location", `${MY_SIGN_IN}?password=${failure}`).end();
+	else error(res, status, failure);
 }
 
 function replyLinkFailure(req: Request, res: Response, status: number, failure: LinkFailure): void {
@@ -210,6 +256,14 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	returnTo(input: string): string;
 	renderLoginFailure(req: R, res: S, failure: { error: LoginFailure; returnTo: string; status: number }): Promise<void>;
 	passwordBackedInstallOwner(): string | null;
+	/** True for someone who has no password of their own and may be given a first one here (not the install owner). */
+	canAddFirstPassword(person: PersonRecord): boolean;
+	/**
+	 * The one writer of a first password, the same as the admin's server-side reset: sets it, with the sign-in name
+	 * when one is given, in one step; signs out the person's other sessions and tokens but not `keepSessionIdHash`.
+	 * False when they already have a password. Throws `SignInNameTakenError` and writes nothing when the name is taken.
+	 */
+	setFirstPassword(subjectId: string, verifier: OwnerPasswordVerifier, keepSessionIdHash: string, signInName?: string): Promise<boolean>;
 	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
 	resumeApproval(challengeId: string, subjectId: string): Promise<string | null>;
 	endSession(req: R, res: S): Promise<void>;
@@ -244,7 +298,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 
 	async function bindingMatches(req: R, purpose: Purpose): Promise<boolean> {
 		const current = await deps.readSession(req);
-		if (purpose.kind === "link") return current?.idHash === purpose.session.idHash && current.sub === purpose.session.sub;
+		if (purpose.kind === "link" || purpose.kind === "password") {
+			return current?.idHash === purpose.session.idHash && current.sub === purpose.session.sub;
+		}
 		return purpose.kind === "test" || purpose.kind === "reauth"
 			? current?.idHash === purpose.admin.idHash && current.sub === purpose.admin.sub
 			: current === null;
@@ -265,6 +321,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		} else if (purpose.kind === "link") {
 			// A refusal only a test can make never reaches a link attempt.
 			replyLinkFailure(req, res, status, linkFailures.has(code) ? code as LinkFailure : "invalid_provider_attempt");
+		} else if (purpose.kind === "password") {
+			replyPasswordFailure(req, res, status, passwordFailures.has(code) ? code as PasswordFailure : "invalid_provider_attempt");
 		} else if (purpose.kind === "login" && returnsHtml(req) && code !== "invalid_provider_attempt") {
 			await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: purpose.returnTo, status });
 		} else {
@@ -283,7 +341,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const browser = newOidcSecret();
 		let oidc: Awaited<ReturnType<typeof startOidc>>;
 		try {
-			const signIn = purpose.kind === "reauth" ? "reauthenticate"
+			// A first password, like an admin's change of provider, needs a sign-in made now, not one the provider remembers.
+			const signIn = purpose.kind === "reauth" || purpose.kind === "password" ? "reauthenticate"
 				: chooseAccount || purpose.kind === "link" ? "choose-account" : "default";
 			oidc = await startOidc(config, callback, state, signIn);
 		} catch {
@@ -310,7 +369,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		attempts.set(state, {
 			stage: "authorization", browser, purpose, revision: config.revision,
 			// Slow discovery must not stretch a link attempt past the password check's own 600 s.
-			expires: Math.min(now + ATTEMPT_SECONDS * 1000, purpose.kind === "link" ? purpose.proofExpires : Number.POSITIVE_INFINITY),
+			expires: Math.min(now + ATTEMPT_SECONDS * 1000, purpose.kind === "link" || purpose.kind === "password" ? purpose.proofExpires : Number.POSITIVE_INFINITY),
 			exchange: oidc.exchange,
 		});
 		browserCookie(res, browser, ATTEMPT_SECONDS);
@@ -512,6 +571,41 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		await begin(req, res, { kind: "link", session, proofExpires: Date.now() + ATTEMPT_SECONDS * 1000 }, active);
 	});
 
+	// Add a first password to the signed-in person's own sign-in, when the provider is the only way they have in. No
+	// current password exists to ask for, so the provider confirms it is them with a sign-in made now (prompt=login,
+	// max_age=0, auth_time checked, same subject). The new password waits here, as a verifier, for that answer; the
+	// request is spent on first use and ends PASSWORD_PROOF_SECONDS after it was made.
+	app.post(`${BASE}/password`, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		const session = await deps.readSession(req);
+		if (!session) return replyPasswordFailure(req, res, 401, "provider_session_required");
+		const person = await deps.people.findBySubject(session.sub);
+		if (!person || person.removedAt !== null || person.pausedAt !== null) {
+			return replyPasswordFailure(req, res, 401, "provider_session_required");
+		}
+		const active = await readOidcConfig("active");
+		if (!active) return replyPasswordFailure(req, res, 404, "provider_disabled");
+		if (!deps.canAddFirstPassword(person)) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+		if (!(await isPersonLinkedToActiveOidc(active.revision, session.sub))) {
+			return replyPasswordFailure(req, res, 409, "provider_not_linked");
+		}
+		const newPassword = field(req.body, "newPassword");
+		if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) return replyPasswordFailure(req, res, 400, "owner_password_too_short");
+		if (isBlockedOwnerPassword(newPassword)) return replyPasswordFailure(req, res, 400, "owner_password_too_common");
+		if (field(req.body, "confirmPassword") !== newPassword) return replyPasswordFailure(req, res, 400, "owner_password_mismatch");
+		// Someone who joined through the provider has no sign-in name, and the password page cannot find a person without one.
+		let signInName: string | null = null;
+		if (person.signInName === null) {
+			signInName = field(req.body, "signInName").trim().toLowerCase();
+			if (!SIGN_IN_NAME_PATTERN.test(signInName)) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
+			if (await deps.people.findBySignInName(signInName)) return replyPasswordFailure(req, res, 409, "sign_in_name_taken");
+		}
+		const verifier = await createOwnerPasswordVerifier(newPassword);
+		await begin(req, res, {
+			kind: "password", session, verifier, signInName, proofExpires: Date.now() + PASSWORD_PROOF_SECONDS * 1000,
+		}, active);
+	});
+
 	for (const kind of ["login", "invite"] as const) {
 		app.post(`${BASE}/${kind}`, async (req, res) => {
 			if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
@@ -621,6 +715,31 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			return;
 		}
 
+		if (purpose.kind === "password") {
+			// The provider must have signed in the person this request was made for, and nobody else.
+			const subject = await findOidcPersonSubject(identity, revision);
+			if (subject !== purpose.session.sub) return replyPasswordFailure(req, res, 403, "provider_wrong_account");
+			const person = await deps.people.findBySubject(purpose.session.sub);
+			if (!person || person.removedAt !== null || person.pausedAt !== null) {
+				return replyPasswordFailure(req, res, 401, "provider_session_required");
+			}
+			if (!deps.canAddFirstPassword(person)) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+			// A name given at the start is used only if they still have none: they cannot end with a password nobody can find.
+			const signInName = person.signInName === null ? purpose.signInName : null;
+			if (person.signInName === null && signInName === null) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
+			let written: boolean;
+			try {
+				written = await deps.setFirstPassword(person.subjectId, purpose.verifier, purpose.session.idHash, signInName ?? undefined);
+			} catch (cause) {
+				if (cause instanceof SignInNameTakenError) return replyPasswordFailure(req, res, 409, "sign_in_name_taken");
+				throw cause;
+			}
+			if (!written) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+			browserCookie(res, "", 0);
+			if (returnsHtml(req)) res.status(303).setHeader("Location", `${MY_SIGN_IN}?password=added`).end();
+			else res.json({ added: true });
+			return;
+		}
 		if (purpose.kind === "link") {
 			const outcome = await linkOidcIdentity(deps.people, {
 				revision, identity, subjectId: purpose.session.sub, sessionHash: purpose.session.idHash,

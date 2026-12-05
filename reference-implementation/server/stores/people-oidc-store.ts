@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type PeopleStore, sqlAll } from "./people-store.ts";
+import { canSignInWithPassword, type PeopleStore, sqlAll } from "./people-store.ts";
 
 type Slot = "active" | "draft";
 
@@ -22,15 +23,33 @@ interface ProviderConfig {
 }
 
 const activeAdmin = "is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL";
-const peopleDependingOnProvider = `FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
-	WHERE i.issuer = ? AND p.removed_at IS NULL AND p.verifier_json IS NULL AND p.subject_id <> ?`;
+/**
+ * People who reach the install only through this provider: linked to it, and
+ * with no way in by password. "No way in by password" is the sign-in page's own
+ * rule (`canSignInWithPassword`), applied to what is stored, so a person who has
+ * a password but no sign-in name, in an install of several people, counts too:
+ * the password page could not find them.
+ */
+type Query = <T extends QueryResultRow>(sql: string, params: readonly unknown[]) => Promise<T[]>;
+
+async function peopleDependingOnProvider(query: Query, issuer: string, passwordBackedInstallOwner: string | null) {
+	const [linked, [count]] = await Promise.all([
+		query<{ person_id: string; name: string; has_verifier: number | boolean; sign_in_name: string | null }>(
+			`SELECT DISTINCT p.person_id, p.name, p.sign_in_name, (p.verifier_json IS NOT NULL) AS has_verifier
+			FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
+			WHERE i.issuer = ? AND p.removed_at IS NULL AND p.subject_id <> ?`,
+			[issuer, passwordBackedInstallOwner ?? ""],
+		),
+		query<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []),
+	]);
+	const peopleCount = Number(count?.n ?? 0);
+	return linked
+		.filter((person) => !canSignInWithPassword({ hasVerifier: Boolean(person.has_verifier), signInName: person.sign_in_name }, peopleCount))
+		.sort((a, b) => a.name.localeCompare(b.name) || a.person_id.localeCompare(b.person_id));
+}
 
 export async function listProviderOnlyNames(issuer: string, passwordBackedInstallOwner: string | null): Promise<string[]> {
-	const rows = await sqlAll<{ name: string }>(
-		`SELECT DISTINCT p.person_id, p.name ${peopleDependingOnProvider} ORDER BY p.name, p.person_id`,
-		[issuer, passwordBackedInstallOwner ?? ""],
-	);
-	return rows.map(({ name }) => name);
+	return (await peopleDependingOnProvider((sql, params) => sqlAll(sql, params), issuer, passwordBackedInstallOwner)).map(({ name }) => name);
 }
 
 
@@ -173,11 +192,7 @@ export async function enableOidc(people: PeopleStore, input: {
 		);
 		// A new client registration can use a different OIDC pairwise subject sector.
 		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
-			const [dependent] = await tx.query(
-				`SELECT 1 ${peopleDependingOnProvider} LIMIT 1`,
-				[active.issuer, input.passwordBackedInstallOwner ?? ""],
-			);
-			if (dependent) return "provider_only_people";
+			if ((await peopleDependingOnProvider(tx.query, active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people";
 		}
 		if (active && active.issuer !== draft.issuer) {
 			await tx.exec("DELETE FROM people_oidc_identities WHERE issuer = ?", [active.issuer]);
@@ -231,10 +246,7 @@ export async function disableOidc(people: PeopleStore, input: {
 			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
 		);
 		if (!active) return "stale";
-		const [dependent] = await tx.query(
-			`SELECT 1 ${peopleDependingOnProvider} LIMIT 1`, [active.issuer, input.passwordBackedInstallOwner ?? ""],
-		);
-		if (dependent) return "provider_only_people";
+		if ((await peopleDependingOnProvider(tx.query, active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people";
 		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision]);
 		return "disabled";
 	});

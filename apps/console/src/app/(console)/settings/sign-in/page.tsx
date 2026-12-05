@@ -8,6 +8,7 @@ import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-c
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "../owner-password-data.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { ProviderLinkSetting } from "../provider-link-setting.tsx"
+import { ProviderPasswordSetting } from "../provider-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
@@ -15,12 +16,12 @@ import { settingsTrail } from "../settings-trail.ts"
 
 export const metadata: Metadata = { title: "Password and sign-in" }
 
-export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string; link?: string | string[] }> }) {
+export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string; link?: string | string[]; password?: string | string[] }> }) {
   const query = await searchParams
   const practice = settingsPracticeFor(query?.demo)
   const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
     practice
-      ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+      ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet] as const
       : await Promise.all([
           hasValidLocalOwnerCredentialRevealProofCookie(),
           loadOwnerSessionInventory(),
@@ -28,18 +29,26 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           loadOwnerPasswordSet(),
         ])
   const ownerPasswordSource = ownerPasswordState.source
+  const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
   return (
     <RecordroomShellWithPalette>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
         {ownerPasswordSource ? (
           <RowGroup id="owner-password" label="Password">
-            <OwnerPasswordSetting
-              canReveal={ownerPasswordState.isAdmin && ownerPasswordSource === "desktop" && hasLocalRevealProof}
-              credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
-              passwordSet={ownerPasswordSet}
-              practice={!!practice}
-              source={ownerPasswordSource}
-            />
+            {ownerPasswordSource === "provider" ? (
+              <ProviderPasswordSetting outcome={passwordOutcome} signInName={ownerPasswordState.signInName} />
+            ) : (
+              <>
+                {passwordOutcome === "added" ? <p role="status">Password added. You can now sign in with it.</p> : null}
+                <OwnerPasswordSetting
+                  canReveal={ownerPasswordState.isAdmin && ownerPasswordSource === "desktop" && hasLocalRevealProof}
+                  credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
+                  passwordSet={ownerPasswordSet}
+                  practice={!!practice}
+                  source={ownerPasswordSource}
+                />
+              </>
+            )}
           </RowGroup>
         ) : null}
         {practice ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}

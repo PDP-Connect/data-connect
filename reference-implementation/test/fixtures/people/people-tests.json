@@ -333,6 +333,54 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"a-person-with-no-password-adds-one-once-the-provider-confirms-it-is-them": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A person who signs in only through the provider adds a first password with no current password: the provider is asked for a fresh sign-in (prompt=login, max_age=0), nothing is written until it comes back, and her other sessions are signed out.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"adding-a-password-is-refused-when-the-providers-sign-in-is-not-fresh": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A provider that answers with an old sign-in (auth_time an hour back) does not confirm her: nothing is written.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"adding-a-password-is-refused-when-the-provider-confirms-someone-else": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The provider account that signs in must be the one linked to her, not another account and not one linked to another person: nothing is written.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"an-add-password-request-works-once-and-a-replay-changes-nothing": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The state of an add-password request is spent by its first use: replaying the return address changes nothing, and a request cannot be finished from another browser.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"an-add-password-request-is-short-lived": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "An add-password request ends five minutes after it starts: a late return writes nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Not signed in, already has a password, the install owner, a weak or mismatched password, a bad or taken sign-in name: each is refused before any provider round trip and nothing is written.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The sign-in name and the password are written together: a name taken in the meantime leaves neither written and her provider sign-in intact.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"turning-the-provider-off-counts-a-person-the-password-page-cannot-find": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A person with a password but no sign-in name, in an install of several people, cannot sign in at the password page, so turning the provider off is refused until she has one; the guard and the page use one rule.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "The 600 s promise counts from the password check: a slow answer from the provider cannot stretch it, so a person who returns later than that links nothing.",

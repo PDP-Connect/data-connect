@@ -137,6 +137,8 @@ const faults = new Set([
   "wrong-audience",
   "bad-signature",
   "expired",
+  // A provider that reuses a sign-in from an hour ago although it was asked for a new one (prompt=login, max_age=0).
+  "stale-auth-time",
 ])
 
 function fixtureHandler(callbackUrl, attempts, codes, state) {
@@ -234,7 +236,7 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
           ...issued.person,
           iss: state.fault === "wrong-issuer" ? "https://not-the-provider.invalid" : issuer,
           aud: state.fault === "wrong-audience" ? "another-application" : clientId,
-          auth_time: issued.authenticatedAt,
+          auth_time: state.fault === "stale-auth-time" ? issued.authenticatedAt - 3600 : issued.authenticatedAt,
           iat: expired ? issuedAt - 2 * lifetime : issuedAt,
           exp: expired ? issuedAt - lifetime : issuedAt + lifetime,
           nonce: issued.nonce,

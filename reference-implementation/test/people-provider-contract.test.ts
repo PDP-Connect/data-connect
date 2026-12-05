@@ -1005,6 +1005,255 @@ peopleTest("the-password-page-never-waits-on-the-providers-settings", () => {
 	}, { readProviderLabel: () => { reads += 1; return new Promise(() => undefined); } }));
 });
 
+/** Someone invited by name who joined through the provider: no password and no sign-in name, one session. */
+async function joinThroughProvider(world: World, name: string, person: Person): Promise<string> {
+	const joining = await world.authorize(await world.post("/owner/provider/invite", { token: await world.invite(name) }), person);
+	const proof = await (await world.get(joining.callback, joining.browser)).json() as { confirmation: string };
+	const joined = await world.post("/owner/provider/confirm", { confirmation: proof.confirmation }, joining.browser);
+	assert.equal(joined.status, 303);
+	const session = cookieOf(joined, SESSION_COOKIE);
+	assert.ok(session);
+	return session;
+}
+
+const FIRST_PASSWORD = "a first password for a provider person";
+
+function addPassword(world: World, session: string | undefined, body: Record<string, unknown> = {}) {
+	return world.post("/owner/provider/password", {
+		newPassword: FIRST_PASSWORD, confirmPassword: FIRST_PASSWORD, signInName: "maya", ...body,
+	}, session);
+}
+
+async function readPerson(world: World, name: string) {
+	const person = (await world.people.list()).find((candidate) => candidate.name === name);
+	assert.ok(person, `${name} exists`);
+	return person;
+}
+
+async function sessionIsLive(cookie: string): Promise<boolean> {
+	return (await getOwnerSessionStore().readSession(sessionHash(cookie), Math.floor(Date.now() / 1000))) !== null;
+}
+
+peopleTest("a-person-with-no-password-adds-one-once-the-provider-confirms-it-is-them", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const otherDevice = cookieOf(await world.providerSignIn("maya"), SESSION_COOKIE);
+	assert.ok(otherDevice);
+	const before = await readPerson(world, "Maya");
+	assert.equal(before.hasVerifier, false);
+	assert.equal(before.signInName, null, "joining through the provider gives no sign-in name");
+
+	// Her page is told, plainly, that she has no password of her own to change.
+	const state = await (await world.get("/owner/password", maya)).json() as { source: string };
+	assert.equal(state.source, "provider");
+	const change = await world.post("/owner/password/change", { currentPassword: "none", newPassword: FIRST_PASSWORD }, maya);
+	assert.equal(change.status, 409);
+	assert.equal(((await change.json()) as { error: { code: string } }).error.code, "owner_password_provider_only");
+
+	// No current password is asked for; the provider is asked for a fresh sign-in instead.
+	const start = await addPassword(world, maya);
+	assert.equal(start.status, 303, await start.clone().text());
+	const asked = new URL(locationOf(start));
+	assert.equal(asked.searchParams.get("prompt"), "login");
+	assert.equal(asked.searchParams.get("max_age"), "0");
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, false, "nothing is written before the provider answers");
+	const attempt = await world.authorize(start, "maya");
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, false);
+
+	const added = await world.get(attempt.callback, `${maya}; ${attempt.browser}`);
+	assert.equal(added.status, 200, await added.clone().text());
+	assert.deepEqual(await added.json(), { added: true });
+	const after = await readPerson(world, "Maya");
+	assert.equal(after.hasVerifier, true);
+	assert.equal(after.signInName, "maya", "the name was written with the password");
+
+	// The same store path as the admin's first-password reset: her other signed-in devices are signed out, this one stays.
+	assert.equal(await sessionIsLive(maya), true, "the browser she did it in stays signed in");
+	assert.equal(await sessionIsLive(otherDevice), false, "her other signed-in devices are signed out");
+	assert.equal(((await (await world.get("/owner/password", maya)).json()) as { source: string }).source, "app");
+	assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), "the password and name sign her in");
+	assert.equal((await world.providerSignIn("maya")).status, 303, "the provider still signs her in");
+})));
+
+peopleTest("adding-a-password-is-refused-when-the-providers-sign-in-is-not-fresh", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	world.fixture.setFault("stale-auth-time");
+	try {
+		const attempt = await world.authorize(await addPassword(world, maya), "maya");
+		const refused = await world.get(attempt.callback, `${maya}; ${attempt.browser}`);
+		assert.equal(refused.status, 400);
+		assert.deepEqual(await refused.json(), { error: { code: "provider_verification_failed" } });
+	} finally {
+		world.fixture.setFault("none");
+	}
+	const person = await readPerson(world, "Maya");
+	assert.equal(person.hasVerifier, false, "an old sign-in is not a confirmation");
+	assert.equal(person.signInName, null);
+	assert.equal(await sessionIsLive(maya), true);
+})));
+
+peopleTest("adding-a-password-is-refused-when-the-provider-confirms-someone-else", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	// Another provider account nobody here uses, then one that belongs to another person.
+	await joinThroughProvider(world, "Alex", "maya-other");
+	for (const account of ["maya-other"] as const) {
+		const attempt = await world.authorize(await addPassword(world, maya), account);
+		const refused = await world.get(attempt.callback, `${maya}; ${attempt.browser}`);
+		assert.equal(refused.status, 403);
+		assert.deepEqual(await refused.json(), { error: { code: "provider_wrong_account" } });
+	}
+	const person = await readPerson(world, "Maya");
+	assert.equal(person.hasVerifier, false, "the other account's sign-in sets nothing");
+	assert.equal(person.signInName, null);
+	assert.equal(await world.people.findBySignInName("maya"), null);
+	assert.equal((await readPerson(world, "Alex")).hasVerifier, false, "nor does it give the other person a password");
+
+	// A person the provider does not know at all is refused the same way.
+	const unknown = await world.authorize(await addPassword(world, maya), "sam");
+	assert.equal((await world.get(unknown.callback, `${maya}; ${unknown.browser}`)).status, 403, "the admin's provider account is not Maya's");
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, false);
+
+	// The right account still works afterwards: a refusal spent that request, not her ability to ask again.
+	const right = await world.authorize(await addPassword(world, maya), "maya");
+	assert.equal((await world.get(right.callback, `${maya}; ${right.browser}`)).status, 200);
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, true);
+})));
+
+peopleTest("an-add-password-request-works-once-and-a-replay-changes-nothing", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const attempt = await world.authorize(await addPassword(world, maya), "maya");
+
+	// Another browser, with no session of hers, cannot finish it; that does not spend it.
+	assert.equal((await world.get(attempt.callback, attempt.browser)).status, 400, "no session, no password");
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, false);
+	assert.equal((await world.get(attempt.callback, `${maya}; ${attempt.browser}`)).status, 400, "the failed try spent the request");
+
+	const second = await world.authorize(await addPassword(world, maya), "maya");
+	assert.equal((await world.get(second.callback, `${maya}; ${second.browser}`)).status, 200);
+	for (const replay of [second, attempt]) {
+		const again = await world.get(replay.callback, `${maya}; ${replay.browser}`);
+		assert.equal(again.status, 400, "a spent state is refused");
+		assert.deepEqual(await again.json(), { error: { code: "invalid_provider_attempt" } });
+	}
+	assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), "the first password is the one that was set");
+
+	// Once she has a password, another request is refused before the provider is asked.
+	const another = await addPassword(world, maya, { newPassword: "a different password, set later", confirmPassword: "a different password, set later" });
+	assert.equal(another.status, 409);
+	assert.deepEqual(await another.json(), { error: { code: "provider_password_unavailable" } });
+})));
+
+peopleTest("an-add-password-request-is-short-lived", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const alex = await joinThroughProvider(world, "Alex", "maya-other");
+	// Both start together, at the same moment.
+	const inTime = await world.authorize(await addPassword(world, maya), "maya");
+	const late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		mock.timers.tick(299 * 1000);
+		assert.equal((await world.get(inTime.callback, `${maya}; ${inTime.browser}`)).status, 200, "a return inside five minutes is accepted");
+		mock.timers.tick(2 * 1000);
+		const tooLate = await world.get(late.callback, `${alex}; ${late.browser}`);
+		assert.equal(tooLate.status, 400, "a return after five minutes is refused");
+		assert.deepEqual(await tooLate.json(), { error: { code: "invalid_provider_attempt" } });
+	} finally {
+		mock.timers.reset();
+	}
+	assert.equal((await readPerson(world, "Maya")).hasVerifier, true);
+	assert.equal((await readPerson(world, "Alex")).hasVerifier, false, "a late return writes nothing");
+	assert.equal((await world.get(late.callback, `${alex}; ${late.browser}`)).status, 400, "and stays spent");
+})));
+
+peopleTest("adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const refuse = async (session: string | undefined, body: Record<string, unknown>, status: number, code: string) => {
+		const response = await addPassword(world, session, body);
+		assert.equal(response.status, status, await response.clone().text());
+		assert.deepEqual(await response.json(), { error: { code } });
+		assert.equal(cookieOf(response, BROWSER_COOKIE), undefined, "the provider was not asked");
+	};
+	await refuse(undefined, {}, 401, "provider_session_required");
+	await refuse(maya, { newPassword: "too short", confirmPassword: "too short" }, 400, "owner_password_too_short");
+	await refuse(maya, { newPassword: "passwordpassword", confirmPassword: "passwordpassword" }, 400, "owner_password_too_common");
+	await refuse(maya, { confirmPassword: "a different one entirely, typed twice" }, 400, "owner_password_mismatch");
+	await refuse(maya, { signInName: "" }, 400, "sign_in_name_invalid");
+	await refuse(maya, { signInName: "no spaces allowed" }, 400, "sign_in_name_invalid");
+	await refuse(maya, { signInName: "sam" }, 409, "sign_in_name_taken");
+
+	// The install's first admin keeps the environment password; a person with a password has one.
+	await refuse(world.admin, {}, 409, "provider_password_unavailable");
+	const created = await world.people.createPerson({
+		isAdmin: false, name: "Jo", signInName: "jo", subjectId: "person_jo_has_password", verifier: await createOwnerPasswordVerifier(FIRST_PASSWORD),
+	});
+	assert.ok(created);
+	await refuse(await signInAs(world.origin, "jo", FIRST_PASSWORD), {}, 409, "provider_password_unavailable");
+	const person = await readPerson(world, "Maya");
+	assert.equal(person.hasVerifier, false);
+	assert.equal(person.signInName, null);
+})));
+
+peopleTest("a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const attempt = await world.authorize(await addPassword(world, maya), "maya");
+	// Someone takes the name while she is at the provider.
+	await world.people.createPerson({
+		isAdmin: false, name: "Mayall", signInName: "maya", subjectId: "person_mayall_takes_it", verifier: await createOwnerPasswordVerifier("another password entirely"),
+	});
+	const refused = await fetch(new URL(attempt.callback, world.origin), {
+		headers: { Cookie: `${maya}; ${attempt.browser}`, Accept: "text/html" }, redirect: "manual",
+	});
+	assert.equal(refused.status, 303);
+	assert.equal(refused.headers.get("Location"), "/settings/sign-in?password=sign_in_name_taken");
+	const person = await readPerson(world, "Maya");
+	assert.equal(person.hasVerifier, false, "the name was taken, so the password was not written either");
+	assert.equal(person.signInName, null);
+	assert.equal(await sessionIsLive(maya), true, "her session is untouched");
+	assert.equal((await world.providerSignIn("maya")).status, 303, "she still signs in through the provider");
+
+	// With a free name it goes through, as both at once.
+	const again = await world.authorize(await addPassword(world, maya, { signInName: "maya.k" }), "maya");
+	const done = await fetch(new URL(again.callback, world.origin), {
+		headers: { Cookie: `${maya}; ${again.browser}`, Accept: "text/html" }, redirect: "manual",
+	});
+	assert.equal(done.headers.get("Location"), "/settings/sign-in?password=added");
+	assert.ok(await signInAs(world.origin, "maya.k", FIRST_PASSWORD));
+})));
+
+peopleTest("turning-the-provider-off-counts-a-person-the-password-page-cannot-find", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people, admin } = world;
+	const sql = async (text: string, params: unknown[]) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	// Ana has a password but no sign-in name, and the install has several people, so the password page cannot find her.
+	const ana = await people.createPerson({
+		isAdmin: false, name: "Ana", signInName: null, subjectId: "person_ana_no_name", verifier: await createOwnerPasswordVerifier(FIRST_PASSWORD),
+	});
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", ana.personId]);
+	assert.ok((await people.count()) > 1);
+	const signIn = (signInName: string) => fetch(new URL("/owner/login", world.origin), {
+		method: "POST", body: JSON.stringify({ signInName, password: FIRST_PASSWORD }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
+	});
+	assert.equal((await signIn("")).status, 401, "with several people the password page asks who is signing in");
+	const config = async () => (await (await world.get("/owner/provider/config", admin)).json()) as {
+		active: { revision: string } | null; providerOnlyPeople: string[];
+	};
+	const before = await config();
+	assert.ok(before.active);
+	assert.deepEqual(before.providerOnlyPeople, ["Ana"], "a password nobody can reach with is no way in");
+	const refused = await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin);
+	assert.equal(refused.status, 409);
+	assert.deepEqual(await refused.json(), { error: { code: "provider_only_people" } });
+
+	// Once the page can find her, she is not left out, and the same rule lets her in.
+	assert.equal(await people.setSignInName(ana.subjectId, "ana"), true);
+	assert.deepEqual((await config()).providerOnlyPeople, []);
+	assert.equal((await signIn("ana")).status, 302);
+	assert.equal((await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin)).status, 204);
+})));
+
 peopleTest("an-admin-who-only-signs-in-with-the-provider-gets-back-in-from-the-server-while-it-is-down", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { people } = world;
 	// The admin joined through the provider and never set a password.

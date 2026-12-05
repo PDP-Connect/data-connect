@@ -25,7 +25,7 @@ export default async function ProviderSettingsPage({
   return (
     <RecordroomShellWithPalette>
       <TaskPage intro="Use a sign-in service your home already uses." title={title} trail={settingsTrail(title)}>
-        <ProviderSettings hasPassword={source !== null} testResult={typeof test === "string" ? test : undefined} />
+        <ProviderSettings hasPassword={source !== null && source !== "provider"} testResult={typeof test === "string" ? test : undefined} />
       </TaskPage>
     </RecordroomShellWithPalette>
   );

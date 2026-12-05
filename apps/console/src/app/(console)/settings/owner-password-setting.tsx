@@ -34,7 +34,7 @@ export function OwnerPasswordSetting({
   credentialRevealPeopleAllowed?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
-  source: OwnerPasswordSource
+  source: Exclude<OwnerPasswordSource, "provider">
 }) {
   const router = useRouter()
   const [currentPassword, setCurrentPassword] = useState("")

@@ -52,7 +52,7 @@ export function RecoveryKeySetting({
 }: {
   exportKit?: typeof exportRecoveryKitAction
   /** "desktop" means DataConnect made the password, so the owner may not know it. */
-  passwordSource?: "app" | "env" | "desktop" | null
+  passwordSource?: "app" | "env" | "desktop" | "provider" | null
   practice?: boolean
   practiceState?: RecoveryPracticeState
   /** Two or more people share the install: the key protects everyone's sign-ins and data, not only the admin's. */

@@ -6,7 +6,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../owner-session-constants.ts";
-import { newPersonId } from "./people-store.ts";
+import { isUniqueViolation, newPersonId } from "./people-store.ts";
 import { createOwnerPasswordVerifier, parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
   isPostgresStorageBackend,
@@ -27,6 +27,13 @@ export async function lockOwnerPasswordVerifierRevision(client: PostgresTransact
  * their password. The revision is a hash of the stored verifier, so a sign-in
  * or approval that started before a password change fails once it changes.
  */
+export class SignInNameTakenError extends Error {
+  constructor() {
+    super("That sign-in name is taken.");
+    this.name = "SignInNameTakenError";
+  }
+}
+
 export interface OwnerPasswordVerifierStore {
   isDurable: () => boolean;
   read: () => Promise<OwnerPasswordVerifier | null>;
@@ -39,7 +46,12 @@ export interface OwnerPasswordVerifierStore {
     keepSessionIdHash?: string | null,
     expectedRevision?: string,
     /** The person has no password yet (they only ever signed in with a provider): give them their first one. */
-    firstPassword?: boolean
+    firstPassword?: boolean,
+    /**
+     * With a first password: the sign-in name the person did not have, written in the same step. A name someone
+     * else holds throws `SignInNameTakenError` and writes nothing, not even the password.
+     */
+    signInName?: string
   ) => Promise<boolean>;
 }
 
@@ -193,7 +205,8 @@ export function createOwnerPasswordVerifierStore(
             .run(newPersonId(), ownerSubjectId, serialized, now).changes === 1
       );
     },
-    async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision, firstPassword = false): Promise<boolean> {
+    async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision, firstPassword = false, signInName): Promise<boolean> {
+      if (signInName !== undefined && !firstPassword) throw new Error("A sign-in name is only given with a first password.");
       const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
@@ -210,11 +223,22 @@ export function createOwnerPasswordVerifierStore(
             ).rows[0];
             if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
           }
-          const update = await client.query(
-            `UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json ${verifierState} RETURNING person_id`,
-            [serialized, subjectId]
-          );
-          if (update.rows.length !== 1) throw new Error(firstPassword ? "That person already has a password." : "App-managed owner password verifier is missing.");
+          // The name is written by the same statement as the password: the name taken, or the person already named
+          // or already holding a password, leaves both unwritten.
+          const update = await client
+            .query(
+              signInName === undefined
+                ? `UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json ${verifierState} RETURNING person_id`
+                : `UPDATE people SET verifier_json = $1, sign_in_name = $3 WHERE subject_id = $2 AND verifier_json IS NULL AND sign_in_name IS NULL RETURNING person_id`,
+              signInName === undefined ? [serialized, subjectId] : [serialized, subjectId, signInName.toLowerCase()]
+            )
+            .catch((error: unknown) => {
+              throw signInName !== undefined && isUniqueViolation(error) ? new SignInNameTakenError() : error;
+            });
+          if (update.rows.length !== 1) {
+            if (firstPassword) return false;
+            throw new Error("App-managed owner password verifier is missing.");
+          }
           await client.query(
             `UPDATE owner_sessions
                 SET revoked_at = $1
@@ -238,10 +262,23 @@ export function createOwnerPasswordVerifierStore(
                 .get<VerifierRow>(subjectId);
               if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
             }
-            const update = database
-              .prepare(`UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json ${verifierState}`)
-              .run(serialized, subjectId);
-            if (update.changes !== 1) throw new Error(firstPassword ? "That person already has a password." : "App-managed owner password verifier is missing.");
+            let update: { changes: number | bigint };
+            try {
+              update =
+                signInName === undefined
+                  ? database
+                      .prepare(`UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json ${verifierState}`)
+                      .run(serialized, subjectId)
+                  : database
+                      .prepare("UPDATE people SET verifier_json = ?, sign_in_name = ? WHERE subject_id = ? AND verifier_json IS NULL AND sign_in_name IS NULL")
+                      .run(serialized, signInName.toLowerCase(), subjectId);
+            } catch (error) {
+              throw signInName !== undefined && isUniqueViolation(error) ? new SignInNameTakenError() : error;
+            }
+            if (update.changes !== 1) {
+              if (firstPassword) return false;
+              throw new Error("App-managed owner password verifier is missing.");
+            }
             database
               .prepare(
                 `UPDATE owner_sessions SET revoked_at = ?

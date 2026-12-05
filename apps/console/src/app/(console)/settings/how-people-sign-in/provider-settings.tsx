@@ -7,7 +7,7 @@ import { type FormEvent, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
-import { useProviderSettings } from "./use-provider-settings.ts";
+import { dependentRefusals, useProviderSettings } from "./use-provider-settings.ts";
 
 export function ProviderSettings({
   hasPassword,
@@ -156,6 +156,7 @@ export function ProviderSettings({
           saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
         />
         {feedback ? <p role="alert">{feedback}</p> : null}
+        {feedback && dependentRefusals.has(feedback) ? <AddPasswordHint /> : null}
         {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
       </form>
     </>
@@ -212,6 +213,16 @@ function loopback(address: string): boolean {
   );
 }
 
+/** Where a password is added: each person adds their own, on their own Password and sign-in page. */
+function AddPasswordHint() {
+  return (
+    <p>
+      A person adds their own password under <a href="/settings/sign-in#owner-password">Password and sign-in</a> in Settings. Or remove them
+      under <a href="/settings/people">People</a>.
+    </p>
+  );
+}
+
 function TurnOff({
   busy,
   label,
@@ -252,6 +263,7 @@ function TurnOff({
             ))}
           </ul>
           <p>Before you turn it off, each of these people needs to add a password or be removed.</p>
+          <AddPasswordHint />
         </>
       ) : (
         <>
@@ -315,6 +327,7 @@ function RegistrationWarning({ activeLabel, people }: { activeLabel: string; peo
             ))}
           </ul>
           <p>Before you change these settings, each of these people needs to add a password or be removed.</p>
+          <AddPasswordHint />
         </>
       ) : (
         <p>Changing the provider address or Client ID can affect how people sign in.</p>

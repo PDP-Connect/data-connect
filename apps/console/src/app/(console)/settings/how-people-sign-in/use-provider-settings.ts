@@ -85,12 +85,15 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ],
   ["provider_test_conflict", "This test sign-in couldn’t be saved. Start a new test."],
 ]);
+const dependentSaveRefusal =
+  "Some people sign in only through the current service. Before you change the provider address or Client ID, each of them needs to add a password or be removed."
+const dependentTurnOffRefusal =
+  "Some people sign in only through this service. Each of them needs to add a password or be removed first."
+/** The refusals that name people with no way in but the service: the page tells the admin where a password is added. */
+export const dependentRefusals: ReadonlySet<string> = new Set([dependentSaveRefusal, dependentTurnOffRefusal])
 const saveProblems: ReadonlyMap<string, string> = new Map([
   ["invalid_provider_config", "Check the provider address, Client ID and name on the button."],
-  [
-    "provider_only_people",
-    "Some people sign in only through the current service. Before you change the provider address or Client ID, each of them needs to add a password or be removed.",
-  ],
+  ["provider_only_people", dependentSaveRefusal],
   ["identity_taken", "This sign-in already belongs to someone else here. Test again with your own sign-in."],
   ["stale", "Test sign-in has expired or the settings changed. Test again before saving."],
   [
@@ -101,10 +104,7 @@ const saveProblems: ReadonlyMap<string, string> = new Map([
 ]);
 
 const turnOffProblems: ReadonlyMap<string, string> = new Map([
-  [
-    "provider_only_people",
-    "Some people sign in only through this service. Each of them needs to add a password or be removed first.",
-  ],
+  ["provider_only_people", dependentTurnOffRefusal],
   ["stale", "The sign-in settings changed. Reload the page and try again."],
   ["provider_link_password_required", "That password didn’t match. Try again."],
   ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],

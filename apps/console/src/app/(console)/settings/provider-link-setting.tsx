@@ -3,35 +3,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react"
-import { z } from "zod"
+import { useState } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
-
-const answer = z.union([
-  z.object({ provider: z.null() }),
-  z.object({
-    provider: z.object({ label: z.string().min(1) }),
-    csrfToken: z.string().min(1),
-    // Both are required: the server leaves them out when nobody is signed in, and a missing answer must not
-    // be read as "not linked" with a password form.
-    linked: z.boolean(),
-    hasPassword: z.boolean(),
-  }),
-])
-
-type Load =
-  | { label: string; csrfToken: string; linked: boolean; hasPassword: boolean }
-  | "none"
-  | "unreadable"
-  | null
+import { READ_DEADLINE_MS, useProviderRead } from "./use-provider-read.ts"
 
 /** Refusals of the typed password: they belong under the password field, which stays open. */
 const PASSWORD_OUTCOMES: ReadonlySet<string> = new Set(["provider_link_password_required", "provider_password_rate_limited"])
-
-/** A read that has not answered by now is treated as unreadable, so the section shows its error and retry. */
-const READ_DEADLINE_MS = 8_000
 
 function outcomeText(outcome: string | undefined, label: string): string | null {
   switch (outcome) {
@@ -71,58 +50,18 @@ export function ProviderLinkSetting({
   outcome?: string | undefined
   readDeadlineMs?: number
 }) {
-  const [load, setLoad] = useState<Load>(null)
-  const [attempt, setAttempt] = useState(0)
+  const { load, retry } = useProviderRead(readDeadlineMs)
   // A refused password sends the person back here: the form they typed it into stays open, and which form
   // it was follows from whether the provider is linked.
   const passwordRefused = outcome !== undefined && PASSWORD_OUTCOMES.has(outcome)
   const [asking, setAsking] = useState(passwordRefused)
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger.
-  useEffect(() => {
-    const request = new AbortController()
-    const giveUp = setTimeout(() => {
-      request.abort()
-      setLoad("unreadable")
-    }, readDeadlineMs)
-    fetch("/owner/provider", { cache: "no-store", credentials: "same-origin", signal: request.signal })
-      .then(async (response) => {
-        const body = response.ok ? answer.safeParse(await response.json().catch(() => null)) : null
-        // A failed read is not "no sign-in service": the person may have one they cannot see right now.
-        if (!body?.success) return setLoad("unreadable")
-        setLoad(
-          body.data.provider === null
-            ? "none"
-            : {
-                label: body.data.provider.label,
-                csrfToken: body.data.csrfToken,
-                linked: body.data.linked,
-                hasPassword: body.data.hasPassword,
-              },
-        )
-      })
-      .catch((cause: unknown) => {
-        if (!(cause instanceof DOMException && cause.name === "AbortError")) setLoad("unreadable")
-      })
-      .finally(() => clearTimeout(giveUp))
-    return () => {
-      clearTimeout(giveUp)
-      request.abort()
-    }
-  }, [attempt, readDeadlineMs])
 
   if (load === null || load === "none") return null
   if (load === "unreadable") {
     return (
       <RowGroup id="provider-link" label="Ways to sign in">
         <p role="alert">Couldn’t check the sign-in service right now.</p>
-        <Button
-          onClick={() => {
-            setLoad(null)
-            setAttempt((current) => current + 1)
-          }}
-          tone="outlined"
-        >
+        <Button onClick={retry} tone="outlined">
           Try again
         </Button>
       </RowGroup>

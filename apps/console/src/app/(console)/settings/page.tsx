@@ -38,7 +38,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
   const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
-    practice ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const : await Promise.all([
+    practice ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet] as const : await Promise.all([
       hasValidLocalOwnerCredentialRevealProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordState(),
