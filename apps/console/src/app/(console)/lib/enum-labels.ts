@@ -70,6 +70,10 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "action-required": "Needs a step",
   missing: "Missing",
   denied: "Not allowed",
+  // Whether a turned-off address is confirmed gone
+  none: "Nothing to clean up",
+  unconfirmed: "Not confirmed",
+  confirmed: "Confirmed",
 });
 
 export function enumLabel(value: unknown): string | null {

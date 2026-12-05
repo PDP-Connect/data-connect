@@ -1037,7 +1037,7 @@ function localCollectorGapToneClass(gaps: NonNullable<DeviceSourceInstance["loca
  * hours. Past the lease the line says the check-in is stale and how old it is,
  * and keeps what the collector last said as clearly-labelled evidence.
  */
-function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
+export function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
   const heartbeat = formatSourceHeartbeat(source);
   const beyondLease = heartbeat.value === "stale";
   return (
@@ -1056,8 +1056,22 @@ function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
       ) : (
         " · never seen"
       )}
-      {beyondLease && source.last_heartbeat_status ? ` · last reported "${source.last_heartbeat_status}"` : ""}
+      {beyondLease ? <LastReported status={source.last_heartbeat_status} /> : null}
     </span>
+  );
+}
+
+/** What the collector last said, once its check-in is stale: its name, or for a value with no name a neutral phrase and the labelled code. */
+function LastReported({ status }: { status: string | null | undefined }) {
+  if (!status) return null;
+  const { code, text } = enumReading(status);
+  return code ? (
+    <>
+      {" · last reported something DataConnect has no name for."}
+      <UnknownValueCode value={status} />
+    </>
+  ) : (
+    ` · last reported “${text}”`
   );
 }
 
