@@ -16,7 +16,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { mock } from "node:test";
-import { closeDb } from "../server/db.ts";
+import { closeDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import {
 	INSTANCE_IDENTITY_FILE,
@@ -150,6 +150,66 @@ test(`${backend}: naming the old fingerprint accepts the new identity; naming an
 
 		// Left set, it changes nothing: the database no longer names the old identity.
 		assert.match(await bootRefused(scratch, first), /PDPP_DATA_DIR/u);
+	});
+});
+
+/**
+ * A server from before the pin kept its identity in the container's own folder (/app/data), under a database
+ * that remembers nothing about it. These two tests follow the upgrade steps in deploy/docker and deploy/railway:
+ * the old file is copied out of the old container and onto the new data folder.
+ */
+async function seedPrePinInstall(scratch: string): Promise<{ legacy: string; legacyFingerprint: string }> {
+	const legacy = join(scratch, "app-data");
+	await (await boot(scratch, legacy)).close();
+	const legacyFingerprint = fingerprintOf(legacy);
+	// The database as an older server left it: no fingerprint recorded.
+	await sqlAllAfterBoot(scratch, "UPDATE people_install_state SET instance_identity_fingerprint = NULL WHERE singleton = 1 RETURNING singleton");
+	return { legacy, legacyFingerprint };
+}
+
+/** Run one statement on the scratch database while no server is running. */
+async function sqlAllAfterBoot(scratch: string, sql: string): Promise<void> {
+	if (postgresUrl) {
+		await initPostgresStorage({ backend: "postgres", databaseUrl: postgresUrl });
+		await sqlAll(sql);
+		await closePostgresStorage();
+		return;
+	}
+	initDb(join(scratch, "pin.sqlite"));
+	await sqlAll(sql);
+	closeDb();
+}
+
+test(`${backend}: upgrade, file copied onto the new volume before the new image starts: the old identity is kept`, async () => {
+	await withScratch(async (scratch) => {
+		const { legacy, legacyFingerprint } = await seedPrePinInstall(scratch);
+		const volume = join(scratch, "var-lib-pdpp");
+		fs.mkdirSync(volume, { mode: 0o700 });
+		fs.copyFileSync(join(legacy, INSTANCE_IDENTITY_FILE), join(volume, INSTANCE_IDENTITY_FILE));
+		const started = await boot(scratch, volume);
+		assert.equal(await readInstanceIdentityPin(), legacyFingerprint, "links made under the old identity still verify");
+		await started.close();
+	});
+});
+
+test(`${backend}: upgrade, new image started first: the old file is put back by naming the identity the database holds`, async () => {
+	await withScratch(async (scratch) => {
+		const { legacy, legacyFingerprint } = await seedPrePinInstall(scratch);
+		const volume = join(scratch, "var-lib-pdpp");
+		await (await boot(scratch, volume)).close(); // the new image's first start: a new identity, now recorded
+		const fresh = fingerprintOf(volume);
+		assert.notEqual(fresh, legacyFingerprint);
+		fs.copyFileSync(join(legacy, INSTANCE_IDENTITY_FILE), join(volume, INSTANCE_IDENTITY_FILE));
+		const refused = await bootRefused(scratch, volume);
+		assert.match(refused, /PDPP_DATA_DIR/u);
+		assert.ok(refused.includes(`${ACCEPT_NEW_IDENTITY_ENV}=${fresh}`), "the message names exactly what to set");
+		process.env[ACCEPT_NEW_IDENTITY_ENV] = fresh;
+		await (await boot(scratch, volume)).close();
+		delete process.env[ACCEPT_NEW_IDENTITY_ENV];
+		assert.equal(fingerprintOf(volume), legacyFingerprint);
+		const again = await boot(scratch, volume); // and it keeps starting with the variable unset
+		assert.equal(await readInstanceIdentityPin(), legacyFingerprint);
+		await again.close();
 	});
 });
 
