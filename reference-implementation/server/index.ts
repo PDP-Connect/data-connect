@@ -646,6 +646,9 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
+import { createPairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
+import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -3763,6 +3766,29 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
     });
   }
   return manifest;
+}
+
+/**
+ * The source an instance's connector declares, the fact the binding producer and the instance authority record
+ * read. A configured native source declares for its own storage connector; every other connector declares through
+ * its registered manifest.
+ */
+async function declaredSourceForConnector(
+  connectorId: string,
+  nativeManifest: Record<string, unknown> | null | undefined
+): Promise<{ declarationVersion: string; sourceId: string } | null> {
+  const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
+  const manifest =
+    native?.storage_binding?.connector_id === connectorId
+      ? nativeManifest
+      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+  const declaration = (manifest?.source_declaration ?? null) as {
+    declaration_version?: unknown;
+    source?: { id?: unknown };
+  } | null;
+  return typeof declaration?.source?.id === "string" && typeof declaration.declaration_version === "string"
+    ? { declarationVersion: declaration.declaration_version, sourceId: declaration.source.id }
+    : null;
 }
 
 // Keyed by the current setup binding kind; each builder returns the durable
@@ -9251,6 +9277,29 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
+  const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
+  const pairwiseBindingProducer = createPairwiseBindingProducer({
+    context: pairwiseIdentity,
+    declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
+    listAllInstances: async () => {
+      const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
+      const rows = isPostgresStorageBackend()
+        ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
+        : getDb().prepare(sql).all<{ owner_subject_id: string }>();
+      const store = createRequestConnectorInstanceStore();
+      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
+    },
+    listOwnerInstances: async (token) =>
+      await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
+  }, {
+    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
+      logger.error?.(
+        { connectorId, connectorInstanceId, err },
+        "pairwise bindings: could not record one instance's authority at boot; the others went on"
+      );
+    },
+  });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -9341,6 +9390,23 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
+  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
+  // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
+  // keeps serving exactly as before.
+  try {
+    await startPairwiseAfterListen({
+      backfill: () => pairwiseBindingProducer.backfill(),
+      context: pairwiseIdentity,
+      resolveIssuer: async () =>
+        configuredAsIssuer ||
+        (await readPairwiseDeploymentIssuer()) ||
+        configuredAsPublicUrl ||
+        `http://localhost:${asPort}`,
+    });
+  } catch (err) {
+    logger.error?.({ err }, "pairwise identity: preparation failed; token checks and reads are unaffected");
+  }
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
