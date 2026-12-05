@@ -67,8 +67,10 @@ export function RefreshConnect({
         .catch((error) => { if (error instanceof SignedOutError && generation === current) setOutcomeSignedOut(true); });
     };
     load();
-    window.addEventListener("pageshow", load);
-    return () => { generation++; window.removeEventListener("pageshow", load); };
+    // A first load also fires pageshow; only a history restore needs a fresh read.
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) load(); };
+    window.addEventListener("pageshow", restored);
+    return () => { generation++; window.removeEventListener("pageshow", restored); };
   }, [requestId, statusRefresh]);
   const outcomeClientId = outcome?.state === "approved" ? outcome.clientId : null;
   const outcomeApp = outcomeClientId
