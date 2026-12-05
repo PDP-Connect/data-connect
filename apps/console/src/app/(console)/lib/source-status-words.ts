@@ -378,8 +378,9 @@ function lifecycleRow(
       tone: "attention",
       action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
     } satisfies Omit<MatchedStatus, "stop">;
-    // The server's required action for the owner stands whatever the newest run did, so a finished sync keeps the step.
-    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", true) : row;
+    // A finished sync keeps the owner's step only on concrete, current evidence: the server's own required action. A stale
+    // needs_owner resolver with no required action proves no step, so it reads as synced and is not under Needs you.
+    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", Boolean(requiredAction)) : row;
   }
   if (resolver === "setup_in_progress") {
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };

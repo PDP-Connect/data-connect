@@ -83,6 +83,8 @@ export type RunHandleStatus =
   | "leased"
   | "released"
   | "starting_surface"
+  /** The server could not tell whether the run finished (an older run whose end event names no connection). */
+  | "unknown"
   | "surface_failed"
   | "waiting_for_browser_surface";
 
@@ -182,6 +184,7 @@ const CONTROLLER_RUN_STATUSES = new Set([
   "released",
   "starting_surface",
   "surface_failed",
+  "unknown",
   "waiting_for_browser_surface",
 ]);
 
