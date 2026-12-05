@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { SignedOutError, assertOwnerResponse } from "../lib/owner-fetch.ts";
 import { isConnectRequestId } from "../lib/connect-request-id.ts";
+import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
 import { ConnectView } from "./connect-page.tsx";
 import { connectedRecordKinds } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
@@ -39,6 +40,7 @@ export function RefreshConnect({
   practice = false,
   remoteAccess,
   desktop = false,
+  zone = 0,
   openPasswordWindow = passwordWindowUnavailable,
 }: {
   initial: ConnectModel;
@@ -47,6 +49,8 @@ export function RefreshConnect({
   practice?: boolean;
   remoteAccess?: ReactNode;
   desktop?: boolean;
+  /** The person's zone as the server read it. */
+  zone?: ViewerTimeZone;
   openPasswordWindow?: () => Promise<{ ok: true } | { ok: false; message: string }>;
 }) {
   const passwordGate = usePasswordGate(desktop, openPasswordWindow);
@@ -77,12 +81,12 @@ export function RefreshConnect({
     ? model.apps.find((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
     : undefined;
   if (!practice && outcome?.state === "approved" && outcomeApp?.grantIds.length) {
-    return <LiveConnectRead model={model} grantIds={outcomeApp.grantIds} appId={appId} outcome={outcome} />;
+    return <LiveConnectRead model={model} grantIds={outcomeApp.grantIds} appId={appId} outcome={outcome} zone={zone} />;
   }
   if (!outcome && !practice && model.approvedGrantIds?.length) {
-    return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} />;
+    return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} zone={zone} />;
   }
-  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={remoteAccess} passwordGate={desktop ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} zone={zone} remoteAccess={remoteAccess} passwordGate={desktop ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
 }
 
 /** An approved request's questions come only from its own reading app: a fresh load has no wait list, and another app's kinds are not this request's. */
@@ -93,7 +97,7 @@ export function outcomeHeldKinds(model: Pick<ConnectModel, "apps" | "heldKinds" 
   return app ? connectedRecordKinds([app], model.heldSources) : [];
 }
 
-function LiveConnectRead({ model, grantIds, appId, outcome }: { model: ConnectModel; grantIds: string[]; appId?: string; outcome?: ConnectOutcome }) {
+function LiveConnectRead({ model, grantIds, appId, outcome, zone }: { model: ConnectModel; grantIds: string[]; appId?: string; outcome?: ConnectOutcome; zone: ViewerTimeZone }) {
   const read = useConnectRead(grantIds);
-  return <ConnectView {...model} heldKinds={outcomeHeldKinds(model, outcome ?? null)} appId={appId} latestRead={read.data} latestReadFailed={read.isError} outcome={outcome} />;
+  return <ConnectView {...model} heldKinds={outcomeHeldKinds(model, outcome ?? null)} appId={appId} latestRead={read.data} latestReadFailed={read.isError} outcome={outcome} zone={zone} />;
 }

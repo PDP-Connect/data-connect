@@ -8,7 +8,8 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import { RecordRow } from "../components/record-row.tsx";
 import { exploreRecordRow, exploreRecordTime, exploreRecordTitle } from "./explore-presentation.ts";
 import { madeDate } from "../deployment/tokens/token-model.ts";
-import { personDate, personDay } from "../history/day-cut.ts";
+import { dayLabel, personDate, personDay } from "../history/day-cut.ts";
+import { ViewerZoneRecordRows } from "../components/viewer-zone-record-rows.tsx";
 import { ConnectionConfirmation } from "../sources/[connector]/connection-confirmation.tsx";
 import { recordDateLabel } from "../sources/[connector]/source-dates.ts";
 
@@ -112,4 +113,26 @@ test("a confirmed-on date in the technical details is the person's day", () => {
   // A date written without a time is a day already: it never moves.
   assert.match(html, /3 Apr 2021/);
   assert.equal(personDate("2021-04-03", LOS_ANGELES), "3 Apr 2021");
+});
+
+test("'Yesterday' is the calendar day before today, also just after a clock change", () => {
+  // 00:30 on Monday 9 Mar 2026 in Los Angeles, the morning after the spring change (a 23-hour Sunday).
+  const justAfterMidnight = Date.parse("2026-03-09T07:30:00Z");
+  assert.equal(personDay(justAfterMidnight, LOS_ANGELES), "2026-03-09");
+  assert.equal(dayLabel("2026-03-09", LOS_ANGELES, justAfterMidnight), "Today");
+  assert.equal(dayLabel("2026-03-08", LOS_ANGELES, justAfterMidnight), "Yesterday");
+  assert.notEqual(dayLabel("2026-03-07", LOS_ANGELES, justAfterMidnight), "Yesterday");
+  // The same on the autumn change (a 25-hour Sunday): 00:30 on Monday 2 Nov 2026.
+  const autumn = Date.parse("2026-11-02T08:30:00Z");
+  assert.equal(dayLabel("2026-11-01", LOS_ANGELES, autumn), "Yesterday");
+  assert.equal(dayLabel("2026-10-31", LOS_ANGELES, autumn), "Sat 31 Oct");
+});
+
+test("the first paint of the read-record rows is on the day the server used, not UTC", () => {
+  // A render on the server has no browser: it shows the zone it was handed.
+  const rows = (zone: string | number) =>
+    renderToStaticMarkup(React.createElement(ViewerZoneRecordRows, { now: NOW, records: [entry(SAVED)], zone }));
+  assert.match(rows(LOS_ANGELES), />Thread from Dec 4, 2026</);
+  assert.doesNotMatch(rows(LOS_ANGELES), /Dec 5, 2026/);
+  assert.match(rows("UTC"), />Thread from Dec 5, 2026</);
 });

@@ -39,7 +39,7 @@
 import { readKindTotal } from "./explore-kind-total.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
-import { readPersonOffset } from "../history/server-day.ts";
+import { readPersonOffset, readPersonZone } from "../history/server-day.ts";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { assembleExplorerData } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -170,7 +170,7 @@ export default async function RecordsExplorerPage({
             summaryTotal: (connection) => connection.stream_records?.find((row) => row.stream === onlyStream)?.record_count,
           })
         : null;
-    const dayOffset = await readPersonOffset();
+    const [dayOffset, dayZone] = await Promise.all([readPersonOffset(), readPersonZone()]);
     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
@@ -198,6 +198,7 @@ export default async function RecordsExplorerPage({
               connectorIcons={connectorIcons}
               data={data}
               dayOffset={dayOffset}
+              dayZone={dayZone}
               explorePath={dashboardRoutes.section.explore}
               kindTotal={kindTotal}
               order={order}

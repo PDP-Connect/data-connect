@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
+import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
 import { AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
 import { ViewerZoneRecordRows } from "../components/viewer-zone-record-rows.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
@@ -40,6 +41,7 @@ export function ConnectView({
   remoteAccess,
   serverAddress,
   waited = [],
+  zone = 0,
   outcome,
   onStartAgain,
   passwordGate,
@@ -56,6 +58,8 @@ export function ConnectView({
   remoteAccess?: ReactNode;
   serverAddress: ServerAddress;
   waited?: string[];
+  /** The person's zone as the server read it, for the first paint of the dated rows. */
+  zone?: ViewerTimeZone;
   onStartAgain?: () => void;
   passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
@@ -171,7 +175,7 @@ export function ConnectView({
         {records.length ? (
           <div>
             <RowGroup>
-              <ViewerZoneRecordRows records={records} now={latestRead.now} />
+              <ViewerZoneRecordRows records={records} now={latestRead.now} zone={zone} />
             </RowGroup>
             {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
           </div>

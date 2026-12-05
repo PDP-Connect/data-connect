@@ -219,14 +219,14 @@ function monthDayLabel(ms: number, timeZone: string): string {
 }
 
 /** Whether `since` is a relative-preset `since` whose end is "now" (a sliding window). */
-function matchSlidingPreset(since: string, nowMs: number): string | null {
-  if (since === sinceForRange("today", nowMs)) {
+function matchSlidingPreset(since: string, nowMs: number, timeZone: string): string | null {
+  if (since === sinceForRange("today", nowMs, timeZone)) {
     return "Today";
   }
-  if (since === sinceForRange("7d", nowMs)) {
+  if (since === sinceForRange("7d", nowMs, timeZone)) {
     return "Last 7 days";
   }
-  if (since === sinceForRange("30d", nowMs)) {
+  if (since === sinceForRange("30d", nowMs, timeZone)) {
     return "Last 30 days";
   }
   return null;
@@ -266,7 +266,7 @@ export function dateChipLabel(
     return `Until ${monthDayLabel(inclusiveEndMs, timeZone)}`;
   }
   // Since-only: a sliding preset reads by its rolling name; otherwise it is growing.
-  const preset = matchSlidingPreset(since, now);
+  const preset = matchSlidingPreset(since, now, timeZone);
   if (preset) {
     return preset;
   }

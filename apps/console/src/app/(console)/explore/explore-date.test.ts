@@ -23,8 +23,8 @@ test("dateChipLabel: sliding presets read by their rolling name (end = now)", ()
 
 test("dateChipLabel: growing (since-only, not a preset) → Since <month day>", () => {
   // An anchored start that is not one of the rolling presets is still growing to now.
-  const { since } = resolveCustomRange("2026-06-12", "", DAY_TZ);
-  assert.equal(dateChipLabel(since, "", NOW_MS), "Since Jun 12");
+  const { since } = resolveCustomRange("2026-06-10", "", DAY_TZ);
+  assert.equal(dateChipLabel(since, "", NOW_MS), "Since Jun 10");
 });
 
 test("dateChipLabel: fixed window (both set) → <start> – <inclusive end>", () => {

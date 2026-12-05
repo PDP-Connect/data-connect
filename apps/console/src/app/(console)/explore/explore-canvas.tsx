@@ -39,6 +39,7 @@
  */
 "use client";
 
+import { zoneName } from "../history/day-cut.ts";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
@@ -247,8 +248,11 @@ function unionIds(a: readonly string[], b: readonly string[]): string[] {
  * hard-clear `until`, or the custom range could never be set (the old defect). Pure +
  * module-scope so the one date writer is testable and the component body stays small.
  */
-function rangeNav(range: ExploreRange | { since: string; until: string }): { since: string; until: string } {
-  return typeof range === "string" ? { since: sinceForRange(range), until: "" } : range;
+function rangeNav(
+  range: ExploreRange | { since: string; until: string },
+  timeZone: string
+): { since: string; until: string } {
+  return typeof range === "string" ? { since: sinceForRange(range, Date.now(), timeZone), until: "" } : range;
 }
 
 /** The URL-state a date-operator normalization needs to rebuild the canonical href. */
@@ -262,6 +266,8 @@ interface DateNormalizeState {
   selectedConnectionIds: readonly string[];
   selectedStreams: readonly string[];
   since: string;
+  /** The viewer's zone: a typed date is a day on its calendar. */
+  timeZone: string;
   until: string;
 }
 
@@ -281,7 +287,7 @@ function dateNormalizedHref(explorePath: string, state: DateNormalizeState): str
   if (dateLift.after === null && dateLift.before === null) {
     return null;
   }
-  const dateNav = dateNavFromLift(dateLift.after, dateLift.before);
+  const dateNav = dateNavFromLift(dateLift.after, dateLift.before, state.timeZone);
   return withOrderSuffix(
     buildHref(explorePath, {
       connectionIds: state.selectedConnectionIds,
@@ -389,6 +395,8 @@ interface ExploreCanvasProps {
   kindTotal?: Promise<number | null> | null;
   /** Minutes east of UTC: the viewer's day cut, the same value Home reads from the day cookie. */
   dayOffset?: number;
+  /** The zone the server cut days in (the declared zone, else the offset): the first paint uses it, so nothing flashes. */
+  dayZone?: ViewerTimeZone;
   /** Display sort order (newest|oldest) read from the URL by the page. */
   order?: SortOrder;
   /**
@@ -1201,9 +1209,11 @@ function DateChip({
   onPreset,
   onApplyCustom,
   onClear,
+  timeZone,
   initiallyOpen = false,
 }: {
   initiallyOpen?: boolean;
+  timeZone: string;
   label: string;
   isActive: boolean;
   activeRange: ExploreRange | "custom";
@@ -1250,7 +1260,7 @@ function DateChip({
   }, [open]);
 
   const applyCustom = () => {
-    onApplyCustom(resolveCustomRange(from, to));
+    onApplyCustom(resolveCustomRange(from, to, timeZone));
     setOpen(false);
   };
   // Apply is a no-op when Custom is empty (both endpoints blank); guard so the
@@ -1366,6 +1376,7 @@ function FeedControls({
   dateLabel,
   dateIsActive,
   customInputs,
+  timeZone,
   connectionCounts,
   streamCounts,
   currentViewHref,
@@ -1401,6 +1412,7 @@ function FeedControls({
   dateLabel: string;
   dateIsActive: boolean;
   customInputs: { from: string; to: string };
+  timeZone: string;
   connectionCounts: ReadonlyMap<string, number>;
   streamCounts: ReadonlyMap<string, number>;
   currentViewHref: string;
@@ -1470,6 +1482,7 @@ function FeedControls({
             onApplyCustom={onSetRange}
             onClear={onClearRange}
             onPreset={onSetRange}
+            timeZone={timeZone}
           />
           {dataSourcesControl}
         </div>
@@ -2318,6 +2331,7 @@ function FeedBody({
   connectorIcons,
   data,
   dayOffset,
+  dayZone,
   demoState,
   visibleFeed,
   chips,
@@ -2341,6 +2355,8 @@ function FeedBody({
   data: RecordsExplorerData;
   /** Minutes east of UTC; the day cut Home uses. */
   dayOffset: number;
+  /** The zone the server cut days in; the first paint uses it. */
+  dayZone: ViewerTimeZone;
   demoState?: ExploreCanvasProps["demoState"];
   /** The CLIENT-FILTERED feed (server slice narrowed by Explore-only operators). */
   visibleFeed: readonly ExplorerFeedEntry[];
@@ -2376,7 +2392,7 @@ function FeedBody({
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
   const now = useExploreNow();
-  const zone = useViewerTimeZone(dayOffset);
+  const zone = useViewerTimeZone(dayZone);
   const past = useMemo(
     () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone) : groupFeedWithBursts([...visibleFeed], now, zone)),
     [kindChosen, now, visibleFeed, zone]
@@ -2663,6 +2679,7 @@ export function ExploreCanvas({
   demoOpen,
   demoState,
   dayOffset = 0,
+  dayZone = dayOffset,
   explorePath,
   kindTotal = null,
   order = "newest",
@@ -2686,8 +2703,16 @@ export function ExploreCanvas({
   // or null when suppressed: no source / search / relevance_bounded / no targets) WITHOUT
   // awaiting the call, and we load the band here post-mount (Linear/Vercel "list
   // instant, chart fills in"). Chart loading does not dim or block the feed.
-  const bucketRequestKey = data.bucketRequest ? JSON.stringify(data.bucketRequest) : null;
-  const chartLoad = useChartLoadState(bucketRequestKey, data.bucketRequest, loadExploreBuckets);
+  // The bars are counted in the viewer's zone, so the zone is part of the request and of its key:
+  // a changed zone loads a new series instead of showing one cut on another calendar.
+  const zone = useViewerTimeZone(dayZone);
+  const timeZone = zoneName(zone);
+  const bucketRequest = useMemo(
+    () => (data.bucketRequest ? { ...data.bucketRequest, timeZone } : null),
+    [data.bucketRequest, timeZone]
+  );
+  const bucketRequestKey = bucketRequest ? JSON.stringify(bucketRequest) : null;
+  const chartLoad = useChartLoadState(bucketRequestKey, bucketRequest, loadExploreBuckets);
   const bucketSeries = demoState !== undefined ? data.bucketSeries : chartLoad.status === "loaded" ? chartLoad.series : null;
   const bucketBandPending = demoState === undefined && (chartLoad.status === "pending" || chartLoad.status === "slow");
 
@@ -2759,6 +2784,7 @@ export function ExploreCanvas({
       selectedConnectionIds: data.selectedConnectionIds,
       selectedStreams: data.selectedStreams,
       since: data.since,
+      timeZone,
       until: data.until,
     });
     if (href !== null) {
@@ -3013,7 +3039,7 @@ export function ExploreCanvas({
     const dateLift = liftDateTokens(draft);
     // Resolve the typed date endpoints into the canonical (since, until) nav delta
     // (one tested module-scope helper; only typed endpoints override, last-write-wins).
-    const dateNav = dateNavFromLift(dateLift.after, dateLift.before);
+    const dateNav = dateNavFromLift(dateLift.after, dateLift.before, timeZone);
     // Then lift con:/-con:/stream:/-stream: operators OUT of the (date-stripped) free text
     // and INTO the facet include/exclude state, so the TYPED operator produces the SAME
     // canonical query as the chip (the recent-lens feed scopes by facet params, not by a
@@ -3045,8 +3071,8 @@ export function ExploreCanvas({
   // into honest local-day ISO boundaries) — it must NOT hard-clear `until`, or the
   // custom range could never be set (the old bug).
   const setRange = useCallback(
-    (range: ExploreRange | { since: string; until: string }) => navigate(rangeNav(range)),
-    [navigate]
+    (range: ExploreRange | { since: string; until: string }) => navigate(rangeNav(range, timeZone)),
+    [navigate, timeZone]
   );
 
   // The Date chip's × — clear the window back to "Any time" (drop since + until).
@@ -3151,10 +3177,16 @@ export function ExploreCanvas({
   );
 
   // The ONE honest Date-chip phrase, derived purely from the canonical (since, until).
-  const dateLabel = useMemo(() => dateChipLabel(data.since, data.until), [data.since, data.until]);
+  const dateLabel = useMemo(
+    () => dateChipLabel(data.since, data.until, Date.now(), timeZone),
+    [data.since, data.until, timeZone]
+  );
   // Reflect the canonical window back into the Custom From/To inputs (resolved range
   // always visible; survives reload) — Primer's "never hide the resolved range" lesson.
-  const customInputs = useMemo(() => customRangeInputs(data.since, data.until), [data.since, data.until]);
+  const customInputs = useMemo(
+    () => customRangeInputs(data.since, data.until, timeZone),
+    [data.since, data.until, timeZone]
+  );
   // A window is active iff the chip is not the resting "Any time" — one source of truth
   // for both the phrase and the active treatment / × affordance.
   const dateIsActive = dateLabel !== ANY_TIME_LABEL;
@@ -3187,7 +3219,7 @@ export function ExploreCanvas({
 
   // Active facet-filter count powers the collapsed mobile "Filters (N)" label.
   // Includes BOTH include and exclude selections (both are active scope).
-  const activeRange = activeRangeKey({ since: data.since, until: data.until });
+  const activeRange = activeRangeKey({ since: data.since, until: data.until }, Date.now(), timeZone);
   const currentViewHref = useMemo(
     () =>
       buildCurrentViewHref(explorePath, order, {
@@ -3434,6 +3466,7 @@ export function ExploreCanvas({
           fullListHref={fullListHref}
           fullListScopeNote={fullListScopeNote}
           customInputs={customInputs}
+          timeZone={timeZone}
           dateIsActive={dateIsActive}
           dateLabel={dateLabel}
           draft={draft}
@@ -3502,6 +3535,7 @@ export function ExploreCanvas({
             onSelectRange={setRange}
             series={bucketSeries}
             since={data.since}
+            timeZone={timeZone}
             until={data.until}
           />
         ) : null}
@@ -3514,6 +3548,7 @@ export function ExploreCanvas({
           chipsPresent={chips.length > 0}
           connectorIcons={connectorIcons}
           dayOffset={dayOffset}
+          dayZone={zone}
           data={data}
           demoState={demoState}
           expandedBursts={expandedBursts}

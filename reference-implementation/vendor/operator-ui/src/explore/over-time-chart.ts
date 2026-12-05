@@ -34,6 +34,7 @@
  */
 
 import type { SetDescriptor } from "./set-descriptor.ts";
+import { startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-day.ts";
 
 /**
  * The timezone the chart buckets in. UTC, to MATCH the live feed's day-grouping
@@ -43,6 +44,10 @@ import type { SetDescriptor } from "./set-descriptor.ts";
  * `date_trunc` day key equals the feed's. Changing the feed's grouping tz
  * REQUIRES changing this constant in lockstep (the design's "they must match"
  * invariant). See design §4.3.
+ *
+ * It is now only the DEFAULT zone of the pure helpers here: the console passes the
+ * viewer's own zone to the bucket query, the labels and the brush, because the feed
+ * groups days in the viewer's zone and every day boundary the person sees must agree.
  */
 export const BUCKET_TIME_ZONE = "UTC";
 
@@ -334,11 +339,13 @@ function emptyBucketAt(startMs: number, granularity: BucketGranularity): Bucket 
 
 /**
  * Map a contiguous run of selected buckets to the canonical `(since, until)`
- * pair, inclusive of the whole edge buckets (UTC):
- *   since = 00:00:00.000Z of the first bucket's start day
- *   until = 23:59:59.999Z of the last bucket's LAST day
- * so the window includes every record the bars count (no off-by-one boundary lie).
- * Returns empty strings for an empty selection (clears the filter).
+ * pair, as instants — the same shape the Date chip writes (`resolveCustomRange`):
+ *   since = the first bucket's start instant (inclusive)
+ *   until = the last bucket's end instant (exclusive)
+ * A bucket's bounds come from the server, which cut them on the person's calendar,
+ * so the window holds exactly the records the bars count whatever the zone (no
+ * off-by-one boundary lie). Returns empty strings for an empty selection (clears
+ * the filter).
  */
 export function barsToRange(selected: readonly Bucket[]): { since: string; until: string } {
   if (selected.length === 0) {
@@ -347,14 +354,7 @@ export function barsToRange(selected: readonly Bucket[]): { since: string; until
   const sorted = [...selected].sort((a, b) => a.startMs - b.startMs);
   const first = sorted[0] as Bucket;
   const last = sorted.at(-1) as Bucket;
-  // `since`: the calendar day of the first bucket's start (00:00:00 UTC).
-  const since = iso10(first.startMs);
-  // `until`: the LAST calendar day fully inside the last bucket = the day before
-  // the bucket's exclusive end. (For a day bucket this is the bucket's own day;
-  // for week/month it is the bucket's final day.) The Date chip / server treat
-  // `until` as inclusive-through-23:59:59.999 of that local day.
-  const until = iso10(last.endMs - 1);
-  return { since, until };
+  return { since: new Date(first.startMs).toISOString(), until: new Date(last.endMs).toISOString() };
 }
 
 /**
@@ -367,16 +367,21 @@ export function barsToRange(selected: readonly Bucket[]): { since: string; until
  *
  * Empty `since` AND empty `until` → no selection (the resting full-extent view).
  */
-export function rangeToSelectedBars(since: string, until: string, buckets: readonly Bucket[]): readonly number[] {
+export function rangeToSelectedBars(
+  since: string,
+  until: string,
+  buckets: readonly Bucket[],
+  timeZone: string = BUCKET_TIME_ZONE
+): readonly number[] {
   const hasSince = typeof since === "string" && since.length > 0;
   const hasUntil = typeof until === "string" && until.length > 0;
   if (!(hasSince || hasUntil)) {
     return [];
   }
-  // `since` is inclusive from 00:00:00.000 of its day; `until` is inclusive
-  // through 23:59:59.999 of its day. Build the window in UTC ms.
-  const sinceMs = hasSince ? startOfDayMs(since) : Number.NEGATIVE_INFINITY;
-  const untilMs = hasUntil ? endOfDayMs(until) : Number.POSITIVE_INFINITY;
+  // A bound with a time is an instant (`until` exclusive, as the chip and `barsToRange` write it); a bare
+  // date is a calendar day in `timeZone`, whole.
+  const sinceMs = hasSince ? sinceInstantMs(since, timeZone) : Number.NEGATIVE_INFINITY;
+  const untilMs = hasUntil ? untilInclusiveMs(until, timeZone) : Number.POSITIVE_INFINITY;
   const out: number[] = [];
   for (let i = 0; i < buckets.length; i += 1) {
     const b = buckets[i] as Bucket;
@@ -389,16 +394,16 @@ export function rangeToSelectedBars(since: string, until: string, buckets: reado
   return out;
 }
 
-function startOfDayMs(isoDate: string): number {
-  // Accept either `yyyy-mm-dd` or a full ISO; normalize to the UTC day start.
-  const day = isoDate.slice(0, 10);
-  const ms = Date.parse(`${day}T00:00:00.000Z`);
+const BARE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function sinceInstantMs(since: string, timeZone: string): number {
+  const ms = BARE_DAY.test(since) ? startOfZoneDayMs(since, timeZone) : Date.parse(since);
   return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
 }
 
-function endOfDayMs(isoDate: string): number {
-  const day = isoDate.slice(0, 10);
-  const ms = Date.parse(`${day}T23:59:59.999Z`);
+/** The last millisecond the window includes: an instant `until` is exclusive, a bare day runs through its end. */
+function untilInclusiveMs(until: string, timeZone: string): number {
+  const ms = BARE_DAY.test(until) ? startOfNextZoneDayMs(until, timeZone) - 1 : Date.parse(until) - 1;
   return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
 }
 
@@ -472,50 +477,56 @@ export function chartCaption(_kind: SetDescriptor["kind"], granularity: BucketGr
   return `Records over time · ${GRANULARITY_LABEL[granularity]}`;
 }
 
-/** Human bucket label for a tooltip / aria-label (e.g. "Mon, May 3, 2026" or the hour). */
-const TOOLTIP_DAY_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: BUCKET_TIME_ZONE,
-  weekday: "short",
-  year: "numeric",
-});
-const TOOLTIP_MONTH_FMT = new Intl.DateTimeFormat("en-US", {
-  month: "long",
-  timeZone: BUCKET_TIME_ZONE,
-  year: "numeric",
-});
-const TOOLTIP_HOUR_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  hour: "numeric",
-  month: "short",
-  timeZone: BUCKET_TIME_ZONE,
-});
-/** Just the 4-digit calendar year (e.g. "2019") for a year bucket. */
-const TOOLTIP_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
-  timeZone: BUCKET_TIME_ZONE,
-  year: "numeric",
-});
+/** Human bucket label for a tooltip / aria-label (e.g. "Mon, May 3, 2026" or the hour), in the person's zone. */
+interface LabelFormats {
+  day: Intl.DateTimeFormat;
+  hour: Intl.DateTimeFormat;
+  month: Intl.DateTimeFormat;
+  monthNumber: Intl.DateTimeFormat;
+  year: Intl.DateTimeFormat;
+}
+
+const LABEL_FORMATS = new Map<string, LabelFormats>();
+
+function labelFormats(timeZone: string): LabelFormats {
+  let formats = LABEL_FORMATS.get(timeZone);
+  if (!formats) {
+    formats = {
+      day: new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone, weekday: "short", year: "numeric" }),
+      hour: new Intl.DateTimeFormat("en-US", { day: "numeric", hour: "numeric", month: "short", timeZone }),
+      month: new Intl.DateTimeFormat("en-US", { month: "long", timeZone, year: "numeric" }),
+      monthNumber: new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone }),
+      year: new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" }),
+    };
+    LABEL_FORMATS.set(timeZone, formats);
+  }
+  return formats;
+}
 
 /** Human label for a bucket, by granularity. Used in tooltip + per-bar aria-label. */
-export function bucketLabel(bucket: Bucket, granularity: BucketGranularity): string {
+export function bucketLabel(
+  bucket: Bucket,
+  granularity: BucketGranularity,
+  timeZone: string = BUCKET_TIME_ZONE
+): string {
   const at = new Date(bucket.startMs);
+  const formats = labelFormats(timeZone);
   switch (granularity) {
     case "hour":
-      return TOOLTIP_HOUR_FMT.format(at);
+      return formats.hour.format(at);
     case "month":
-      return TOOLTIP_MONTH_FMT.format(at);
+      return formats.month.format(at);
     case "week":
-      return `Week of ${TOOLTIP_DAY_FMT.format(at)}`;
+      return `Week of ${formats.day.format(at)}`;
     case "quarter": {
-      // "Q1 2019" — quarter derived from the UTC month (0-based) of the bucket start.
-      const quarter = Math.floor(at.getUTCMonth() / 3) + 1; // 1..4
-      return `Q${quarter} ${at.getUTCFullYear()}`;
+      // "Q1 2019" — quarter derived from the month (1..12) of the bucket start in the person's zone.
+      const quarter = Math.floor((Number(formats.monthNumber.format(at)) - 1) / 3) + 1; // 1..4
+      return `Q${quarter} ${formats.year.format(at)}`;
     }
     case "year":
-      // "2019" — never the old "January 2019" mislabel from TOOLTIP_MONTH_FMT.
-      return TOOLTIP_YEAR_FMT.format(at);
+      // "2019" — never the old "January 2019" mislabel from the month format.
+      return formats.year.format(at);
     default:
-      return TOOLTIP_DAY_FMT.format(at);
+      return formats.day.format(at);
   }
 }

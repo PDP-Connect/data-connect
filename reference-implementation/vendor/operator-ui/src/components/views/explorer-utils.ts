@@ -272,6 +272,12 @@ export interface ExploreBucketRequest {
   fromSearch: boolean;
   since: string;
   streams: string[];
+  /**
+   * The IANA zone the bars are counted in: the viewer's own, so a bar's day is the day the
+   * feed files the same record under. The browser fills it in; the assembler on the server
+   * cannot know it. Part of the request key, so a changed zone loads a new series.
+   */
+  timeZone?: string;
   until: string;
 }
 

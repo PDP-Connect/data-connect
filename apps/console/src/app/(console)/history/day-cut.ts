@@ -68,9 +68,25 @@ export function personDay(at: string | number, zone: PersonZone): string {
 export function zoneOfClock(clock: PersonClock): PersonZone {
   return clock.timeZone ?? clock.offset;
 }
+/**
+ * The zone as the name the server's bucket query takes: an IANA name as it is, a fixed offset as the
+ * `Etc/GMT` zone of the same whole hours. An offset that is not whole hours has no such zone and
+ * falls back to UTC (the declared zone name is sent whenever the browser reports one).
+ */
+export function zoneName(zone: PersonZone): string {
+  if (typeof zone === "string") { return zone; }
+  if (zone === 0 || zone % 60 !== 0 || Math.abs(zone) > 14 * 60) { return "UTC"; }
+  const hoursEast = zone / 60;
+  return `Etc/GMT${hoursEast > 0 ? "-" : "+"}${Math.abs(hoursEast)}`;
+}
+/** The calendar date before `day` (`YYYY-MM-DD`): date arithmetic, so a 23- or 25-hour day is still one day. */
+function previousDay(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
 export function dayLabel(day: string, offset: PersonZone, now = Date.now()): string {
-  if (day === personDay(now, offset)) { return "Today"; }
-  if (day === personDay(now - 86_400_000, offset)) { return "Yesterday"; }
+  const today = personDay(now, offset);
+  if (day === today) { return "Today"; }
+  if (day === previousDay(today)) { return "Yesterday"; }
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
 export function clockLabel(at: string, offset: number): string {

@@ -27,6 +27,7 @@ import {
   chartIsBrushable,
   rangeToSelectedBars,
 } from "./explore-over-time-chart.ts";
+import { zoneDayOfMs } from "@pdpp/operator-ui/explore/zone-day";
 
 interface OverTimeChartProps {
   descriptorKind: "complete_chronological" | "relevance_bounded" | "keyword_pageable" | "filtered_exact";
@@ -35,6 +36,8 @@ interface OverTimeChartProps {
   series: BucketSeries;
   /** Current canonical date filter (URL params). The overlay derives from these. */
   since: string;
+  /** The viewer's IANA zone: the zone the bars were counted in, and the one the labels and the brush read. */
+  timeZone?: string;
   until: string;
 }
 
@@ -44,9 +47,18 @@ interface DragState {
   start: number;
 }
 
-export function chartHeading(granularity: BucketSeries["granularity"], since: string, until: string): string {
+export function chartHeading(
+  granularity: BucketSeries["granularity"],
+  since: string,
+  until: string,
+  timeZone = "UTC"
+): string {
   if (!since && !until) return `Records per ${granularity}, last month`;
-  return `Records per ${granularity}, ${since.slice(0, 10) || "beginning"} – ${until.slice(0, 10) || "now"}`;
+  // `until` is an exclusive instant (or a bare day, written inclusive): name the last day the window holds.
+  const lastDay = (value: string) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : zoneDayOfMs(Date.parse(value) - 1, timeZone);
+  const firstDay = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : zoneDayOfMs(Date.parse(value), timeZone));
+  return `Records per ${granularity}, ${since ? firstDay(since) : "beginning"} – ${until ? lastDay(until) : "now"}`;
 }
 
 /**
@@ -84,7 +96,7 @@ function fitBucketDomain(buckets: readonly Bucket[], total: number): readonly Bu
   return lo === 0 && hi === n - 1 ? buckets : buckets.slice(lo, hi + 1);
 }
 
-export function OverTimeChart({ series, since, until, descriptorKind, onSelectRange }: OverTimeChartProps) {
+export function OverTimeChart({ series, since, until, descriptorKind, onSelectRange, timeZone = "UTC" }: OverTimeChartProps) {
   const { buckets: rawBuckets, granularity, total } = series;
   const brushable = chartIsBrushable(descriptorKind);
 
@@ -96,7 +108,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   // The shaded selection is a PURE function of the URL since/until — set the
   // params directly (Date popover / before:/after:) and the overlay matches with
   // no gesture. Indices the canonical range currently covers.
-  const selectedIndices = useMemo(() => new Set(rangeToSelectedBars(since, until, buckets)), [since, until, buckets]);
+  const selectedIndices = useMemo(() => new Set(rangeToSelectedBars(since, until, buckets, timeZone)), [since, until, buckets, timeZone]);
 
   const maxCount = useMemo(() => buckets.reduce((m, b) => Math.max(m, b.count), 0), [buckets]);
 
@@ -182,9 +194,9 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
       return null;
     }
     return lo === hi
-      ? bucketLabel(loB, granularity)
-      : `${bucketLabel(loB, granularity)} – ${bucketLabel(hiB, granularity)}`;
-  }, [drag, buckets, granularity]);
+      ? bucketLabel(loB, granularity, timeZone)
+      : `${bucketLabel(loB, granularity, timeZone)} – ${bucketLabel(hiB, granularity, timeZone)}`;
+  }, [drag, buckets, granularity, timeZone]);
 
   const enoughBuckets = granularity === "day"
     ? rawBuckets.filter((bucket) => bucket.count > 0).length >= 7
@@ -199,7 +211,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   return (
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
-        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until)}</span>
+        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until, timeZone)}</span>
         <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
       </div>
       {/* The band groups the bars; each bar is a button (or a static slot when
@@ -207,7 +219,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
           focus+context band — the whole distribution stays visible. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a chart band is an ARIA grouping of bars, not a form fieldset; role="group" with an aria-label is the correct semantic. */}
       <div
-        aria-label={`${chartHeading(granularity, since, until)}${brushable ? ", brush to filter" : ""}`}
+        aria-label={`${chartHeading(granularity, since, until, timeZone)}${brushable ? ", brush to filter" : ""}`}
         className={["rr-x-chart__band", brushable ? "is-brushable" : ""].filter(Boolean).join(" ")}
         onPointerLeave={() => {
           setHovered(null);
@@ -234,6 +246,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
             onPointerDown={event => onPointerDown(i, event)}
             onPointerEnter={() => onPointerEnterBar(i)}
             selected={selectedIndices.has(i)}
+            timeZone={timeZone}
           />
         ))}
       </div>
@@ -251,6 +264,7 @@ interface ChartBarProps {
   brushable: boolean;
   bucket: Bucket;
   granularity: BucketSeries["granularity"];
+  timeZone: string;
   hovered: boolean;
   inDrag: boolean;
   maxCount: number;
@@ -271,11 +285,12 @@ function ChartBar({
   onPointerDown,
   onPointerEnter,
   selected,
+  timeZone,
 }: ChartBarProps) {
   // Height by relative intensity over true totals. An empty bucket renders as a
   // faint baseline tick (a present, visible zero — never a gap).
   const ratio = maxCount > 0 ? bucket.count / maxCount : 0;
-  const label = bucketLabel(bucket, granularity);
+  const label = bucketLabel(bucket, granularity, timeZone);
   const ariaLabel = `${label} · ${bucket.count.toLocaleString()} ${bucket.count === 1 ? "record" : "records"}`;
   const className = [
     "rr-x-chart__bar",
