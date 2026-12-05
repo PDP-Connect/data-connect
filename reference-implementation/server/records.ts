@@ -9148,7 +9148,7 @@ export async function listDatasetSummaryStreamProjectionSeeds(subjectId: string)
 async function getPostgresManifestConsentTimeField(connectorId: string, streamName: string): Promise<string | null> {
   const { rows } = await postgresQuery<{ manifest: unknown }>(`SELECT manifest FROM connectors WHERE connector_id = $1`, [connectorId]);
   const raw = rows[0]?.manifest;
-  let manifest: StoredManifest | null = null;
+  let manifest: StoredManifest | null;
   if (typeof raw === "string") {
     try {
       manifest = JSON.parse(raw) as StoredManifest;
