@@ -148,8 +148,8 @@ export default async function StreamPage({
   const exactFilters = readExactFilters(resolvedSearchParams);
   const filtered = hasExactFilters(exactFilters);
   const order = readRecordOrder(resolvedSearchParams.order);
-  const routeId = decodeURIComponent(connector);
-  const streamName = decodeURIComponent(stream);
+  const routeId = connector;
+  const streamName = stream;
 
   const trail = cursorsParam ? cursorsParam.split(",").filter(Boolean) : [];
   let connectorId = routeId;

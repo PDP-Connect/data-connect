@@ -27,6 +27,7 @@ import { TechnicalPage } from "../components/page-kinds.tsx";
 import { Body, Caption, Endorse, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
@@ -109,9 +110,6 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
   let peekEnvelope: TimelineEnvelope | null = null;
   try {
     result = await listTraces(filters);
-    if (params.peek) {
-      peekEnvelope = await getTraceTimeline(params.peek);
-    }
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -123,6 +121,16 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
       );
     }
     throw err;
+  }
+
+  // The peek is optional: if only it fails, the list that loaded stays.
+  // Redirect and notFound still escape through unstable_rethrow.
+  if (params.peek) {
+    try {
+      peekEnvelope = await getTraceTimeline(params.peek);
+    } catch (err) {
+      unstable_rethrow(err);
+    }
   }
 
   const hasFilters = hasActiveFilters(params);
