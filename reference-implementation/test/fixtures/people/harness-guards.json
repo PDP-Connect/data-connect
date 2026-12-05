@@ -93,9 +93,13 @@
 				"changed: changedTables(before, after)",
 				"for (const attacker of [\"B\", \"A\"] as const)",
 				"the check fires: A's own credential presented as the caller is a leak on every data tool",
-				"no call showed the person's own data, so the leak check is blind there"
+				"no marker of the person's own in the answer",
+				"a case for a tool or resource template the surface no longer offers",
+				"is offered a different surface",
+				"not observed (",
+				"verdict.outcome === \"inconclusive\""
 			],
-			"why": "Every tool and resource of the hosted MCP surface needs cases; each call is scanned for the other person's markers and ids and followed by a hash of that person's rows; both people act as the attacker, so a fault that serves whoever called first shows whichever of them calls first; the owner's own calls must show their own data, or an empty answer would pass as clean."
+			"why": "Every tool and resource template the hosted MCP surface offers, on every page, to both people under both credentials, needs cases, and no case may name something no longer offered; each call is scanned for the other person's markers and ids (outside the fields where a server repeats the request) and followed by a hash of that person's rows; both people act as the attacker; every case also promises what the owner's own call must show, so an empty answer would not pass as clean; a reply that cannot be read, or answers another call, or has the wrong shape, is inconclusive and fails the gate."
 		}
 	],
 	"manifestNeverWeaker": {
