@@ -555,3 +555,55 @@ test("the answer keeps the stored member order, with instance_id in its own plac
 	const noInstanceId = projectPairwiseDetailRecord({ connection_id: "cin_a", id: "p-2", object: "record" }, readMap);
 	assert.equal(JSON.stringify(noInstanceId), JSON.stringify({ id: "p-2", object: "record", instance_id: "public-a" }));
 });
+
+// The read maps are keyed by handle, so a handle bound again to another stored id or source would have the last
+// binding replace the first without a sign, and a read of that handle would resolve to the wrong instance. The
+// binding validator (`validatePairwiseInstanceBindings`) refuses both cases before the maps are built; this pins it
+// for the owner map and the client map.
+test("one handle naming two stored instances is refused, in the owner map and in the client map", () => {
+	const refused = (error: unknown) => (error as { code?: string }).code === "grant_invalid";
+	assert.throws(
+		() =>
+			pairwiseOwnerReadMap({
+				pdpp_instance_bindings: [
+					{ instance_id: "H", rs_instance: "cin_a", source_id: "source-1" },
+					{ instance_id: "H", rs_instance: "cin_b", source_id: "source-2" },
+				],
+			}),
+		refused,
+	);
+	assert.throws(
+		() =>
+			pairwiseOwnerReadMap({
+				pdpp_instance_bindings: [
+					{ instance_id: "H", rs_instance: "cin_a", source_id: "source-1" },
+					{ instance_id: "H", rs_instance: "cin_b", source_id: "source-1" },
+				],
+			}),
+		refused,
+		"the same source does not make it one instance",
+	);
+	// Positive control: the same two stored instances under distinct handles are accepted and resolve both ways, so the
+	// refusals above come from the shared handle and not from the shape of the bindings.
+	const owner = pairwiseOwnerReadMap({
+		pdpp_instance_bindings: [
+			{ instance_id: "H1", rs_instance: "cin_a", source_id: "source-1" },
+			{ instance_id: "H2", rs_instance: "cin_b", source_id: "source-2" },
+		],
+	});
+	assert.equal(owner.byHandle.get("H1"), "cin_a");
+	assert.equal(owner.byHandle.get("H2"), "cin_b");
+	assert.equal(owner.byInternalId.get("cin_a"), "H1");
+	assert.equal(owner.byInternalId.get("cin_b"), "H2");
+	const clientToken = (second: string) => ({
+		client_id: "client-a",
+		subject_id: "owner-a",
+		grant: { source: { id: "source-a" }, streams: [{ instance_ids: ["cin_a", "cin_b"], name: "items" }] },
+		pdpp_instance_bindings: [
+			{ instance_id: "H", rs_instance: "cin_a", source_id: "source-a", stream: "items" },
+			{ instance_id: second, rs_instance: "cin_b", source_id: "source-a", stream: "items" },
+		],
+	});
+	assert.throws(() => pairwiseClientReadMap(clientToken("H"), "source-a", "items"), refused);
+	assert.equal(pairwiseClientReadMap(clientToken("H2"), "source-a", "items").byHandle.get("H2"), "cin_b");
+});
