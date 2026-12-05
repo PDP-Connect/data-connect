@@ -612,3 +612,53 @@ test("turning the service on over a broken connection may have worked: reload fi
     "?test=success"
   );
 });
+
+test("turned on, but the settings could not be read back: it still says it is on, through a second failure, until a read works", async () => {
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === "/owner/provider/enable") return new Response(null, { status: 204 });
+      reads += 1;
+      if (reads === 1) return Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } });
+      return reads <= 3 ? new Response("down", { status: 503 }) : Response.json({ active, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      const note = () => container.querySelector('[role="alert"]')?.textContent ?? "";
+      assert.match(note(), /is on, but the settings couldn’t be reloaded/);
+      assert.equal(container.querySelectorAll("button").length, 1, "only Try again, no form");
+      await act(async () => button(container, "Try again").click());
+      assert.match(note(), /is on, but the settings couldn’t be reloaded/, "a second failed read keeps what is known");
+      assert.doesNotMatch(note(), /Couldn’t load the sign-in settings/);
+      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "a read that works shows the settings");
+    },
+    "?test=success"
+  );
+});
+
+test("turned off, but the settings could not be read back: it still says it is off until a read works", async () => {
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === "/owner/provider/disable") return new Response(null, { status: 204 });
+      reads += 1;
+      if (reads === 1) return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] });
+      return reads === 2 ? stalled : Response.json({ active: null, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /is off, but the settings couldn’t be reloaded/);
+      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.equal(container.querySelector('[aria-label="Who gets in"]'), null, "the page shows it as off");
+    },
+    "",
+    true,
+    40
+  );
+});

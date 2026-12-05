@@ -243,7 +243,12 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   // Aborted when the page is left; anything still waiting then ends quietly instead of setting state.
   const life = useRef(new AbortController());
 
+  // What is known about the last change, kept on screen until a read of the settings succeeds, so a failed
+  // read never replaces "it may have been saved" or "it was turned on" with a plain read error.
+  const outcomeNote = useRef<string | null>(null);
+
   function setLoaded(nextConfig: Config) {
+    outcomeNote.current = null;
     setLoad({ config: nextConfig });
     setFields(savedFields(nextConfig));
     setSecretPresent(false);
@@ -251,7 +256,14 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   }
 
   function loadFailed(error: unknown) {
-    setLoad({ problem: error instanceof Error ? error.message : "Couldn’t load the sign-in settings. Try again." });
+    const message = error instanceof Error ? error.message : "Couldn’t load the sign-in settings. Try again.";
+    setLoad({ problem: outcomeNote.current ?? message });
+  }
+
+  /** The change may or may not have gone through: only reading the settings again can say. */
+  function uncertain() {
+    outcomeNote.current = unconfirmedMessage;
+    setLoad({ problem: unconfirmedMessage });
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first load runs once; `deadlineMs` is fixed for the page.
@@ -325,7 +337,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       if (mustSave) {
         const written = await saveDraft(fields, clearSecret ? "" : clientSecret, lifetime, deadlineMs);
         if (written.kind === "unknown") {
-          setLoad({ problem: unconfirmedMessage });
+          uncertain();
           return;
         }
         if (written.kind === "refused") {
@@ -354,7 +366,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       if (!lifetime.aborted) {
         if (saved) {
           // The draft was saved but what is on screen is now out of date, and nothing newer could be read.
-          setLoad({ problem: unconfirmedMessage });
+          uncertain();
         } else {
           setFeedback(error instanceof Error ? error.message : "Couldn’t prepare the test sign-in. Try again.");
         }
@@ -370,17 +382,19 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   async function settle<T>(
     written: Written<T>,
     lifetime: AbortSignal,
-    refusal: (code: string) => Promise<void> | void
+    refusal: (code: string) => Promise<void> | void,
+    confirmed: string
   ): Promise<void> {
     if (lifetime.aborted) {
       return;
     }
     if (written.kind === "unknown") {
       // No form, no buttons: only "Try again", which reads the settings and shows what is really there.
-      setLoad({ problem: unconfirmedMessage });
+      uncertain();
     } else if (written.kind === "refused") {
       await refusal(written.code);
     } else {
+      outcomeNote.current = confirmed;
       await retry();
     }
   }
@@ -399,7 +413,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
           setNeedsTest(true);
         }
         setFeedback(saveProblems.get(code) ?? "Couldn’t turn on the sign-in service. Try again.");
-      });
+      }, "The sign-in service is on, but the settings couldn’t be reloaded. Try again to see them.");
     } catch (error) {
       if (!lifetime.aborted) {
         loadFailed(error);
@@ -435,7 +449,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
             setLoaded(current);
           }
         }
-      });
+      }, "The sign-in service is off, but the settings couldn’t be reloaded. Try again to see them.");
     } catch (error) {
       if (!lifetime.aborted) {
         loadFailed(error);
