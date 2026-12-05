@@ -631,7 +631,7 @@ async function proveOwnDecision(
     }
   }
   if ((key === "AS POST /device/approve" || key === "AS POST /device/deny") && own.ids.userCode) {
-    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, person.subject);
+    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, scopeFor(person.subject));
     if (row?.status === "denied") {
       return "denied-own-request";
     }

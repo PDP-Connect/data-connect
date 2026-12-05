@@ -120,6 +120,8 @@ export interface Observation {
 	readonly differsFromUnknown?: boolean;
 	/** The status B got for the id that names nothing. */
 	readonly unknownStatus?: number;
+	/** True when A's pending request URI was in B's request body, not its path. */
+	readonly bodyKeyed?: boolean;
 	/** True when B's call changed what A's own reads return. */
 	readonly changedA: boolean;
 	/** The `error` string, or `error.code`, of B's answer. */
@@ -872,6 +874,10 @@ export async function driveRoutes(
 				.map(([, value]) => value)
 				.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
 				.filter((id) => id.length > 5 && request.path.includes(id));
+			// A route keyed by a URI in its body (the agent-connect registration) names A's request there.
+			const bodyText = request.body === undefined ? "" : JSON.stringify(request.body);
+			const bodyKeyed = bodyText.includes(world.people.A.pendingConsent.requestUri);
+			if (bodyKeyed) named.push(world.people.A.pendingConsent.requestUri);
 			let differsFromUnknown: boolean | undefined;
 			let unknownStatus: number | undefined;
 			if (named.length > 0) {
@@ -951,6 +957,7 @@ export async function driveRoutes(
 				...(response.text === "" ? { bodyEmpty: true } : {}),
 				...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
 				...(unknownStatus === undefined ? {} : { unknownStatus }),
+				...(bodyKeyed ? { bodyKeyed } : {}),
 				...(errorCodeOf(response.body) === undefined
 					? {}
 					: { errorCode: errorCodeOf(response.body) as string }),
@@ -1041,6 +1048,17 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		};
 	if (method === "GET" && seen.ownStatus !== undefined && !ok(seen.ownStatus))
 		return { detail: `A's own control answers ${seen.ownStatus}`, kind: "undriven" };
+	// A route keyed by a URI the caller holds cannot answer by who the caller is. B's answer for A's
+	// pending request URI equal to its answer for one that names nothing shows B learned nothing from it.
+	if (
+		seen.bodyKeyed === true &&
+		seen.differsFromUnknown === false &&
+		typeof seen.status === "number" &&
+		seen.status >= 400 &&
+		seen.status < 500 &&
+		seen.status !== 401
+	)
+		return { existence: false, kind: "refused", status: seen.status };
 	if (
 		typeof seen.status === "number" &&
 		((REFUSAL.has(seen.status) && seen.status !== 401) ||

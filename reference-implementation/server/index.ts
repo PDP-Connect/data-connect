@@ -140,6 +140,7 @@ import {
   adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
   canReadPendingConsent,
+  pendingConsentNamesPerson,
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
@@ -1157,17 +1158,17 @@ function configuredNativeSourceId(opts: ServerOpts): string | null {
 interface OwnerDeviceAuthStore {
   approve: (
     userCode: string,
-    subjectId?: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown>;
-  deny: (userCode: string, subjectId?: string) => Promise<void>;
+  deny: (userCode: string, scope: PersonScope) => Promise<void>;
   exchangeDeviceCode: (input: { clientId: string; deviceCode: string }) => Promise<unknown>;
   getByApprovalId: (approvalId: string) => Promise<unknown>;
-  getByUserCode: (userCode: string) => Promise<unknown>;
+  getByUserCode: (userCode: string, scope: PersonScope) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
   issueFirstPartyBearer: (
     clientId: string,
-    subjectId?: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown>;
 }
@@ -5063,8 +5064,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     generateAttemptId: () => `agc_${randomBytes(16).toString("hex")}`,
     generatePollingCode: () => `agc_poll_${randomBytes(32).toString("hex")}`,
     async getPendingGrantFromRequestUri(requestUri, opts2 = {}) {
-      const { pending } = await getPendingGrantFromRequestUri(requestUri, opts2);
-      if (!pending) {
+      const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, opts2);
+      // Registration has no signed-in person: the request URI is the whole key. A request that
+      // already names a person is theirs alone, so it is answered as unknown, not handed to a holder.
+      if (!(pending && deviceCode) || (await pendingConsentNamesPerson(deviceCode))) {
         return null;
       }
       const pendingRec = pending as Record<string, unknown>;
@@ -5423,8 +5426,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
-  async function withPersonalDeviceCode(userCode: string, subjectId: string, decide: () => Promise<unknown>) {
-    if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, subjectId))) {
+  async function withPersonalDeviceCode(userCode: string, scope: PersonScope, decide: () => Promise<unknown>) {
+    if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, scope))) {
       throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
     }
     return decide();
@@ -5434,25 +5437,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deviceDecision: {
       approve: (
         userCode: string,
-        subjectId: string,
+        scope: PersonScope,
         authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
-      ) => withPersonalDeviceCode(userCode, subjectId, () => ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence)),
+      ) => withPersonalDeviceCode(userCode, scope, () => ownerDeviceAuthStore.approve(userCode, scope, authorizationFence)),
 
-      deny: (userCode: string, subjectId: string) => withPersonalDeviceCode(userCode, subjectId, () => ownerDeviceAuthStore.deny(userCode, subjectId)),
-      getByApprovalId: (approvalId: string, subjectId: string) => getPersonalOwnerDeviceAuthorization({ approvalId }, subjectId),
+      deny: (userCode: string, scope: PersonScope) => withPersonalDeviceCode(userCode, scope, () => ownerDeviceAuthStore.deny(userCode, scope)),
+      getByApprovalId: (approvalId: string, scope: PersonScope) => getPersonalOwnerDeviceAuthorization({ approvalId }, scope),
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
-    getByUserCode: async (userCode: string, subjectId: string) => {
-      if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, subjectId))) {
-        return null;
-      }
-      return ownerDeviceAuthStore.getByUserCode(userCode);
-    },
+    getByUserCode: (userCode: string, scope: PersonScope) => ownerDeviceAuthStore.getByUserCode(userCode, scope),
     issueFirstPartyBearer: (
       clientId: string,
-      subjectId: string,
+      scope: PersonScope,
       authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
-    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, subjectId, authorizationFence),
+    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence),
     oauthError,
     ownerAuthEnabled: ownerAuth.enabled,
     readOwnerAuthorizationFence: (req: unknown) =>
@@ -5708,16 +5706,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getCimdDocument,
     getOwnerSubjectId,
     ownerPersonScope,
-    getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
-      getPendingApprovalDetail(approvalId, subjectId, "single-person"),
-    getConsentRequestOutcome: (approvalId: string, subjectId: string) =>
-      getConsentRequestOutcome(approvalId, subjectId, "single-person"),
+    getPendingApprovalDetail: (approvalId: string, scope: PersonScope) =>
+      getPendingApprovalDetail(approvalId, scope, "single-person"),
+    getConsentRequestOutcome: (approvalId: string, scope: PersonScope) =>
+      getConsentRequestOutcome(approvalId, scope, "single-person"),
     handleError,
     listActiveTokensForOwnerClient: (clientId: string, subjectId: string) =>
       listActiveTokensForOwnerClient(clientId, subjectId),
     listCimdDocuments,
     listOwnerIssuedClients: (subjectId: string) => listOwnerIssuedClients(subjectId),
-    listPendingApprovals: (subjectId: string) => listPendingApprovals(subjectId, "single-person"),
+    listPendingApprovals: (scope: PersonScope) => listPendingApprovals(scope, "single-person"),
     listSchedules: async (subjectId: string) => {
       if (!controller) {
         return [];

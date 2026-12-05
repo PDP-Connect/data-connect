@@ -24,7 +24,8 @@ import {
   type AsDeviceDecisionDependencies,
   executeAsDeviceDecision,
 } from "../../operations/as-device-decision/index.ts";
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { RouteArg } from "./_route-contract.ts";
 import { getRegisteredClient } from "../auth.ts";
 
@@ -158,19 +159,19 @@ export interface OwnerDeviceAuthPendingRow {
 
 export interface MountAsDeviceUiContext {
   /** Device-decision store capabilities. */
-  deviceDecision: Omit<AsDeviceDecisionDependencies, "getByApprovalId"> & {
-    getByApprovalId: (id: string, subjectId: string) => ReturnType<AsDeviceDecisionDependencies["getByApprovalId"]>;
+  deviceDecision: Omit<AsDeviceDecisionDependencies<PersonScope>, "getByApprovalId"> & {
+    getByApprovalId: (id: string, scope: PersonScope) => ReturnType<AsDeviceDecisionDependencies["getByApprovalId"]>;
   };
   /** Generates a fresh CSRF token and sets it in the response. */
   ensureCsrfToken: (req: RouteRequest, res: RouteResponse) => string;
   /** Issues a first-party client's owner bearer in one step; throws a typed auth error on refusal. */
   issueFirstPartyBearer: (
     clientId: string,
-    subjectId: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown> | unknown;
   /** Looks up a pending device-auth record by user_code; null if not found. */
-  getByUserCode: (userCode: string, subjectId: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
+  getByUserCode: (userCode: string, scope: PersonScope) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
   /** Whether owner-session auth is enabled on this server instance. */
@@ -202,8 +203,9 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
   const getHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
     const userCode = typeof req.query?.user_code === "string" ? req.query.user_code : "";
-    const subjectId = ownDataOwner(req);
-    const pending = userCode ? await ctx.getByUserCode(userCode, subjectId) : null;
+    const scope = ownPersonScope(req);
+    const subjectId = scope.personId;
+    const pending = userCode ? await ctx.getByUserCode(userCode, scope) : null;
 
     if (!(userCode && pending)) {
       const emptyBody = [
@@ -302,7 +304,7 @@ ${ui.renderKeyValueList(detailRows)}
   // result rendering.
   const approveHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ownDataOwner(req);
+    const scope = ownPersonScope(req);
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       replyDeviceError(
@@ -322,10 +324,10 @@ ${ui.renderKeyValueList(detailRows)}
         action: "approve",
         ...(authorizationFence === null ? {} : { authorizationFence }),
         approvalId: req.body?.approval_id as string | null | undefined,
-        subjectId,
+        person: scope,
         userCode: req.body?.user_code as string | null | undefined,
       },
-      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, subjectId) }
+      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, scope) }
     );
     if (outcome.outcome === "success") {
       res.send(
@@ -359,15 +361,15 @@ ${ui.renderKeyValueList(detailRows)}
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ownDataOwner(req);
+    const scope = ownPersonScope(req);
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",
         approvalId: req.body?.approval_id as string | null | undefined,
-        subjectId,
+        person: scope,
         userCode: req.body?.user_code as string | null | undefined,
       },
-      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, subjectId) }
+      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, scope) }
     );
     if (outcome.outcome === "success") {
       res.send(
@@ -404,7 +406,7 @@ ${ui.renderKeyValueList(detailRows)}
   const ownerBearerHandler: RouteHandler = async (req, res): Promise<void> => {
     // The person comes from the session, never from the request: no `subject_id`
     // is accepted, so a body naming one is refused below.
-    const subjectId = ownDataOwner(req);
+    const scope = ownPersonScope(req);
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence?.sessionIdHash) {
       ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
@@ -420,7 +422,7 @@ ${ui.renderKeyValueList(detailRows)}
     try {
       const bearer = await ctx.issueFirstPartyBearer(
         String(req.body?.client_id ?? ""),
-        subjectId,
+        scope,
         authorizationFence ?? undefined
       );
       res.setHeader("Content-Type", "application/json");

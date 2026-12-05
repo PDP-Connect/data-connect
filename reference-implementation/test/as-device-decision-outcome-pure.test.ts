@@ -35,7 +35,7 @@ function inputFor(
 ): AsDeviceDecisionInput {
   return {
     approvalId: null,
-    subjectId: "owner",
+    person: "owner",
     userCode: null,
     ...overrides,
   };
@@ -72,7 +72,7 @@ test("executeAsDeviceDecision: an approval_id with a non-pending row is a 404 no
 test("executeAsDeviceDecision: approve dispatches deps.approve with the resolved user code", async () => {
   const calls: { approve: [string, string][]; deny: string[] } = { approve: [], deny: [] };
   const out = await executeAsDeviceDecision(
-    inputFor({ action: "approve", subjectId: "owner", userCode: "UC-1" }),
+    inputFor({ action: "approve", person: "owner", userCode: "UC-1" }),
     baseDeps({
       // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
       approve: async (uc, sid) => {
@@ -93,7 +93,7 @@ test("executeAsDeviceDecision: approve dispatches deps.approve with the resolved
 test("executeAsDeviceDecision: deny dispatches deps.deny (not approve)", async () => {
   const calls = { approve: 0, deny: 0 };
   const out = await executeAsDeviceDecision(
-    inputFor({ action: "deny", subjectId: "owner", userCode: "UC-2" }),
+    inputFor({ action: "deny", person: "owner", userCode: "UC-2" }),
     baseDeps({
       // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
       approve: async () => {
