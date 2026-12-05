@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
+import { type AttachmentField, attachmentFields, type ChildTitleSource, streamBelongsTo, streamContentFields, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
+  attachmentsText,
   buildRecordPreview,
   classifyRecordKind,
   type DeclaredFieldRoles,
@@ -618,6 +619,16 @@ export function declaredRolesFromCapabilities(capabilities: readonly ExplorerFie
   return entries.length > 0 ? (Object.fromEntries(entries) as DeclaredFieldRoles) : EMPTY_DECLARED_FIELD_ROLES;
 }
 
+/**
+ * The fields a stream declares as lists of files (role "attachments"), read from the per-field schema
+ * stream metadata carries. The record page and the conversation use this with the feed's own reading.
+ */
+export function declaredAttachmentsFromMetadata(
+  metadata: { field_capabilities?: Record<string, { schema?: unknown }> | undefined } | null | undefined,
+): AttachmentField[] {
+  return attachmentFields(Object.fromEntries(Object.entries(metadata?.field_capabilities ?? {}).map(([name, capability]) => [name, capability.schema])));
+}
+
 // The default recent feed is an owner-console overview. It can use manifest
 // declarations for presentation hints without blocking first paint on
 // grant-aware per-stream metadata; deep paths (time-window and peek) still load
@@ -841,7 +852,7 @@ function timelineRecordToEntry(
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
     sourceName,
     connectionKnown,
-    presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
+    recordData: data,
     connectionDisplayName,
     connectionId,
     connectorId: rec.connector_id,
@@ -2345,6 +2356,8 @@ interface ManifestMetadata {
    * field, or a declared attachment list. Empty when the stream declares none, which means "cannot tell".
    */
   contentFields: Map<string, readonly string[]>;
+  /** The fields that list a record's files (role "attachments"), with where each file's name is when declared. */
+  attachments: Map<string, readonly AttachmentField[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
   childTitles: Map<string, ChildTitleSource>;
   feedRoles: Map<string, FeedRole>;
@@ -2614,6 +2627,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   const maps = {
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
+    attachments: new Map<string, readonly AttachmentField[]>(),
     childTitles: new Map<string, ChildTitleSource>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
@@ -2637,6 +2651,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
       maps.contentFields.set(key, streamContentFields(stream));
+      maps.attachments.set(key, attachmentFields(stream.schema?.properties));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
         maps.childTitles.set(key, childTitle);
@@ -2655,44 +2670,21 @@ function hasValue(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.keys(value).length > 0;
 }
 
-/**
- * The fields of a stream that make up what the record itself says: declared title, secondary text and
- * amount, any blob (a declared blob type or blob projection), and a list or flag named for one of the
- * stream's own relationships (`attachments`, `attachment_ids`, `has_attachments`). Checked against the
- * record's raw values, not against how a title would be worded.
- */
-function streamContentFields(stream: ManifestStream): string[] {
-  const fields: string[] = [];
-  const related = (stream.relationships ?? []).map((relation) => relation.name.toLowerCase());
-  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
-    const declared = (schema ?? {}) as Record<string, unknown>;
-    const role = declared.x_pdpp_role;
-    const lower = name.toLowerCase();
-    const singular = (relation: string) => relation.replace(/s$/u, "");
-    if (
-      role === "primary-title" || role === "secondary" || role === "amount" ||
-      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
-      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob")) ||
-      related.some((relation) => lower === relation || lower === `${singular(relation)}_ids` || lower === `has_${relation}`)
-    ) {
-      fields.push(name);
-    }
-  }
-  return fields;
-}
-
 /** The manifest's facts about a stream and this record's own values, attached to each feed entry. */
 function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): ExplorerFeedEntry {
   const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
-  const { presentFields, ...rest } = entry;
-  const present = new Set(presentFields ?? []);
+  const { recordData, ...rest } = entry;
+  const present = new Set(Object.entries(recordData ?? {}).filter(([, value]) => hasValue(value)).map(([name]) => name));
   const content = meta.contentFields.get(key) ?? [];
+  // What a record that carries only files says: names where declared, else the count. One function with the conversation.
+  const files = recordData ? attachmentsText(recordData, meta.attachments.get(key) ?? []) : undefined;
   return {
     ...rest,
+    ...(files ? { preview: { ...(rest.preview ?? { kind: "titled" as const }), attachments: files } } : {}),
     // Contained only when this record's own parent key has a value: an optional parent left empty contains nothing.
     belongsToParent: (meta.parentKeys.get(key) ?? []).some((field) => present.has(field)),
     // Undefined when the stream declares nothing to judge by, so the record is never hidden on a guess.
-    hasOwnContent: content.length === 0 || presentFields === undefined ? undefined : content.some((field) => present.has(field)),
+    hasOwnContent: content.length === 0 || recordData === undefined ? undefined : content.some((field) => present.has(field)),
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
   };

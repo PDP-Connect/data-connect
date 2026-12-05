@@ -45,7 +45,7 @@ test("a record is judged by its own values: parent key present, content declared
   const message = (data: Record<string, unknown>) => record("chatgpt", "messages", "m", { id: "m", role: "system", ...data });
   const rows = async (data: Record<string, unknown>) => {
     const [entry] = await presentTimelineRecords([message(data)], [source], noChildLookup);
-    return { belongsToParent: entry!.belongsToParent, hasOwnContent: entry!.hasOwnContent, row: isMixedFeedRow(entry!), leaked: entry!.presentFields };
+    return { belongsToParent: entry!.belongsToParent, hasOwnContent: entry!.hasOwnContent, row: isMixedFeedRow(entry!), leaked: entry!.recordData };
   };
   assert.deepEqual(await rows({ conversation_id: "c1", content: "" }), { belongsToParent: true, hasOwnContent: false, leaked: undefined, row: false });
   // Optional parent left empty: nothing contains the record, so it is not hidden.

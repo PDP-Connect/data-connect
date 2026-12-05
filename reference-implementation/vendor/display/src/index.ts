@@ -100,6 +100,7 @@ export type {
 } from "./record/record-kind.ts";
 export { classifyRecordKind } from "./record/record-kind.ts";
 export type { GenericField, RecordPreview } from "./record/record-preview.ts";
+export { attachmentsText, type DeclaredAttachment } from "./record/attachments-text.ts";
 export { buildRecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "./record/record-preview.ts";
 export type { StructuredCell } from "./record/structured-value.ts";
 export { formatStructuredCell } from "./record/structured-value.ts";

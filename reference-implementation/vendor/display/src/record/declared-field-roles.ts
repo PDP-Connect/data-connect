@@ -35,7 +35,7 @@
  * The minimal presentation-slot vocabulary (design.md §5.3). Every slot is
  * filled by DECLARATION; TYPE only gates formatting once a field is in a slot.
  */
-export type FieldRole = "primary-title" | "secondary" | "event-time" | "actor" | "amount";
+export type FieldRole = "primary-title" | "secondary" | "event-time" | "actor" | "amount" | "attachments";
 
 /**
  * A map of field name → declared presentation role for a stream. Read-only and
@@ -92,6 +92,8 @@ const VALID_FIELD_ROLES: ReadonlySet<string> = new Set<FieldRole>([
   "event-time",
   "actor",
   "amount",
+  // A list of file references: the record has content even with no text (see attachments-text.ts).
+  "attachments",
 ]);
 
 /**

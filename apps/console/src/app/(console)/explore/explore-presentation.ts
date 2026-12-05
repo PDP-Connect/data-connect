@@ -83,6 +83,9 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> 
 function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName }: TitleInput): { fromKind: boolean; title: string } {
   const named = humanTitleText(preview?.title) ?? firstHumanText(preview);
   if (named) return { fromKind: false, title: named };
+  // A record that carries only files is named by them, in words the conversation shares.
+  const files = preview?.attachments?.replace(/\s+/g, " ").trim();
+  if (files) return { fromKind: false, title: files };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };

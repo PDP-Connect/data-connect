@@ -51,8 +51,8 @@ export interface ExplorerFeedEntry {
    * attachment field. Undefined when the stream declares none of these, or the entry is a search hit.
    */
   hasOwnContent?: boolean | undefined;
-  /** The fields that hold a value; used while presenting, then dropped. */
-  presentFields?: readonly string[] | undefined;
+  /** The record's values, kept only while the entry is being presented and dropped before it reaches a page. */
+  recordData?: Record<string, unknown> | undefined;
   /** The source's own name ("ChatGPT"), never joined to an account. */
   sourceName?: string | undefined;
   connectionDisplayName: string | null;
