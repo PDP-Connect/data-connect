@@ -318,7 +318,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
   "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
   "(console)/settings/remote-access/page.tsx": [115, 25, 0, 1, 23],
-  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
+  "(console)/settings/password-and-sign-in/page.tsx": [9, 1, 0, 0, 3],
   "(console)/settings/technical/page.tsx": [115, 25, 0, 1, 23],
   "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
   "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],

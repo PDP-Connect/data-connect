@@ -151,7 +151,7 @@ export function plainServerChecks(
           ? "No password is set. Anyone who can open this address can open DataConnect."
           : "A password protects DataConnect.",
       ...(inputs.ownerPasswordProvenance === "absent"
-        ? { action: "Set a password", href: "/settings/password-and-sign-in" }
+        ? { action: "Choose a password", href: "/settings/password-and-sign-in" }
         : {}),
     },
     {

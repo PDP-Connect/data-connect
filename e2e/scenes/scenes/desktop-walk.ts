@@ -71,7 +71,7 @@ export const desktopWalkScenes = [
     steps: [],
     pages: [
       { expect: "No password yet", path: "/settings" },
-      { expect: "Set a password", path: "/settings/password-and-sign-in" },
+      { expect: "Choose a password", path: "/settings/password-and-sign-in" },
     ],
   }),
   defineScene({

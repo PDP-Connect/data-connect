@@ -18,7 +18,6 @@ mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedEx
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, { namedExports: { canOpenOwnerPasswordWindowAction: live, requestOwnerPasswordWindowAction: live } });
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, { namedExports: { changeOwnerPasswordAction: live, requestDesktopOwnerPasswordChangeAction: live } });
-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, { namedExports: { revealOwnerCredentialAction: live } });
 mock.module(new URL("./recovery-key-actions.ts", import.meta.url).href, { namedExports: { exportRecoveryKitAction: live } });
 mock.module(new URL("./desktop-settings-actions.ts", import.meta.url).href, { namedExports: { loadAppConfigAction: live, saveAppConfigFieldAction: live, loadAutostartAction: live, setAutostartAction: live } });
 mock.module(new URL("./desktop-pairing-actions.ts", import.meta.url).href, { namedExports: { createDesktopPairingAction: live } });
@@ -55,7 +54,7 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
     assert.ok(container.querySelector('a[href="/settings/remote-access"]') && container.querySelector('a[href="/settings/password-and-sign-in"]'));
     if (demo.startsWith('server')) assert.doesNotMatch(text, /Quit and reopen/);
     // Practice controls may explain their simulated action but must never call the live actions above.
-    for (const label of ['Show password', 'Choose a password', 'Change password', 'Show recovery code']) {
+    for (const label of ['Choose a password', 'Change password', 'Show recovery code']) {
       const button = [...container.querySelectorAll('button')].find(row => row.textContent === label);
       if (button) await act(async () => button.click());
     }

@@ -32,8 +32,8 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
-    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
+  const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+    practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
       hasValidLocalOwnerCredentialRevealProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordSource(),
@@ -62,7 +62,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         <RowGroup label="More">
           <Row href="/settings/for-developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
         </RowGroup>
-        {managedDesktopHost && hasLocalRevealProof ? (
+        {managedDesktopHost && inDesktopApp ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
             <QuitDesktop readRunning={readRunningSyncs} />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}

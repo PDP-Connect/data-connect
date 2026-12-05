@@ -28,9 +28,6 @@ mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
 });
-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, {
-  namedExports: { revealOwnerCredentialAction: async () => ({ ok: true, password: "unused" }) },
-});
 
 test("two submits during one in-flight change send one request and keep the success message", async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://127.0.0.1:3000/settings" });

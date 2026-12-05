@@ -41,15 +41,14 @@ describe("the owner password window", () => {
     expect(native).toContain('.title("DataConnect - Set a password")');
   });
 
-  it("uses Connect wording only for the Connect origin", () => {
-    document.body.innerHTML = body;
-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "connect" });
-    expect(document.getElementById("password-explanation")?.textContent).toBe("Your assistant's sign-in page asks for this password. You also use it to sign in from a browser.");
-    window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: "remote" }));
-    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
-    document.body.innerHTML = body;
-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "unknown" });
-    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
+  it("says one thing, whichever way the window was opened", () => {
+    const said = "Your assistant's sign-in page asks for this password. Once remote access is on, anyone with your address reaches that page, so this password is the only way in.";
+    for (const origin of ["connect", "remote", "unknown", undefined]) {
+      document.body.innerHTML = body;
+      mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
+      window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: origin }));
+      expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe(said);
+    }
   });
 
   it("does not leave the length check to the browser's own bubble", () => {

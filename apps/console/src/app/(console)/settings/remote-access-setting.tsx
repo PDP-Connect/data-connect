@@ -15,6 +15,7 @@ import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
+import { CHOOSE_PASSWORD, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { familyName, type ServiceEntry, setupCards } from "./setup-services.ts";
 import { requestReachability } from "./reachability-client.ts";
@@ -1234,18 +1235,15 @@ export function RemoteAccessSetting({
       ) : null}
       {passwordMissing && canSetPasswordHere === true ? (
         <div className="grid gap-2 border-y border-border/70 py-3">
-          <h3 className="pdpp-label">Choose your own password for remote access</h3>
-          <p className="rr-g-text-body max-w-prose">
-            DataConnect made a password for you. To turn on remote access, choose your own password first.
-          </p>
+          <p className="rr-g-text-body max-w-prose">{PASSWORD_PROMPT}</p>
           <div className="flex flex-wrap gap-3">
             <Button tone="filled" disabled={busy || stale} onClick={() => void setPassword()} type="button">
-              Choose a password
+              {CHOOSE_PASSWORD}
             </Button>
           </div>
         </div>
       ) : passwordMissing && canSetPasswordHere === false ? (
-        <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
+        <p className="rr-g-text-body">Choose a password in the DataConnect app on the computer that runs it.</p>
       ) : passwordMissing ? (
         <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
       ) : null}

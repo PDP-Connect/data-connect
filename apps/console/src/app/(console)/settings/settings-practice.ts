@@ -239,7 +239,7 @@ export function buildSettingsPractice(
 	};
 	const expect =
 		name === "password" || name === "desktop-fresh"
-			? /Choose your own password/
+			? /sign-in page asks for this password/
 			: name === "turning-on"
 				? /Connecting|Checked this computer/
 				: name === "lost-address"
@@ -258,7 +258,7 @@ export function buildSettingsPractice(
 		request,
 		inventory,
 		managedDesktop: !name.startsWith("server"),
-		revealProof: name !== "browser-desktop",
+		inDesktopApp: name !== "browser-desktop",
 		recoveryState: name.startsWith("recovery-")
 			? (name.slice("recovery-".length) as "asking" | "wrong" | "no-password" | "shown")
 			: undefined,

@@ -767,7 +767,7 @@ test("with no password, a saved draft and its setup action cannot be approved or
     "/drafts/d-1": ok(draftWith([effectful])),
   });
   await withScreen(handler, async ({ calls, text, container }) => {
-    assert.match(text(), /Choose your own password for remote access/);
+    assert.match(text(), /sign-in page asks for this password/);
     assert.ok(!calls.some(positive), `ran ${calls.filter(positive).map((call) => call.url).join(",")}`);
     const labels = [...container.querySelectorAll("button")].map((node) => node.textContent);
     assert.ok(!labels.some((label) => /Allow|Turn on remote access|Approve|Save and review/.test(label ?? "")), labels.join(","));
@@ -787,7 +787,7 @@ test("an open review cannot be approved once the password is reported missing", 
     passwordSet = false;
     await act(async () => t.mock.timers.tick(3000));
     await settle();
-    assert.match(text(), /Choose your own password for remote access/);
+    assert.match(text(), /sign-in page asks for this password/);
     const labels = [...container.querySelectorAll("button")].map((node) => node.textContent);
     assert.ok(!labels.includes("Turn on remote access"));
     assert.deepEqual(approvals(calls), []);
@@ -1035,7 +1035,7 @@ test("a private missing-password observation restarts preparation after a true p
     assert.equal(states, 2, "initial poll followed by the chain's private read");
     await act(async () => privateState.resolve(ok({ ...idleState, passwordSet: false })));
     await settle();
-    assert.match(text(), /Choose your own password for remote access/);
+    assert.match(text(), /sign-in page asks for this password/);
     assert.equal(calls.filter((call) => call.url === "/drafts").length, 0);
     await act(async () => t.mock.timers.tick(3_000));
     await settle();
@@ -1065,10 +1065,10 @@ test("a poll already in flight cannot overwrite a fresh missing-password observa
 
     await act(async () => privateState.resolve(ok({ ...idleState, passwordSet: false })));
     await settle();
-    assert.match(text(), /Choose your own password for remote access/);
+    assert.match(text(), /sign-in page asks for this password/);
     await act(async () => oldPoll.resolve(ok({ ...idleState, passwordSet: true })));
     await settle();
-    assert.match(text(), /Choose your own password for remote access/, "the old poll cannot overwrite the newer local fact");
+    assert.match(text(), /sign-in page asks for this password/, "the old poll cannot overwrite the newer local fact");
   });
 });
 
@@ -1090,7 +1090,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
 
     await act(async () => privateState.resolve(ok({ ...idleState, passwordSet: false })));
     await settle();
-    assert.doesNotMatch(text(), /Choose your own password for remote access/, "the older observation cannot overwrite the newer true state");
+    assert.doesNotMatch(text(), /sign-in page asks for this password/, "the older observation cannot overwrite the newer true state");
     assert.ok(container.querySelector('section[aria-label="Turn on remote access"]'), "the page keeps the turn-on step available");
   });
 });
@@ -1119,7 +1119,7 @@ test("a route preparation read stops applying after the selected way changes", a
     await settle();
     await act(async () => oldState.resolve(ok({ ...idleState, passwordSet: false })));
     await settle();
-    assert.doesNotMatch(text(), /Choose your own password for remote access/, "the old way's read cannot overwrite the current selection");
+    assert.doesNotMatch(text(), /sign-in page asks for this password/, "the old way's read cannot overwrite the current selection");
     assert.match(text(), /Turn on remote access/);
   });
 });

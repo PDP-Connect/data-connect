@@ -21,7 +21,6 @@ mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedEx
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, { namedExports: { canOpenOwnerPasswordWindowAction: live, requestOwnerPasswordWindowAction: live } });
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, { namedExports: { changeOwnerPasswordAction: live, requestDesktopOwnerPasswordChangeAction: live } });
-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, { namedExports: { revealOwnerCredentialAction: live } });
 mock.module(new URL("./recovery-key-actions.ts", import.meta.url).href, { namedExports: { exportRecoveryKitAction: live } });
 mock.module(new URL("./owner-sessions-actions.ts", import.meta.url).href, { namedExports: { revokeAllOwnerSessionsAction: live, revokeOtherOwnerSessionsAction: live, revokeOwnerSessionAction: live } });
 mock.module(new URL("./reachability-client.ts", import.meta.url).href, { namedExports: { requestReachability: live } });
@@ -49,9 +48,9 @@ for (const demo of settingsPracticeNames) {
     assert.equal(container.querySelector("details:not([aria-label='Choose a way'] details)"), null, "no disclosure other than More ways");
     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
-    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
+    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|sign-in page asks for this password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
-    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /To turn on remote access, choose your own password first/); }
+    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.ok(text.includes("Once remote access is on, anyone with your address reaches that page, so this password is the only way in.")); assert.doesNotMatch(text, /DataConnect made a password/); }
     if (demo === "on-private") { assert.match(text, /Works on your devices/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }
     if (demo === "on-public") assert.doesNotMatch(text, /Copy details for support/);
     if (demo === "off-unconfirmed") { assert.equal((text.match(/couldn.t confirm/g) ?? []).length, 1); assert.doesNotMatch(text, /Works from the internet/); }
@@ -65,11 +64,11 @@ for (const demo of settingsPracticeNames) {
     assert.match(text, /Signed in on \d+ devices/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
     if (demo === "desktop-fresh") {
-      assert.match(text, /You haven’t set a password/);
-      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Set a password"));
+      assert.match(text, /You haven’t chosen a password yet\. DataConnect asks for one when you turn on remote access\./);
+      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Choose a password"));
     }
     assert.doesNotMatch(text, /Turn on|Your address/);
-    for (const label of ["Show password", "Set a password", "Change password"]) {
+    for (const label of ["Choose a password", "Change password"]) {
       const button = [...container.querySelectorAll("button")].find(row => row.textContent === label);
       if (button) await act(async () => button.click());
     }

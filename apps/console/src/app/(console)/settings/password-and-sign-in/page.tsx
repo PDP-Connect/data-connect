@@ -17,8 +17,8 @@ export const metadata: Metadata = { title: "Password and sign-in" }
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const practice = settingsPracticeFor((await searchParams)?.demo)
   const managedDesktop = isManagedDesktopHost(practice)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
-    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
+  const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+    practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
       hasValidLocalOwnerCredentialRevealProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordSource(),
@@ -30,7 +30,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {ownerPasswordSource ? (
           <RowGroup id="owner-password" label="Password">
             <OwnerPasswordSetting
-              canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              inDesktopApp={ownerPasswordSource === "desktop" && inDesktopApp}
               managedDesktop={managedDesktop}
               passwordSet={ownerPasswordSet}
               practice={!!practice}

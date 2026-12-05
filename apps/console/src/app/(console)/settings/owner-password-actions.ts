@@ -51,9 +51,7 @@ type OwnerOsReauthResult =
 // so it must come from the desktop's own webview: the verified local proof
 // cookie, checked before any request file is written. A browser reaching
 // the console over remote access cannot start either. Linux has no verified
-// OS prompt yet (polkit), so there the proof is the whole gate for reveal
-// and change. Change adds no disclosure: whoever can reveal already holds
-// the password.
+// OS prompt yet (polkit), so there the proof is the whole gate for a change.
 async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
   await requireDashboardAccess("/settings")
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
@@ -66,7 +64,7 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
     return {
       ok: false,
       message:
-        "Open Settings from the local desktop app to reveal or change the owner password.",
+        "Open Settings from the local desktop app to change the owner password.",
     }
   }
   const { requestId } = await requestOwnerOsReauth(dataDir())
