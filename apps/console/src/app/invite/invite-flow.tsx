@@ -16,7 +16,8 @@ interface Invite {
   name: string;
 }
 type PreviewScreen =
-  | { kind: "unavailable" | "signed-in" | "preview-failed" }
+  | { kind: "unavailable" | "preview-failed" }
+  | { kind: "signed-in"; name: string | null }
   | { kind: "intro"; invite: Invite };
 
 type Screen =
@@ -75,6 +76,24 @@ async function availableProvider(signal?: AbortSignal): Promise<ProviderChoice> 
   }
 }
 
+/** Who is signed in here, for the guard page. Only a signed-in caller gets an answer; any failure leaves the name out. */
+async function signedInName(signal?: AbortSignal): Promise<string | null> {
+  try {
+    const response = await fetch("/owner/sessions?view=account", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) return null;
+    const { name } = await response.json();
+    return typeof name === "string" && name.trim() ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 async function previewInvite(token: string, signal?: AbortSignal): Promise<PreviewScreen> {
   if (!token) {
     return { kind: "unavailable" };
@@ -83,7 +102,7 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   if (response.status !== 200) {
     const { error } = await response.json();
     if (error?.code === "already_signed_in") {
-      return { kind: "signed-in" };
+      return { kind: "signed-in", name: await signedInName(signal) };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
       return { kind: "unavailable" };
@@ -197,7 +216,7 @@ export function InviteFlow() {
         const { error } = await response.json();
         switch (error?.code) {
           case "already_signed_in":
-            setScreen({ kind: "signed-in" });
+            setScreen({ kind: "signed-in", name: await signedInName() });
             return;
           case "invite_unavailable":
           case "owner_auth_disabled":
@@ -240,10 +259,9 @@ export function InviteFlow() {
       );
     case "unavailable":
       return (
-        <TaskPage title="This invite can’t be used any more.">
+        <TaskPage intro="Ask the person who invited you for a new one." title="This invite can’t be used any more.">
           <div className="rr-g-stack">
-            <p>If you refreshed this page, reopen the original link.</p>
-            <p>Ask the person who invited you for a new one if it still doesn’t work.</p>
+            <p>If you refreshed this page, reopen the original link first.</p>
             <Link href="/owner/login" prefetch={false}>
               Sign in
             </Link>
@@ -263,7 +281,7 @@ export function InviteFlow() {
               {busy ? "Signing out…" : "Sign out"}
             </Button>
           }
-          title="You’re already signed in."
+          title={screen.name ? `You’re signed in as ${screen.name}.` : "You’re already signed in."}
         >
           {problem ? <p role="alert">{problem}</p> : null}
         </TaskPage>
@@ -275,12 +293,15 @@ export function InviteFlow() {
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
           title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
         >
-          <HouseholdPrivacy />
+          <HouseholdPrivacy admin={screen.invite.invitedBy} />
         </TaskPage>
       );
     case "method":
       return (
-        <TaskPage title="How do you want to sign in?">
+        <TaskPage
+          intro={provider.kind === "available" ? "Use a sign-in service your home already uses, or set a password." : undefined}
+          title="How do you want to sign in?"
+        >
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
               <form action="/owner/provider/invite" method="post">
@@ -372,6 +393,7 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean 
           <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved
           it
         </label>
+        <p>You can download a copy of your data any time from Settings.</p>
       </div>
     </TaskPage>
   );

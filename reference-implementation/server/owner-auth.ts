@@ -337,14 +337,18 @@ function renderLoginPage({
     <label for="hosted-ui-password">Password</label>
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
-    <p class="hosted-ui-muted">${credentialSource === "desktop"
+    ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
       ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
+      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
     ${askSignInName ? '<a href="/owner/recover">Forgot password?</a>' : ""}
   </div>
+  ${askSignInName ? `<details class="hosted-ui-details">
+    <summary>Help signing in</summary>
+    <p class="hosted-ui-muted">Use your recovery code to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>
+  </details>` : ""}
 </form>`;
 
   const body = [

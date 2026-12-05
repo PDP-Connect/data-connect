@@ -4115,6 +4115,12 @@
 				"name": "the console hands each person's request their own bearer when two people alternate"
 			}
 		},
+		"console page /invite": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Public shell: the page holds nothing of anyone's. The link's token stays in the address fragment and goes only to AS POST /owner/invite/preview, which answers a made-up, cancelled, used or expired token with the same refusal and a signed-in caller with 409 (test/people-invite-pages.test.ts, test/people-invites.test.ts).",
+			"result": "not_applicable"
+		},
 		"console page /notifications": {
 			"class": "person",
 			"evidence": "read: import graph",

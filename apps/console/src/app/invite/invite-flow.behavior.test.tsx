@@ -12,13 +12,16 @@ const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy2 = /Set a password/;
-const expectedCopy3 = /already signed in/;
+const expectedCopy3 = /signed in as Sam/;
 const expectedCopy4 = /can’t be used/;
 const expectedCopy5 = /reopen the original link/;
 const expectedCopy6 = /Couldn’t check/;
 const expectedCopy7 = /name is taken/;
 const previewPath = "/owner/invite/preview";
 const acceptPath = "/owner/invite/accept";
+const accountPath = "/owner/sessions?view=account";
+/** What the signed-in account read answers; null is a failed read. */
+const account: { name: string | null } = { name: "Sam" };
 
 async function withInvite(
   respond: (path: string, body: unknown) => Response,
@@ -43,6 +46,10 @@ async function withInvite(
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals, {
     fetch: (input: string, init: RequestInit) => {
+      if (init.method === "GET" && input === accountPath) {
+        assert.equal(init.credentials, "same-origin");
+        return Promise.resolve(account.name === null ? new Response(null, { status: 401 }) : Response.json({ name: account.name }));
+      }
       if (init.method === "GET") {
         assert.equal(input, "/owner/provider");
         assert.equal(init.credentials, "same-origin");
@@ -240,6 +247,7 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out", 
     },
     async (container) => {
       assert.match(container.textContent ?? "", expectedCopy3);
+      assert.match(container.textContent ?? "", /Sign out to accept this invite\./);
       assert.equal(container.querySelector("form"), null);
       assert.deepEqual(calls, [previewPath]);
       await act(async () => button(container, "Sign out").click());
@@ -406,4 +414,71 @@ test("keeps malformed and unrelated provider errors retryable", async () => {
       () => response
     );
   }
+});
+
+test("the signed-in guard names no one when the account read fails", async () => {
+  account.name = null;
+  try {
+    await withInvite(
+      () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
+      (container) => {
+        assert.equal(container.querySelector("h1")?.textContent, "You’re already signed in.");
+        assert.ok(button(container, "Sign out"));
+      }
+    );
+  } finally {
+    account.name = "Sam";
+  }
+});
+
+test("the intro and its disclosure use the inviter's name and the approved words", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect.");
+      assert.match(text, /Your own private copy of your data from the services you use\./);
+      assert.match(text, /Sam can’t see your data, your apps or your activity in DataConnect\./);
+      assert.match(text, /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./);
+      assert.match(text, /Sam runs the server this is stored on\./);
+      const details = container.querySelector("details");
+      assert.equal(details?.open, false);
+      assert.equal(details?.querySelector("summary")?.textContent, "What that means");
+      assert.match(details?.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
+      assert.match(details?.textContent ?? "", /Sam keeps the server backup key\./);
+    }
+  );
+});
+
+test("the unavailable page leads with who to ask", async () => {
+  await withInvite(
+    () => Response.json({ error: { code: "invite_unavailable" } }, { status: 404 }),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "This invite can’t be used any more.");
+      assert.match(container.textContent ?? "", /Ask the person who invited you for a new one\./);
+    }
+  );
+});
+
+test("the recovery step says where to get a copy of your data and keeps Continue off until acknowledged", async () => {
+  await withInvite(
+    (path) =>
+      path === previewPath
+        ? Response.json(preview)
+        : Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 }),
+    async (container) => {
+      await act(async () => button(container, "Continue").click());
+      await act(async () => button(container, "Set a password").click());
+      const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
+      const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+      assert.ok(signInName && passwordField);
+      signInName.value = "maya";
+      passwordField.value = "a synthetic password for the invite";
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Save your recovery code");
+      assert.match(container.textContent ?? "", /you’ll need this code\./);
+      assert.match(container.textContent ?? "", /You can download a copy of your data any time from Settings\./);
+      assert.equal(button(container, "Continue").disabled, true);
+    }
+  );
 });
