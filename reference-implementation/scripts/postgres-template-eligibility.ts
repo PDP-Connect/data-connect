@@ -66,6 +66,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/grant-expiry-refresh.test.ts",
   // Uses PostgreSQL as a revocation fixture; it does not test schema bootstrap.
   "test/legacy-grant-revoke.test.ts",
+  // Replaces storage between two identical-schema databases; tests generation fencing, not schema bootstrap.
+  "test/lifecycle-await-races.test.ts",
+  // Opens two separately cloned databases; tests generation fencing, not schema bootstrap.
+  "test/lifecycle-race-guards.test.ts",
   "test/browser-surface-external-loss-receipt-atomicity.test.ts",
   "test/browser-surface-readiness-generation-atomicity.test.ts",
   "test/browser-surface-replacement-correction-artifact.test.ts",
@@ -94,7 +98,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-observation-store.test.ts",
   // Registration identity boundary: Postgres is a fixture for the connectors row and its persist guard.
   "test/connector-source-identity-boundary.test.ts",
-  // Source identity move: Postgres is a fixture for the connectors, grants and handles rows it rewrites.
+  // Ordinary identity cases clone; the four explicit boot-migration cases keep cold databases.
   "test/connector-source-identity-move.test.ts",
   "test/connector-summary-dirty-hooks.test.ts",
   "test/connector-summary-evidence-admitted-unit-postgres.test.ts",
@@ -287,7 +291,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/owner-show-on-today-app-read.test.ts",
   // Fences issuance writers while the cutover migration snapshots source tables.
   "test/issuance-cutover.test.ts",
-  // Drops the collection-revision columns and re-runs the bootstrap migration.
+  // Two migration cases need cold schemas: legacy-column rebootstrap and the collection-revision upgrade.
   "test/local-device-coverage-revision-atomicity.test.ts",
   // Reopens a scratch database to exercise rename receipts and installs a delete-failure trigger.
   "test/manual-import-set-lifecycle.test.ts",
@@ -313,7 +317,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-semantic-scope-index-idempotence.test.ts",
   "test/postgres-template-eligibility-migration-mutation-control.test.ts",
   "test/records-instance-stream-id-keyset-index.test.ts",
-  // Boots generated rename-collision stores on a from-scratch database per shape.
+  // One case reruns bootstrap for migration receipts; direct migration cases opt into clones.
   "test/rename-collision-state-space.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.
   "test/retired-connector-id-migration-postgres.test.ts",
