@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
+import { type PersonScope, sqlitePersonConnectionFilter } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
@@ -981,39 +982,83 @@ export async function getRunStartedEvent(
   return summarizeRunLifecycleRow(row);
 }
 
+// The connection an event belongs to: its column, else the same id in its data
+// (older rows have a NULL column). Mirrors `runEventOwnerSql` in postgres-spine.ts.
+const SQLITE_RUN_EVENT_OWNER_SQL =
+  "COALESCE(connector_instance_id, json_extract(data_json, '$.connector_instance_id'), json_extract(data_json, '$.connection_id'))";
+// The person filter reads the same connection id; an event that names none is
+// visible, as a row with no owner on record is in `sqlitePersonConnectionFilter`.
+const SQLITE_RUN_EVENT_PERSON_COLUMN = `COALESCE(${SQLITE_RUN_EVENT_OWNER_SQL}, '')`;
+
 /**
  * The newest event of any type for a run, read for one connection (`null` for
- * an unscoped read). The connection filter is part of the query, so another
- * connection's newer events under the same run id cannot hide this one.
+ * a read of the run id alone) and only among the connections `scope`'s person
+ * may see. Both filters are part of the query, so another connection's newer
+ * events under the same run id cannot hide this one, and another person's run
+ * is not found.
  */
 export async function getLatestRunEvent(
   runId: string,
-  connectionId: string | null = null
+  connectionId: string | null,
+  scope: PersonScope
 ): Promise<RunLifecycleEventSummary | null> {
   if (!runId) {
     return null;
   }
-  const row = isPostgresStorageBackend()
-    ? ((await postgresGetLatestRunEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
-    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetLatestRunEvent, [runId, connectionId, connectionId]);
-  return summarizeRunLifecycleRow(row);
+  if (isPostgresStorageBackend()) {
+    return summarizeRunLifecycleRow(
+      (await postgresGetLatestRunEvent(runId, connectionId, scope)) as RunLifecycleEventRow | null | undefined
+    );
+  }
+  const person = sqlitePersonConnectionFilter(scope, SQLITE_RUN_EVENT_PERSON_COLUMN);
+  // REVIEWED-DYNAMIC: the person filter is built by `sqlitePersonConnectionFilter`; a static query file cannot
+  // carry it, and the person-scope ratchet counts a file that does not name a person. Bounded by LIMIT 1.
+  for (const row of iterateDynamicSqlAcknowledged<RunLifecycleEventRow>(
+    `SELECT event_type, status, data_json, occurred_at, trace_id, actor_id
+     FROM spine_events
+     WHERE run_id = ?
+       AND (? IS NULL OR ${SQLITE_RUN_EVENT_OWNER_SQL} = ?)
+       AND ${person.sql}
+     ORDER BY event_seq DESC
+     LIMIT 1`,
+    [runId, connectionId, connectionId, ...person.binds]
+  )) {
+    return summarizeRunLifecycleRow(row);
+  }
+  return null;
 }
 
 /**
  * The distinct connections that have a lifecycle event (`run.started` or a
- * terminal event) for `runId`. `run_id` alone is not a unique identity: more
- * than one connection here means the bare id is ambiguous, and a caller must
- * not pick one. Empty when no lifecycle event names a connection.
+ * terminal event) for `runId`, among the connections `scope`'s person may see.
+ * `run_id` alone is not a unique identity: more than one connection here means
+ * the bare id is ambiguous, and a caller must not pick one. Empty when no
+ * lifecycle event names a connection.
  */
-export async function listRunLifecycleConnectionIds(runId: string): Promise<string[]> {
+export async function listRunLifecycleConnectionIds(runId: string, scope: PersonScope): Promise<string[]> {
   if (!runId) {
     return [];
   }
   if (isPostgresStorageBackend()) {
-    return await postgresGetRunLifecycleConnections(runId);
+    return await postgresGetRunLifecycleConnections(runId, scope);
   }
-  const row = getOne<{ connection_ids_json: string | null }>(referenceQueries.spineGetRunLifecycleConnections, [runId]);
-  return row?.connection_ids_json ? (JSON.parse(row.connection_ids_json) as string[]) : [];
+  const person = sqlitePersonConnectionFilter(scope, SQLITE_RUN_EVENT_PERSON_COLUMN);
+  // REVIEWED-DYNAMIC: see `getLatestRunEvent`. One run id's lifecycle events are few; the result is one row.
+  for (const row of iterateDynamicSqlAcknowledged<{ connection_ids_json: string | null }>(
+    `SELECT json_group_array(DISTINCT owner_id) AS connection_ids_json
+     FROM (
+       SELECT ${SQLITE_RUN_EVENT_OWNER_SQL} AS owner_id
+       FROM spine_events
+       WHERE run_id = ?
+         AND event_type IN ('run.started', 'run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned')
+         AND ${person.sql}
+     )
+     WHERE owner_id IS NOT NULL`,
+    [runId, ...person.binds]
+  )) {
+    return row.connection_ids_json ? (JSON.parse(row.connection_ids_json) as string[]) : [];
+  }
+  return [];
 }
 
 /**

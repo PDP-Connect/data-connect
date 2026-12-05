@@ -26,6 +26,7 @@ import {
 	listRunLifecycleConnectionIds,
 } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import {
 	closePostgresStorage,
 	initPostgresStorage,
@@ -38,10 +39,16 @@ const POSTGRES_URL = configuredPostgresTestUrl;
 const RUN = `run_scoping_${Date.now().toString(36)}`;
 const MINE = "cin_scoping_mine";
 const OTHER = "cin_scoping_other";
+const INSTALL_OWNER = personScopeFromOwnerToken({});
+const PERSON_A = personScopeFromOwnerToken({ tokenInfo: { subject_id: "person_scoping_a" } });
+const PERSON_B = personScopeFromOwnerToken({ tokenInfo: { subject_id: "person_scoping_b" } });
+const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/run-scoping-test";
 
 interface Backend {
 	readonly clearConnectionColumn: (runId: string) => Promise<void>;
 	readonly close: () => Promise<void>;
+	/** Registers a connection as owned by a person, the way a connection row names its owner. */
+	readonly registerConnection: (connectionId: string, ownerSubjectId: string) => Promise<void>;
 	readonly name: string;
 	readonly open: () => Promise<void>;
 }
@@ -61,6 +68,20 @@ const BACKENDS: readonly Backend[] = [
 			return Promise.resolve();
 		},
 		name: "sqlite",
+		registerConnection: (connectionId, ownerSubjectId) => {
+			const now = new Date().toISOString();
+			const db = getDb();
+			db.prepare(
+				"INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)",
+			).run(CONNECTOR_ID, now);
+			db.prepare(
+				`INSERT INTO connector_instances(
+					connector_instance_id, owner_subject_id, connector_id, display_name, status,
+					source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+				) VALUES (?, ?, ?, 'Scoping probe', 'active', 'account', ?, '{}', ?, ?, NULL)`,
+			).run(connectionId, ownerSubjectId, CONNECTOR_ID, connectionId, now, now);
+			return Promise.resolve();
+		},
 		open: () => {
 			closeDb();
 			initDb(makeTemporaryDbPath("pdpp-run-scoping-"));
@@ -78,9 +99,29 @@ const BACKENDS: readonly Backend[] = [
 			await postgresQuery("DELETE FROM spine_events WHERE run_id LIKE $1", [
 				`${RUN}%`,
 			]).catch(() => undefined);
+			await postgresQuery(
+				"DELETE FROM connector_instances WHERE connector_instance_id LIKE 'cin_scoping_%'",
+			).catch(() => undefined);
+			await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [
+				CONNECTOR_ID,
+			]).catch(() => undefined);
 			await closePostgresStorage();
 		},
 		name: "postgres",
+		registerConnection: async (connectionId, ownerSubjectId) => {
+			const now = new Date().toISOString();
+			await postgresQuery(
+				"INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}'::jsonb, $2) ON CONFLICT DO NOTHING",
+				[CONNECTOR_ID, now],
+			);
+			await postgresQuery(
+				`INSERT INTO connector_instances(
+					connector_instance_id, owner_subject_id, connector_id, display_name, status,
+					source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+				) VALUES ($1, $2, $3, 'Scoping probe', 'active', 'account', $1, '{}'::jsonb, $4, $4, NULL)`,
+				[connectionId, ownerSubjectId, CONNECTOR_ID, now],
+			);
+		},
 		open: async () => {
 			assert.ok(
 				POSTGRES_URL,
@@ -93,6 +134,9 @@ const BACKENDS: readonly Backend[] = [
 			await postgresQuery("DELETE FROM spine_events WHERE run_id LIKE $1", [
 				`${RUN}%`,
 			]);
+			await postgresQuery(
+				"DELETE FROM connector_instances WHERE connector_instance_id LIKE 'cin_scoping_%'",
+			);
 		},
 	},
 ];
@@ -310,7 +354,7 @@ for (const backend of BACKENDS) {
 		await lifecycle(RUN, "run.started", OTHER, "trace_other", 3);
 		await lifecycle(RUN, "run.failed", OTHER, "trace_other", 4);
 
-		assert.deepEqual([...(await listRunLifecycleConnectionIds(RUN))].sort(), [MINE, OTHER]);
+		assert.deepEqual([...(await listRunLifecycleConnectionIds(RUN, INSTALL_OWNER))].sort(), [MINE, OTHER]);
 		assert.equal((await getRunStartedEvent(RUN, MINE))?.trace_id, "trace_mine");
 		assert.equal((await getRunStartedEvent(RUN, OTHER))?.trace_id, "trace_other");
 		assert.equal((await getRunTerminalEvent(RUN, MINE))?.status, "completed");
@@ -321,7 +365,7 @@ for (const backend of BACKENDS) {
 	withBackend("a run id whose lifecycle events name no connection has no connection to resolve", async () => {
 		await lifecycle(RUN, "run.completed", null, "trace_none", 2);
 
-		assert.deepEqual(await listRunLifecycleConnectionIds(RUN), []);
+		assert.deepEqual(await listRunLifecycleConnectionIds(RUN, INSTALL_OWNER), []);
 		assert.equal((await getRunTerminalEvent(RUN))?.status, "completed");
 	});
 
@@ -357,8 +401,30 @@ for (const backend of BACKENDS) {
 			await batch(RUN, OTHER, 1);
 		}
 
-		assert.equal((await getLatestRunEvent(RUN, MINE))?.event_type, "run.stream_evidence_declared");
-		assert.equal((await getLatestRunEvent(RUN))?.event_type, "run.batch_ingested", "an unscoped read sees the newest event");
-		assert.equal(await getLatestRunEvent(RUN, "cin_scoping_nobody"), null);
+		assert.equal((await getLatestRunEvent(RUN, MINE, INSTALL_OWNER))?.event_type, "run.stream_evidence_declared");
+		assert.equal((await getLatestRunEvent(RUN, null, INSTALL_OWNER))?.event_type, "run.batch_ingested", "an unscoped read sees the newest event");
+		assert.equal(await getLatestRunEvent(RUN, "cin_scoping_nobody", INSTALL_OWNER), null);
+	});
+
+	withBackend("another person's run is found by neither the latest-event nor the lifecycle-connections lookup", async () => {
+		await backend.registerConnection(MINE, "person_scoping_a");
+		await backend.registerConnection(OTHER, "person_scoping_b");
+		await lifecycle(RUN, "run.started", MINE, "trace_mine", 1);
+		await lifecycle(RUN, "run.completed", MINE, "trace_mine", 2);
+
+		assert.deepEqual(await listRunLifecycleConnectionIds(RUN, PERSON_A), [MINE]);
+		assert.equal((await getLatestRunEvent(RUN, MINE, PERSON_A))?.event_type, "run.completed");
+
+		assert.deepEqual(await listRunLifecycleConnectionIds(RUN, PERSON_B), [], "B sees none of A's connections");
+		assert.equal(await getLatestRunEvent(RUN, MINE, PERSON_B), null, "B cannot read A's run by naming A's connection");
+		assert.equal(await getLatestRunEvent(RUN, null, PERSON_B), null, "B cannot read A's run by run id alone");
+
+		await lifecycle(RUN, "run.started", OTHER, "trace_other", 3);
+		await lifecycle(RUN, "run.failed", OTHER, "trace_other", 4);
+
+		assert.deepEqual(await listRunLifecycleConnectionIds(RUN, PERSON_A), [MINE], "A still sees only A's connection");
+		assert.deepEqual(await listRunLifecycleConnectionIds(RUN, PERSON_B), [OTHER], "B sees only B's connection");
+		assert.equal((await getLatestRunEvent(RUN, null, PERSON_A))?.event_type, "run.completed");
+		assert.equal((await getLatestRunEvent(RUN, null, PERSON_B))?.event_type, "run.failed");
 	});
 }

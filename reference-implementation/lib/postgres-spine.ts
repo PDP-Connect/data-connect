@@ -9,6 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import { type PersonScope, postgresPersonConnectionFilter } from "../server/person-scope.ts";
 import {
   isPostgresReadIndexValid,
   postgresQuery,
@@ -766,23 +767,28 @@ export async function postgresGetRunTerminalEvent(
   return result.rows[0] ?? null;
 }
 
-// Postgres mirror of `queries/spine/get-latest-run-event.sql`: the newest event
-// of a run, filtered to one connection in the query so the filter applies
-// before the row is chosen.
+// Mirror of `getLatestRunEvent` in lib/spine.ts: the newest event of a run,
+// filtered to one connection and to the connections `scope`'s person may see,
+// in the query, so the filters apply before the row is chosen. An event that
+// names no connection is visible, as a row with no owner on record is in
+// `postgresPersonConnectionFilter`.
 export async function postgresGetLatestRunEvent(
   runId: string | null,
-  connectionId: string | null = null
+  connectionId: string | null,
+  scope: PersonScope
 ): Promise<LifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
+  const person = postgresPersonConnectionFilter(scope, 3, `COALESCE(${runEventOwnerSql()}, '')`);
   const result = await postgresQuery<LifecycleEventRow>(
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
      WHERE run_id = $1 AND ($2::text IS NULL OR ${runEventOwnerSql()} = $2)
+       AND ${person.sql}
      ORDER BY event_seq DESC
      LIMIT 1`,
-    [runId, connectionId]
+    [runId, connectionId, person.param]
   );
   return result.rows[0] ?? null;
 }
@@ -810,9 +816,11 @@ export async function postgresGetRunStartedEvent(
   return result.rows[0] ?? null;
 }
 
-// Postgres mirror of `queries/spine/get-run-lifecycle-connections.sql`: the
-// distinct connections with a lifecycle event for a run id.
-export async function postgresGetRunLifecycleConnections(runId: string): Promise<string[]> {
+// Mirror of `listRunLifecycleConnectionIds` in lib/spine.ts: the distinct
+// connections with a lifecycle event for a run id, among the connections
+// `scope`'s person may see.
+export async function postgresGetRunLifecycleConnections(runId: string, scope: PersonScope): Promise<string[]> {
+  const person = postgresPersonConnectionFilter(scope, 2, `COALESCE(${runEventOwnerSql()}, '')`);
   const result = await postgresQuery<{ connection_ids_json: string }>(
     `SELECT COALESCE(jsonb_agg(DISTINCT owner_id), '[]'::jsonb)::text AS connection_ids_json
      FROM (
@@ -821,9 +829,10 @@ export async function postgresGetRunLifecycleConnections(runId: string): Promise
        WHERE run_id = $1
          AND event_type IN ('run.started', 'run.completed', 'run.failed', 'run.browser_surface_failed',
                             'run.cancelled', 'run.abandoned')
+         AND ${person.sql}
      ) owners
      WHERE owner_id IS NOT NULL`,
-    [runId]
+    [runId, person.param]
   );
   return JSON.parse(result.rows[0]?.connection_ids_json ?? "[]") as string[];
 }

@@ -39,6 +39,7 @@ import {
   listSpineEventsPage,
 } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import type { MountRefRunStatusContext, RunStatusBody } from "../server/routes/ref-run-status.ts";
 import { mountRefRunStatus } from "../server/routes/ref-run-status.ts";
@@ -112,6 +113,8 @@ function makeRes(): TestResponse {
   return res;
 }
 
+const INSTALL_OWNER = personScopeFromOwnerToken({});
+
 function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return {
     controller: { findActiveRunByRunId: () => null },
@@ -119,6 +122,7 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
     getRunStartedEvent: () => null,
     getRunTerminalEvent: () => null,
     listRunConnectionIds: () => [],
+    ownerPersonScope: () => INSTALL_OWNER,
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
@@ -139,11 +143,11 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
 // Real-spine ctx: terminal + started lookups hit the SQLite fixture db.
 function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return makeCtx({
-    getLatestRunEvent: (runId, connectionId) => getLatestRunEvent(runId, connectionId),
+    getLatestRunEvent: (runId, connectionId, scope) => getLatestRunEvent(runId, connectionId, scope),
     getRunRecordOutcomes: (key) => getRunRecordOutcomes(key),
     getRunStartedEvent: (runId, connectionId) => getRunStartedEvent(runId, connectionId),
     getRunTerminalEvent: (runId, connectionId) => getRunTerminalEvent(runId, connectionId),
-    listRunConnectionIds: (runId) => listRunLifecycleConnectionIds(runId),
+    listRunConnectionIds: (runId, scope) => listRunLifecycleConnectionIds(runId, scope),
     ...overrides,
   });
 }

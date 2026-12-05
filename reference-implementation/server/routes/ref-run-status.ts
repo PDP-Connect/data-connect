@@ -37,9 +37,11 @@
 //
 // See openspec/changes/surface-run-handle-resolvability.
 
+import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly ownerSession?: unknown;
   readonly params: Readonly<Record<string, string>>;
 }
 
@@ -112,7 +114,8 @@ export interface MountRefRunStatusContext {
    */
   getLatestRunEvent?: (
     runId: string,
-    connectionId: string | null
+    connectionId: string | null,
+    scope: PersonScope
   ) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
   getRunStartedEvent: (
     runId: string,
@@ -122,8 +125,13 @@ export interface MountRefRunStatusContext {
     runId: string,
     connectionId: string | null
   ) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
-  /** The distinct connections with a lifecycle event for a run id (`lib/spine.ts` `listRunLifecycleConnectionIds`). */
-  listRunConnectionIds: (runId: string) => Promise<readonly string[]> | readonly string[];
+  /**
+   * The distinct connections with a lifecycle event for a run id, among the signed-in person's
+   * (`lib/spine.ts` `listRunLifecycleConnectionIds`).
+   */
+  listRunConnectionIds: (runId: string, scope: PersonScope) => Promise<readonly string[]> | readonly string[];
+  /** The person the owner session signed in as; the lookups above that take a scope read only that person's connections. */
+  ownerPersonScope: (req: RouteRequest) => PersonScope;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
@@ -431,6 +439,7 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
   app.get("/_ref/runs/:runId", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const runId = decodeURIComponent(req.params.runId as string);
+      const scope = ctx.ownerPersonScope(req);
 
       // A run is its id plus its owning connection. Pick that pair once, from the run's
       // own lifecycle records and the controller's flight state, before any lifecycle or
@@ -438,7 +447,7 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
       // connection under the bare id is ambiguous and is reported, never guessed.
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
-      const connections = new Set(await ctx.listRunConnectionIds(runId));
+      const connections = new Set(await ctx.listRunConnectionIds(runId, scope));
       if (active?.connector_instance_id) {
         connections.add(active.connector_instance_id);
       }
@@ -490,7 +499,7 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
         return res.json(buildStartedOnlyRunStatusBody(runId, started, recordOutcomes));
       }
 
-      const latest = (await ctx.getLatestRunEvent?.(runId, connectionId)) ?? null;
+      const latest = (await ctx.getLatestRunEvent?.(runId, connectionId, scope)) ?? null;
       const browserSurfaceStatus = latest ? buildBrowserSurfaceRunStatusBody(runId, latest) : null;
       if (browserSurfaceStatus) {
         return res.json(browserSurfaceStatus);
