@@ -243,7 +243,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getBusyStoppedRunAt, getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -10619,6 +10619,7 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      getBusyStoppedRunAt,
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, "succeeded", connectorInstanceId);

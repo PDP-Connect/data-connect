@@ -340,6 +340,49 @@ test("rs.records.ingest treats an UNCLASSIFIED thrown error as systemic by defau
   );
 });
 
+test("rs.records.ingest: a batch whose retryable failures are all 'busy' answers connector_instance_busy, so a client may wait without bound", async () => {
+  const busy = Object.assign(new Error("writer admission saturated"), { code: "connector_instance_busy" });
+  await assert.rejects(
+    () =>
+      executeRecordsIngest(
+        defaultInput({ body: '{"id":"r1"}\n{"id":"r2"}' }),
+        defaultDeps({
+          ingestRecord: () => {
+            throw busy;
+          },
+        })
+      ),
+    (err) => {
+      assert.ok(err instanceof RecordsIngestSystemicFailureError);
+      assert.equal(err.code, "connector_instance_busy");
+      assert.equal(err.retryableFailureCount, 2);
+      return true;
+    }
+  );
+});
+
+test("rs.records.ingest: one retryable failure that is not 'busy' keeps the storage-error code for the whole batch", async () => {
+  const busy = Object.assign(new Error("writer admission saturated"), { code: "connector_instance_busy" });
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      executeRecordsIngest(
+        defaultInput({ body: '{"id":"r1"}\n{"id":"r2"}' }),
+        defaultDeps({
+          ingestRecord: () => {
+            calls += 1;
+            throw calls === 1 ? busy : unclassifiedThrow("connection reset");
+          },
+        })
+      ),
+    (err) => {
+      assert.ok(err instanceof RecordsIngestSystemicFailureError);
+      assert.equal(err.code, "ingest_batch_storage_error", "a failure that can persist must stay bounded on the client");
+      return true;
+    }
+  );
+});
+
 test("rs.records.ingest: ALL records failing permanently (retryable: false) still resolves the 200-shaped envelope, never throws", async () => {
   const out = await executeRecordsIngest(
     defaultInput({ body: '{"id":"r1"}\n{"id":"r2"}\n{"id":"r3"}' }),

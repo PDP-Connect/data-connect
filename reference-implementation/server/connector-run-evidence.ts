@@ -49,6 +49,34 @@ export async function getLatestConnectorRunSummary(
   return latestRunSummary({ connectorId, connectorInstanceId, status });
 }
 
+/** The failure reason a run records when DataConnect was busy saving and the sync stopped. */
+const BUSY_SAVING_STOP_REASON = "ingest_endpoint_saturated";
+
+/**
+ * When the newest run of one connection, on any trigger, stopped because DataConnect was busy saving: its end time,
+ * or null when the newest run did anything else (so a sync that has run since is never resumed twice).
+ */
+export async function getBusyStoppedRunAt(
+  connectorId: string | null | undefined,
+  connectorInstanceId: string | null | undefined
+): Promise<number | null> {
+  if (!connectorId || !connectorInstanceId) {
+    return null;
+  }
+  const { summaries } = await listSpineCorrelations("run", {
+    connectorInstanceId,
+    limit: 1,
+    sourceId: connectorId,
+    sourceKind: "connector",
+  });
+  const newest = summaries[0];
+  if (newest?.status !== "failed" || newest.failure?.reason !== BUSY_SAVING_STOP_REASON) {
+    return null;
+  }
+  const at = Date.parse(newest.last_at);
+  return Number.isFinite(at) ? at : null;
+}
+
 /** Latest run among the given connections only; none when the list is empty. */
 export async function getLatestRunSummaryAmongConnections(
   connectorId: string | null | undefined,

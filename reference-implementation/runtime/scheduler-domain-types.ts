@@ -487,6 +487,7 @@ export interface SchedulerOptions {
    * failure. Optional: defaults to "no external success known" (legacy
    * in-history-only streak walk).
    */
+  getBusyStoppedRunAt?: GetLastSuccessfulRunAtHandler;
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;

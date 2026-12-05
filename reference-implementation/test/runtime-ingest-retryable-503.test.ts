@@ -101,6 +101,8 @@ rl.on('line', (line) => {
 }
 
 interface ScriptedIngestResponse {
+  /** The server's error code in the body; defaults to the storage-error code for a 5xx. */
+  code?: string;
   /** Value for the `Retry-After` response header; omitted when absent. */
   retryAfter?: string;
   status: number;
@@ -161,7 +163,10 @@ async function startStubRs(script: ScriptedIngestResponse[]): Promise<StubRs> {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
-            error: { code: status >= 500 ? "ingest_batch_storage_error" : "invalid_record", message: "scripted" },
+            error: {
+              code: scripted?.code ?? (status >= 500 ? "ingest_batch_storage_error" : "invalid_record"),
+              message: "scripted",
+            },
           })
         );
         return;
@@ -295,7 +300,7 @@ test("a 503 with no Retry-After falls back to jittered exponential backoff, then
 
 // ─── (c) persistent 503 → bounded, honest saturation error, no hang ─────────
 
-test("a persistently saturated ingest endpoint fails with a bounded, honest saturation error", async () => {
+test("a retryable answer that is not 'busy saving' (a storage failure) still fails with a bounded, honest saturation error", async () => {
   const persistent503 = Array.from({ length: 20 }, () => ({ status: 503 }));
   const outcome = await runAgainstScript(persistent503, { maxAttempts: 3 });
 
@@ -323,6 +328,21 @@ test("a persistently saturated ingest endpoint fails with a bounded, honest satu
     String(failure.message ?? ""),
     SERVER_DIAGNOSIS_RE,
     "the server's own error code from the final response must survive into the terminal message"
+  );
+});
+
+test("a server that stays busy saving is waited out: the run never ends because of it", async () => {
+  // Far more answers than the attempt bound; each wait stays at the capped delay.
+  const busy = Array.from({ length: 40 }, () => ({ code: "connector_instance_busy", status: 503 }));
+  const outcome = await runAgainstScript(busy, { maxAttempts: 3 });
+
+  assert.equal(outcome.thrown, null);
+  assert.equal(outcome.result?.status, "succeeded", "busy saving must not end the run");
+  assert.equal(outcome.ingestAttempts, 41, "40 busy answers then the accepted attempt");
+  assert.equal(outcome.sleeps.length, 40);
+  assert.ok(
+    outcome.sleeps.every((ms) => ms <= 8000),
+    "every wait is capped"
   );
 });
 

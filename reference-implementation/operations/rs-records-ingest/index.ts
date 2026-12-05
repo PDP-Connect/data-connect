@@ -232,16 +232,21 @@ export class RecordsIngestResourceLimitError extends Error {
  * No raw detail is retained on this error object.
  */
 export class RecordsIngestSystemicFailureError extends Error {
-  readonly code: "ingest_batch_storage_error";
+  /**
+   * `connector_instance_busy` when every retryable line failed only because the writer gate was held (saving
+   * is queued, and waiting always ends); `ingest_batch_storage_error` for any other storage or coordination
+   * failure. A client that waits without bound may do so only for the first: the second can persist.
+   */
+  readonly code: "ingest_batch_storage_error" | "connector_instance_busy";
   readonly retryableFailureCount: number;
 
-  constructor(streamName: string, retryableFailureCount: number, submittedCount: number, options?: ErrorOptions) {
+  constructor(streamName: string, retryableFailureCount: number, submittedCount: number, options?: ErrorOptions & { busy?: boolean }) {
     super(
       `Ingest for stream '${streamName}' had ${retryableFailureCount} systemic/retryable record failure(s) out of ${submittedCount} submitted; retry the batch`,
       options
     );
     this.name = "RecordsIngestSystemicFailureError";
-    this.code = "ingest_batch_storage_error";
+    this.code = options?.busy === true ? "connector_instance_busy" : "ingest_batch_storage_error";
     this.retryableFailureCount = retryableFailureCount;
   }
 }
@@ -611,6 +616,23 @@ function buildIngestEnvelope(
   return { errors, records_accepted: recordsAccepted, records_rejected: recordsRejected, stream };
 }
 
+/** The writer gate's own code for a save that waited too long behind other saving (see `ConnectorInstanceAdmissionError`). */
+const BUSY_LINE_CODE = "connector_instance_busy";
+
+/** Every retryable line failed only because DataConnect was busy saving: waiting for the same batch always ends. */
+function onlyBusyFailures(lineErrors: readonly (IngestLineFailure | null)[]): boolean {
+  let any = false;
+  for (const error of lineErrors) {
+    if (error?.retryable) {
+      if (error.code !== BUSY_LINE_CODE) {
+        return false;
+      }
+      any = true;
+    }
+  }
+  return any;
+}
+
 function countRetryableFailures(lineErrors: readonly (IngestLineFailure | null)[]): number {
   let count = 0;
   for (const error of lineErrors) {
@@ -699,7 +721,9 @@ export async function executeRecordsIngest(
   // retryable failure is strictly safer than the 200 envelope this replaces.
   const retryableFailureCount = countRetryableFailures(parsed.lineErrors);
   if (retryableFailureCount > 0) {
-    throw new RecordsIngestSystemicFailureError(input.streamName, retryableFailureCount, lines.length);
+    throw new RecordsIngestSystemicFailureError(input.streamName, retryableFailureCount, lines.length, {
+      busy: onlyBusyFailures(parsed.lineErrors),
+    });
   }
 
   return {

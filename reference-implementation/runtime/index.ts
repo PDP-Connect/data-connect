@@ -132,6 +132,7 @@ import {
   DEFAULT_INGEST_RETRY_POLICY,
   INGEST_SATURATED_FAILURE_REASON,
   type IngestRetryPolicy,
+  isBusySavingAnswer,
   isRetryableFetchError,
   isRetryableIngestStatus,
   nextIngestRetryDelayMs,
@@ -4615,8 +4616,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
    * runtime/ingest-retry.ts for the full idempotency argument, including why an
    * accepted-prefix of a partially-committed batch does not duplicate.
    *
-   * Bounded by construction: at most `maxAttempts` requests and
-   * `maxAttempts - 1` sleeps, each sleep individually capped. It cannot spin.
+   * Bounded by construction for every retryable answer except one: at most `maxAttempts` requests
+   * and `maxAttempts - 1` sleeps, each sleep individually capped. The exception is the server saying
+   * it is busy saving (`isBusySavingAnswer`): that wait has no attempt bound, because it always ends
+   * and a sync must not stop and ask the person to do DataConnect's waiting. Each sleep is still
+   * capped, so it cannot spin, and a cancel or the run's time limit still ends it.
    *
    * A NON-retryable status returns its response unchanged on the first
    * attempt, so `readIngestResponse` shapes the same terminal error a 4xx
@@ -4625,6 +4629,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
    * and returns the last response rather than continuing to retry work whose
    * outcome is already terminal.
    */
+  /**
+   * Store that this run is waiting for DataConnect to finish saving (`since`) or that it is not any more
+   * (`null`), on the run's own progress record, where the source page reads it. Only the two edges are
+   * written, never one per attempt. Best-effort: a failed write must not end the run.
+   */
+  async function recordIngestWait(stream: string, was: string | null, now: string | null): Promise<void> {
+    if (was === null && now === null) {
+      return;
+    }
+    await emitSpineEventTracked({
+      actor_id: connectorId,
+      actor_type: "runtime",
+      data: { ingest_wait: now === null ? null : { since: now }, message: null, source: runSource, stream },
+      event_type: "run.progress_reported",
+      object_id: runId,
+      object_type: "run",
+      run_id: runId,
+      scenario_id: traceContext.scenario_id,
+      status: "in_progress",
+      stream_id: stream,
+      trace_id: traceContext.trace_id,
+    }).catch(() => null);
+  }
+
   async function postIngestBatchWithRetry(
     url: string,
     ndjson: string,
@@ -4641,7 +4669,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // Read here rather than at the throw site because a `Response` body can
     // only be consumed once, and a retried response is otherwise discarded.
     let lastRetryableBody = "";
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // "Busy saving" never ends a run: while the server answers that, the sync waits and goes on (the
+    // attempts already saved part of the batch, so each one moves forward). Only cancellation or the
+    // run's own time limit ends the wait. The fact is stored so the page can say so.
+    let waitingSince: string | null = null;
+    for (let attempt = 1; ; attempt += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's status and wait out its backoff before the next.
       response = await fetchWithNetworkRetry(
         url,
@@ -4658,10 +4690,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         "ingest_retry"
       );
       if (response.ok || !isRetryableIngestStatus(response.status)) {
+        await recordIngestWait(stream, waitingSince, null);
         return response;
       }
       lastRetryableBody = await response.text().catch(() => "");
-      if (attempt >= maxAttempts) {
+      const busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
+      if (busySaving && waitingSince === null) {
+        waitingSince = new Date().toISOString();
+        await recordIngestWait(stream, null, waitingSince);
+      }
+      if (!busySaving && attempt >= maxAttempts) {
         break;
       }
       // Cancellation/timeout already owns this run's terminal outcome; don't
@@ -4685,10 +4723,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       onProgress({
         attempt,
         delay_ms: delayMs,
-        max_attempts: maxAttempts,
+        max_attempts: busySaving ? null : maxAttempts,
         status: response.status,
         stream,
         type: "ingest_retry",
+        waiting: busySaving,
       });
       await ingestRetrySleep(delayMs);
     }

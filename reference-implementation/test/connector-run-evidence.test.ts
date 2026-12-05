@@ -17,6 +17,7 @@ import test from "node:test";
 
 import { emitSpineEvent } from "../lib/spine.ts";
 import {
+  getBusyStoppedRunAt,
   getConnectorRunEvidenceConnectorId,
   getLatestConnectorRunSummary,
   getLatestRunSummaryAcrossConnections,
@@ -176,5 +177,38 @@ test("run evidence covers only the connections it is given, never a sibling's ne
     // Owner-wide surfaces (no set) still see the newest run of any connection.
     const owner = await getConnectorFreshnessEvidence({ manifest: null, storageBinding });
     assert.equal(owner.lastRun?.last_at, "2026-08-03T00:00:00.000Z");
+  });
+});
+
+async function emitRun(runId: string, instanceId: string, at: string, terminal: { event_type: string; status: string; reason?: string } | null) {
+  const base = { object_id: runId, object_type: "run", run_id: runId, source_id: "chatgpt", source_kind: "connector" };
+  await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: instanceId, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
+  if (terminal) {
+    await emitSpineEvent({
+      ...base,
+      data: { connector_instance_id: instanceId, ...(terminal.reason ? { reason: terminal.reason } : {}) },
+      event_type: terminal.event_type,
+      occurred_at: new Date(Date.parse(at) + 60_000).toISOString(),
+      status: terminal.status,
+    });
+  }
+}
+
+test("getBusyStoppedRunAt names the end of a sync that stopped because DataConnect was busy saving, on any trigger", async () => {
+  await withSpine(async () => {
+    await emitRun("run_busy_1", "cin_busy_a", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_endpoint_saturated", status: "failed" });
+    await emitRun("run_other_1", "cin_busy_b", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "session_expired", status: "failed" });
+    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_a"), Date.parse("2026-08-01T00:01:00.000Z"));
+    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_b"), null);
+    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_none"), null);
+    assert.equal(await getBusyStoppedRunAt("chatgpt", null), null);
+  });
+});
+
+test("getBusyStoppedRunAt is null once a later run exists, so a sync is resumed once", async () => {
+  await withSpine(async () => {
+    await emitRun("run_busy_2", "cin_busy_c", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_endpoint_saturated", status: "failed" });
+    await emitRun("run_busy_3", "cin_busy_c", "2026-08-01T00:10:00.000Z", null);
+    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_c"), null);
   });
 });

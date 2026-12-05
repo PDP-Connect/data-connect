@@ -648,6 +648,11 @@ export interface ConnectorRunSummary {
   readonly records_accepted?: number;
   readonly records_emitted?: number | null;
   /**
+   * Set while this run waits for DataConnect to finish saving (the server answered a batch busy); `since` is when
+   * the wait began. Absent otherwise, and always for a run that has ended.
+   */
+  readonly waiting_for_save?: { readonly since: string };
+  /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
    * gaps only; performs no forward/list-pass inventory scan). Read directly
    * off the terminal event's `recovery_only` flag
@@ -1502,6 +1507,13 @@ function readLatestCollectionRateForRun(facts: Record<string, unknown> | null): 
   return parseCollectionRatePayload(facts.collection_rate);
 }
 
+/** When the run began waiting for DataConnect to finish saving, from the run's stored facts. */
+function readIngestWaitSince(facts: Record<string, unknown> | null): string | null {
+  const wait = facts?.ingest_wait;
+  const since = wait && typeof wait === "object" ? (wait as { since?: unknown }).since : null;
+  return typeof since === "string" && since.length > 0 ? since : null;
+}
+
 function isActiveRunSummaryStatus(status: string): boolean {
   return status === "pending" || status === "started" || status === "in_progress";
 }
@@ -1683,6 +1695,9 @@ export function productRunHistoryToConnectorRunSummary(
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
     ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
+    ...(isActiveRunSummaryStatus(status) && readIngestWaitSince(facts) !== null
+      ? { waiting_for_save: { since: readIngestWaitSince(facts) as string } }
+      : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,

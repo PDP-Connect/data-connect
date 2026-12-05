@@ -426,6 +426,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     hasUnresolvedAttention = () => null,
     getSourcePressureGaps = () => [],
     getNonPressureRecoverableCount = async () => 0,
+    getBusyStoppedRunAt = async () => null,
     getForwardEvidenceDebt = async () => false,
     getLastSuccessfulRunAt = async () => null,
     isManagedConnector = () => false,
@@ -809,6 +810,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   const dispatchGovernor = createDispatchGovernor({
+    getBusyStoppedRunAt,
     getForwardEvidenceDebt,
     getLastSuccessfulRunAt,
     getNonPressureRecoverableCount,

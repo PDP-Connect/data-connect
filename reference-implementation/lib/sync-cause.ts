@@ -45,9 +45,14 @@ export interface WordedStop {
   failure: boolean;
   /** A newer version of the source's connector may fix it, so the page offers the update when one is really available. */
   updateMayFix?: true;
+  /** The scheduler resumes the sync whoever started it, a person included (see `getBusyStoppedRunAt`). */
+  resumedByScheduler?: true;
 }
 
-/** KEPT: what was copied before the sync stopped. */
+/**
+ * KEPT: a floor of what was copied before the sync stopped. The status pages pass no figure (`copied: null`):
+ * "Copied at least N" beside a list total reads as a contradiction, and no stored figure is this sync's exact total.
+ */
 export function keptSentence(copied: number | null): string | null {
   return recordCount(copied) !== null && copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
 }
@@ -57,9 +62,10 @@ export function stopSentence(stop: WordedStop, name: string, { copied, retryByIt
   return [stop.head(name, retryByItself), stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
 }
 
-/** The button after a stop, when it is offered: "Sync again to copy the rest." once something was kept. */
-export function syncAgainLabel(copied: number | null): string {
-  return copied !== null && copied > 0 ? "Sync again to copy the rest." : "Sync again";
+/** The button after a stop, when it is offered. One label on every page; it says nothing about a count. */
+export const SYNC_AGAIN_LABEL = "Sync again";
+export function syncAgainLabel(): string {
+  return SYNC_AGAIN_LABEL;
 }
 
 /** Whether the page offers the button: not while the schedule is about to try again on its own. */
@@ -71,7 +77,7 @@ export function offersSyncAgain(stop: WordedStop, retryByItself: boolean): boole
 export const STOPPED_SYNC = "This sync was stopped.";
 
 const STOPS = {
-  busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true },
+  busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true, resumedByScheduler: true },
   closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
   saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
   /** The same fault with nothing promised: the scheduler does not retry it by itself. */
@@ -144,14 +150,16 @@ export function startedBySchedule(trigger: string | null | undefined): boolean {
 
 /**
  * Whether a run's row may say "DataConnect will try again on its own": the source has a schedule armed, this run is
- * the source's newest, and the schedule started it. An older run never promises a retry because a schedule is armed today.
+ * the source's newest, and either the schedule started it or its cause is one the scheduler resumes whoever started it
+ * (a busy stop). An older run never promises a retry because a schedule is armed today.
  */
 export function retryPendingForRun(
   source: { retryArmed?: boolean; lastRunId?: string | null } | undefined,
   runId: string | null | undefined,
-  trigger: string | null | undefined
+  trigger: string | null | undefined,
+  stop?: WordedStop
 ): boolean {
-  return source?.retryArmed === true && Boolean(runId) && source.lastRunId === runId && startedBySchedule(trigger);
+  return source?.retryArmed === true && Boolean(runId) && source.lastRunId === runId && (startedBySchedule(trigger) || stop?.resumedByScheduler === true);
 }
 
 /** A stored record count: a non-negative safe integer, or nothing. Anything else is not evidence of a count. */

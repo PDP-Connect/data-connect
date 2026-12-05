@@ -199,6 +199,30 @@ export function isRetryableIngestStatus(status: number): boolean {
 }
 
 /**
+ * The server error code that says "DataConnect is busy saving; take this same batch later". The server
+ * answers with it only when every retryable failure in the batch was the writer gate being held
+ * (`connector_instance_busy`): the work is queued behind other saving, so waiting always ends, and each
+ * attempt already saved part of the batch. A sync that meets it waits and carries on; it never ends because
+ * of it. Any other retryable answer (`ingest_batch_storage_error`: a storage or coordination failure that can
+ * persist, `run_terminal`) keeps the attempt bound above.
+ *
+ * STRUCTURED input only: the `error.code` field of the JSON body, never its message text.
+ */
+const BUSY_SAVING_CODES: ReadonlySet<string> = new Set(["connector_instance_busy"]);
+
+export function isBusySavingAnswer(status: number, bodyText: string): boolean {
+  if (status !== 503) {
+    return false;
+  }
+  try {
+    const code = (JSON.parse(bodyText) as { error?: { code?: unknown } } | null)?.error?.code;
+    return typeof code === "string" && BUSY_SAVING_CODES.has(code);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Structured error codes that mean "the TCP/TLS connection to the RS never
  * produced a response" — as opposed to a response the RS chose to send (a
  * status code, handled by {@link isRetryableIngestStatus}). Node's `fetch`

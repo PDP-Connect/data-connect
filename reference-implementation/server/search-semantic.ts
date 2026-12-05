@@ -2869,7 +2869,7 @@ async function rebuildSemanticIndexForStream({
             )
           ,
             undefined,
-            { phase: "semantic-backfill" }
+            { background: true, phase: "semantic-backfill" }
           )
         );
       } else {
@@ -2883,7 +2883,7 @@ async function rebuildSemanticIndexForStream({
             });
           },
           undefined,
-          { phase: "semantic-backfill" }
+          { background: true, phase: "semantic-backfill" }
         );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);

@@ -68,9 +68,21 @@ export interface DispatchGovernorRuntimeState {
   readonly notifiedCooldownIdentity: Map<string, string>;
 }
 
+/**
+ * How long after a sync stopped because DataConnect was busy saving the scheduler resumes it. The pause lets the
+ * saving it ran into drain; the tick is at most a minute, so the sync is back within about a minute and a half.
+ */
+export const BUSY_RESUME_DELAY_MS = 30_000;
+
 export interface DispatchGovernorDeps {
   /** Delivery state of the escalations raised here; defaults to a private ledger. */
   escalationLedger?: EscalationLedger;
+  /**
+   * When the newest run of this source, on any trigger, stopped because DataConnect was busy saving, and nothing has
+   * run since; `null` otherwise. Lets the scheduler resume a stopped sync, including one the person started, which
+   * its own history never holds. Absent means nothing is resumed.
+   */
+  getBusyStoppedRunAt?: GetLastSuccessfulRunAtHandler;
   getForwardEvidenceDebt: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount: GetNonPressureRecoverableCountHandler;
@@ -595,6 +607,7 @@ interface TickPlan {
 export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGovernor {
   const {
     escalationLedger: ledger = createEscalationLedger(),
+    getBusyStoppedRunAt,
     getForwardEvidenceDebt,
     getLastSuccessfulRunAt,
     hasLegacySchedulerEventMarker = async () => false,
@@ -611,6 +624,16 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // `null` (no evidence) — this probe may only ever SURFACE a real success to
   // break a wedge, never fabricate one (which would suppress a legitimate
   // back-off).
+  // A look-up that fails resumes nothing: the next tick asks again.
+  async function probeBusyStoppedRunAt(connectorId: string, connectorInstanceId: string): Promise<number | null> {
+    try {
+      const at = await getBusyStoppedRunAt?.(connectorId, connectorInstanceId);
+      return typeof at === "number" && Number.isFinite(at) ? at : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string): Promise<number | null> {
     try {
       const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId);
@@ -1057,6 +1080,15 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
         // cadence. Fall back to recovery-only exactly as if no debt existed.
         eligible = true;
         recoveryOnly = true;
+      }
+    }
+
+    // A sync that stopped because DataConnect was busy saving is not the source's failure and not the person's
+    // to repeat: resume it after a short pause, whatever started it and whenever the schedule's next check is.
+    if (!eligible && !cooldownDefers) {
+      const busyStoppedAt = await probeBusyStoppedRunAt(connectorId, key);
+      if (busyStoppedAt !== null && now - busyStoppedAt >= BUSY_RESUME_DELAY_MS) {
+        eligible = true;
       }
     }
 
