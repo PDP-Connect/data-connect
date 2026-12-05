@@ -83,3 +83,14 @@ test("a read that Next uses for redirects and not-found still escapes", async ()
   const control = Object.assign(new Error("redirect"), { digest: "NEXT_REDIRECT;replace;/login;307;" });
   await assert.rejects(readChildGrants(["a"], async () => { throw control; }), (error) => error === control);
 });
+
+// Risk: the app's name came from whichever child answered first, so the label could change between loads.
+test("children come back in the order they were given, whatever order they answer in", async () => {
+  const ids = ["a", "b", "c", "d"];
+  const delays: Record<string, number> = { a: 12, b: 1, c: 8, d: 3 };
+  const result = await readChildGrants(ids, async (id) => {
+    await new Promise((resolve) => setTimeout(resolve, delays[id]));
+    return { data: [{ grant_id: id, last_at: null }] };
+  }, 4);
+  assert.deepEqual(result.grants.map((grant) => grant.grant_id), ids);
+});

@@ -73,7 +73,11 @@ export default async function ApprovalReviewPage({
       ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
     ])
   );
-  const client = listed?.client ?? null;
+  // The page was asked for one request. What it found from the exact lookup and from the pending list must be
+  // that same request, of the same kind, before an owner-device request can be allowed here.
+  const requestsAgree =
+    detail.approval_id === approvalId && (listed === null || (listed.approval_id === detail.approval_id && listed.kind === detail.kind));
+  const client = requestsAgree ? (listed?.client ?? null) : null;
   return (
     <RecordroomShellWithPalette>
       <ApprovalReview
@@ -87,7 +91,7 @@ export default async function ApprovalReviewPage({
         detail={detail}
         error={query.approval_error}
         technical={query.technical === "1"}
-        userCode={listed?.user_code ?? null}
+        canAllow={requestsAgree}
         nameSource={appSourceNamer(connectorManifests)}
       />
     </RecordroomShellWithPalette>

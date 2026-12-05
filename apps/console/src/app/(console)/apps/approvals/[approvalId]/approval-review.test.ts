@@ -87,8 +87,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, userCode?: string | null): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, userCode }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow }));
 }
 
 function visibleMarkup(html: string): string {
@@ -193,91 +193,64 @@ test("owner-device review explains the device request without exposing system te
   assert.doesNotMatch(html, NO_OWNER_DEVICE_SCOPE_RE);
 });
 
+const OWNER_DEVICE_REQUEST: ApprovalReview = {
+  approval_id: "apr_dev",
+  client_id: "client_dev",
+  created_at: "2026-08-11T12:00:00.000Z",
+  expires_at: "2026-08-11T12:10:00.000Z",
+  kind: "owner_device",
+  object: "approval_review",
+};
+const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const named = (name: string | null, verified: string | null = null): PendingApprovalClient => ({ display_name: name, registered_at: null, return_host: verified, verified_domain: verified });
+
 // Risk: a device-control request always said "This app", so the owner allowed control of their device without
-// knowing which app or device asked. Oracle: what two different pending requests render, before and after Allow.
-test("two owner-device requests render distinguishably, naming the app and the device", () => {
-  const request = (id: string, clientId: string): ApprovalReview => ({
-    approval_id: id,
-    client_id: clientId,
-    created_at: "2026-08-11T12:00:00.000Z",
-    expires_at: "2026-08-11T12:10:00.000Z",
-    kind: "owner_device",
-    object: "approval_review",
-  });
-  const named = (name: string | null): PendingApprovalClient => ({ display_name: name, registered_at: null, return_host: null, verified_domain: null });
-  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
-
-  const one = render(request("apr_1", "client_one"), false, named("Desk Helper"), false, false, "WDJB-MJHT");
-  const two = render(request("apr_2", "client_two"), false, named("Phone Sync"), false, false, "QXRK-LPNV");
-  assert.match(text(one), /Desk Helper/);
-  assert.match(text(one), /WDJB-MJHT/);
-  assert.match(text(two), /Phone Sync/);
-  assert.match(text(two), /QXRK-LPNV/);
-  assert.doesNotMatch(text(one), /Phone Sync|QXRK-LPNV/);
-  assert.doesNotMatch(text(two), /Desk Helper|WDJB-MJHT/);
-  // The confirmation step still names them.
-  assert.match(text(render(request("apr_1", "client_one"), true, named("Desk Helper"), false, false, "WDJB-MJHT")), /Desk Helper will be able to control this device/);
-
-  // Two apps that gave the same name are told apart by the device code.
-  const same = (code: string) => text(render(request("apr_x", "client_x"), false, named("Desk Helper"), false, false, code));
-  assert.notEqual(same("AAAA-BBBB"), same("CCCC-DDDD"));
-
-  // An app that gave no name is not given one: the page says so and shows its id instead.
-  const unnamed = text(render(request("apr_3", "client_three"), false, named(null), false, false, "ZZZZ-YYYY"));
-  assert.match(unnamed, /gave no name/);
-  assert.match(unnamed, /client_three/);
+// knowing which app asked. Oracle: what two different pending requests render.
+test("two owner-device requests render distinguishably, naming the app and its id", () => {
+  const other: ApprovalReview = { ...OWNER_DEVICE_REQUEST, approval_id: "apr_2", client_id: "client_two" };
+  const one = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper")));
+  const two = text(render(other, false, named("Phone Sync")));
+  assert.match(one, /Desk Helper/);
+  assert.match(one, /client_dev/);
+  assert.match(two, /Phone Sync/);
+  assert.match(two, /client_two/);
+  assert.doesNotMatch(one, /Phone Sync|client_two/);
+  // Two apps that gave the same name are told apart by their ids.
+  assert.notEqual(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), text(render(other, false, named("Desk Helper"))));
+  // An app that gave no name is not given one.
+  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named(null))), /gave no name/);
+  // A name the page could not read says so, with the id from the exact request.
+  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, true));
+  assert.match(unread, /its name couldn't be read/);
+  assert.match(unread, /client_dev/);
 });
 
-// Risk: when the pending-list lookup failed or missed the request, the device code and the asking app's name
-// vanished but Allow stayed, so the owner allowed control of their device without being able to check who asked.
-// Oracle: what the page renders (Allow, or no Allow) for each way the lookup can end.
-test("an owner-device request is not offered for Allow unless the device code can be shown", () => {
-  const request: ApprovalReview = {
-    approval_id: "apr_dev",
-    client_id: "client_dev",
-    created_at: "2026-08-11T12:00:00.000Z",
-    expires_at: "2026-08-11T12:10:00.000Z",
-    kind: "owner_device",
-    object: "approval_review",
-  };
-  const named: PendingApprovalClient = { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null };
-  const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(html);
-  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+test("an app's own name is not shown as proof of who is asking; only a verified domain is", () => {
+  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Desk Helper \(the app's own name, not checked\)/);
+  const verified = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper", "desk.example")));
+  assert.match(verified, /Desk Helper \(verified domain: desk\.example\)/);
+  assert.doesNotMatch(verified, /not checked/);
+});
 
-  // The list lookup missed the request, or failed.
-  for (const html of [render(request), render(request, false, null, true), render(request, true, null, true)]) {
-    assert.ok(!offersAllow(html), "no Allow without a device code");
-    assert.match(text(html), /can't show which device is asking/);
+// Risk: the console learns no user code (the list never carries it), so the owner types the code their device
+// shows; the server accepts the approval only when it matches. Oracle: the confirmation form the owner gets.
+test("allowing an owner-device request asks for the code the device shows, and shows no code itself", () => {
+  const first = render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"));
+  assert.match(first, /confirm=1/);
+  assert.doesNotMatch(first, /name="typed_code"/);
+  const confirm = render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"));
+  assert.match(confirm, /<input(?=[^>]*name="typed_code")(?=[^>]*required)[^>]*>/);
+  assert.match(text(confirm), /Code shown on your device/);
+  assert.match(confirm, /name="approval_id"[^>]*value="apr_dev"/);
+  assert.doesNotMatch(confirm, /user_code/);
+});
+
+test("an owner-device request the page cannot tie to the one asked for cannot be allowed", () => {
+  for (const html of [render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"), false, false, false), render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"), false, false, false)]) {
+    assert.ok(!(/>Allow</.test(html) || /confirm=1/.test(html) || /name="typed_code"/.test(html)), "no way to allow");
+    assert.match(text(html), /can't confirm which request this is/);
     assert.match(text(html), new RegExp(approvalLabels.deny.replace("'", "['’]")));
   }
-  // A name alone, with no code, is not enough: two apps can give the same name.
-  for (const html of [render(request, false, named), render(request, true, named)]) {
-    assert.ok(!offersAllow(html), "no Allow on a name alone");
-    assert.match(text(html), /can't show which device is asking/);
-  }
-  // With the code, Allow is offered and the owner is told to match it.
-  const withCode = render(request, false, named, false, false, "WDJB-MJHT");
-  assert.ok(offersAllow(withCode));
-  assert.match(text(withCode), /Match this code with the one on your device/);
-  assert.match(text(withCode), /WDJB-MJHT/);
-});
-
-test("an app's own name on an owner-device request is not shown as proof of who is asking", () => {
-  const request: ApprovalReview = {
-    approval_id: "apr_dev",
-    client_id: "client_dev",
-    created_at: "2026-08-11T12:00:00.000Z",
-    expires_at: "2026-08-11T12:10:00.000Z",
-    kind: "owner_device",
-    object: "approval_review",
-  };
-  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
-  const supplied = text(render(request, false, { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null }, false, false, "WDJB-MJHT"));
-  assert.match(supplied, /Desk Helper \(the app's own name, not checked\)/);
-  assert.match(supplied, /client_dev/);
-  const verified = text(render(request, false, { display_name: "Desk Helper", registered_at: null, return_host: "desk.example", verified_domain: "desk.example" }, false, false, "WDJB-MJHT"));
-  assert.match(verified, /Desk Helper \(verified: desk\.example\)/);
-  assert.doesNotMatch(verified, /not checked/);
 });
 
 test("visible approval copy avoids system words in review and confirmation states", () => {

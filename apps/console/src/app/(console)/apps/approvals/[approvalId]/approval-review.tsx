@@ -267,7 +267,7 @@ export function ApprovalReview({
   connectorDetailsUnavailable = false,
   connectorIcons = {},
   nameSource = appSourceName,
-  userCode = null,
+  canAllow = true,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   /** Owner-device requests only: whether the owner has already pressed Allow once. */
@@ -283,8 +283,11 @@ export function ApprovalReview({
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
-  /** Owner-device requests only: the code the device shows, which tells two requests apart. */
-  userCode?: string | null;
+  /**
+   * Owner-device requests only: false when the request the page was asked for and the one it found do not
+   * agree (a different id or kind). The owner can then only say no.
+   */
+  canAllow?: boolean;
 }) {
   const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
@@ -324,9 +327,9 @@ export function ApprovalReview({
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
   // A batch request keeps its hand-off to the hosted page, where each source is chosen.
-  // An owner-device request can only be allowed by someone who can match the code the device shows. When the
-  // code could not be read (the pending list failed or did not hold this request), the owner can still say no.
-  const deviceCodeShown = detail.kind === "owner_device" && Boolean(userCode);
+  // An owner-device request is allowed by typing the code the device shows; the server accepts the approval only
+  // when that code is the one of this exact request. When the page cannot tie what it shows to this request, the
+  // owner can still say no.
   const decisionControl = detail.kind === "consent" ? (
     <>
       <p>Open this request in the hosted approval page to choose which data sources to share.</p>
@@ -336,18 +339,24 @@ export function ApprovalReview({
     </>
   ) : (
     <div className="rr-g-stack">
-      {detail.kind === "owner_device" && !deviceCodeShown ? (
+      {detail.kind === "owner_device" && !canAllow ? (
         <p role="alert">
-          <StateMark tone="attention">We can't show which device is asking, so this request can't be allowed here. You can say no, or reload this page to try again.</StateMark>
+          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no, or reload this page to try again.</StateMark>
         </p>
       ) : null}
-      {confirm && deviceCodeShown ? <p>{appName} will be able to control this device.</p> : null}
+      {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
       <div className="rr-g-buttons">
-        {!deviceCodeShown ? null : confirm ? (
+        {!canAllow ? null : confirm ? (
           <form action={approveAction}>
             <input name="approval_confirmation" type="hidden" value="approve" />
             <input name="approval_id" type="hidden" value={detail.approval_id} />
             <input name="kind" type="hidden" value={detail.kind} />
+            {detail.kind === "owner_device" ? (
+              <label>
+                Code shown on your device
+                <input autoComplete="off" name="typed_code" required type="text" />
+              </label>
+            ) : null}
             <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
               {approvalLabels.allow}
             </PendingButton>
@@ -355,7 +364,7 @@ export function ApprovalReview({
         ) : (
           <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>{approvalLabels.allow}</Link>
         )}
-        {confirm && deviceCodeShown ? (
+        {confirm && canAllow ? (
           <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>
         ) : (
           <form action={denyAction}>
@@ -376,7 +385,11 @@ export function ApprovalReview({
     >
       {error ? (
         <p role="alert">
-          <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
+          <StateMark tone="attention">
+            {detail.kind === "owner_device"
+              ? "This request could not be allowed. Check that the code is the one your device shows."
+              : "This request could not be updated. Review it again before trying."}
+          </StateMark>
         </p>
       ) : null}
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
@@ -386,13 +399,15 @@ export function ApprovalReview({
           {pendingApprovalAppName(givenName, "") ? (
             <p>
               App: {appName}{" "}
-              {client?.verified_domain ? `(verified: ${client.verified_domain})` : "(the app's own name, not checked)"}
+              {client?.verified_domain ? `(verified domain: ${client.verified_domain})` : "(the app's own name, not checked)"}
             </p>
-          ) : (
+          ) : client ? (
             <p>App: {UNKNOWN_APP_NAME}</p>
+          ) : (
+            <p>App: its name couldn't be read</p>
           )}
           <p>App id: {detail.client_id}</p>
-          {userCode ? <p>Code shown on the device: <strong>{userCode}</strong>. Match this code with the one on your device before you allow.</p> : null}
+          <p>To allow it, you will type the code your device shows.</p>
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>
           <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>

@@ -65,11 +65,36 @@ export interface AsDeviceDecisionFailureOutcome {
 
 export type AsDeviceDecisionOutcome = AsDeviceDecisionSuccessOutcome | AsDeviceDecisionFailureOutcome;
 
+/** A user code as a person types it: case, spaces and hyphens do not matter. */
+function normalizeUserCode(value: string): string {
+  return value.replace(/[\s-]/g, "").toUpperCase();
+}
+
+function failure(status: number, errorCode: string, errorMessage: string): AsDeviceDecisionFailureOutcome {
+  return { errorCode, errorMessage, outcome: "failure", requestId: null, status, traceId: null };
+}
+
 export async function executeAsDeviceDecision(
   input: AsDeviceDecisionInput,
   deps: AsDeviceDecisionDependencies
 ): Promise<AsDeviceDecisionOutcome> {
   let userCode = input.userCode || null;
+  if (input.action === "approve" && input.approvalId) {
+    // Approving by approval_id is the owner console's path, and the console never learns the user code: the
+    // owner types the code their device shows. The approval is accepted only when it matches this exact
+    // pending request, so a stale page or a hand-made POST cannot allow a request the owner did not match.
+    const row = await deps.getByApprovalId(input.approvalId);
+    if (row?.status !== "pending") {
+      return failure(404, "not_found", "No pending device authorization for approval_id");
+    }
+    if (!userCode) {
+      return failure(400, "user_code_required", "Enter the code your device shows to approve this request");
+    }
+    if (normalizeUserCode(userCode) !== normalizeUserCode(row.user_code)) {
+      return failure(400, "user_code_mismatch", "That code does not match this request");
+    }
+    userCode = row.user_code;
+  }
   if (!userCode && input.approvalId) {
     const row = await deps.getByApprovalId(input.approvalId);
     if (row?.status !== "pending") {

@@ -32,15 +32,17 @@ export async function readChildGrants<T extends { grant_id: string }>(
   concurrency = 6
 ): Promise<{ complete: boolean; grants: T[] }> {
   const ids = [...new Set(grantIds)];
-  const grants: T[] = [];
+  // Each answer lands in its child's own place, so the order is the order given, not the order of arrival.
+  const found: (T | undefined)[] = new Array(ids.length);
   let complete = true;
   let next = 0;
   const worker = async () => {
     while (next < ids.length) {
-      const grantId = ids[next++] as string;
+      const index = next++;
+      const grantId = ids[index] as string;
       try {
-        const found = (await read(grantId)).data.find((grant) => grant.grant_id === grantId);
-        if (found) grants.push(found);
+        const grant = (await read(grantId)).data.find((item) => item.grant_id === grantId);
+        if (grant) found[index] = grant;
         else complete = false;
       } catch (error) {
         unstable_rethrow(error);
@@ -49,5 +51,6 @@ export async function readChildGrants<T extends { grant_id: string }>(
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
+  const grants = found.filter((grant): grant is T => grant !== undefined);
   return { complete, grants };
 }

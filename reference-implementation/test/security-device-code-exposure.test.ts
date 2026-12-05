@@ -458,14 +458,33 @@ test("security: device-code exposure on _ref read surfaces", async (t) => {
         throw new Error("unreachable: assert.ok would have thrown");
       }
 
-      const approveResp = await fetch(`${asUrl}/device/approve`, {
-        body: new URLSearchParams({
-          approval_id: deviceEntry.approval_id,
-          subject_id: "owner_local",
-        }).toString(),
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        method: "POST",
-      });
+      const approveBy = (fields: Record<string, string>) =>
+        fetch(`${asUrl}/device/approve`, {
+          body: new URLSearchParams({ approval_id: deviceEntry.approval_id, subject_id: "owner_local", ...fields }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+      const exchange = () =>
+        fetch(`${asUrl}/oauth/token`, {
+          body: new URLSearchParams({
+            client_id: "cli_longview",
+            device_code: device.device_code,
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+
+      // Without the code the device shows, or with another code, the request is not approved.
+      const noCode = await approveBy({});
+      assert.equal(noCode.status, 400, "approve by approval_id without the user code is refused");
+      assert.match(await noCode.text(), /user_code_required|code/i);
+      const wrongCode = await approveBy({ user_code: "ZZZZ-ZZZZ" });
+      assert.equal(wrongCode.status, 400, "approve by approval_id with a wrong user code is refused");
+      const stillPending = await exchange();
+      assert.notEqual(stillPending.status, 200, "the device is still not approved after refused attempts");
+
+      const approveResp = await approveBy({ user_code: device.user_code });
       assert.equal(approveResp.status, 200);
 
       // Token can now be exchanged using the device_code the *client*

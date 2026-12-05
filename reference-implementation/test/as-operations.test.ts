@@ -478,7 +478,7 @@ test("as.device.decision resolves approval_id to user_code via dependency", asyn
       action: "approve",
       approvalId: "app_1",
       subjectId: "owner",
-      userCode: null,
+      userCode: "UC1",
     },
     {
       approve: (uc, sub) => {

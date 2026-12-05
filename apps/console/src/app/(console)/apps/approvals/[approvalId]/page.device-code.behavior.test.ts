@@ -5,8 +5,8 @@ import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-// Risk: the page learns the device code only from the pending list. When that read fails or does not hold the
-// request, the page must not offer Allow. Oracle: the page's markup for each way the list read can end.
+// Risk: the page offered Allow for a request it could not tie to the one asked for (another kind, another id), and
+// leaned on the pending list for what it showed. Oracle: the page's markup for each way the list read can end.
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -21,6 +21,14 @@ mock.module(new URL("../../pending-actions.ts", import.meta.url).href, {
   namedExports: { approveReviewedPendingApprovalAction: noop, denyPendingApprovalAction: noop },
 });
 
+let review: Record<string, unknown> = {
+  approval_id: "apr_dev",
+  client_id: "client_dev",
+  created_at: "2026-08-11T12:00:00.000Z",
+  expires_at: "2026-08-11T12:10:00.000Z",
+  kind: "owner_device",
+  object: "approval_review",
+};
 type Listed = { data: Record<string, unknown>[] } | "fails";
 let listed: Listed = "fails";
 class RefNotFoundError extends Error {}
@@ -28,14 +36,7 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
     RefNotFoundError,
     findApprovalOutcome: async () => null,
-    getPendingApprovalReview: async () => ({
-      approval_id: "apr_dev",
-      client_id: "client_dev",
-      created_at: "2026-08-11T12:00:00.000Z",
-      expires_at: "2026-08-11T12:10:00.000Z",
-      kind: "owner_device",
-      object: "approval_review",
-    }),
+    getPendingApprovalReview: async () => review,
     listPendingApprovals: async () => {
       if (listed === "fails") throw new Error("list failed");
       return listed;
@@ -49,21 +50,40 @@ async function render(confirm = "") {
 }
 const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(html);
 const owner = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", kind: "owner_device", object: "approval", created_at: "2026-08-11T12:00:00.000Z", ...extra });
+const desk = { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null };
 
-test("when the pending list cannot be read, or does not hold the request, Allow is not offered", async () => {
-  listed = "fails";
-  assert.ok(!offersAllow(await render()));
-  assert.ok(!offersAllow(await render("1")));
-  listed = { data: [owner({ approval_id: "apr_other", user_code: "AAAA-BBBB" })] };
-  assert.ok(!offersAllow(await render()));
-  // The request is listed but carries no code.
-  listed = { data: [owner({ client: { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null } })] };
-  assert.ok(!offersAllow(await render()));
+test("a pending list that fails or misses the request still leaves the exact request's id, and the code is checked by the server", async () => {
+  for (const state of ["fails", { data: [] }, { data: [owner({ approval_id: "apr_other" })] }] as Listed[]) {
+    listed = state;
+    const html = await render("1");
+    assert.match(html, /client_dev/);
+    assert.match(html.replace(/&#x27;/g, "'"), /its name couldn't be read/);
+    // The owner types the code; the page never knows one.
+    assert.match(html, /name="typed_code"/);
+    assert.doesNotMatch(html, /user_code/);
+  }
 });
 
-test("when the pending list holds the request with its code, Allow is offered beside the code", async () => {
-  listed = { data: [owner({ user_code: "WDJB-MJHT", client: { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null } })] };
+test("a request listed as another kind than the exact lookup says cannot be allowed", async () => {
+  listed = { data: [owner({ kind: "consent", client: desk })] };
+  const html = await render();
+  assert.ok(!offersAllow(html));
+  assert.doesNotMatch(html, /Desk Helper/);
+});
+
+test("a request whose exact lookup returned another id cannot be allowed", async () => {
+  listed = { data: [owner({ client: desk })] };
+  review = { ...review, approval_id: "apr_someone_else" };
+  try {
+    assert.ok(!offersAllow(await render()));
+  } finally {
+    review = { ...review, approval_id: "apr_dev" };
+  }
+});
+
+test("when the list and the exact lookup agree, the name is shown and Allow is offered", async () => {
+  listed = { data: [owner({ client: desk })] };
   const html = await render();
   assert.ok(offersAllow(html));
-  assert.match(html, /WDJB-MJHT/);
+  assert.match(html, /Desk Helper/);
 });

@@ -12,6 +12,7 @@
 // Mutation surface:
 //   - neither user_code nor approval_id -> 400/invalid_request.
 //   - approval_id with a non-pending / missing row -> 404/not_found.
+//   - approve by approval_id needs the matching user_code (missing / wrong -> 400, nothing approved).
 //   - approve dispatches deps.approve, deny dispatches deps.deny; success carries userCode.
 //   - a thrown store error -> 400 with err.code (default invalid_request) + defaults.
 
@@ -110,20 +111,64 @@ test("executeAsDeviceDecision: deny dispatches deps.deny (not approve)", async (
   assert.equal(calls.approve, 0, "approve NOT called for a deny action");
 });
 
-test("executeAsDeviceDecision: an approval_id resolves the user code from the pending row", async () => {
-  const seen: string[] = [];
+// Risk: approving by approval_id alone let a POST (a stale page, a script) allow whichever request held that id,
+// without the person ever matching the code their device shows. The standard device flow has the owner enter
+// the request's user code; the approval is accepted only when it matches this exact pending request.
+test("executeAsDeviceDecision: approving by approval_id needs the request's user code", async () => {
+  const approved: string[] = [];
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      approved.push(uc);
+    },
+    getByApprovalId: async () => ({ status: "pending", user_code: "WDJB-MJHT" }),
+  });
+  const missing = await executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-2" }), deps);
+  assert.ok(missing.outcome === "failure");
+  assert.equal(missing.status, 400);
+  assert.equal(missing.errorCode, "user_code_required");
+  const wrong = await executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-2", userCode: "ZZZZ-ZZZZ" }), deps);
+  assert.ok(wrong.outcome === "failure");
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.errorCode, "user_code_mismatch");
+  assert.deepEqual(approved, [], "nothing was approved without the matching code");
+  // The owner may type it without the hyphen or in lower case.
+  const typed = await executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-2", userCode: " wdjbmjht " }), deps);
+  assert.ok(typed.outcome === "success");
+  assert.deepEqual(approved, ["WDJB-MJHT"], "approve is called with the row's own code");
+});
+
+test("executeAsDeviceDecision: a user code for another request does not approve this approval_id", async () => {
+  const approved: string[] = [];
   const out = await executeAsDeviceDecision(
-    inputFor({ action: "approve", approvalId: "ap-2" }),
+    inputFor({ action: "approve", approvalId: "ap-mine", userCode: "OTHER-CODE" }),
     baseDeps({
       // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
       approve: async (uc) => {
-        seen.push(uc);
+        approved.push(uc);
+      },
+      getByApprovalId: async () => ({ status: "pending", user_code: "MINE-CODE" }),
+    })
+  );
+  assert.ok(out.outcome === "failure");
+  assert.equal(out.errorCode, "user_code_mismatch");
+  assert.deepEqual(approved, []);
+});
+
+test("executeAsDeviceDecision: denying by approval_id needs no code", async () => {
+  const denied: string[] = [];
+  const out = await executeAsDeviceDecision(
+    inputFor({ action: "deny", approvalId: "ap-3" }),
+    baseDeps({
+      // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+      deny: async (uc) => {
+        denied.push(uc);
       },
       getByApprovalId: async () => ({ status: "pending", user_code: "UC-ROW" }),
     })
   );
   assert.ok(out.outcome === "success");
-  assert.deepEqual(seen, ["UC-ROW"], "approve called with the row user_code");
+  assert.deepEqual(denied, ["UC-ROW"]);
 });
 
 test("executeAsDeviceDecision: a thrown store error is a 400 with the error code + carried ids", async () => {
