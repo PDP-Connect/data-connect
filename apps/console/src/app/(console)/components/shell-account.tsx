@@ -336,7 +336,11 @@ async function withDeadline<T>(deadlineMs: number, run: (signal: AbortSignal) =>
 /** Tell the account provider to read the session again. The sign-out menu does not own that read. */
 export const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
 
-/** What the server says about the browser's session now: gone, a signed-in account, or no usable answer in time. */
+/**
+ * What the server says about the browser's session now: gone (401, the only answer that means signed out), a
+ * signed-in account, or no usable answer. A 403 is not "gone": the server also answers it for a person who is paused or
+ * removed while the session is still valid, so it is "unknown".
+ */
 async function readSessionAccount(): Promise<"ended" | "unknown" | SignedInOwnerAccount> {
   try {
     return await withDeadline(SESSION_CHECK_DEADLINE_MS, async signal => {
@@ -345,7 +349,7 @@ async function readSessionAccount(): Promise<"ended" | "unknown" | SignedInOwner
         credentials: "same-origin",
         signal,
       });
-      if (response.status === 401 || response.status === 403) return "ended";
+      if (response.status === 401) return "ended";
       if (!response.ok) return "unknown";
       const current = parseOwnerAccount(await response.json());
       return current === null || current.csrfToken === null ? "unknown" : current;
@@ -404,20 +408,21 @@ function finishSignOut() {
 function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [refreshed, setRefreshed] = useState(false);
   async function signOut(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     setFailed(false);
+    setRefreshed(false);
     const action = event.currentTarget.action;
-    const stopWithFailure = (readAgain: boolean) => {
-      if (readAgain) window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+    const stopWithFailure = () => {
       setFailed(true);
       setSubmitting(false);
     };
-    // An account view with no session name cannot say which session the click is for. Read the account first and
-    // sign out only the session the server names now; an answer that changes the account, or names nothing, ends here.
-    let named: SignedInOwnerAccount = account;
+    // An account view with no session name cannot say which session the click is for: the same name and scope is
+    // what a fresh sign-in of the same person shows too. So that click signs nothing out. Read the account, replace
+    // the view with what the server names, and ask for the click again; only a click made against a named view posts.
     if (account.sessionRef === null) {
       const fresh = await readSessionAccount();
       if (fresh === "ended") {
@@ -425,19 +430,23 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
         return;
       }
       if (fresh === "unknown") {
-        stopWithFailure(false);
-        return;
-      }
-      if (fresh.sessionRef === null) {
-        stopWithFailure(true);
+        stopWithFailure();
         return;
       }
       if (fresh.name !== account.name || fresh.preferencesScope !== account.preferencesScope) {
         window.location.reload();
         return;
       }
-      named = fresh;
+      window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+      if (fresh.sessionRef === null) {
+        stopWithFailure();
+      } else {
+        setRefreshed(true);
+        setSubmitting(false);
+      }
+      return;
     }
+    const named: SignedInOwnerAccount = account;
     const sessionRef = named.sessionRef as string;
     const status = await postSignOut(action, named.csrfToken, sessionRef);
     if (status === 204) {
@@ -486,6 +495,7 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
     <input name="_csrf" type="hidden" value={account.csrfToken} />
     {account.sessionRef ? <input name="session_ref" type="hidden" value={account.sessionRef} /> : null}
     <button className={styles.signOut} disabled={submitting} type="submit">Sign out</button>
+    {refreshed ? <p role="status">Your session was refreshed. Choose Sign out again.</p> : null}
     {failed ? <p role="alert">Couldn&apos;t sign out. Check your connection and try again.</p> : null}
   </form>;
 }

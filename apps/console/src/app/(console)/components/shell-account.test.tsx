@@ -492,6 +492,7 @@ function mountSignOutFlow(post: Reply, check: Reply, account: Record<string, unk
       const form = host?.querySelector("form");
       assert.ok(form);
       Object.defineProperty(form, "submit", {
+        configurable: true,
         value: () => {
           nativeSubmissions += 1;
           submittedWith = (form.querySelector<HTMLInputElement>('input[name="session_ref"]'))?.value ?? null;
@@ -584,13 +585,19 @@ test("when the answer after a lost sign-out has no session name, nothing is sent
 // Risk: a tab that holds an account view with no session name sent its first sign-out with nothing to fence it, and
 // the server then ended whatever session the browser's cookie carried by then, which may be a later sign-in.
 const UNNAMED = { ...SIGNED, sessionRef: undefined };
-test("a first click with an account view that has no session name reads the account and names what the server names", async () => {
-  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), async () => Response.json({ ...SIGNED, csrfToken: "csrf-fresh", sessionRef: "ref-fresh" }), UNNAMED);
+test("a first click with an account view that has no session name signs nothing out: it refreshes the view and asks again", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), async () => Response.json(SIGNED), UNNAMED);
   await flow.submit();
-  assert.equal(flow.checks.length, 1, "the account was read before anything was sent");
-  assert.equal(flow.posted.length, 1);
-  assert.match(flow.posted[0] ?? "", /session_ref=ref-fresh/);
-  assert.match(flow.posted[0] ?? "", /_csrf=csrf-fresh/);
+  assert.equal(flow.posted.length, 0, "the same name and scope is also what a fresh sign-in of the same person shows");
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.equal(flow.checks.length, 2, "the account was read, then the page's view was read again");
+  assert.match(host?.textContent ?? "", /Your session was refreshed\. Choose Sign out again\./);
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="session_ref"]')?.value, "ref-maya-1", "the view is now named");
+  assert.equal(host?.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled, false);
+
+  await flow.submit();
+  assert.equal(flow.posted.length, 1, "the click against the named view posts");
+  assert.match(flow.posted[0] ?? "", /session_ref=ref-maya-1/);
   assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"));
 });
 
@@ -600,7 +607,6 @@ test("a first click with an account view that has no session name sends nothing 
   assert.equal(flow.posted.length, 0, "an unnamed sign-out would end whatever session the cookie carries");
   assert.equal(flow.nativeSubmissions(), 0);
   assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
-  assert.equal(flow.checks.length, 2, "the account was read, then read again for the page");
   assert.match(host?.textContent ?? "", /Couldn.t sign out/);
   assert.equal(host?.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled, false);
 });
@@ -617,6 +623,25 @@ test("a first click with an account view that has no session name ends as signed
   await flow.submit();
   assert.equal(flow.posted.length, 0);
   assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"));
+});
+
+// Risk: a 403 was read as "signed out", but the server also answers 403 for a paused or removed person whose session
+// is still valid and whose cookie it does not revoke; the page then told every tab the person was signed out.
+test("a 403 when the session is looked at is not a sign-out: nothing is broadcast and the failure text shows", async () => {
+  const forbidden = async () => new Response(null, { status: 403 });
+  const afterLost = mountSignOutFlow(async () => { throw new TypeError("connection dropped"); }, forbidden);
+  await afterLost.submit();
+  assert.equal(afterLost.posted.length, 1);
+  assert.equal(afterLost.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.match(host?.textContent ?? "", /Couldn.t sign out/);
+});
+
+test("a 403 when an unnamed view is read is not a sign-out either", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), async () => new Response(null, { status: 403 }), UNNAMED);
+  await flow.submit();
+  assert.equal(flow.posted.length, 0);
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.match(host?.textContent ?? "", /Couldn.t sign out/);
 });
 
 // Risk: the one retry was a native form submit, outside the deadlines and the message, so a stalled retry left the
