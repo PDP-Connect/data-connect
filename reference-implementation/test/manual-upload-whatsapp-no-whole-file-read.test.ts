@@ -623,14 +623,14 @@ test("memory proof control: a live heap spike held through a minor-GC sample and
       // Each wait ends after the sampler's tick with the same 50 ms period (Node
       // runs equal-period timers in the order they were set), so the first tick
       // runs its full GC before the spike exists and the next one sees the spike.
+      // The spike lives only inside holdSpike, so it is freed when that returns.
+      const holdSpike = async () => {
+        const spike = Array.from({ length: 1_000_000 }, (_, id) => ({ id, sender: "Alice", text: "hello" }));
+        await delay(50);
+        assert.equal(spike.length, 1_000_000);
+      };
       await delay(50);
-      let spike: { id: number; sender: string; text: string }[] | undefined = Array.from(
-        { length: 1_000_000 },
-        (_, id) => ({ id, sender: "Alice", text: "hello" })
-      );
-      await delay(50);
-      assert.equal(spike.length, 1_000_000);
-      spike = undefined;
+      await holdSpike();
     },
     { minMsBetweenFullGcs: 60_000 }
   );
