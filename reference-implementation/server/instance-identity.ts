@@ -155,10 +155,15 @@ function hasDirectoryFsync(platform: NodeJS.Platform): boolean {
   return platform !== "win32";
 }
 
-/** True when this user owns the folder: an entry in it can have been made by an earlier start-up of this server. */
-function ownedByThisUser(dir: string): boolean {
+/**
+ * True when this user could have made an entry in the folder (the kernel says it may write there: owner,
+ * group, ACL or otherwise). Who owns the folder says nothing about that: a shared folder owned by another
+ * user may still be writable, and not readable, by this one.
+ */
+function writableByThisUser(dir: string): boolean {
   try {
-    return process.getuid === undefined || fs.statSync(dir).uid === process.getuid();
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
   } catch {
     return false;
   }
@@ -170,10 +175,11 @@ function ownedByThisUser(dir: string): boolean {
  * is given its name, whoever made the folders: an earlier start-up that made them and failed to flush
  * them leaves them in place, and a peer may have made them a moment ago.
  *
- * The data folder's parent, and every folder above it that this user owns (an entry in it may have been
- * made by this server), must flush, or the start fails and names the folder: carrying on would let the
- * database record an identity whose folder a power loss can lose. A folder above those that this user does
- * not own (the system's own) holds nothing this server made; one that cannot be opened is left.
+ * The data folder's parent, and every folder above it that this user can write to (an entry in it may be
+ * this server's own), must flush, or the start fails and names the folder: carrying on would let the
+ * database record an identity whose folder a power loss can lose. A folder above those that this user cannot
+ * write to (the system's own, or a read-only mount) can hold no entry this user made; one that cannot be
+ * opened is left. The test is the right to make an entry, not ownership.
  */
 function syncAncestors(dataDir: string, platform: NodeJS.Platform): void {
   if (!hasDirectoryFsync(platform)) return;
@@ -184,7 +190,7 @@ function syncAncestors(dataDir: string, platform: NodeJS.Platform): void {
     try {
       syncDirectory(parent);
     } catch (error) {
-      if (parent === home || ownedByThisUser(parent)) {
+      if (parent === home || writableByThisUser(parent)) {
         const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
         throw new Error(
           `cannot make the identity folder ${path.resolve(dataDir)} durable: flushing ${parent} failed (${code}), so a power ` +

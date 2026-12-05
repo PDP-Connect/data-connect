@@ -458,6 +458,38 @@ test("several folders deep: the failed start's upper folders are still checked, 
 	});
 });
 
+test("a shared ancestor this user can write to but not read is refused, whoever owns it", { skip: cannotBeLocked }, () => {
+	withUnreadableParent((parent) => {
+		const dir = join(parent, "a", "b", "data");
+		fs.mkdirSync(join(parent, "a", "b"), { recursive: true });
+		fs.chmodSync(parent, 0o300); // write and pass through, not read: what a group or ACL grant can look like
+		// Present the folder as owned by someone else: ownership must not decide.
+		const realStat = fs.statSync;
+		const stat = mock.method(fs, "statSync", ((target: fs.PathLike, ...rest: unknown[]) => {
+			const result = (realStat as (...args: unknown[]) => fs.Stats)(target, ...rest);
+			return String(target) === parent ? Object.assign(Object.create(Object.getPrototypeOf(result)), result, { uid: (process.getuid?.() ?? 0) + 1 }) : result;
+		}) as typeof fs.statSync);
+		try {
+			assert.throws(() => loadOrCreateInstanceIdentity(dir), refusesNamingParent(parent));
+			assert.throws(() => loadOrCreateInstanceIdentity(dir), refusesNamingParent(parent), "and on the restart");
+		} finally {
+			stat.mock.restore();
+		}
+		fs.chmodSync(parent, 0o700);
+		assert.equal(fs.existsSync(join(dir, "instance-identity.json")), false, "no identity file was made");
+	});
+});
+
+test("a read-only ancestor this user cannot open still starts: no entry in it can be this user's", { skip: cannotBeLocked }, () => {
+	withUnreadableParent((parent) => {
+		const dir = join(parent, "a", "b", "data");
+		fs.mkdirSync(join(parent, "a", "b"), { recursive: true });
+		fs.chmodSync(parent, 0o100); // pass through only: cannot be opened to flush, cannot be written
+		const first = loadOrCreateInstanceIdentity(dir).fingerprint;
+		assert.equal(loadOrCreateInstanceIdentity(dir).fingerprint, first, "and the restart");
+	});
+});
+
 test("Windows has no directory flush: there, and only there, folders are not flushed", { skip: cannotBeLocked }, () => {
 	withUnreadableParent((parent) => {
 		fs.chmodSync(parent, 0o300);
