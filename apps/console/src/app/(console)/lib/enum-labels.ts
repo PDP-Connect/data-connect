@@ -52,6 +52,24 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   reference: "DataConnect",
   runtime: "DataConnect",
   subject: "The person the data is about",
+  // Where an address can be reached from (a way's declared reach)
+  internet: "The internet",
+  tailnet: "Your Tailscale devices",
+  lan: "Your Wi-Fi",
+  "this-device": "This computer",
+  // What kind of connection an address is (a way's declared transport)
+  http: "A web address",
+  https: "An encrypted web address",
+  tcp: "A network address",
+  tls: "An encrypted network connection",
+  // Whether a way can run, and what it needs first
+  available: "Available",
+  "detect-only": "Seen, not offered",
+  unsupported: "Not supported",
+  ready: "Ready",
+  "action-required": "Needs a step",
+  missing: "Missing",
+  denied: "Not allowed",
 });
 
 export function enumLabel(value: unknown): string | null {
@@ -59,13 +77,12 @@ export function enumLabel(value: unknown): string | null {
   return key && Object.hasOwn(ENUM_LABELS, key) ? ENUM_LABELS[key]! : null;
 }
 
-/** Shown beside a labelled code when a value has no name here yet. The only place this sentence is written (`unknown-value-sentence.test.ts` enforces it). */
-export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
-
 /**
- * What a page shows for a stored value: the label alone, or for a value with no
- * label the shared sentence with the value as `code`. The page prints `code`
- * beside the text as "Code: x" in the code font. No value at all reads "Not recorded".
+ * What a page shows for a stored value: its label, or for a value with no label
+ * only the value as `code`, with empty `text`. The page prints `code` after the
+ * text as "Code: x" in the code font, once; it writes no sentence about the missing name.
+ * No value at all reads "Not recorded". `declared-value-names.test.ts` fails when a
+ * value the dependency declares has no label.
  */
 export function enumReading(value: unknown): { code: string | null; text: string } {
   const label = enumLabel(value);
@@ -73,5 +90,11 @@ export function enumReading(value: unknown): { code: string | null; text: string
     return { code: null, text: label };
   }
   const code = typeof value === "string" ? value.trim() : "";
-  return code ? { code, text: UNKNOWN_VALUE_SENTENCE } : { code: null, text: "Not recorded" };
+  return code ? { code, text: "" } : { code: null, text: "Not recorded" };
+}
+
+/** The value as one plain string, for a badge or a tag: the label, or the code alone. */
+export function enumText(value: unknown): string {
+  const { code, text } = enumReading(value);
+  return code ?? text;
 }

@@ -51,7 +51,7 @@ import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { redactSecrets } from "../redact-secrets.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
-import { enumReading } from "../../lib/enum-labels.ts";
+import { enumReading, enumText } from "../../lib/enum-labels.ts";
 import { UnknownValueCode } from "../enum-value.tsx";
 import { traceKindLabel } from "../trace-kind-label.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
@@ -159,8 +159,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Endorse label={enumReading(event.status).text} status={endorseStatus} />
-        <UnknownValueCode value={event.status} />
+        <Endorse label={enumText(event.status)} status={endorseStatus} />
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
@@ -277,7 +276,10 @@ export default async function TraceDetailPage({
   const { events } = envelope;
   const first = events[0] ?? null;
   const actorReading = first ? enumReading(first.actor_type) : null;
-  const actorLabel = first && actorReading ? `${actorReading.text}${actorReading.code ? ` Code: ${actorReading.code}` : ""} · ${first.actor_id}` : null;
+  const actorLabel =
+    first && actorReading
+      ? `${[actorReading.text, actorReading.code ? `Code: ${actorReading.code}` : ""].filter(Boolean).join(" ")} · ${first.actor_id}`
+      : null;
 
   // Unique grant and run pivots from the event set
   const grantIds = collectPivotIds(envelope, "grant_id");

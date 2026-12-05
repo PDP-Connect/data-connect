@@ -18,7 +18,7 @@
  * without a browser harness.
  */
 
-import { enumLabel, UNKNOWN_VALUE_SENTENCE } from "./enum-labels.ts";
+import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
 import type {
@@ -309,7 +309,7 @@ export function formatForwardDisposition(
   return {
     label: "unknown",
     ownerActionNeeded: false,
-    title: `${UNKNOWN_VALUE_SENTENCE} Code: ${disposition.trim()}`,
+    title: `Code: ${disposition.trim()}`,
     tone: "neutral",
     value: disposition as RefForwardDisposition,
   };
