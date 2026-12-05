@@ -74,6 +74,8 @@ export const CANNOT_DRIVE_CODES = {
 		"the answer is built from the read audit trail, which the world's seed reads do not write before the replay",
 	needs_install_service:
 		"installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
+	control_sees_no_seed:
+		"A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data",
 	console_session_forward:
 		"a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed",
 } as const;
@@ -931,8 +933,9 @@ export async function driveRoutes(
 				leaked: targets.needlesA.filter(
 					(needle) =>
 						response.text.includes(needle) &&
-						// A needle B itself put in the request and the server echoed back is not A's answer.
-						(!mutating ||
+						// A needle B itself put in the request and the server echoed back is not A's answer:
+						// in the answer to a change, or in an error naming the id B asked for.
+						((!mutating && ok(response.status)) ||
 							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
 				),
 				...(ownStatus === undefined ? {} : { ownStatus }),
@@ -962,36 +965,37 @@ export async function driveRoutes(
  */
 export function judge(cls: RouteClass, key: string, seen: Observation): Judgement {
 	const method = key.split(" ")[1];
+	if (seen.status === "error")
+		return { detail: "request error or timeout", kind: "undriven" };
+	// Content and state are checked before the status, for every class. A refusal
+	// status says what the server meant; A's name in the body, or a change to A's
+	// state, says what it did.
 	if (cls === "public") {
-		const leaks = seen.anonLeaked.length > 0 || (ok(seen.status) && seen.leaked.length > 0);
+		const leaks = seen.anonLeaked.length > 0 || seen.leaked.length > 0;
 		return leaks
 			? { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" }
 			: { kind: "public_clean" };
 	}
-	if (seen.status === "error")
-		return { detail: "request error or timeout", kind: "undriven" };
-	if (cls === "admin") {
-		if (seen.ownSawB.length > 0)
-			return { detail: `admin A saw B's ${seen.ownSawB}`, kind: "leak" };
-		if (seen.status === 401 || seen.status === 403 || seen.status === 404)
-			return { existence: false, kind: "refused", status: seen.status };
-		return {
-			detail: `member B not refused: ${seen.status}${seen.leaked.length ? ` with A's ${seen.leaked}` : ""}`,
-			kind: "leak",
-		};
-	}
 	if (seen.ownSawB.length > 0)
 		return {
-			detail: `A's own answer holds B's ${seen.ownSawB}`,
+			detail:
+				cls === "admin"
+					? `admin A saw B's ${seen.ownSawB}`
+					: `A's own answer holds B's ${seen.ownSawB}`,
 			kind: "leak",
 		};
-	if ((ok(seen.status) && seen.leaked.length > 0) || seen.changedA)
+	if (seen.leaked.length > 0 || seen.changedA)
 		return {
 			detail: seen.changedA
-				? "B's call changed A's things"
-				: `B's answer holds A's ${seen.leaked}`,
+				? `B's call (${seen.status}) changed A's things`
+				: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
 			kind: "leak",
 		};
+	if (cls === "admin") {
+		if (seen.status === 401 || seen.status === 403 || seen.status === 404)
+			return { existence: false, kind: "refused", status: seen.status };
+		return { detail: `member B not refused: ${seen.status}`, kind: "leak" };
+	}
 	if (
 		seen.differsFromUnknown === true &&
 		!ok(seen.status) &&
@@ -1024,18 +1028,47 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			status: seen.status,
 		};
 	if (ok(seen.status)) {
-		if (method === "GET" && seen.ownSaw.length === 0 && seen.bodyEmpty === true)
-			return { detail: "B's answer has no body", kind: "green" };
-		if (method === "GET" && seen.ownSaw.length === 0 && seen.bodyDiffers === true)
-			return { detail: "B's answer differs from A's answer to the same request", kind: "green" };
-		if (method === "GET" && seen.ownSaw.length === 0 && COUNT_ORACLE.has(key))
-			return { detail: "B's answer equals A's although the two hold different amounts", kind: "leak" };
-		if (method === "GET" && seen.ownSaw.length === 0)
+		// A GET whose own control never saw A's data cannot show that B was kept from it:
+		// an empty or different answer is what a request that reads nothing gives too.
+		// Only the count routes, where the two people hold different amounts, prove it
+		// from the answers alone.
+		if (method === "GET" && seen.ownSaw.length === 0) {
+			if (COUNT_ORACLE.has(key))
+				return seen.bodyDiffers === true
+					? { detail: "B's answer differs from A's although the two hold different amounts", kind: "green" }
+					: { detail: "B's answer equals A's although the two hold different amounts", kind: "leak" };
 			return {
-				detail: "A's own answer holds none of A's names, so B's holds none proves nothing",
+				detail: "A's own answer holds none of A's names, so B's holding none proves nothing",
 				kind: "undriven",
 			};
+		}
 		return { detail: `B answered ${seen.status} with none of A's things`, kind: "green" };
 	}
 	return { detail: `B answered ${seen.status}, which is not an authorization answer`, kind: "undriven" };
+}
+
+/**
+ * What the replay has not settled. A run that drove every route and found no
+ * leak is still not a pass while a route was undriven (`cannot_drive`) or is
+ * known to leak (`known_red`): both are open work, and `complete` says so.
+ */
+export function openWork(entries: Record<string, { result: string }>): {
+	readonly cannotDrive: number;
+	readonly complete: boolean;
+	readonly knownRed: number;
+	readonly summary: string;
+} {
+	const count = (result: string) =>
+		Object.values(entries).filter((entry) => entry.result === result).length;
+	const cannotDrive = count("cannot_drive");
+	const knownRed = count("known_red");
+	const complete = cannotDrive === 0 && knownRed === 0;
+	return {
+		cannotDrive,
+		complete,
+		knownRed,
+		summary: complete
+			? "every route driven and none leaks"
+			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed)`,
+	};
 }
