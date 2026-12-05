@@ -289,27 +289,46 @@ export interface CountEvidence {
 	/** After one item was added to A only: A's own answer and B's. */
 	readonly aAfterAddA?: number | undefined;
 	readonly bAfterAddA?: number | undefined;
-	/** After one item was added to B only: B's answer. */
+	/** After one item was added to B as well: B's answer, A's answer, and what the store then holds for each. */
 	readonly bAfterAddB?: number | undefined;
+	readonly aAfterAddB?: number | undefined;
+	readonly storedAFinal?: number | undefined;
+	readonly storedBFinal?: number | undefined;
+	/** B's answer, in any probe, held a marker of A: one of A's identifiers or the item the probe added to A. */
+	readonly foreignInB?: boolean | undefined;
 }
 
-/** What a count route's evidence proves, in the order it is checked, or null when it proves B green. */
+/**
+ * What a count route's evidence proves. The A-only pair is judged as soon as it exists (A's control matches the store,
+ * A's own answer rose by one, and B's answer moved or did not), and what a later add or read could not show does not
+ * take it back. A route that can be called green has also shown that its answer is fresh and counts what the store
+ * holds: after both adds, each person's answer equals what the store holds for them. That is what puts the added
+ * items inside the route's window and rules out a cached answer, a foreign item swapped in at the same total, and a
+ * total that only looks right.
+ */
 function countVerdict(c: CountEvidence | undefined): Judgement {
 	const undriven = (detail: string): Judgement => ({ detail, kind: "undriven" });
 	if (!c) return undriven("no count probe ran for this route");
-	const { A, B, storedA, storedB, aAfterAddA, bAfterAddA, bAfterAddB } = c;
-	if (A === undefined || B === undefined || storedA === undefined || storedB === undefined)
+	const { A, B, storedA, storedB, aAfterAddA, bAfterAddA, bAfterAddB, aAfterAddB, storedAFinal, storedBFinal } = c;
+	if (c.foreignInB) return { detail: "B's answer held a marker of A's data", kind: "leak" };
+	if (A === undefined || B === undefined || storedA === undefined)
 		return undriven("A's or B's own answer did not decode to a count, or the store held none");
-	if (aAfterAddA === undefined || bAfterAddA === undefined || bAfterAddB === undefined)
-		return undriven("an answer after an added item was not a decoded success, so the probe saw nothing");
+	if (aAfterAddA === undefined || bAfterAddA === undefined)
+		return undriven("an answer after an item was added to A was not a decoded success, so the probe saw nothing");
 	if (A !== storedA) return undriven(`A's own answer counts ${A}, the store holds ${storedA} for A: the control is not what it should be`);
 	if (aAfterAddA !== A + 1) return undriven(`one item added to A moved A's own answer from ${A} to ${aAfterAddA}: B staying put would prove nothing`);
-	if (bAfterAddA !== B)
-		return { detail: `one item added to A only moved B's answer from ${B} to ${bAfterAddA}`, kind: "leak" };
+	if (bAfterAddA !== B) return { detail: `one item added to A only moved B's answer from ${B} to ${bAfterAddA}`, kind: "leak" };
+	if (storedB === undefined) return undriven("the store held no count for B");
 	if (B !== storedB) return undriven(`B's answer counts ${B}, the store holds ${storedB} for B`);
-	if (bAfterAddB !== bAfterAddA + 1)
-		return undriven(`one item added to B moved B's answer from ${bAfterAddA} to ${bAfterAddB}: the route does not count it`);
-	return { detail: `an item added to A left B's count at ${B}; an item added to B raised it by one`, kind: "green" };
+	if (bAfterAddB === undefined || storedAFinal === undefined || storedBFinal === undefined || aAfterAddB === undefined)
+		return undriven("B's own added item was not read back, so the answer is not shown to be fresh");
+	if (storedBFinal !== storedB + 1) return undriven(`the item added to B is not in the store: it holds ${storedBFinal} for B, was ${storedB}`);
+	if (bAfterAddB > storedBFinal) return { detail: `B's answer counts ${bAfterAddB} where the store holds ${storedBFinal} for B`, kind: "leak" };
+	if (bAfterAddB !== storedBFinal)
+		return undriven(`B's answer counts ${bAfterAddB} after B's own add, the store holds ${storedBFinal}: the added item is not inside what the route counts`);
+	if (aAfterAddB !== storedAFinal)
+		return undriven(`A's answer counts ${aAfterAddB} after both adds, the store holds ${storedAFinal} for A: the added item is not inside what the route counts`);
+	return { detail: `an item added to A left B's count at ${B}; an item added to B raised it to what the store holds`, kind: "green" };
 }
 
 const REFUSAL = new Set([401, 403, 404]);
@@ -946,6 +965,11 @@ const SNAPSHOT_PATHS = [
 ];
 
 export interface DriveOptions {
+	/**
+	 * What `driveCountRoutes` showed, for the count routes. The probes add items, so they run in a world of their own
+	 * (see `driveCountRoutes`) and the route replay runs against data nothing has added to.
+	 */
+	readonly counts?: ReadonlyMap<string, CountEvidence>;
 	/** Keys whose class is `admin`: A's own GET is checked for B's content too. */
 	readonly admin: ReadonlySet<string>;
 	/** Keys whose class is `public`: a caller with no credential is sent too. */
@@ -994,24 +1018,7 @@ export async function driveRoutes(
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
 	const out = new Map<string, Observation>();
-	let countsProbed = false;
-	const probeCounts = async () => {
-		countsProbed = true;
-		const evidence = await countProbes(
-			world,
-			callerA,
-			callerB,
-			ordered.filter((key) => COUNT_ROUTES.has(key)).map((key) => ({ key, request: build(key, world, targets) })),
-		);
-		for (const [key, counts] of evidence) {
-			const seen = out.get(key);
-			if (seen) out.set(key, { ...seen, counts });
-		}
-	};
 	for (const key of ordered) {
-		// The probes add items to both people's own connections and need both signed in: they run after the reads and
-		// before the first route that changes anything, since a later route may revoke a connection or end a session.
-		if (!countsProbed && rank(key) >= 1) await probeCounts();
 		const request = build(key, world, targets);
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
@@ -1156,8 +1163,29 @@ export async function driveRoutes(
 			out.set(key, observationAfterFailure(partial, changedAfter));
 		}
 	}
-	if (!countsProbed) await probeCounts();
+	for (const [key, counts] of options.counts ?? []) {
+		const seen = out.get(key);
+		if (seen) out.set(key, { ...seen, counts });
+	}
 	return out;
+}
+
+/**
+ * The count probes, in a world of their own: they add items to both people's own connections and packages, and
+ * nothing is taken back, so the route replay must not run on what they leave. The caller starts a fresh world for
+ * this (a fresh database on PostgreSQL), passes its evidence to `driveRoutes` as `options.counts`, and closes it.
+ */
+export async function driveCountRoutes(world: PeopleWorld, keys: readonly string[]): Promise<Map<string, CountEvidence>> {
+	const callerA = new Caller(world, "A", { asCookie: world.people.A.sessionCookie, rsToken: world.people.A.ownerToken });
+	const callerB = new Caller(world, "B", { asCookie: world.people.B.sessionCookie, rsToken: world.people.B.ownerToken });
+	const targets = await seedTargets(world, callerA, callerB);
+	return countProbes(
+		world,
+		callerA,
+		callerB,
+		keys.filter((key) => COUNT_ROUTES.has(key)).map((key) => ({ key, request: build(key, world, targets) })),
+		targets.needlesA,
+	);
 }
 
 /** What the store holds of one kind for a person: counted in the store, so no number is written in. */
@@ -1185,52 +1213,79 @@ async function addMessage(caller: Caller, P: Person, key: string, at: string): P
 	return ok(answer.status);
 }
 
+/** The strings that only A's added item brings: its key and subject, and its package's purpose. */
+const A_PROBE_MARKERS = ["msg_a_probe", "probe of A", "probe package of A"];
+
 /**
- * The count probes (see `CountRoute`). Each route is asked as A and as B before anything is added, after one item is added
- * to A only, and after one item is added to B only; each answer must be a success that decodes to a count, or it is
- * left out and the route stays undriven.
+ * The count probes (see `CountRoute`). Each route is asked as A and as B before anything is added, after one item is
+ * added to A only, and after one item is added to B as well; each answer must be a success that decodes to a count, or
+ * it is left out and the route stays undriven. What each stage showed is kept when a later stage fails: a call that
+ * throws, or an add that is refused, leaves that part of the evidence out and nothing else. B's answers are also read
+ * for A's identifiers and the marker of A's added item.
  */
 async function countProbes(
 	world: PeopleWorld,
 	callerA: Caller,
 	callerB: Caller,
 	routes: readonly { key: string; request: BuiltRequest }[],
+	needlesOfA: readonly string[],
 ): Promise<Map<string, CountEvidence>> {
 	const A = world.people.A;
 	const B = world.people.B;
-	const ask = async (caller: Caller, { key, request }: { key: string; request: BuiltRequest }) =>
-		decodeCount(
-			key,
-			await caller.send(request.listener, request.path, { headers: request.headers, method: "GET" }, request.credential),
+	const result = new Map<string, { -readonly [K in keyof CountEvidence]: CountEvidence[K] }>();
+	const settled = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
+		try {
+			return await work();
+		} catch {
+			return undefined;
+		}
+	};
+	const markers = [...needlesOfA, ...A_PROBE_MARKERS];
+	const ask = async (caller: Caller, route: { key: string; request: BuiltRequest }, asB: boolean) => {
+		const { key, request } = route;
+		const answer = await settled(() =>
+			caller.send(request.listener, request.path, { headers: request.headers, method: "GET" }, request.credential),
 		);
-	const result = new Map<string, CountEvidence>();
+		if (!answer) return undefined;
+		if (asB && markers.some((marker) => answerText(answer).includes(marker))) {
+			const seen = result.get(key);
+			if (seen) seen.foreignInB = true;
+		}
+		return decodeCount(key, answer);
+	};
 	const groups: readonly CountedKind[] = ["records", "packages"];
 	for (const group of groups) {
 		const kinds: readonly CountedKind[] = group === "records" ? ["records", "messages"] : ["packages"];
 		const mine = routes.filter(({ key }) => kinds.includes((COUNT_ROUTES.get(key) as CountRoute).counts));
 		if (mine.length === 0) continue;
-		const before = new Map<string, { A?: number | undefined; B?: number | undefined }>();
+		const kindOf = (route: { key: string }) => (COUNT_ROUTES.get(route.key) as CountRoute).counts;
+		for (const route of mine) result.set(route.key, {});
+		const note = (route: { key: string }, evidence: CountEvidence) => Object.assign(result.get(route.key) as object, evidence);
+		const store = async (kind: CountedKind, person: Person) => settled(() => storedCount(kind, person));
 		// What the store holds before anything is added: the control's answer must equal it.
-		const stored = new Map<CountedKind, { A?: number | undefined; B?: number | undefined }>();
-		for (const kind of kinds) stored.set(kind, { A: await storedCount(kind, A), B: await storedCount(kind, B) });
-		for (const route of mine) before.set(route.key, { A: await ask(callerA, route), B: await ask(callerB, route) });
-		const addedToA = group === "records" ? await addMessage(callerA, A, "msg_a_probe", "2026-04-03T00:00:00Z") : Boolean((await addPackage(A, "probe package of A")).package_id);
-		const afterA = new Map<string, { A?: number | undefined; B?: number | undefined }>();
 		for (const route of mine)
-			afterA.set(route.key, addedToA ? { A: await ask(callerA, route), B: await ask(callerB, route) } : {});
-		const addedToB = group === "records" ? await addMessage(callerB, B, "msg_b_probe", "2026-04-04T00:00:00Z") : Boolean((await addPackage(B, "probe package of B")).package_id);
-		for (const route of mine) {
-			const kind = (COUNT_ROUTES.get(route.key) as CountRoute).counts;
-			result.set(route.key, {
-				A: before.get(route.key)?.A,
-				B: before.get(route.key)?.B,
-				aAfterAddA: afterA.get(route.key)?.A,
-				bAfterAddA: afterA.get(route.key)?.B,
-				bAfterAddB: addedToB ? await ask(callerB, route) : undefined,
-				storedA: stored.get(kind)?.A,
-				storedB: stored.get(kind)?.B,
-			});
-		}
+			note(route, { A: await ask(callerA, route, false), B: await ask(callerB, route, true), storedA: await store(kindOf(route), A), storedB: await store(kindOf(route), B) });
+		const addedToA =
+			(await settled(() =>
+				group === "records"
+					? addMessage(callerA, A, "msg_a_probe", "2026-04-03T00:00:00Z")
+					: addPackage(A, "probe package of A").then((made) => Boolean(made.package_id)),
+			)) === true;
+		if (addedToA) for (const route of mine) note(route, { aAfterAddA: await ask(callerA, route, false), bAfterAddA: await ask(callerB, route, true) });
+		const addedToB =
+			(await settled(() =>
+				group === "records"
+					? addMessage(callerB, B, "msg_b_probe", "2026-04-04T00:00:00Z")
+					: addPackage(B, "probe package of B").then((made) => Boolean(made.package_id)),
+			)) === true;
+		if (addedToB)
+			for (const route of mine)
+				note(route, {
+					aAfterAddB: await ask(callerA, route, false),
+					bAfterAddB: await ask(callerB, route, true),
+					storedAFinal: await store(kindOf(route), A),
+					storedBFinal: await store(kindOf(route), B),
+				});
 	}
 	return result;
 }

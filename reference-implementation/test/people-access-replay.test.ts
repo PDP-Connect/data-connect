@@ -36,8 +36,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
 
+import { sqlAll } from "../server/stores/people-store.ts";
 import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
 import {
@@ -61,12 +63,16 @@ import {
 	type RouteClass,
 	answerText,
 	cannotDriveProblem,
+	driveCountRoutes,
 	driveRoutes,
 	judge,
 	observationAfterFailure,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const manifest = loadManifest();
 const isServerKey = (key: string) => /^(AS|RS) /.test(key);
@@ -81,7 +87,7 @@ before(async () => {
 	// the registry, so the catalog route would answer 200 with a network and 503 without, and the
 	// replay would judge the same route differently on a machine that has none.
 	installDir = mkdtempSync(join(tmpdir(), "people-replay-install-"));
-	world = await startPeopleWorld({
+	const worldOptions = () => ({
 		connectorInstallService: createConnectorInstallService({
 			catalogLoader: async () => [],
 			dataDir: installDir,
@@ -92,6 +98,30 @@ before(async () => {
 			store: createFileConnectorInstallStore(installDir),
 		}),
 	});
+	// The count probes add items to both people and take none back, so they run in a world of their own (a fresh
+	// database on PostgreSQL) that is closed before the replay's world starts: the replay sees data nothing added to.
+	const countKeys = Object.keys(manifest.entries).filter(isServerKey);
+	const probeWorld = async (databaseUrl?: string) => {
+		const probes = await startPeopleWorld(databaseUrl ? { ...worldOptions(), databaseUrl } : worldOptions());
+		try {
+			return await driveCountRoutes(probes, countKeys);
+		} finally {
+			await probes.close();
+		}
+	};
+	const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+	let counts: Awaited<ReturnType<typeof probeWorld>> | undefined;
+	if (postgresUrl) {
+		await withTemporaryPostgresDatabase(
+			{ connectionString: postgresUrl, databaseName: `pdpp_test_count_probes_${randomBytes(4).toString("hex")}_1` },
+			async (databaseUrl) => {
+				counts = await probeWorld(databaseUrl);
+			},
+		);
+	} else {
+		counts = await probeWorld();
+	}
+	world = await startPeopleWorld(worldOptions());
 	// First: the route replay ends sessions (logout, revoke-all), and the seam needs both people signed in.
 	seam = await driveConsoleSeam(world);
 	// Every server route, the cannot_drive ones too: each gets one bounded probe, so a route that
@@ -99,6 +129,7 @@ before(async () => {
 	const driven = Object.keys(manifest.entries).filter(isServerKey);
 	const classOf = (key: string): RouteClass => (manifest.entries[key] as Entry).class;
 	observations = await driveRoutes(world, driven, {
+		...(counts ? { counts } : {}),
 		admin: new Set(driven.filter((key) => classOf(key) === "admin")),
 		public: new Set(driven.filter((key) => classOf(key) === "public")),
 	});
@@ -351,33 +382,66 @@ const countsOf = (over: Partial<CountEvidence> = {}): CountEvidence => ({
 	A: 3,
 	B: 2,
 	aAfterAddA: 4,
+	aAfterAddB: 4,
 	bAfterAddA: 2,
 	bAfterAddB: 3,
+	storedA: 3,
+	storedAFinal: 4,
+	storedB: 2,
+	storedBFinal: 3,
+	...over,
+});
+
+/** What a count route had shown when the probes stopped after A's add: B's own add or any read after it never happened. */
+const onlyAAdded = (over: Partial<CountEvidence> = {}): CountEvidence => ({
+	A: 3,
+	B: 2,
+	aAfterAddA: 4,
+	bAfterAddA: 2,
 	storedA: 3,
 	storedB: 2,
 	...over,
 });
 
-test("a count route is green only when an item added to A leaves B put and an item added to B raises it by one", () => {
+test("a count route is green only when an item added to A leaves B put and the answers equal what the store holds after both adds", () => {
 	for (const key of COUNT_ROUTES.keys()) {
 		const seen = (over: Partial<CountEvidence> = {}, rest: Partial<Observation> = {}): Observation =>
 			observation({ bodyDiffers: true, counts: countsOf(over), ownSaw: [], ...rest });
+		const only = (counts: CountEvidence): Observation => observation({ bodyDiffers: true, counts, ownSaw: [] });
 		assert.equal(judge("person", key, seen()).kind, "green", `${key}: both probes behaved`);
+		// The A-only pair is judged as soon as it exists, and nothing later takes it back.
+		assert.equal(judge("person", key, only(onlyAAdded({ bAfterAddA: 3 }))).kind, "leak", `${key}: B moved after A's add, B's own add never read`);
+		assert.equal(judge("person", key, only(onlyAAdded({ bAfterAddA: 3, storedB: undefined }))).kind, "leak", `${key}: the same, B's store count missing too`);
+		assert.equal(judge("person", key, seen({ bAfterAddA: 3, bAfterAddB: undefined, storedBFinal: undefined })).kind, "leak", `${key}: B's control add refused later`);
+		assert.equal(judge("person", key, only(onlyAAdded())).kind, "undriven", `${key}: B did not move, but B's own add was never read`);
+		assert.equal(judge("person", key, only(onlyAAdded({ A: 2, bAfterAddA: 3 }))).kind, "undriven", `${key}: A's control is not the store's, so B's move proves nothing`);
+		assert.equal(judge("person", key, only(onlyAAdded({ aAfterAddA: 3, bAfterAddA: 3 }))).kind, "undriven", `${key}: A's own add was not counted`);
 		// B's total mixes one of A's items and one of B's: it is 2, as B's own would be, until an item is added to A.
-		assert.equal(judge("person", key, seen({ B: 2, bAfterAddA: 3, bAfterAddB: 4, storedB: 1 })).kind, "leak", `${key}: B counts A's item`);
-		assert.equal(judge("person", key, seen({ B: 2, bAfterAddA: 3, bAfterAddB: 4, storedB: 2 })).kind, "leak", `${key}: B counts A's item, the totals agree`);
+		assert.equal(judge("person", key, seen({ bAfterAddA: 3, bAfterAddB: 4, storedB: 1 })).kind, "leak", `${key}: B counts A's item`);
+		assert.equal(judge("person", key, seen({ bAfterAddA: 3, bAfterAddB: 4 })).kind, "leak", `${key}: B counts A's item, the totals agree`);
+		// A swapped-in foreign item at the same total: B's answer after B's own add exceeds what the store holds for B.
+		assert.equal(judge("person", key, seen({ bAfterAddB: 4 })).kind, "leak", `${key}: B counts more than the store holds`);
+		// A marker of A in B's answer is a leak, whatever the counts.
+		assert.equal(judge("person", key, seen({ foreignInB: true })).kind, "leak", `${key}: A's marker in B's answer`);
+		assert.equal(judge("person", key, only({ foreignInB: true })).kind, "leak", `${key}: A's marker in B's answer, nothing else seen`);
+		// A cached answer for B that did not move with B's own add proves nothing; nor does an add outside the route's window.
+		assert.equal(judge("person", key, seen({ bAfterAddB: 2 })).kind, "undriven", `${key}: B's answer did not follow B's own add`);
+		assert.equal(judge("person", key, seen({ aAfterAddB: 3 })).kind, "undriven", `${key}: A's answer does not hold A's added item`);
+		assert.equal(judge("person", key, seen({ storedBFinal: 2, bAfterAddB: 2 })).kind, "undriven", `${key}: B's add is not in the store`);
 		// A's count equal to B's is no proof of a leak while B does not move.
-		assert.equal(judge("person", key, seen({ A: 3, B: 3, storedA: 3, storedB: 3, aAfterAddA: 4, bAfterAddA: 3, bAfterAddB: 4 })).kind, "green", `${key}: equal totals alone are not a leak`);
+		assert.equal(
+			judge("person", key, seen({ A: 3, B: 3, storedA: 3, storedB: 3, aAfterAddA: 4, bAfterAddA: 3, bAfterAddB: 4, aAfterAddB: 4, storedBFinal: 4 })).kind,
+			"green",
+			`${key}: equal totals alone are not a leak`,
+		);
 		// Anything the probes did not see is undriven, not green, whatever else differs in the text.
-		for (const missing of ["A", "B", "storedA", "storedB", "aAfterAddA", "bAfterAddA", "bAfterAddB"] as const)
+		for (const missing of ["A", "B", "storedA", "storedB", "aAfterAddA", "bAfterAddA", "bAfterAddB", "aAfterAddB", "storedAFinal", "storedBFinal"] as const)
 			assert.equal(judge("person", key, seen({ [missing]: undefined })).kind, "undriven", `${key}: no ${missing}`);
 		assert.equal(judge("person", key, observation({ bodyDiffers: true, ownSaw: [] })).kind, "undriven", `${key}: no probe at all`);
 		assert.equal(judge("person", key, seen({}, { bodyDiffers: false })).kind, "green", `${key}: the text is not the proof`);
 		// The control must be what the store holds, and A's own add must show in A's answer.
 		assert.equal(judge("person", key, seen({ A: 2 })).kind, "undriven", `${key}: A's answer is not what the store holds for A`);
 		assert.equal(judge("person", key, seen({ aAfterAddA: 3 })).kind, "undriven", `${key}: A's added item was not counted`);
-		assert.equal(judge("person", key, seen({ bAfterAddB: 2 })).kind, "undriven", `${key}: B's added item was not counted`);
-		assert.equal(judge("person", key, seen({ bAfterAddB: 5 })).kind, "undriven", `${key}: B moved by more than one`);
 		assert.equal(judge("person", key, seen({ storedB: 1 })).kind, "undriven", `${key}: B's total is not what the store holds for B`);
 		// A's names in the control do not stand in for the probes.
 		assert.equal(judge("person", key, observation({ ownSaw: ["a"] })).kind, "undriven", `${key}: names are not counts`);
@@ -596,6 +660,16 @@ test("a read through a bearer is classified by what it shows, and an outage is n
 	for (const status of [401, 403, 404]) assert.equal(classifySeamRead(status, "", "private to a"), "kept_out", `${status}`);
 	for (const status of [400, 409, 429, 500, 502, 503, "error" as const])
 		assert.equal(classifySeamRead(status, "", "private to a"), "unavailable", `${status}`);
+});
+
+test("the count probes ran in a world of their own: nothing they added is in the replay's world", async () => {
+	const held = await sqlAll<{ n: number | string }>(
+		"SELECT (SELECT COUNT(*) FROM records WHERE record_key IN ('msg_a_probe', 'msg_b_probe')) + (SELECT COUNT(*) FROM grant_packages WHERE CAST(package_json AS TEXT) LIKE '%probe package of%') AS n",
+		[],
+	);
+	assert.equal(Number(held[0]?.n), 0);
+	// The probes did run: every count route has evidence, and it came from that other world.
+	for (const key of COUNT_ROUTES.keys()) assert.ok(observations.get(key)?.counts, `${key} has count evidence`);
 });
 
 test("the sign-in proof reads the first answer, redirect included, and never follows it", async () => {
