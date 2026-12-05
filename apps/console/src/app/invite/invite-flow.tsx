@@ -7,16 +7,19 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
 import { Field } from "../(console)/components/field.tsx";
-import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx";
+import { HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
+
+const isKitScope = (value: unknown): value is KitScope =>
+  value === "none" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
 
 interface Invite {
   /** Seconds since the epoch, as the server sends it. */
   expiresAt: number;
   invitedBy: string;
-  /** Whether the server's recovery kit can open the stored data (it holds the database key). */
-  kitOpensStoredData: boolean;
+  /** What the server's recovery kit could unlock: nothing, the saved sign-ins, or those and the stored data. */
+  kit: KitScope;
   name: string;
 }
 
@@ -167,11 +170,12 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     }
     return { kind: "preview-failed" };
   }
-  const { name, invitedBy, expiresAt, recoveryKitOpensStoredData } = await response.json();
-  if (typeof name !== "string" || typeof invitedBy !== "string" || typeof expiresAt !== "number") {
+  const { name, invitedBy, expiresAt, recoveryKit } = await response.json();
+  // A scope the page does not know is a failed preview: the page never guesses what the backup key can open.
+  if (typeof name !== "string" || typeof invitedBy !== "string" || typeof expiresAt !== "number" || !isKitScope(recoveryKit)) {
     return { kind: "preview-failed" };
   }
-  return { kind: "intro", invite: { name, invitedBy, expiresAt, kitOpensStoredData: recoveryKitOpensStoredData === true } };
+  return { kind: "intro", invite: { name, invitedBy, expiresAt, kit: recoveryKit } };
 }
 
 /** Ask the server about a token, then keep it for a refresh unless the server says it is unavailable. */
@@ -393,7 +397,7 @@ export function InviteFlow() {
           title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
         >
           <p>{expiryLine(screen.invite.expiresAt)}</p>
-          <HouseholdPrivacy admin={screen.invite.invitedBy} kitOpensStoredData={screen.invite.kitOpensStoredData} />
+          <HouseholdPrivacy admin={screen.invite.invitedBy} kit={screen.invite.kit} />
         </TaskPage>
       );
     case "method":
@@ -404,7 +408,7 @@ export function InviteFlow() {
         >
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
-              <form action="/owner/provider/invite" method="post">
+              <form action="/owner/provider/invite" method="post" onSubmit={() => forgetToken(token.current)}>
                 <input name="_csrf" type="hidden" value={provider.csrfToken} />
                 <input name="token" type="hidden" value={token.current} />
                 <button className={buttonClass({ tone: "filled" })} type="submit">

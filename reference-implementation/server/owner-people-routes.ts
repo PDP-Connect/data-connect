@@ -21,7 +21,7 @@ import {
 	renderPageIntro,
 } from "./hosted-ui.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
-import { recoveryKitOpensStoredData } from "./routes/owner-recovery-kit.ts";
+import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
 import {
 	isBlockedOwnerPassword,
@@ -651,9 +651,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			unavailableInvite(res);
 			return;
 		}
-		// Whether the server's recovery kit can open the stored data (it holds the database key). The invite
-		// page words what the admin's backup key can do from this; a true or false, never the key.
-		res.status(200).json({ ...invite, recoveryKitOpensStoredData: recoveryKitOpensStoredData() });
+		// What the server's recovery kit could unlock: nothing, the saved sign-ins, or those and the stored data.
+		// The invite page words what the admin's backup key can do from this; a scope name, never a key.
+		res.status(200).json({ ...invite, recoveryKit: recoveryKitScope() });
 	});
 
 	post("/owner/invite/accept", async (req, res) => {

@@ -6,13 +6,15 @@
  * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
  * page knows them) it says it of that person by name; without, of "the person who runs this server".
  *
- * The backup-key sentence names its condition: the server's recovery kit always holds the key that
- * unlocks saved source sign-ins, and holds the database key only when the server stores data in SQLite
- * with an encryption key set (server/routes/owner-recovery-kit.ts). An invitee's page knows which
- * (`kitOpensStoredData`, from the invite preview) and says only that; owner pages keep the technical
- * wording about encrypted SQLite.
+ * The backup-key sentence names its condition. A server's recovery kit holds nothing when no credential
+ * key can be read (no kit can be exported), the key that unlocks saved source sign-ins when one can, and
+ * the database key as well only when the server stores data in SQLite with an encryption key set
+ * (server/routes/owner-recovery-kit.ts). An invitee's page knows which (`kit`, from the invite preview)
+ * and says only that; owner pages keep the technical wording about encrypted SQLite.
  */
-export function HouseholdPrivacy({ admin, kitOpensStoredData = false }: { admin?: string; kitOpensStoredData?: boolean }) {
+export type KitScope = "none" | "saved-sign-ins" | "saved-sign-ins-and-data";
+
+export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: string; kit?: KitScope }) {
   return (
     <section className="rr-g-prose">
       <h2>Who can see your data</h2>
@@ -43,10 +45,14 @@ export function HouseholdPrivacy({ admin, kitOpensStoredData = false }: { admin?
           {admin ? (
             <>
               <p>DataConnect gives {admin} no page for reading your data.</p>
-              <p>
-                {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
-                {kitOpensStoredData ? " It can also open a copy of everything stored here." : null}
-              </p>
+              {kit === "none" ? (
+                <p>This server has no backup key that unlocks saved sign-ins.</p>
+              ) : (
+                <p>
+                  {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
+                  {kit === "saved-sign-ins-and-data" ? " It can also open a copy of everything stored here." : null}
+                </p>
+              )}
             </>
           ) : (
             <p>
