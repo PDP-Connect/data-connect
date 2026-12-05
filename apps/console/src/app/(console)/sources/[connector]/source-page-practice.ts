@@ -14,7 +14,7 @@ import { DEVICE_STEPS_LABEL } from "../../lib/source-status-words.ts";
 export const SOURCE_PRACTICE_STATES = [
   ...AGREEMENT_STATES.map(state => `agreement-${state}`),
   "manual-only", "apps-some", "apps-none", "summary-zero-held", "device-zero-pending", "device-no-steps",
-  "raw-error", "settings-machine-change", "settings-migration-choice", "settings-long-list", "waiting-unknown", "waiting-for-code", "archive-leftover", "trouble-unknown", "strong-state-pending", "records-zero-one", "measurement-shortfall", "bookkeeping-kinds", "long-account-name", "own-account", "two-accounts", "busy-waiting", "busy-paused", "busy-stopped", "newest-failed",
+  "raw-error", "saving-stopped", "saving-retrying", "saving-final", "settings-machine-change", "settings-migration-choice", "settings-long-list", "waiting-unknown", "waiting-for-code", "archive-leftover", "trouble-unknown", "strong-state-pending", "records-zero-one", "measurement-shortfall", "bookkeeping-kinds", "long-account-name", "own-account", "two-accounts", "busy-waiting", "busy-paused", "busy-stopped", "newest-failed",
   "unmeasured-completeness",
 	"unknown-count", "uncounted-kind",
   "atlas",
@@ -250,6 +250,15 @@ function buildPracticeModel(
     };
     if (state === "busy-stopped" && model.schedule) model.schedule = { ...model.schedule, enabled: false };
     if (waiting) model.overview = { ...model.overview, isRunning: true };
+  }
+  // DataConnect could not save for 20 minutes: the first stop, a later automatic try that stopped again, and the last one.
+  if (state === "saving-stopped" || state === "saving-retrying" || state === "saving-final") {
+    const base = fixtureValue(buildRecoveryDemoModel(11).source.last_run);
+    model.source = {
+      ...model.source,
+      last_run: { ...base, event_count: 1, failure_reason: "ingest_storage_stalled", run_id: "run_demo_saving", status: "failed", trigger_kind: "manual" },
+      saving_stops_in_a_row: state === "saving-stopped" ? 1 : state === "saving-retrying" ? 3 : 4,
+    };
   }
   // A second connection of this same source: the account goes on the line under the title.
   if (state === "two-accounts") {

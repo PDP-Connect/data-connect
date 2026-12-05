@@ -17,7 +17,7 @@ const DEFAULT_BACKGROUND_MAX_DEFER_MS = 20_000;
 // The longest a write may hold the gate. Past it the write is stalled: it is cancelled where it can be, every
 // waiter is refused with a code of its own (not busy), and the gate stays with the writer until the writer
 // settles. See `ConnectorInstanceStalledError`.
-const DEFAULT_HOLD_LIMIT_MS = 300_000;
+const DEFAULT_HOLD_LIMIT_MS = 1_200_000;
 
 /** Why a writer was refused. Only a gate that a live writer holds answers busy. */
 export type AdmissionRefusalReason = "gate_held" | "queue_full";
@@ -45,10 +45,35 @@ export class ConnectorInstanceAdmissionError extends Error {
  */
 export class ConnectorInstanceStalledError extends Error {
   readonly code = "connector_instance_storage_stalled";
+  /**
+   * What is known about the write's own transaction. `rolled_back`: it was cancelled before its COMMIT was sent,
+   * so nothing it did is saved. `unknown`: the cancel arrived with COMMIT already sent; the database may have
+   * committed it, and a closed connection cannot say. The code never claims "not saved": a client that gets it
+   * replays the same write, which must converge (see `withPostgresTransaction`).
+   */
+  readonly outcome: CommitOutcome;
 
-  constructor(options?: ErrorOptions) {
-    super("connector-instance write has held the gate past its limit and has not finished", options);
+  constructor(options?: ErrorOptions & { outcome?: CommitOutcome }) {
+    super(
+      options?.outcome === "unknown"
+        ? "connector-instance write was cancelled with its commit in flight; whether it committed is not known"
+        : "connector-instance write has held the gate past its limit and has not finished",
+      options
+    );
     this.name = "ConnectorInstanceStalledError";
+    this.outcome = options?.outcome ?? "rolled_back";
+  }
+}
+
+export type CommitOutcome = "rolled_back" | "unknown";
+
+/** A timer setting that cannot be used as given. Refused: it is never clamped, shortened or replaced by a default. */
+export class ConnectorInstanceWriteSettingsError extends Error {
+  readonly code = "connector_instance_write_settings_invalid";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "ConnectorInstanceWriteSettingsError";
   }
 }
 
@@ -155,9 +180,41 @@ export function currentConnectorInstanceWriteSignal(): AbortSignal | undefined {
   return writeScope.getStore()?.signal;
 }
 
+/** Test seam: run `fn` as if inside a write whose abort signal the test owns. */
+export function __runInWriteScopeForTest<T>(connectorInstanceId: string, signal: AbortSignal, fn: () => T): T {
+  return writeScope.run({ connectorInstanceId, signal }, fn);
+}
+
 function configuredPositiveInteger(name: string, fallback: number): number {
   const parsed = Number.parseInt(process.env[name] || "", 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
+ * The largest delay a platform timer keeps: Node (like browsers) runs `setTimeout` with a larger delay after
+ * 1 ms, which would turn a long wait into an immediate one and break the deferral and admission order.
+ */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * A delay setting: unset gives the default; anything else must be a whole number of milliseconds from 1 to
+ * `MAX_TIMER_MS`, or the setting is refused with its name. Nothing is clamped or silently replaced.
+ */
+function configuredTimerMs(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") {
+    return fallback;
+  }
+  if (!/^[0-9]+$/.test(raw.trim())) {
+    throw new ConnectorInstanceWriteSettingsError(`${name} must be a whole number of milliseconds, got "${raw}"`);
+  }
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_TIMER_MS) {
+    throw new ConnectorInstanceWriteSettingsError(
+      `${name} must be from 1 to ${MAX_TIMER_MS} milliseconds (the longest a timer can run), got ${raw}`
+    );
+  }
+  return value;
 }
 
 function activeLimit(): number {
@@ -178,12 +235,12 @@ function queueLimit(): number {
  * harden-connector-instance-write-fence-transaction-native.
  */
 export function connectorInstanceLockWaitMs(): number {
-  return configuredPositiveInteger("PDPP_INGEST_LOCK_WAIT_MS", DEFAULT_LOCK_WAIT_MS);
+  return configuredTimerMs("PDPP_INGEST_LOCK_WAIT_MS", DEFAULT_LOCK_WAIT_MS);
 }
 
 /** The longest one write may hold the gate before it counts as stalled (`PDPP_INGEST_WRITE_HOLD_LIMIT_MS`). */
 export function connectorInstanceWriteHoldLimitMs(): number {
-  return configuredPositiveInteger("PDPP_INGEST_WRITE_HOLD_LIMIT_MS", DEFAULT_HOLD_LIMIT_MS);
+  return configuredTimerMs("PDPP_INGEST_WRITE_HOLD_LIMIT_MS", DEFAULT_HOLD_LIMIT_MS);
 }
 
 /**
@@ -195,15 +252,19 @@ export function connectorInstanceWriteHoldLimitMs(): number {
  */
 function gateTimings() {
   const lockWaitMs = connectorInstanceLockWaitMs();
-  const maxDeferMs = configuredPositiveInteger("PDPP_INGEST_BACKGROUND_MAX_DEFER_MS", DEFAULT_BACKGROUND_MAX_DEFER_MS);
-  const quietMs = Math.min(
-    maxDeferMs,
-    configuredPositiveInteger("PDPP_INGEST_BACKGROUND_QUIET_MS", DEFAULT_BACKGROUND_QUIET_MS)
-  );
+  const maxDeferMs = configuredTimerMs("PDPP_INGEST_BACKGROUND_MAX_DEFER_MS", DEFAULT_BACKGROUND_MAX_DEFER_MS);
+  const quietMs = Math.min(maxDeferMs, configuredTimerMs("PDPP_INGEST_BACKGROUND_QUIET_MS", DEFAULT_BACKGROUND_QUIET_MS));
   const saveWaitsForUpkeepMs = Math.max(
     lockWaitMs,
-    configuredPositiveInteger("PDPP_INGEST_BACKGROUND_WAIT_MS", DEFAULT_BACKGROUND_WAIT_MS)
+    configuredTimerMs("PDPP_INGEST_BACKGROUND_WAIT_MS", DEFAULT_BACKGROUND_WAIT_MS)
   );
+  // A derived wait is a timer delay too. It is refused when it passes the limit, never cut short to fit.
+  const upkeepTotalWaitMs = maxDeferMs + Math.max(saveWaitsForUpkeepMs, maxDeferMs);
+  if (upkeepTotalWaitMs > MAX_TIMER_MS) {
+    throw new ConnectorInstanceWriteSettingsError(
+      `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS (${maxDeferMs}) plus the longer of it and PDPP_INGEST_BACKGROUND_WAIT_MS (${saveWaitsForUpkeepMs}) is ${upkeepTotalWaitMs} milliseconds, more than the longest a timer can run (${MAX_TIMER_MS})`
+    );
+  }
   return {
     lockWaitMs,
     maxDeferMs,
@@ -214,8 +275,18 @@ function gateTimings() {
      * moment. The second part is never shorter than the deferral cap, so no wait setting can drop an aged upkeep
      * waiter before the gate reaches it.
      */
-    upkeepTotalWaitMs: maxDeferMs + Math.max(saveWaitsForUpkeepMs, maxDeferMs),
+    upkeepTotalWaitMs,
   };
+}
+
+/**
+ * Read every delay setting once and refuse any that cannot be used, including the delays derived from them.
+ * The server calls this at start, so a bad setting stops the start with its name instead of surfacing as a
+ * failed save later.
+ */
+export function assertConnectorInstanceWriteSettings(): void {
+  gateTimings();
+  connectorInstanceWriteHoldLimitMs();
 }
 
 /**
@@ -584,7 +655,8 @@ export async function withConnectorInstanceWrite<T>(
     // A write that was cancelled for outliving the hold limit fails as stalled whatever the storage layer threw
     // when its connection was ended, so its caller is told the truth and does not wait on it as busy.
     if (hold?.stalled && !(error instanceof ConnectorInstanceStalledError)) {
-      throw new ConnectorInstanceStalledError({ cause: error });
+      // The writer's own work ended some other way once it was cancelled; what it had committed is not known here.
+      throw new ConnectorInstanceStalledError({ cause: error, outcome: "unknown" });
     }
     throw error;
   } finally {
@@ -634,7 +706,8 @@ export async function withConnectorInstanceControlPlaneWrite<T>(
     return await writeScope.run({ connectorInstanceId, signal }, operation);
   } catch (error) {
     if (hold?.stalled && !(error instanceof ConnectorInstanceStalledError)) {
-      throw new ConnectorInstanceStalledError({ cause: error });
+      // The writer's own work ended some other way once it was cancelled; what it had committed is not known here.
+      throw new ConnectorInstanceStalledError({ cause: error, outcome: "unknown" });
     }
     throw error;
   } finally {

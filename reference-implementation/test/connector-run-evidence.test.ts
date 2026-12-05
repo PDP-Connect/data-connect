@@ -17,12 +17,12 @@ import test from "node:test";
 
 import { emitSpineEvent } from "../lib/spine.ts";
 import {
-  getBusyStoppedRunAt,
   getConnectorRunEvidenceConnectorId,
   getLatestConnectorRunSummary,
   getLatestRunSummaryAcrossConnections,
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
+  getSavingStop,
 } from "../server/connector-run-evidence.ts";
 import { getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -194,21 +194,45 @@ async function emitRun(runId: string, instanceId: string, at: string, terminal: 
   }
 }
 
-test("getBusyStoppedRunAt names the end of a sync that stopped because DataConnect was busy saving, on any trigger", async () => {
+const STALLED = { event_type: "run.failed", reason: "ingest_storage_stalled", status: "failed" } as const;
+const OTHER_FAILURE = { event_type: "run.failed", reason: "session_expired", status: "failed" } as const;
+
+test("getSavingStop names the end of a sync that stopped because DataConnect could not save, on any trigger", async () => {
   await withSpine(async () => {
     await emitRun("run_busy_1", "cin_busy_a", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_endpoint_saturated", status: "failed" });
-    await emitRun("run_other_1", "cin_busy_b", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "session_expired", status: "failed" });
-    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_a"), Date.parse("2026-08-01T00:01:00.000Z"));
-    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_b"), null);
-    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_none"), null);
-    assert.equal(await getBusyStoppedRunAt("chatgpt", null), null);
+    await emitRun("run_exh_1", "cin_exh_a", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_retries_exhausted", status: "failed" });
+    await emitRun("run_stall_1", "cin_stall_a", "2026-08-01T00:00:00.000Z", STALLED);
+    await emitRun("run_other_1", "cin_busy_b", "2026-08-01T00:00:00.000Z", OTHER_FAILURE);
+    const end = Date.parse("2026-08-01T00:01:00.000Z");
+    assert.deepEqual(await getSavingStop("chatgpt", "cin_busy_a"), { endedAt: end, stopsInARow: 1 });
+    assert.deepEqual(await getSavingStop("chatgpt", "cin_exh_a"), { endedAt: end, stopsInARow: 1 });
+    assert.deepEqual(await getSavingStop("chatgpt", "cin_stall_a"), { endedAt: end, stopsInARow: 1 });
+    assert.equal(await getSavingStop("chatgpt", "cin_busy_b"), null);
+    assert.equal(await getSavingStop("chatgpt", "cin_busy_none"), null);
+    assert.equal(await getSavingStop("chatgpt", null), null);
   });
 });
 
-test("getBusyStoppedRunAt is null once a later run exists, so a sync is resumed once", async () => {
+test("getSavingStop counts the newest runs in a row from stored history, and a run that did anything else ends the chain", async () => {
   await withSpine(async () => {
-    await emitRun("run_busy_2", "cin_busy_c", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_endpoint_saturated", status: "failed" });
-    await emitRun("run_busy_3", "cin_busy_c", "2026-08-01T00:10:00.000Z", null);
-    assert.equal(await getBusyStoppedRunAt("chatgpt", "cin_busy_c"), null);
+    await emitRun("run_c1", "cin_chain", "2026-08-01T00:00:00.000Z", STALLED);
+    await emitRun("run_c2", "cin_chain", "2026-08-01T01:00:00.000Z", STALLED);
+    await emitRun("run_c3", "cin_chain", "2026-08-01T02:00:00.000Z", { event_type: "run.failed", reason: "ingest_retries_exhausted", status: "failed" });
+    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.stopsInARow, 3, "different saving reasons are one chain");
+    await emitRun("run_c4", "cin_chain", "2026-08-01T03:00:00.000Z", OTHER_FAILURE);
+    assert.equal(await getSavingStop("chatgpt", "cin_chain"), null, "the newest run did something else");
+    await emitRun("run_c5", "cin_chain", "2026-08-01T04:00:00.000Z", STALLED);
+    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.stopsInARow, 1, "the earlier chain is not counted past the break");
+  });
+});
+
+test("getSavingStop is null while a run is going and once a later run succeeded, so a sync is never resumed over a newer run", async () => {
+  await withSpine(async () => {
+    await emitRun("run_s1", "cin_busy_c", "2026-08-01T00:00:00.000Z", STALLED);
+    await emitRun("run_s2", "cin_busy_c", "2026-08-01T00:10:00.000Z", null);
+    assert.equal(await getSavingStop("chatgpt", "cin_busy_c"), null, "a run still going");
+    await emitRun("run_s3", "cin_busy_d", "2026-08-01T00:00:00.000Z", STALLED);
+    await emitRun("run_s4", "cin_busy_d", "2026-08-01T00:10:00.000Z", { event_type: "run.succeeded", status: "succeeded" });
+    assert.equal(await getSavingStop("chatgpt", "cin_busy_d"), null, "a later success");
   });
 });

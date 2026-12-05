@@ -25,6 +25,7 @@
  * (scheduler/pre-run-gate.ts), timer ownership (startScheduledLoops in shell).
  */
 
+import { savingStopStep } from "../../lib/sync-cause.ts";
 import { QUEUED_BEFORE_UPGRADE_REASON } from "../../server/schedule-generation.ts";
 import { filterFreshPressureRows, resolveRecoveryFirstMode } from "../recovery-decision.ts";
 import {
@@ -38,6 +39,7 @@ import type {
   DispatchEscalationHandler,
   GetForwardEvidenceDebtHandler,
   GetLastSuccessfulRunAtHandler,
+  GetSavingStopHandler,
   GetNonPressureRecoverableCountHandler,
   GetSourcePressureGapsHandler,
   HasLegacySchedulerEventMarkerHandler,
@@ -68,21 +70,16 @@ export interface DispatchGovernorRuntimeState {
   readonly notifiedCooldownIdentity: Map<string, string>;
 }
 
-/**
- * How long after a sync stopped because DataConnect was busy saving the scheduler resumes it. The pause lets the
- * saving it ran into drain; the tick is at most a minute, so the sync is back within about a minute and a half.
- */
-export const BUSY_RESUME_DELAY_MS = 30_000;
-
 export interface DispatchGovernorDeps {
   /** Delivery state of the escalations raised here; defaults to a private ledger. */
   escalationLedger?: EscalationLedger;
   /**
-   * When the newest run of this source, on any trigger, stopped because DataConnect was busy saving, and nothing has
-   * run since; `null` otherwise. Lets the scheduler resume a stopped sync, including one the person started, which
-   * its own history never holds. Absent means nothing is resumed.
+   * The chain of saving stops that ends at the newest run of this source, on any trigger, with nothing run since;
+   * `null` otherwise. Lets the scheduler resume a stopped sync, including one the person started, which its own
+   * history never holds, and count the resumes from stored history so a restart keeps the count. Absent means nothing
+   * is resumed.
    */
-  getBusyStoppedRunAt?: GetLastSuccessfulRunAtHandler;
+  getSavingStop?: GetSavingStopHandler;
   getForwardEvidenceDebt: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount: GetNonPressureRecoverableCountHandler;
@@ -607,7 +604,7 @@ interface TickPlan {
 export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGovernor {
   const {
     escalationLedger: ledger = createEscalationLedger(),
-    getBusyStoppedRunAt,
+    getSavingStop,
     getForwardEvidenceDebt,
     getLastSuccessfulRunAt,
     hasLegacySchedulerEventMarker = async () => false,
@@ -625,10 +622,10 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // break a wedge, never fabricate one (which would suppress a legitimate
   // back-off).
   // A look-up that fails resumes nothing: the next tick asks again.
-  async function probeBusyStoppedRunAt(connectorId: string, connectorInstanceId: string): Promise<number | null> {
+  async function probeSavingStop(connectorId: string, connectorInstanceId: string) {
     try {
-      const at = await getBusyStoppedRunAt?.(connectorId, connectorInstanceId);
-      return typeof at === "number" && Number.isFinite(at) ? at : null;
+      const stop = await getSavingStop?.(connectorId, connectorInstanceId);
+      return stop && Number.isFinite(stop.endedAt) ? stop : null;
     } catch {
       return null;
     }
@@ -1083,11 +1080,14 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       }
     }
 
-    // A sync that stopped because DataConnect was busy saving is not the source's failure and not the person's
-    // to repeat: resume it after a short pause, whatever started it and whenever the schedule's next check is.
+    // A sync that stopped because DataConnect could not save is DataConnect's fault, not the source's and not the
+    // person's to repeat: resume it after a pause, whatever started it and whenever the schedule's next check is. The
+    // pauses grow and run out (`SAVING_RESUME_DELAYS_MS`); once the last try has failed nothing resumes it, and the
+    // page says so. The count is read from stored history, so a restart in the middle keeps it.
     if (!eligible && !cooldownDefers) {
-      const busyStoppedAt = await probeBusyStoppedRunAt(connectorId, key);
-      if (busyStoppedAt !== null && now - busyStoppedAt >= BUSY_RESUME_DELAY_MS) {
+      const savingStop = await probeSavingStop(connectorId, key);
+      const step = savingStop ? savingStopStep(savingStop.stopsInARow) : null;
+      if (savingStop && step?.nextDelayMs != null && now - savingStop.endedAt >= step.nextDelayMs) {
         eligible = true;
       }
     }

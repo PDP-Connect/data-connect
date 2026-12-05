@@ -131,7 +131,7 @@ import {
 import {
   DEFAULT_INGEST_MAX_BUSY_WAIT_MS,
   DEFAULT_INGEST_RETRY_POLICY,
-  INGEST_SATURATED_FAILURE_REASON,
+  INGEST_RETRIES_EXHAUSTED_FAILURE_REASON,
   INGEST_STORAGE_STALLED_FAILURE_REASON,
   type IngestRetryPolicy,
   isBusySavingAnswer,
@@ -4797,7 +4797,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       lastRetryableBody,
       (response as Response).headers.get("content-type")
     );
-    const exhaustedReason = stalled ? INGEST_STORAGE_STALLED_FAILURE_REASON : INGEST_SATURATED_FAILURE_REASON;
+    const exhaustedReason = stalled ? INGEST_STORAGE_STALLED_FAILURE_REASON : INGEST_RETRIES_EXHAUSTED_FAILURE_REASON;
     exhausted.failure_reason = exhaustedReason;
     exhausted.pdpp_error_code = exhaustedReason;
     throw exhausted;
@@ -4943,7 +4943,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // status within a bounded budget, so a transient saturation of the global
     // writer-admission gate resolves instead of killing the run. Only when that
     // budget is exhausted does it throw — with failure_reason
-    // `ingest_endpoint_saturated`, naming the saturation rather than implying
+    // `ingest_retries_exhausted`, naming the exhausted retries rather than implying
     // the RS rejected the data. A non-retryable non-2xx returns straight
     // through to `readIngestResponse`, whose `!resp.ok` branch throws a
     // terminal failure via buildIngestHttpFailure exactly as before.

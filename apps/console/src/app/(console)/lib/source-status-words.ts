@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, savingStopStep, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -483,12 +483,19 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
  * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
  */
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
-  // A scheduled check runs again by itself; so does a busy stop, whoever started it (the scheduler resumes it).
-  const retryByItself = scheduleArmed(source, now) && (startedBySchedule(run.trigger_kind) || stop.resumedByScheduler === true);
+  // A bounded stop (DataConnect could not save) is tried again by the scheduler a few times, whoever started it; once the
+  // last try has failed none is coming and the page says so.
+  const final = stop.bounded === true && savingStopStep(source.saving_stops_in_a_row ?? 1)?.final === true;
+  // A scheduled check runs again by itself; so does a saving stop, whoever started it (the scheduler resumes it).
+  const retryByItself = !final && scheduleArmed(source, now) && (startedBySchedule(run.trigger_kind) || stop.resumedByScheduler === true);
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
-  const sentence = stopSentence(stop, name, { copied: null, retryByItself });
-  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(), false) : null;
-  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
+  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself });
+  // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
+  // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
+  const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
+  // While a try is coming the stop is DataConnect's to fix, not a problem to show; the last failed try is a fault for Home.
+  const problem = stop.bounded === true && retryByItself ? false : stop.failure;
+  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */

@@ -320,8 +320,8 @@ test("a retryable answer that is not 'busy saving' (a storage failure) still fai
   const failure = failureOf(outcome);
   assert.equal(
     failure.failure_reason,
-    "ingest_endpoint_saturated",
-    "exhaustion must name the saturation, distinct from a genuine terminal ingest rejection"
+    "ingest_retries_exhausted",
+    "exhaustion must name the exhausted retries, distinct from a genuine terminal ingest rejection"
   );
   assert.match(
     String(failure.message ?? ""),
@@ -367,8 +367,8 @@ test("a 4xx content rejection stays fatal on the first response and is never ret
   const failure = failureOf(outcome);
   assert.notEqual(
     failure.failure_reason,
-    "ingest_endpoint_saturated",
-    "a content rejection must not be reported as endpoint saturation"
+    "ingest_retries_exhausted",
+    "a content rejection must not be reported as exhausted retries"
   );
   assert.notEqual(outcome.result?.status, "succeeded", "a 4xx must remain a terminal failure");
 });
@@ -509,7 +509,7 @@ test("the attempt budget counts only the non-busy answers, and its message says 
 
   assert.equal(outcome.ingestAttempts, 7, "four busy waits, then exactly three attempts of the other kind");
   assert.match(String(failureOf(outcome).message ?? ""), /exhausted 3 attempts/);
-  assert.equal(failureOf(outcome).failure_reason, "ingest_endpoint_saturated");
+  assert.equal(failureOf(outcome).failure_reason, "ingest_retries_exhausted");
 });
 
 test("a storage failure's backoff starts from its own count, not from the busy waits before it", async () => {

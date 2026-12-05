@@ -12,6 +12,7 @@
  */
 
 import { listSpineCorrelations } from "../lib/spine.ts";
+import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
   const connectorId =
@@ -49,32 +50,46 @@ export async function getLatestConnectorRunSummary(
   return latestRunSummary({ connectorId, connectorInstanceId, status });
 }
 
-/** The failure reason a run records when DataConnect was busy saving and the sync stopped. */
-const BUSY_SAVING_STOP_REASON = "ingest_endpoint_saturated";
+/** How many of the newest runs one read looks at: ten chains, far more than a source fails in a row in practice. */
+const SAVING_STOP_LOOKBACK = 40;
+
+/** A source whose newest runs stopped because DataConnect could not save. */
+export interface SavingStop {
+  /** When the newest of those runs ended (ms since the epoch). */
+  readonly endedAt: number;
+  /** How many of the newest runs, on any trigger, stopped that way in a row. */
+  readonly stopsInARow: number;
+}
 
 /**
- * When the newest run of one connection, on any trigger, stopped because DataConnect was busy saving: its end time,
- * or null when the newest run did anything else (so a sync that has run since is never resumed twice).
+ * The chain of saving stops that ends at the newest run of one connection, or null when the newest run did anything
+ * else (so a sync that has run since is never resumed twice, and a run still going resumes nothing). The count comes
+ * from the stored run history alone, so it survives a restart of DataConnect in the middle of the chain; the
+ * scheduler and the page both read it, and both turn it into a step with `savingStopStep`.
  */
-export async function getBusyStoppedRunAt(
+export async function getSavingStop(
   connectorId: string | null | undefined,
   connectorInstanceId: string | null | undefined
-): Promise<number | null> {
+): Promise<SavingStop | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
   const { summaries } = await listSpineCorrelations("run", {
     connectorInstanceId,
-    limit: 1,
+    limit: SAVING_STOP_LOOKBACK,
     sourceId: connectorId,
     sourceKind: "connector",
   });
-  const newest = summaries[0];
-  if (newest?.status !== "failed" || newest.failure?.reason !== BUSY_SAVING_STOP_REASON) {
-    return null;
+  let stopsInARow = 0;
+  for (const run of summaries) {
+    if (run.status !== "failed" || !SAVING_STOP_REASONS.includes(run.failure?.reason ?? "")) {
+      break;
+    }
+    stopsInARow += 1;
   }
-  const at = Date.parse(newest.last_at);
-  return Number.isFinite(at) ? at : null;
+  const newest = summaries[0];
+  const endedAt = newest ? Date.parse(newest.last_at) : Number.NaN;
+  return stopsInARow > 0 && Number.isFinite(endedAt) ? { endedAt, stopsInARow } : null;
 }
 
 /** Latest run among the given connections only; none when the list is empty. */

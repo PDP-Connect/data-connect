@@ -2690,6 +2690,29 @@ test("a failure streak dates the need only while it is the streak behind it", wi
   assert.equal(await since(), "2026-05-20T12:00:00.000Z", "scheduled failures after the last scheduled success are one streak");
 }));
 
+test("a source whose newest runs stopped because DataConnect could not save projects how many in a row, and none once a run did anything else", withTmpDb(async () => {
+  seedConnector();
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
+  // The run history table is what the page reads; the spine is what the scheduler counts from. Both record every run.
+  const run = async (id: string, at: string, reason: string | null) => {
+    insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, reason ? "failed" : "succeeded", reason, at, at, 0);
+    const base = { object_id: id, object_type: "run", run_id: id, source_id: CONNECTOR_ID, source_kind: "connector" };
+    await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
+    await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(reason ? { reason } : {}) }, event_type: reason ? "run.failed" : "run.succeeded", occurred_at: at, status: reason ? "failed" : "succeeded" });
+  };
+  const count = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.saving_stops_in_a_row;
+  await run("save-1", "2026-06-10T12:00:00.000Z", "ingest_storage_stalled");
+  assert.equal(await count(), 1);
+  await run("save-2", "2026-06-10T12:05:00.000Z", "ingest_retries_exhausted");
+  assert.equal(await count(), 2, "different saving reasons are one chain");
+  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_stops_in_a_row, 2, "the source's own page reads the same count");
+  await run("save-3", "2026-06-10T12:20:00.000Z", "session_expired");
+  assert.equal(await count() ?? null, null, "a run that did anything else ends the chain");
+  await run("save-4", "2026-06-10T13:00:00.000Z", "ingest_storage_stalled");
+  assert.equal(await count(), 1, "a new stop starts a new chain");
+}));
+
 test("unknown failure source work follows scheduled checks", () => {
   const run = { status: "failed", failure_reason: "unclassified_failure" } as ConnectorRunSummary;
   const schedule = { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-24T13:00:00Z" };

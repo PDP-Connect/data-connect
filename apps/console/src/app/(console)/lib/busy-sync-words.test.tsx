@@ -301,7 +301,8 @@ function writtenFailureCodes(): Set<string> {
 
 test("every failure code the runtime writes has words in the sync-cause table, or waits on a named row", () => {
   const codes = writtenFailureCodes();
-  assert.ok(codes.has(BUSY), "the scan finds the busy code, so it is reading the right files");
+  // The runtime no longer records the busy code (it never ends a sync now); old history rows still carry it, and the table keeps its words.
+  assert.ok(codes.has("ingest_retries_exhausted") && codes.has("ingest_storage_stalled"), "the scan finds the saving codes, so it is reading the right files");
   assert.ok(codes.size > 10);
   const wordless = (code: string) => !resolveSyncCause({ reason: code }, "Northwind").known;
   const unworded = [...codes].filter(

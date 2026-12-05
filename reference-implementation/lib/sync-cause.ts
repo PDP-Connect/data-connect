@@ -15,12 +15,51 @@ export function tryAgainOnItsOwn(coming = ""): string {
   return `DataConnect will try again on its own${coming}.`;
 }
 
+/**
+ * The stop reasons of a save DataConnect could not finish: storage stopped finishing writes, saves kept failing after
+ * the attempt bound, and (on history written before those two existed) the old busy stop, which no new run records.
+ * The scheduler resumes a sync that stopped for one of these, whoever started it, a bounded number of times.
+ */
+export const SAVING_STOP_REASONS: readonly string[] = ["ingest_storage_stalled", "ingest_retries_exhausted", "ingest_endpoint_saturated"];
+
+/**
+ * The pause before each automatic try after a saving stop: the first resume, the second, the third. After the third
+ * fails the chain is spent and nothing resumes it again. The page shows the same count, from the same function.
+ */
+export const SAVING_RESUME_DELAYS_MS: readonly number[] = [30_000, 120_000, 600_000];
+
+/** Where a run stands in its chain of saving stops. */
+export interface SavingStopStep {
+  /** Automatic tries already made after the first stop (0 for the stop itself). */
+  retriesUsed: number;
+  /** The last automatic try failed: nothing resumes it again and the page says so. */
+  final: boolean;
+  /** The pause before the next automatic try, or null once the chain is spent. */
+  nextDelayMs: number | null;
+}
+
+/**
+ * The step a source stands at after `stopsInARow` consecutive saving stops (the newest runs, whoever started each).
+ * A chain is one first stop plus the automatic tries that follow. A run that starts after a spent chain, whether the
+ * person pressed "Sync again" or a later schedule check ran, begins a new chain with a fresh budget; so the count
+ * needs no marker, only the history that survives a restart. Fewer than one stop is no chain.
+ */
+export function savingStopStep(stopsInARow: number): SavingStopStep | null {
+  if (!Number.isSafeInteger(stopsInARow) || stopsInARow < 1) return null;
+  const chainLength = SAVING_RESUME_DELAYS_MS.length + 1;
+  const retriesUsed = (stopsInARow - 1) % chainLength;
+  const final = retriesUsed === SAVING_RESUME_DELAYS_MS.length;
+  return { retriesUsed, final, nextDelayMs: final ? null : SAVING_RESUME_DELAYS_MS[retriesUsed] ?? null };
+}
+
 /** What the words of a stopped sync depend on. */
 export interface StopFacts {
   /** Records the server saved before the sync stopped, when known. */
   copied: number | null;
   /** A scheduled check will run again by itself. A sync the person started does not. */
   retryByItself: boolean;
+  /** The stop's own automatic tries are spent (see `savingStopStep`). Only a stop with `bounded` reads it. */
+  final?: boolean;
 }
 
 /**
@@ -45,8 +84,15 @@ export interface WordedStop {
   failure: boolean;
   /** A newer version of the source's connector may fix it, so the page offers the update when one is really available. */
   updateMayFix?: true;
-  /** The scheduler resumes the sync whoever started it, a person included (see `getBusyStoppedRunAt`). */
+  /** The scheduler resumes the sync whoever started it, a person included (see `getSavingStop`). */
   resumedByScheduler?: true;
+  /**
+   * The resumes are counted and end (see `savingStopStep`): the words say so once they are spent, and the stop is not
+   * drawn as a problem while one is still coming.
+   */
+  bounded?: true;
+  /** What it says once the automatic tries are spent, after the first sentence. */
+  spent?: (name: string) => string;
 }
 
 /**
@@ -58,8 +104,9 @@ export function keptSentence(copied: number | null): string | null {
 }
 
 /** The sentence for a stopped sync: head, then KEPT, then RETRY. */
-export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself }: StopFacts): string {
-  return [stop.head(name, retryByItself), stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
+export function stopSentence(stop: WordedStop, name: string, { copied, final = false, retryByItself }: StopFacts): string {
+  const spent = stop.bounded && final && stop.spent ? stop.spent(name) : null;
+  return [stop.head(name, retryByItself), stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself && !final ? tryAgainOnItsOwn() : null, spent].filter((part) => part !== null).join(" ");
 }
 
 /** The button after a stop, when it is offered. One label on every page; it says nothing about a count. */
@@ -76,10 +123,20 @@ export function offersSyncAgain(stop: WordedStop, retryByItself: boolean): boole
 /** The words for a stopped sync when its cause is not recorded in a form the table knows. */
 export const STOPPED_SYNC = "This sync was stopped.";
 
+/** What the page says once DataConnect's own automatic tries after a saving stop are spent. */
+function spentWords(): string {
+  return `DataConnect tried again ${SAVING_RESUME_DELAYS_MS.length} times and still could not save.`;
+}
+
 const STOPS = {
   busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true, resumedByScheduler: true },
-  /** A write held DataConnect's storage past its limit and did not finish. Waiting did not help, and the scheduler does not resume it early. */
-  storageStalled: { head: () => "This sync stopped because DataConnect's storage stopped finishing writes.", list: () => "Stopped: DataConnect's storage was stuck.", label: () => "Stopped", kept: true, retry: false, button: true, failure: true },
+  /**
+   * A write held DataConnect's storage past its limit, or the saving wait ran past 20 minutes. DataConnect's fault, never the
+   * source's: the scheduler tries again by itself, a bounded number of times, and `spent` says so when the last one failed.
+   */
+  storageStalled: { head: (name) => `This sync stopped because DataConnect could not save for 20 minutes. That is a fault in DataConnect, not in ${name}.`, list: (retryByItself) => retryByItself ? "Stopped: DataConnect could not save. Trying again." : "Stopped: DataConnect could not save.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true, resumedByScheduler: true, bounded: true, spent: () => spentWords() },
+  /** A save that kept failing for another reason, after the runtime's attempt bound. The same promise and the same bound. */
+  savingFailed: { head: (name) => `This sync stopped because DataConnect could not save what it copied, after several tries. That is a fault in DataConnect, not in ${name}.`, list: (retryByItself) => retryByItself ? "Stopped: DataConnect could not save. Trying again." : "Stopped: DataConnect could not save.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true, resumedByScheduler: true, bounded: true, spent: () => spentWords() },
   closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
   saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
   /** The same fault with nothing promised: the scheduler does not retry it by itself. */
@@ -108,6 +165,7 @@ const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_can
 const STOP_CODES: Record<string, WordedStop> = {
   ingest_endpoint_saturated: STOPS.busy,
   ingest_storage_stalled: STOPS.storageStalled,
+  ingest_retries_exhausted: STOPS.savingFailed,
   controller_terminated_before_run_finished: STOPS.closed,
   ingest_envelope_contract_violation: STOPS.saveFault,
   ingest_response_invalid: STOPS.saveFault,
@@ -151,17 +209,28 @@ export function startedBySchedule(trigger: string | null | undefined): boolean {
   return trigger === "scheduled" || trigger === "retry";
 }
 
+/** The run is the source's newest, it stopped in a way DataConnect's own tries can end, and the last of them has failed. */
+export function savingTriesSpentForRun(
+  source: { lastRunId?: string | null; savingStopsInARow?: number | null } | undefined,
+  runId: string | null | undefined,
+  stop?: WordedStop
+): boolean {
+  return stop?.bounded === true && Boolean(runId) && source?.lastRunId === runId && savingStopStep(source?.savingStopsInARow ?? 1)?.final === true;
+}
+
 /**
  * Whether a run's row may say "DataConnect will try again on its own": the source has a schedule armed, this run is
  * the source's newest, and either the schedule started it or its cause is one the scheduler resumes whoever started it
  * (a busy stop). An older run never promises a retry because a schedule is armed today.
  */
 export function retryPendingForRun(
-  source: { retryArmed?: boolean; lastRunId?: string | null } | undefined,
+  source: { retryArmed?: boolean; lastRunId?: string | null; savingStopsInARow?: number | null } | undefined,
   runId: string | null | undefined,
   trigger: string | null | undefined,
   stop?: WordedStop
 ): boolean {
+  // A bounded stop whose automatic tries are spent has none coming, whoever started it.
+  if (savingTriesSpentForRun(source, runId, stop)) return false;
   return source?.retryArmed === true && Boolean(runId) && source.lastRunId === runId && (startedBySchedule(trigger) || stop?.resumedByScheduler === true);
 }
 

@@ -115,7 +115,7 @@ export interface IngestRetryPolicy {
   maxBusyWaitMs?: number;
 }
 
-/** Default for {@link IngestRetryPolicy.maxBusyWaitMs}: four times the server's default hold limit. */
+/** Default for {@link IngestRetryPolicy.maxBusyWaitMs}: the server's default hold limit, 20 minutes (the words on the page say 20 minutes). */
 export const DEFAULT_INGEST_MAX_BUSY_WAIT_MS = 1_200_000;
 
 /**
@@ -142,14 +142,15 @@ export const DEFAULT_INGEST_RETRY_POLICY: Readonly<IngestRetryPolicy> = Object.f
 });
 
 /**
- * `failure_reason` carried by the terminal error thrown once the retry bound is
- * exhausted. Distinct from `ingest_http_error` (a single non-retryable ingest
- * rejection) precisely so an operator can tell "the ingest endpoint stayed
- * saturated and we gave up waiting" apart from "the RS rejected this batch."
- * Those need different responses — the first is a capacity/backpressure
- * problem, the second is a data or configuration defect.
+ * `failure_reason` carried by the terminal error thrown once the attempt bound for a retryable answer that is
+ * not "busy" is exhausted. Distinct from `ingest_http_error` (a single non-retryable ingest rejection) so an
+ * operator can tell "the server kept failing a save we retried" apart from "the RS rejected this batch".
+ * It is not `ingest_endpoint_saturated`: that reason belongs to a sync that stopped for being busy, which the
+ * scheduler resumes every 30 s whatever started it. A save that keeps failing for another reason must not be
+ * resumed that way, or the per-run bound would not bound the sequence of runs; it goes through the
+ * scheduler's ordinary failure backoff instead.
  */
-export const INGEST_SATURATED_FAILURE_REASON = "ingest_endpoint_saturated";
+export const INGEST_RETRIES_EXHAUSTED_FAILURE_REASON = "ingest_retries_exhausted";
 
 /**
  * `failure_reason` when DataConnect's storage stopped finishing writes: a writer held the gate past its hold
@@ -203,7 +204,7 @@ export const INGEST_STORAGE_STALLED_FAILURE_REASON = "ingest_storage_stalled";
  *
  * Absorbing a 429 here actively destroys runs. This loop burns its whole ~3.5s
  * budget against a limit that will not lift in 3.5s, then fails terminally as
- * `INGEST_SATURATED_FAILURE_REASON` — so the scheduler never observes the
+ * `INGEST_RETRIES_EXHAUSTED_FAILURE_REASON` — so the scheduler never observes the
  * `rate_limit_error` it keys on, never arms the cooldown, and never retries.
  * Letting the 429 through on its first response surfaces it intact to the
  * layer that can actually wait it out.

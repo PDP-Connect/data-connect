@@ -263,6 +263,12 @@ export type GetForwardEvidenceDebtHandler = (
   scheduleIntervalMs: number
 ) => Promise<boolean> | boolean;
 
+/** The chain of saving stops that ends at a source's newest run (see `getSavingStop`), or null when there is none. */
+export type GetSavingStopHandler = (
+  connectorId: string,
+  connectorInstanceId: string
+) => Promise<{ readonly endedAt: number; readonly stopsInARow: number } | null> | { readonly endedAt: number; readonly stopsInARow: number } | null;
+
 /**
  * Returns the epoch ms of the most recent GENUINELY-SUCCESSFUL run for this
  * connection from a durable cross-path projection (the spine run timeline),
@@ -510,7 +516,7 @@ export interface SchedulerOptions {
    * failure. Optional: defaults to "no external success known" (legacy
    * in-history-only streak walk).
    */
-  getBusyStoppedRunAt?: GetLastSuccessfulRunAtHandler;
+  getSavingStop?: GetSavingStopHandler;
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;

@@ -33,6 +33,7 @@ import {
   connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
   connectorInstanceWriteHoldLimitMs,
+  ConnectorInstanceStalledError,
   currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
@@ -1573,9 +1574,13 @@ export async function withPostgresTransaction<T>(
   // by the work that holds it, never handed to another writer by force). Outside a write nothing changes.
   const writeSignal = currentConnectorInstanceWriteSignal();
   let released = false;
+  // Set once COMMIT has been sent, and when this call (not the database) ended the connection.
+  let commitSent = false;
+  let endedByAbort = false;
   const endConnection = (reason: unknown) => {
     if (!released) {
       released = true;
+      endedByAbort = true;
       client.release(reason instanceof Error ? reason : new Error("connector-instance write aborted"));
     }
   };
@@ -1612,9 +1617,25 @@ export async function withPostgresTransaction<T>(
       work.catch(() => undefined);
     }
     const value = await (abortedPromise ? Promise.race([work, abortedPromise]) : work);
+    // A write cancelled while its work was finishing never sends COMMIT: its connection is being ended, so the
+    // database rolls the transaction back, and the caller is told so (nothing was saved).
+    if (writeSignal?.aborted) {
+      throw writeSignal.reason;
+    }
+    commitSent = true;
     await client.query("COMMIT");
     return value;
   } catch (err) {
+    if (commitSent && endedByAbort) {
+      // The cancel arrived with COMMIT already sent, and ending the connection cannot undo a commit the
+      // database accepted. What happened is not known, so this is never reported as "not saved": the caller
+      // replays the same write, and a replay of work already committed changes nothing (every durable write
+      // here is keyed by its record identity and compared with what is stored).
+      console.error(
+        `[postgres-transaction] commit outcome unknown after the write was cancelled ${JSON.stringify({ connector_instance_id: options?.lockConnectorInstanceId ?? null })}`
+      );
+      throw new ConnectorInstanceStalledError({ cause: err, outcome: "unknown" });
+    }
     if (!released) {
       try {
         await client.query("ROLLBACK");

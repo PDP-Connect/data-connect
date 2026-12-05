@@ -15,7 +15,7 @@
 import { labelsForConnectionBindings } from "./account-labels.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
+import { recordCount, resolveSyncCause, SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -129,6 +129,7 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
+import { getSavingStop } from "./connector-run-evidence.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
@@ -1000,6 +1001,12 @@ export interface ConnectorSummary {
   readonly scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   readonly scheduled_failure_streak_since?: string | null;
+  /**
+   * How many of the newest runs in a row stopped because DataConnect could not save (`getSavingStop`), sent only while
+   * the newest settled run is one of them. Together with `savingStopStep` it says whether an automatic try is still
+   * coming or the last one has failed. `null`: the newest run did not stop that way.
+   */
+  readonly saving_stops_in_a_row?: number | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -6421,6 +6428,8 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  /** Per connection whose newest settled run stopped because DataConnect could not save: that chain's length. */
+  readonly savingStopsInARow: ReadonlyMap<string, number>;
   readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
@@ -6771,6 +6780,7 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly savingStopsInARow: number | null;
   readonly scheduledFailureStreak: number | null;
   /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
   readonly scheduledFailureStreakSince: string | null;
@@ -7358,6 +7368,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    saving_stops_in_a_row: input.savingStopsInARow,
     // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
     // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
     scheduled_failure_streak_since:
@@ -8183,6 +8194,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    savingStopsInARow: deps.savingStopsInARow.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
     scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
     scheduledFailureStreakLatestRunId: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.latestRunId ?? null,
@@ -8520,8 +8532,23 @@ async function loadConnectorSummaryProjectionDeps(
     readBrowserSurfaceRuntimeInventory(controller),
     readConnectorImplementationStates(controller, connectorRows, manifestsByConnectorId),
   ]);
+  // A saving stop's chain length, read once per connection whose newest settled run stopped that way (rare): the same
+  // read the scheduler resumes from, so the page and the scheduler never count differently.
+  const savingStopsInARow = new Map<string, number>();
+  await Promise.all(
+    [...(latestSettledRunHistoryByInstanceId ?? [])].map(async ([instanceId, row]) => {
+      if (!SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
+        return;
+      }
+      const stop = await getSavingStop(row.connectorId, instanceId).catch(() => null);
+      if (stop) {
+        savingStopsInARow.set(instanceId, stop.stopsInARow);
+      }
+    })
+  );
   return {
     activeRunsByInstanceId,
+    savingStopsInARow,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,
     controller,
