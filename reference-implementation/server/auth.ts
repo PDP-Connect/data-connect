@@ -77,6 +77,7 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
@@ -1402,16 +1403,7 @@ export function parsePendingConsentRequestUri(requestUri: unknown): string | nul
   return deviceCode || null;
 }
 
-export function buildPendingConsentAuthorizationUrl(requestUri: string, opts: { baseUrl?: string } = {}): string {
-  const baseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
-  return `${baseUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`;
-}
-
-function defaultAsBaseUrl(): string {
-  const bindHost = process.env.PDPP_BIND_HOST?.trim() || "127.0.0.1";
-  const urlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
-  return `http://${urlHost}:${process.env.AS_PORT || "7662"}`;
-}
+export { buildPendingConsentAuthorizationUrl };
 
 export function configureNativeManifest(manifest: DbRow | null = null): void {
   configuredNativeManifest = manifest ? cloneJson(manifest) : null;
