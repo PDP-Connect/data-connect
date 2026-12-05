@@ -9,14 +9,17 @@ import {
   copyFileSync,
   existsSync,
   lstatSync,
+  mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
+import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
@@ -602,6 +605,12 @@ function nodeAbi(nodeBinary) {
   return output.trim()
 }
 
+// How the app loads server code. launch.mjs passes these to the server's
+// node, and the vendored-import check passes the same ones, so a package
+// that loads in the check loads in the app. tsx strips types under
+// node_modules, which plain Node refuses.
+const SERVER_LOADER_ARGS = ["--import", "tsx"]
+
 export function launchScript() {
   return `#!/usr/bin/env node
 import { mkdirSync } from "node:fs"
@@ -617,8 +626,7 @@ mkdirSync(dataDir, { recursive: true })
 const serverArgs = [
   "--import",
   new URL("./parent-lifeline.mjs", import.meta.url).href,
-  "--import",
-  "tsx",
+  ...${JSON.stringify(SERVER_LOADER_ARGS)},
   "reference-implementation/server/index.ts",
 ]
 const serverEnv = {
@@ -749,8 +757,98 @@ export function buildManifest({
   }
 }
 
-export function verifyReferenceStackRoot(stageRoot) {
+function verifyVendoredPackages(stageRoot, nodeBinary, importTimeoutMs) {
+  const packageJson = JSON.parse(
+    readFileSync(join(stageRoot, "package.json"), "utf8")
+  )
+  const vendoredDependencies = Object.entries(
+    packageJson.dependencies || {}
+  ).filter(
+    ([, specifier]) =>
+      typeof specifier === "string" &&
+      specifier.startsWith("file:vendor-packages/")
+  )
+
+  if (vendoredDependencies.length === 0) return
+
+  const temporaryParent = join(homedir(), ".tmp")
+  mkdirSync(temporaryParent, { recursive: true })
+  const isolatedRoot = mkdtempSync(join(temporaryParent, "pdpp-import-check-"))
+  try {
+    // Node searches ancestor node_modules and legacy home directories for CommonJS.
+    // Refuse a temporary location with an ambient dependency tree.
+    for (let dir = realpathSync(isolatedRoot); ; dir = dirname(dir)) {
+      if (existsSync(join(dir, "node_modules"))) {
+        fail(`temporary import check has an ambient node_modules: ${dir}`)
+      }
+      if (dirname(dir) === dir) break
+    }
+    assertNoSymlinks(stageRoot)
+    const isolatedStage = join(isolatedRoot, "stage")
+    cpSync(stageRoot, isolatedStage, { recursive: true })
+    for (const [name] of vendoredDependencies) {
+      const packageJsonPath = join(
+        stageRoot,
+        "node_modules",
+        name,
+        "package.json"
+      )
+      if (!existsSync(packageJsonPath)) {
+        fail(
+          `vendored dependency ${name} is missing at ${relative(stageRoot, packageJsonPath)}`
+        )
+      }
+
+      const result = spawnSync(
+        resolve(nodeBinary),
+        [
+          ...SERVER_LOADER_ARGS,
+          "--input-type=module",
+          "-e",
+          `await import(${JSON.stringify(name)})`,
+        ],
+        {
+          cwd: isolatedStage,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            HOME: isolatedRoot,
+            USERPROFILE: isolatedRoot,
+            NODE_PATH: "",
+            NODE_OPTIONS: "",
+          },
+          timeout: importTimeoutMs,
+        }
+      )
+      const detail = (
+        result.stderr ||
+        result.stdout ||
+        result.error?.message ||
+        ""
+      ).trim()
+      if (result.error?.code === "ETIMEDOUT") {
+        fail(
+          `vendored dependency ${name} timed out while importing after ${importTimeoutMs} ms (signal ${result.signal || "unknown"})`
+        )
+      }
+      if (result.error || result.status !== 0) {
+        fail(
+          `vendored dependency ${name} failed to import${detail ? `: ${detail}` : ` with status ${result.status}`}`
+        )
+      }
+    }
+  } finally {
+    rmSync(isolatedRoot, { recursive: true, force: true })
+  }
+}
+
+export function verifyReferenceStackRoot(
+  stageRoot,
+  nodeBinary = process.execPath,
+  importTimeoutMs = 60_000
+) {
   const requiredPaths = [
+    "package.json",
     "launch.mjs",
     "parent-lifeline.mjs",
     "manifest.json",
@@ -773,15 +871,19 @@ export function verifyReferenceStackRoot(stageRoot) {
   if (JSON.stringify(manifest.files) !== JSON.stringify(actualFiles)) {
     fail("manifest file hashes do not match the staged root")
   }
+  verifyVendoredPackages(stageRoot, nodeBinary, importTimeoutMs)
   return manifest
 }
 
-function matchesReferenceGeneration(existingRoot, candidateRoot) {
+function matchesReferenceGeneration(existingRoot, candidateRoot, nodeBinary) {
   try {
     assertNoSymlinks(existingRoot)
     assertNoSymlinks(candidateRoot)
-    const existingManifest = verifyReferenceStackRoot(existingRoot)
-    const candidateManifest = verifyReferenceStackRoot(candidateRoot)
+    const existingManifest = verifyReferenceStackRoot(existingRoot, nodeBinary)
+    const candidateManifest = verifyReferenceStackRoot(
+      candidateRoot,
+      nodeBinary
+    )
     return JSON.stringify(existingManifest) === JSON.stringify(candidateManifest)
   } catch {
     return false
@@ -831,7 +933,7 @@ export function stageReferenceStack({
       // Matching inputs do not prove output integrity. Do not automatically
       // replace corrupt output: a live process may still be reading it.
       try {
-        verifyReferenceStackRoot(resolvedOutputRoot)
+        verifyReferenceStackRoot(resolvedOutputRoot, nodeBinary)
       } catch (error) {
         fail(
           `staged root at ${resolvedOutputRoot} matches the expected build but failed integrity verification (${error instanceof Error ? error.message : error}). Stop the app using this directory, move it aside, then rerun to restage.`
@@ -895,18 +997,20 @@ export function stageReferenceStack({
     rmSync(generationCandidate, { force: true, recursive: true })
     copyDereferencedTree(temporaryRoot, generationCandidate)
     assertNoSymlinks(generationCandidate)
-    verifyReferenceStackRoot(generationCandidate)
+    verifyReferenceStackRoot(generationCandidate, nodeBinary)
+    const generationsMatch = (existingRoot, candidateRoot) =>
+      matchesReferenceGeneration(existingRoot, candidateRoot, nodeBinary)
     installStageGeneration(
       generationRoot,
       generationCandidate,
-      matchesReferenceGeneration,
+      generationsMatch,
     )
     assertNoSymlinks(generationRoot)
-    verifyReferenceStackRoot(generationRoot)
+    verifyReferenceStackRoot(generationRoot, nodeBinary)
     publishStageGeneration(
       resolvedOutputRoot,
       generationRoot,
-      matchesReferenceGeneration,
+      generationsMatch,
     )
     collectOldStageGenerations(parent, "ri", KEEP_GENERATIONS)
     return { manifest, reused: false, root: resolvedOutputRoot }

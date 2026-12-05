@@ -305,6 +305,7 @@ interface DiagnosticsResponseBody {
 interface DetailGapUpsertInput {
   connectorId: string;
   connectorInstanceId: string;
+  lastRunId?: string;
   nextAttemptAfter?: string;
   now?: string;
   reason: string;
@@ -704,6 +705,91 @@ test("owner-agent control document advertises inspect_diagnostics as supported w
 // `connector_detail_gaps` rows — no fabricated evidence, no new store.
 
 const RECOVERY_STALL_CADENCE_MS = 6 * 60 * 60 * 1000;
+
+const GAP_REASON_LEAK_RE = /private-record-key|run_gap_reason|gap-reason@example\.com/;
+
+test("owner diagnostics gives a resumable stream the reason recorded on its latest pending gap", async () => {
+  await withServer(async ({ asUrl, rsUrl }) => {
+    const manifest = await registerConnector(asUrl, loadReferenceManifest("spotify"));
+    const connectorKey = canonicalConnectorKey(manifest.connector_id);
+    assert.ok(connectorKey, "expected a canonical connector key");
+    await seedInstance({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_gap_reason",
+      displayName: "gap reason connection",
+      sourceBindingKey: "gap-reason@example.com",
+    });
+    await detailGapStore().upsertPendingGap({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_gap_reason",
+      lastRunId: "run_gap_reason",
+      now: "2026-09-29T12:00:00.000Z",
+      reason: "temporary_unavailable",
+      recordKey: "private-record-key",
+      stream: "tracks",
+    });
+
+    const ownerToken = await issueOwnerToken(asUrl);
+    const { status, body } = await getDiagnostics(
+      rsUrl,
+      ownerToken,
+      "/v1/owner/connections/cin_spotify_gap_reason/diagnostics"
+    );
+    assert.equal(status, 200);
+    const verdict = (body as DiagnosticsResponseBody).rendered_verdict as {
+      streams?: { gap_reason?: string; stream_id?: string }[];
+    };
+    const row = verdict.streams?.find((stream) => stream.stream_id === "tracks");
+    assert.equal(row?.gap_reason, "temporary_unavailable");
+    assert.doesNotMatch(JSON.stringify(row), GAP_REASON_LEAK_RE);
+  });
+});
+
+test("owner diagnostics shows the newest pending gap's reason even while that gap is cooling down", async () => {
+  await withServer(async ({ asUrl, rsUrl }) => {
+    const manifest = await registerConnector(asUrl, loadReferenceManifest("spotify"));
+    const connectorKey = canonicalConnectorKey(manifest.connector_id);
+    assert.ok(connectorKey, "expected a canonical connector key");
+    await seedInstance({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_gap_reason_cooling",
+      displayName: "gap reason cooling connection",
+      sourceBindingKey: "gap-reason-cooling@example.com",
+    });
+    // Older gap is due now; newer gap is still cooling down, so the recovery
+    // list the page reads gaps from leaves it out. The sentence promises the
+    // latest gap, so it must name the newer reason.
+    await detailGapStore().upsertPendingGap({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_gap_reason_cooling",
+      now: "2026-09-29T12:00:00.000Z",
+      reason: "temporary_unavailable",
+      recordKey: "older-due",
+      stream: "tracks",
+    });
+    await detailGapStore().upsertPendingGap({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_gap_reason_cooling",
+      nextAttemptAfter: "2999-01-01T00:00:00.000Z",
+      now: "2026-09-29T13:00:00.000Z",
+      reason: "rate_limited",
+      recordKey: "newer-cooling",
+      stream: "tracks",
+    });
+
+    const ownerToken = await issueOwnerToken(asUrl);
+    const { status, body } = await getDiagnostics(
+      rsUrl,
+      ownerToken,
+      "/v1/owner/connections/cin_spotify_gap_reason_cooling/diagnostics"
+    );
+    assert.equal(status, 200);
+    const verdict = (body as DiagnosticsResponseBody).rendered_verdict as {
+      streams?: { gap_reason?: string; stream_id?: string }[];
+    };
+    assert.equal(verdict.streams?.find((stream) => stream.stream_id === "tracks")?.gap_reason, "rate_limited");
+  });
+});
 
 test("2.6 diagnostics answers why_not_now=cooldown for a fully-cooling-down backlog", async () => {
   await withServer(async ({ asUrl, rsUrl }) => {

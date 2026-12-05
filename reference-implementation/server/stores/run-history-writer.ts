@@ -150,6 +150,9 @@ const FACTS_JSON_KEYS = [
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
+  // What started the run (manual, scheduled, retry, webhook), so a reader can
+  // tell a sync the person pressed from one the schedule ran.
+  "trigger_kind",
   "browser_surface_lease_id",
   "browser_surface_profile_key",
   "browser_surface_status",
@@ -276,11 +279,13 @@ function batchFactsMergeJson(data: Record<string, unknown>): string | null {
     : null;
 }
 
-// The terminal write stores a number in a NOT NULL integer column. A NaN or
-// Infinity count is not a count, so it is stored as 0 like an absent one,
-// with the same finiteness guard the batch merge uses.
-function terminalRecordsEmitted(data: Record<string, unknown>): number {
-  return typeof data.records_emitted === "number" && Number.isFinite(data.records_emitted) ? data.records_emitted : 0;
+// A terminal event with no usable count says nothing about yield: null here
+// means "keep the count the committed batches already recorded", never zero.
+// A NaN or Infinity count is not a count, with the same finiteness guard the
+// batch merge uses. The count is only absent-as-zero when no row exists yet
+// (the insert fallback below).
+function terminalRecordsEmitted(data: Record<string, unknown>): number | null {
+  return typeof data.records_emitted === "number" && Number.isFinite(data.records_emitted) ? data.records_emitted : null;
 }
 
 type SqliteRunHistoryExecute = (
@@ -391,7 +396,7 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
     terminalStatus,
     event.occurredAt,
     event.occurredAt,
-    recordsEmitted,
+    recordsEmitted ?? 0,
     connectorErrorJson,
     failureReason,
     terminalReason,
@@ -480,7 +485,7 @@ export async function writePostgresRunHistoryForSpineEvent(
     `UPDATE run_history
      SET status = $1,
          completed_at = $2,
-         records_emitted = $3,
+         records_emitted = COALESCE($3::integer, records_emitted),
          connector_error_json = $4::jsonb,
          failure_reason = $5,
          terminal_reason = $6,
@@ -523,7 +528,7 @@ export async function writePostgresRunHistoryForSpineEvent(
       terminalStatus,
       event.occurredAt,
       event.occurredAt,
-      recordsEmitted,
+      recordsEmitted ?? 0,
       connectorErrorJson,
       failureReason,
       terminalReason,

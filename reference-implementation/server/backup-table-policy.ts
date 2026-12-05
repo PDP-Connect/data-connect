@@ -136,6 +136,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Stored connector credentials require the credential encryption key to decrypt after restore.",
   },
+  client_domain_verifications: {
+    classification: "backup_required",
+    reason:
+      "Each row records when and how the server last validated an https client's metadata document. A re-fetch may not reproduce it if the client's site has changed, so it is kept rather than rebuilt.",
+  },
   connector_instance_groups: {
     classification: "backup_required",
     reason:
@@ -316,6 +321,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   owner_device_auth: {
     classification: "backup_required",
     reason: "Owner-device authorization state must survive restore.",
+  },
+  owner_device_code_guesses: {
+    classification: "backup_required",
+    reason:
+      "The per-owner window limiting device-code guesses must not reset on restore; a stale window only makes an owner wait out at most one window.",
   },
   owner_password_verifier: {
     classification: "backup_required",

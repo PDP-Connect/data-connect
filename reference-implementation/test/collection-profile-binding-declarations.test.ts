@@ -28,7 +28,8 @@ import {
   parseManifestJsonText,
   startBindingsFor,
 } from "../runtime/binding-declarations.ts";
-import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, initDb } from "../server/db.ts";
 

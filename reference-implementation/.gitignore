@@ -1,5 +1,11 @@
 node_modules/
 *.tsbuildinfo
 .pdpp-data/
+# Default server storage when PDPP_DATA_DIR is unset (server/index.ts).
+/data/
 .cache/
 report.*.json
+
+# Connector install and catalog refresh hold a lock file in the data directory
+# (server/connector-install/directory-lock.ts); a run from this directory creates it.
+data/.connector-*.lock*

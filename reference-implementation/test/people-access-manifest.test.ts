@@ -44,7 +44,7 @@ const manifest = loadManifest();
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 141, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 36, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -53,12 +53,12 @@ const RED_BUDGET = { conflict: 0, known_red: 141, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	cannot_drive: 134,
 	green_guard: 70,
-	not_applicable: 87,
-	refused: 153,
+	not_applicable: 190,
+	refused: 154,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 77, person: 442, public: 66 };
+const CLASS_BUDGET = { admin: 77, person: 443, public: 64 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -89,7 +89,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 97, "pending:S2": 161, "pending:S3": 61 };
+const READ_AUTHORITY_BUDGET = { function: 98, "pending:S2": 161, "pending:S3": 61 };
 
 
 let world: PeopleWorld;
@@ -458,6 +458,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /consent/review",
 		"AS POST /device/approve",
 		"AS POST /device/deny",
+		"AS POST /device/lookup",
 		"AS POST /oauth/owner_bearer",
 		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",

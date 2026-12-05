@@ -33,6 +33,7 @@ import type { ForwardDispositionSummary } from "./connection-evidence.ts";
 import { formatForwardDisposition, withCoverageAsOf } from "./connection-evidence.ts";
 import { dispositionForInstallState } from "./connector-implementation.ts";
 import type { RefCollectionReportEntry, RefCoverageAsOf } from "./ref-client.ts";
+import { knownGapsHaveCoverageGaps, runStatusWithGaps } from "./run-gaps.ts";
 
 export interface StreamCollectionFacts {
   /**
@@ -160,13 +161,17 @@ export function collectionReportHasOpenGaps(report: readonly RefCollectionReport
   });
 }
 
-const SUCCESS_RUN_STATUSES = new Set(["succeeded", "success", "completed"]);
-
+/**
+ * A run's status with the gaps the run's own evidence shows: the collection
+ * report (which speaks only for the connector's latest run, so pass it only for
+ * that run) and the run's own recorded `known_gaps` (which every run row has).
+ */
 export function runStatusWithCollectionReportGaps(
   status: string,
-  report: readonly RefCollectionReportEntry[] | null | undefined
+  report: readonly RefCollectionReportEntry[] | null | undefined,
+  knownGaps?: unknown
 ): string {
-  return SUCCESS_RUN_STATUSES.has(status) && collectionReportHasOpenGaps(report) ? "succeeded_with_gaps" : status;
+  return runStatusWithGaps(status, collectionReportHasOpenGaps(report) || knownGapsHaveCoverageGaps(knownGaps));
 }
 
 /**

@@ -1,10 +1,9 @@
-import { buildAppPractice } from "../../grants/app-practice.ts";
+import { buildAppPractice } from "../../apps/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
   DatasetSummary,
-  GrantSummary,
   OwnerIssuedClient,
   PendingApproval,
   RefConnectionHealthSnapshot,
@@ -14,7 +13,7 @@ import type {
   RefRequiredAction,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import type { HomeHrefs, HomeInputs } from "./standing-view-model.ts";
+import type { HomeAppsReads, HomeHrefs, HomeInputs } from "./standing-view-model.ts";
 
 export type DemoScenario = "calm" | "alarm" | "decide";
 
@@ -328,26 +327,6 @@ const CLIENTS: OwnerIssuedClient[] = [
   },
 ];
 
-const GRANTS: GrantSummary[] = [
-  {
-    client_id: "Atlas Mortgage",
-    client: {
-      client_id: "Atlas Mortgage",
-      client_name: "Atlas Mortgage",
-      registration_mode: "dynamic",
-    },
-    connector_id: "plaid",
-    event_count: 14,
-    failure: null,
-    first_at: ago(200),
-    grant_id: "grant-atlas",
-    kinds: ["pay_statements", "transactions"],
-    last_at: ago(4),
-    object: "grant_summary",
-    status: "active",
-  },
-];
-
 const TRACES: TraceSummary[] = [
   {
     actor_id: "Atlas Mortgage",
@@ -476,26 +455,36 @@ export function buildDemoInputs(scenario: DemoScenario, hrefs: HomeHrefs): HomeI
     approvals: scenario === "decide" ? PENDING : [],
     approvalsFailed: false,
     approvalsHaveMore: false,
-    grants: GRANTS,
-    appRegistrations: buildAppPractice("one").registrations,
-    grantsFailed: false,
-    grantsHaveMore: false,
+    apps: {
+      status: "read",
+      reads: {
+        appRegistrations: buildAppPractice("one").registrations,
+        grantsFailed: false,
+        grantsHaveMore: false,
+        ownerClients: CLIENTS,
+        ownerClientsFailed: false,
+        ownerClientsHaveMore: false,
+        traces: TRACES,
+        tracesFailed: false,
+        tracesHaveMore: false,
+      },
+    },
     hrefs,
     now: NOW,
     offeredSources: ["amazon", "chase", "github", "steam", "venmo"].map((key) => ({ connectorKey: key, displayName: key })),
-    ownerClients: CLIENTS,
-    ownerClientsFailed: false,
-    ownerClientsHaveMore: false,
     reloadHref: `/?demo=${scenario}`,
     sourcePage: { hasMore: false, kind: "ok", sources: rows },
     summary,
     summaryFailed: false,
-    traces: TRACES,
-    tracesFailed: false,
-    tracesHaveMore: false,
   };
 
   return inputs;
+}
+
+/** The apps reads of demo inputs, which always carry them. */
+export function demoAppsReads(inputs: HomeInputs): HomeAppsReads {
+  if (inputs.apps.status !== "read") throw new Error("demo inputs carry apps reads");
+  return inputs.apps.reads;
 }
 
 export function isDemoScenario(value: string | undefined): value is DemoScenario {

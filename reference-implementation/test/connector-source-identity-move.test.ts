@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -24,6 +24,7 @@ import {
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { completeConnectorActivation, getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
+import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../server/connector-install/source-identity-refusal.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -47,9 +48,13 @@ const OTHER_SOURCE = "https://sources.example/other/identity-move";
 const UNRELATED_SOURCE = "https://registry.pdpp.dev/connectors/github";
 const LEGACY_PUBLISHER = "https://pdpp.dev/reference-implementation";
 const CONFIG_DIGEST = `sha256:${"e".repeat(64)}`;
-const ALREADY_BOUND = /already bound to source/;
-const SHARED = /also retains/;
-const HANDLE_TAKEN = /pairwise handle is already issued/;
+// The retained identity is still the server's old synthetic projection and no verified move applied.
+const ALREADY_BOUND_LEGACY = { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ };
+// The retained identity is a current one (declared, or moved by a verified install): not an older setup.
+const ALREADY_BOUND_CURRENT = { code: SOURCE_IDENTITY_COLLISION, message: /already bound to source/ };
+const SHARED = { code: SOURCE_IDENTITY_COLLISION, message: /also retains/ };
+const HANDLE_TAKEN = { code: SOURCE_IDENTITY_COLLISION, message: /pairwise handle is already issued/ };
+const WEBHOOK_TAKEN = { code: SOURCE_IDENTITY_COLLISION, message: /webhook event or run receipt already exists/ };
 const PROFILE_KEY_MISMATCH = /Connector profile identity does not match the catalog target/;
 
 test("connector manifests no longer advertise the retired legacy source identity field", () => {
@@ -433,8 +438,9 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
   }
 }
 
-const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
+const SCENARIOS: Array<{ coldPostgres?: boolean; name: string; run: (backend: Backend) => Promise<void> }> = [
   {
+    coldPostgres: true,
     name: "boot repairs a legacy connector inserted after the migration receipt",
     run: (backend) => withDataDir(async (dataDir) => {
       if (backend === "sqlite") { closeDb(); initDb(join(dataDir, "upgrade.sqlite")); }
@@ -478,6 +484,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     }),
   },
   ...(["nested", "top", "both"] as const).map((shape) => ({
+    coldPostgres: true,
     name: `boot migration removes ${shape} retired fields from stored manifests and activations`,
     run: (backend: Backend) => withDataDir(async (dataDir) => {
       if (backend === "sqlite") {
@@ -546,7 +553,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       assert.equal((await retained()).id, OTHER_SOURCE);
       const declared = versionWith("1.0.0", DECLARED_SOURCE);
       const { service } = serviceFor(dataDir, [declared]);
-      await assert.rejects(() => service.install(KEY, declared.entry.digest), ALREADY_BOUND);
+      await assert.rejects(() => service.install(KEY, declared.entry.digest), ALREADY_BOUND_CURRENT);
       assert.equal((await retained()).id, OTHER_SOURCE);
     }),
   },
@@ -557,7 +564,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       const previous = await getConnectorManifest(KEY);
       const keyOnlyUpdate = profileFor("1.1.0");
       delete keyOnlyUpdate.manifest_uri;
-      await assert.rejects(() => registerConnector({ ...keyOnlyUpdate, source: { id: OTHER_SOURCE } }), ALREADY_BOUND);
+      await assert.rejects(() => registerConnector({ ...keyOnlyUpdate, source: { id: OTHER_SOURCE } }), ALREADY_BOUND_CURRENT);
       assert.deepEqual(await getConnectorManifest(KEY), previous);
     },
   },
@@ -591,7 +598,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       await assert.rejects(() => registerConnector({
         ...profileFor("1.2.0"),
         source: { id: OTHER_SOURCE },
-      }), ALREADY_BOUND);
+      }), ALREADY_BOUND_CURRENT);
       assert.equal((await retained()).id, DECLARED_SOURCE);
       assert.deepEqual(await getConnectorManifest(KEY), afterUpdate);
     },
@@ -685,9 +692,15 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         // The moved identity is now a published declaration, so a later rebinding is refused.
         const rebinding = versionWith("1.1.0", OTHER_SOURCE);
         const later = serviceFor(dataDir, [declared, rebinding]);
-        await assert.rejects(() => later.service.install(KEY, rebinding.entry.digest), ALREADY_BOUND);
+        await assert.rejects(() => later.service.install(KEY, rebinding.entry.digest), ALREADY_BOUND_CURRENT);
         assert.equal((await retained()).id, DECLARED_SOURCE);
         assert.equal((await readReferences(backend)).grant, DECLARED_SOURCE);
+        // The same refusal through Update is not an older setup either: the identity was moved by the install above.
+        const latest = { ...rebinding, entry: { ...rebinding.entry, latest: true } };
+        const updating = serviceFor(dataDir, [declared, latest]);
+        await assert.rejects(() => updating.service.update(KEY), ALREADY_BOUND_CURRENT);
+        assert.equal((await updating.store.getActive(KEY))?.digest, declared.entry.digest);
+        assert.equal((await retained()).id, DECLARED_SOURCE);
       }),
   },
   {
@@ -717,7 +730,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       const profile = profileFor("1.0.0");
       await assert.rejects(
         () => registerConnector({ ...profile, source_declaration: declarationFor(profile, DECLARED_SOURCE) }),
-        ALREADY_BOUND
+        ALREADY_BOUND_LEGACY
       );
       assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
       assert.deepEqual(await readReferences(backend), UNMOVED);
@@ -742,6 +755,24 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       }),
   },
   {
+    name: "a refused update over a current identity returns the collision code and leaves the installed version active",
+    run: (backend) =>
+      withDataDir(async (dataDir) => {
+        await seedHistoricalProjection(backend);
+        const installed = versionWith("0.9.0", LEGACY_SOURCE);
+        const next = versionWith("1.0.0", DECLARED_SOURCE);
+        const { service, store } = serviceFor(dataDir, [installed, { ...next, entry: { ...next.entry, latest: true } }]);
+        await service.install(KEY, installed.entry.digest);
+        assert.equal((await store.getActive(KEY))?.digest, installed.entry.digest);
+        // The installed declaration came from a verified install, so it is no longer a synthetic projection.
+        await assert.rejects(() => service.update(KEY), ALREADY_BOUND_CURRENT);
+        assert.equal((await store.getActive(KEY))?.digest, installed.entry.digest);
+        assert.equal((await retained()).id, LEGACY_SOURCE);
+        assert.deepEqual(await readReferences(backend), UNMOVED);
+        assert.equal(existsSync(join(dataDir, "connectors", KEY, next.entry.digest)), false);
+      }),
+  },
+  {
     name: "a handle already issued under the declared id for the same instance stops the move",
     run: (backend) =>
       withDataDir(async (dataDir) => {
@@ -757,6 +788,24 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         const declared = versionWith("1.0.0", DECLARED_SOURCE);
         const { service } = serviceFor(dataDir, [declared]);
         await assert.rejects(() => service.install(KEY, declared.entry.digest), HANDLE_TAKEN);
+        assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
+        assert.deepEqual(await readReferences(backend), UNMOVED);
+      }),
+  },
+  {
+    name: "a webhook event already recorded under the declared id with other content stops the move",
+    run: (backend) =>
+      withDataDir(async (dataDir) => {
+        await seedHistoricalProjection(backend);
+        await execute(
+          backend,
+          "INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at) VALUES($1, 'event-move', 'other-hash', '2026-01-02T00:00:00.000Z')",
+          "INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at) VALUES(?, 'event-move', 'other-hash', '2026-01-02T00:00:00.000Z')",
+          [DECLARED_SOURCE]
+        );
+        const declared = versionWith("1.0.0", DECLARED_SOURCE);
+        const { service } = serviceFor(dataDir, [declared]);
+        await assert.rejects(() => service.install(KEY, declared.entry.digest), WEBHOOK_TAKEN);
         assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
         assert.deepEqual(await readReferences(backend), UNMOVED);
       }),
@@ -875,7 +924,7 @@ test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: con
 test("PostgreSQL: activation repair completes while a connector table lock is held", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 10000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
-    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}` }, async (databaseUrl) => {
     initDb(":memory:");
     try {
       await initPostgresStorage({ backend: "postgres", databaseUrl });
@@ -940,7 +989,7 @@ test("PostgreSQL: migration processes a legacy connector inserted after its init
   });
 });
 
-for (const { name, run } of SCENARIOS) {
+for (const { coldPostgres = false, name, run } of SCENARIOS) {
   test(`SQLite: ${name}`, async () => {
     initDb(":memory:");
     try {
@@ -960,7 +1009,7 @@ for (const { name, run } of SCENARIOS) {
         closeConnections: closePostgresStorage,
         connectionString: url,
         databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
-        templateName: null,
+        ...(coldPostgres ? { templateName: null } : {}),
       },
       async (databaseUrl) => {
         initDb(":memory:");

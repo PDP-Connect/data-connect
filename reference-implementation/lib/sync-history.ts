@@ -9,7 +9,7 @@ export interface SyncDay {
   day: string; connection_id: string; connector_id: string;
   ran: number; finished: number; failed: number; stopped: number; interrupted: number;
   could_not_start: number; records: number; last_at: string | null;
-  last_outcome: SyncOutcome | null; manual: number; cause: string | null;
+  last_outcome: SyncOutcome | null; last_trigger?: string | null; last_run_id?: string | null; manual: number; cause: string | null;
   evidence?: SyncEvidence; missing?: SyncMissing[];
 }
 export interface SyncEntry {
@@ -63,13 +63,15 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
       where += ` AND (${time} < ? OR (${time} = ? AND id < ?))`;
       values.push(cursor[0], cursor[0], cursor[1]);
     }
-    const rows = await historyRows<SyncEntry & { raw_error: string | null; connector_error: unknown; gaps: unknown }>(`SELECT run_id AS id, CAST(id AS TEXT) AS history_id,
+    const rows = await historyRows<SyncEntry & { raw_error: string | null; typed_reason: string | null; connector_error: unknown; gaps: unknown }>(`SELECT run_id AS id, CAST(id AS TEXT) AS history_id,
       connector_instance_id AS connection_id, connector_id, ${time} AS at, started_at, completed_at,
       ${outcome} AS outcome, records_emitted AS records, trigger_kind AS trigger,
-      coalesce(failure_reason, terminal_reason, error) AS cause, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps FROM run_history
+      coalesce(failure_reason, terminal_reason, error) AS cause,
+      coalesce(failure_reason, terminal_reason) AS typed_reason, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps FROM run_history
       WHERE ${where} ORDER BY ${time} DESC, id DESC LIMIT ?`, [...values, limit + 1], backend, query);
-    const entries = rows.map(({ raw_error, connector_error, gaps, ...row }) => ({ ...row,
-      evidence: { reason: row.cause, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) }));
+    const entries = rows.map(({ raw_error, typed_reason, connector_error, gaps, ...row }) => ({ ...row,
+      // The typed slot holds only the structured reason columns. A legacy row with neither keeps its text in `error`.
+      evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) }));
     return historyPage(entries, limit, "syncs", (row) => Buffer.from(JSON.stringify([row.at, row.history_id])).toString("base64url"));
   }
   const day = historyDaySql(time, backend, input.offset);
@@ -87,16 +89,20 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     SUM(CASE WHEN ${ran} THEN records_emitted ELSE 0 END) AS records,
     MAX(CASE WHEN latest=1 THEN ${time} END) AS last_at,
     MAX(CASE WHEN latest=1 THEN ${outcome} END) AS last_outcome,
+    MAX(CASE WHEN latest=1 THEN trigger_kind END) AS last_trigger,
+    MAX(CASE WHEN latest=1 THEN run_id END) AS last_run_id,
     SUM(CASE WHEN ${ran} AND trigger_kind='manual' THEN 1 ELSE 0 END) AS manual,
-    MAX(CASE WHEN latest=1 AND status='failed' THEN coalesce(failure_reason,terminal_reason,error) END) AS cause,
+    MAX(CASE WHEN latest=1 AND status IN ('failed','cancelled','abandoned') THEN coalesce(failure_reason,terminal_reason,error) END) AS cause,
+    MAX(CASE WHEN latest=1 AND status IN ('failed','cancelled','abandoned') THEN coalesce(failure_reason,terminal_reason) END) AS typed_reason,
     MAX(CASE WHEN latest=1 THEN error END) AS raw_error,
     MAX(CASE WHEN latest=1 THEN ${jsonText("connector_error_json")} END) AS connector_error,
     ${gapsAggregate} FILTER (WHERE status='succeeded' AND ${jsonText("known_gaps_json")} NOT IN ('[]','{}','null')) AS gaps
     FROM bucketed GROUP BY day, connector_instance_id ORDER BY day DESC, last_at DESC, connection_id`, values, backend, query);
   const data = rows.map((row) => {
     for (const key of ["ran","finished","failed","stopped","interrupted","could_not_start","records","manual"]) row[key] = Number(row[key]);
-    const { raw_error, connector_error, gaps, ...fields } = row;
-    return { ...fields, evidence: { reason: row.cause, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) } as unknown as SyncDay;
+    const { raw_error, typed_reason, connector_error, gaps, ...fields } = row;
+    // The typed slot holds only the structured reason columns; see the per-run query above.
+    return { ...fields, evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) } as unknown as SyncDay;
   }).filter((row) => !input.only_problems || row.failed + row.stopped + row.interrupted > 0 || Boolean(row.missing?.length));
   return { mode: "days", data, has_more: Boolean(page?.dates.before_day), next_cursor: null, ...page?.dates };
 }

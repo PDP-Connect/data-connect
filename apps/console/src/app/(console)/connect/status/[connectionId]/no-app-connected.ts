@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { groupGrantAccessByApp } from "../../../grants/app-access.ts";
+import { groupGrantAccessByApp } from "../../../apps/app-access.ts";
 import type { AppAccess } from "../../../lib/ref-client.ts";
 
 /** Long enough for a healthy local read; the result must not wait on a slow one. */

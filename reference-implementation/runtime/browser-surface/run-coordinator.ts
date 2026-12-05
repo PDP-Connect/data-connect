@@ -666,7 +666,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   async function persistBrowserSurfaceLeaseMutation(
     lease: BrowserSurfaceLease,
-    surface?: BrowserSurface
+    surface?: BrowserSurface,
+    scheduleGeneration?: string
   ): Promise<void> {
     if (!browserSurfaceLeaseStore) {
       return;
@@ -678,6 +679,11 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
           await store.upsertSurface(surface);
         }
         await store.upsertLease(lease);
+        // Same transaction as the lease row: a queued automatic run is never
+        // durable without the generation it was admitted under.
+        if (scheduleGeneration !== undefined) {
+          await store.setRunScheduleGeneration?.(lease.run_id, scheduleGeneration);
+        }
       })
     );
   }
@@ -1030,6 +1036,12 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (!ownerSubjectId) {
       throw new Error(`browser-surface promotion has no owner for admitted connection ${connectorInstanceId}`);
     }
+    // An automatic run waited in the queue: it is admitted again at its start under
+    // the generation it was queued with (kept on the lease row across a restart).
+    const scheduleGeneration =
+      promotedOptions?.scheduleGeneration ??
+      (await browserSurfaceLeaseStore?.getRunScheduleGeneration?.(lease.run_id)) ??
+      undefined;
     scheduleRun(
       lease.connector_id,
       {
@@ -1038,6 +1050,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
         ownerSubjectId,
         priorityClass: lease.priority_class,
         runId: lease.run_id,
+        ...(scheduleGeneration === undefined ? {} : { scheduleGeneration, triggerKind: "scheduled" as const }),
       },
       async (err) => handleBrowserSurfacePromotionFailure(lease, reason, err)
     );
@@ -1527,7 +1540,11 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(surfaceSubjectId ? { surfaceSubjectId } : {}),
       priorityClass,
     });
-    await persistBrowserSurfaceLeaseMutation(leaseResult.lease, leaseResult.surface);
+    await persistBrowserSurfaceLeaseMutation(
+      leaseResult.lease,
+      leaseResult.surface,
+      leaseResult.lease.run_id === runId ? ctx.options.scheduleGeneration : undefined
+    );
     if (leaseResult.duplicateOf && leaseResult.lease.run_id !== runId) {
       // ControllerError is imported from controller.ts; throw a plain Error
       // with the same code shape so callers can pattern-match on .code.
@@ -1584,6 +1601,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(options.ownerToken ? { ownerToken: options.ownerToken } : {}),
       ...(options.ownerSubjectId ? { ownerSubjectId: options.ownerSubjectId } : {}),
       ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
+      ...(options.scheduleGeneration === undefined ? {} : { scheduleGeneration: options.scheduleGeneration }),
     });
   }
 

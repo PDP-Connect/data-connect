@@ -207,7 +207,6 @@ function approvalDate(value: string): string {
 const HOSTED_SINGLE_USE_HOURS = 24;
 export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000;
 export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
-export const approvalHostedSingleUseDetail = `It can read for up to ${approvalHostedSingleUseLabel}. After that it has to ask again.`;
 
 /**
  * The four lengths every approval page offers, in the order they are shown.
@@ -238,19 +237,90 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
   return approvalDurationWords.unknown;
 }
 
+/** The words the Allow bar's summary line is built from, so a page that updates it as the owner ticks can say the same. */
+export const approvalSummaryWords = {
+  separator: " · ",
+  source: { one: "data source", other: "data sources" },
+} as const;
+
+/** The person's clock for {@link approvalEnd}. Without a zone or offset the runtime's own zone is used. */
+export interface ApprovalClock {
+  now?: number;
+  /** An IANA zone name ("America/Chicago"). */
+  timeZone?: string;
+  /** Minutes east of UTC, for a person whose zone name is not known. */
+  offsetMinutes?: number;
+  /** Include the exact cutoff time even when it is more than two days away. */
+  includeTime?: boolean;
+}
+
+/**
+ * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
+ * the app's page): "until 3 Mar 2027"; "until you remove it" for no end; "until 4 Dec, 14:05" under two days
+ * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
+ * for no end; anything unreadable gives "".
+ *
+ * Self-contained on purpose (no outside names, no inner functions): the server-drawn page, which has no bundler,
+ * puts this function's source into its script.
+ */
+export function approvalEnd(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
+  if (end === null) return "until you remove it";
+  const endMs = typeof end === "number" ? end : Date.parse(end ?? "");
+  if (!Number.isFinite(endMs)) return "";
+  const now = clock.now ?? Date.now();
+  const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
+  const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
+  const showTime = soon || clock.includeTime === true;
+  const shown = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(showTime ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : {}),
+    ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
+    ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
+  } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
+  return `until ${shown}`;
+}
+
+/** {@link approvalEnd} as a sentence: "Until 3 Mar 2027." */
+export function approvalEndSentence(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
+  const phrase = approvalEnd(end, clock);
+  return phrase ? `${phrase.replace(/^./u, letter => letter.toUpperCase())}.` : "";
+}
+
+/**
+ * What the Allow bar says for each length on the "For how long" list when the person's zone is not known and a
+ * date could be a day off: the length ("2 data sources · for 90 days").
+ */
+export const approvalDurationChoiceLength: Record<keyof typeof approvalDurationChoiceLabels, string> = {
+  "24h": `for ${approvalHostedSingleUseLabel}`,
+  "90d": `for ${approvalDurationChoiceLabels["90d"]}`,
+  "1y": `for ${approvalDurationChoiceLabels["1y"]}`,
+  never: "until you remove it",
+};
+
+/**
+ * Does the Allow bar stay pinned to the window? Only while the pinned region (the bar and whatever sits under
+ * it) takes no more than a third of the window's height; taller than that, the bar follows the end of the page
+ * instead, so the terms above it keep the screen and both buttons stay reachable by scrolling, at any size or
+ * zoom. The console page and the server-drawn page both ask this one question.
+ *
+ * Self-contained on purpose, like {@link approvalEnd}: the server-drawn page puts this function's source into its script.
+ */
+export function approvalBarPinned(regionHeight: number, viewportHeight: number): boolean {
+  return regionHeight * 3 <= viewportHeight;
+}
+
 /**
  * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
- * `duration` is an approvalDuration sentence ("Until 27 Feb 2027.").
+ * `duration` is an approvalDuration or approvalEndSentence sentence ("Until 27 Feb 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
-  const sources = `${count} data source${count === 1 ? "" : "s"}`;
-  if (duration === approvalHostedSingleUseDetail) return `${sources} · up to ${approvalHostedSingleUseLabel}`;
+  const sources = `${count} ${count === 1 ? approvalSummaryWords.source.one : approvalSummaryWords.source.other}`;
   // An end that is not known yet is said under "For how long", not squeezed into this line.
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;
   }
-  const until = duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
-  return `${sources} · ${until}`;
+  return `${sources}${approvalSummaryWords.separator}${duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase())}`;
 }
 
 export function approvalCopies(app: string): string {

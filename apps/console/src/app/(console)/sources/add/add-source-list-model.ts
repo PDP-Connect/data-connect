@@ -66,7 +66,7 @@ export function signInBlocked(entry: ConnectorCatalogEntry, packageNeedsInstall 
 }
 
 export function addSourceHref(connectorKey: string): string {
-  return `/sources/add/${encodeURIComponent(connectorKey)}`;
+  return `/data-sources/add/${encodeURIComponent(connectorKey)}`;
 }
 
 /**
@@ -201,7 +201,7 @@ function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
 
 /** The page of a data source the person already has (also where "You already have ..." links). */
 export function existingSourceHref(connectorKey: string, connectionId: string): string {
-  return `/sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
+  return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
 }
 
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
@@ -249,7 +249,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const method = setupMethod(entry);
     const action = block
       ? firstAccount && {
-        href: accountCount > 1 ? "/sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+        href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
         label: ADD_SOURCE_COPY.viewAccounts,
       }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
@@ -275,7 +275,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const accountCount = serviceAccounts.size;
     rows.push({
       accountCount,
-      action: { href: accountCount > 1 ? "/sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      action: { href: accountCount > 1 ? "/data-sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -318,7 +318,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
 
 export const ADD_SOURCE_COPY = {
   accountsUnavailable: "Couldn't check your existing accounts.",
-  backToSources: { href: "/sources", label: "Back to Data sources" },
+  backToSources: { href: "/data-sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
   empty: "No services are installed on this server yet.",
@@ -333,7 +333,7 @@ export const ADD_SOURCE_COPY = {
   openSetup: "Open setup",
   retry: "Try again",
   searchPlaceholder: "Search for a service",
-  dataSourceUpdates: { href: "/settings/packages", label: "Open data source updates" },
+  dataSourceUpdates: { href: "/settings/data-source-updates", label: "Open data source updates" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
   unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",

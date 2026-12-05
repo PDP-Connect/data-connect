@@ -116,7 +116,8 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
       { name: "start", read: getRunStartedEvent },
       { name: "terminal event", read: getRunTerminalEvent },
       { name: "terminal status", read: getRunTerminalStatus },
-      { name: "record outcomes", read: getRunRecordOutcomes },
+      { name: "record outcomes", read: (id: string, subjectId: string) =>
+        getRunRecordOutcomes({ connectionId: A.connectionId, runId: id }, subjectId) },
       { name: "correlation search", read: correlation },
       { name: "search", read: searchSpine },
       ...(postgresUrl ? [{ name: "batched run fold", read: (id: string, subjectId: string) =>
@@ -326,7 +327,9 @@ test("person session cannot reach protected resource server routes without their
         const [, method, template] = key.split(" ") as [string, string, string];
         // Authentication precedes input validation; placeholders select the route when no fixture exists.
         const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(ids[name] ?? "people-tripwire"));
-        const reply = await person.rs(`${path}?connector_instance_id=${b.connectionId}`, { method });
+        // Single-record routes name the source with `instance_id`; they refuse `connector_instance_id` with a 400 before auth.
+        const selector = /\/records\/:id(\/field-window)?$/.test(template) ? "instance_id" : "connector_instance_id";
+        const reply = await person.rs(`${path}?${selector}=${b.connectionId}`, { method });
         if (key === "RS POST /v1/owner/recovery-kit/export" || key === "RS POST /v1/owner/recovery-key/export") {
           assert.equal(reply.status, 403, "recovery export requires CSRF proof for a session");
         } else {
@@ -344,7 +347,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   const findings = [...expectedRows, ...expectedGreenRows];
   assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
-  assert.equal(findings.length, 48, "keep every reviewed finding for this backend");
+  assert.equal(findings.length, 49, "keep every reviewed finding for this backend");
   assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {

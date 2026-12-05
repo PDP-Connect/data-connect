@@ -11,7 +11,7 @@ import { type AddSourceListModel, searchAddSourceList } from "./add-source-list-
 Object.assign(globalThis, {React, IS_REACT_ACT_ENVIRONMENT: true});
 
 test("search restores the URL on mount and Back without adding typing history", async () => {
-  const dom = new JSDOM('<div id="root"></div>', {url: "https://console.example/sources/add?source_q=Gmail&demo=all"});
+  const dom = new JSDOM('<div id="root"></div>', {url: "https://console.example/data-sources/add?source_q=Gmail&demo=all"});
   const previous = {window: globalThis.window, document: globalThis.document};
   Object.assign(globalThis, {window: dom.window, document: dom.window.document});
   let update: (value: string) => void;
@@ -39,13 +39,13 @@ test("search restores the URL on mount and Back without adding typing history", 
     assert.equal(window.history.length, length);
     assert.equal(new URL(window.location.href).searchParams.get("source_q"), "Strava");
     assert.equal(new URL(window.location.href).searchParams.get("demo"), "all");
-    window.history.pushState(null, "", "/sources/add?source_q=Gmail");
+    window.history.pushState(null, "", "/data-sources/add?source_q=Gmail");
     await act(async () => window.dispatchEvent(new dom.window.PopStateEvent("popstate")));
     assert.equal(document.querySelector("output")?.textContent, "Gmail:Gmail");
     await act(async () => update(""));
     assert.equal(new URL(window.location.href).searchParams.has("source_q"), false);
     assert.equal(document.querySelector("output")?.textContent, ":Gmail,Strava");
-    window.history.replaceState(null, "", "/sources/add?unrelated=1");
+    window.history.replaceState(null, "", "/data-sources/add?unrelated=1");
     await act(async () => window.dispatchEvent(new dom.window.PopStateEvent("popstate")));
     assert.equal(document.querySelector("output")?.textContent, ":Gmail,Strava");
   } finally {

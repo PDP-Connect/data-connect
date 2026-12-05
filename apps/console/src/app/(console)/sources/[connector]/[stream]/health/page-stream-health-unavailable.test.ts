@@ -34,7 +34,7 @@
  *     preserved as the distinct "RS unreachable" outcome.
  *
  *   - Unknown errors (anything else) MUST still throw so the segment error
- *     boundary at `apps/console/src/app/(console)/sources/error.tsx` shows the
+ *     boundary at `apps/console/src/app/(console)/data-sources/error.tsx` shows the
  *     generic recovery surface.
  */
 
@@ -44,7 +44,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../../../data-sources/[connector]/[stream]/health/page.tsx`;
 
 const IMPORTS_HTTP_ERROR =
   /import\s*\{[^}]*ResourceServerHttpError[^}]*\}\s*from\s*"\.\.\/\.\.\/\.\.\/\.\.\/lib\/owner-token\.ts"/;

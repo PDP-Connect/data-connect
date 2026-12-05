@@ -62,19 +62,27 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+      - name: Restore npm downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck client
-        run: npm run typecheck
+      - name: Save missing npm downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
+
+      - name: Check bundled connectors and generated files
+        run: |
+          npm run connectors:check
+          npm run generated-artifacts:check
+
+      - name: Typecheck and build client
+        run: npm run build
 
   test-client:
     name: test client and console
@@ -90,22 +98,31 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+      - name: Restore npm downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Save missing npm downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
+
       - name: Test desktop release version rules
         run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
+
+      - name: Test Linux packaging and remote browser config
+        run: >-
+          node --import tsx scripts/test-scratch/run-command.ts -- node --test
+          scripts/finalize-linux-appimage.test.js
+          scripts/docker-neko-dynamic-allocator-smoke.test.mjs
 
       - name: Typecheck console
         run: npm run types:check --workspace=apps/console
@@ -130,7 +147,57 @@ jobs:
       - name: Test e2e harness (no browser)
         run: |
           npm --prefix e2e ci --no-audit --no-fund
-          node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs
+          node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs \
+            e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs
+
+      - name: Test browser namespace isolation
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          node --test e2e/owned-root-sandbox.test.mjs
+
+      # Node-test suites that no other job reaches. The hosted runner is the isolation boundary, so
+      # test-sandbox runs each command directly.
+      - name: Test vendored UI and display packages
+        env:
+          TEST_SANDBOX_DISABLE: "1"
+        run: |
+          set -euo pipefail
+          for pkg in operator-ui brand-react display list-envelope; do
+            npm test --workspace "reference-implementation/vendor/${pkg}"
+          done
+
+      - name: Test playwright-runner
+        run: node --test playwright-runner/*.test.cjs playwright-runner/scripts/build-options.test.js
+
+      - name: Test retained connector source
+        run: |
+          npm run build --workspace=@pdpp/connector-protocol
+          node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
+            'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
+
+      # The release-gate suites in this directory (draft-boundary, host-route-history, recovery,
+      # release-journey, restart-sigkill, runtime-consent, sdk-refusal, contract-preflight) need the 105 GB
+      # disk floor and a package archive; they run through scripts/reachability/run-release.mjs, not here.
+      # provider-independence is red today and is not listed: see scripts/reachability/README.md.
+      - name: Test remote-access reachability fixtures
+        env:
+          TEST_SANDBOX_DISABLE: "1"
+        run: >-
+          node --import tsx --test
+          scripts/reachability/cost-projection.test.mjs
+          scripts/reachability/disk-floor.test.mjs
+          scripts/reachability/effect-fixtures.test.mjs
+          scripts/reachability/external-route.test.mjs
+          scripts/reachability/initial-proof.test.mjs
+          scripts/reachability/install-boundary.test.mjs
+          scripts/reachability/installed-package.test.mjs
+          scripts/reachability/install-tarball.test.mjs
+          scripts/reachability/reconcile-stop.test.mjs
+          scripts/reachability/run-release-disk.test.mjs
+          scripts/reachability/setup-operation.test.mjs
 
       # `vitest run` without --passWithNoTests: an empty collection exits 1 on its own,
       # so a vite.config.ts `test.include` that silently stops matching fails the job
@@ -169,3 +236,36 @@ jobs:
           name: client-vitest-results
           path: ${{ runner.temp }}/vitest-results.json
           if-no-files-found: error
+
+  # semantic-release 26 declares engines.node >=26.13, so it is installed apart
+  # from the root workspace (release-tooling/) and nothing under the Node 24
+  # pin installs it. These are the tests that import it.
+  test-release-tooling:
+    name: test release tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Node.js for release tooling
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+
+      - name: Install release tooling
+        run: npm ci --prefix release-tooling
+
+      - name: Test release tooling
+        run: npm run test:release-tooling

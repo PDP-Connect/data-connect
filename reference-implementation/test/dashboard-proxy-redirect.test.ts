@@ -11,9 +11,10 @@
 // server component renders.
 //
 // What this test pins for the production standalone server:
-//   1. GET /                  (no cookie) -> 307 to /owner/login?return_to=%2F
-//   2. GET /sources/spotify   (no cookie) -> 307 to ...?return_to=%2Fsources%2Fspotify
-//   3. The redirect carries X-Robots-Tag: noindex, nofollow
+//   1. GET /                            (no cookie) -> 307 to /owner/login?return_to=%2F
+//   2. GET /data-sources/spotify       (no cookie) -> 307 to ...?return_to=%2Fdata-sources%2Fspotify
+//   3. GET /sources/spotify?tab=owned  (no cookie) -> 308 to /data-sources/spotify?tab=owned
+//   4. The auth redirect carries X-Robots-Tag: noindex, nofollow
 // The production standalone server defaults the operator console to redirecting
 // unauthenticated owner-console navigations even when the password is only held
 // by the AS. Local-dev opt-out policy is covered by apps/console's pure proxy
@@ -25,14 +26,15 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { access } from "node:fs/promises";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { requireConsoleBuild } from "./helpers/console-build.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -64,12 +66,15 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-const CONSOLE_BUILD_ID_PATH = join(CONSOLE_DIR, ".next/BUILD_ID");
-const CONSOLE_PRERENDER_MANIFEST_PATH = join(CONSOLE_DIR, ".next/prerender-manifest.json");
-const CONSOLE_STANDALONE_SERVER_PATH = join(CONSOLE_DIR, ".next/standalone/apps/console/server.js");
+let ownedConsoleBuild: Awaited<ReturnType<typeof createOwnedConsoleBuild>> | null = null;
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 
-let consoleBuildPromise: Promise<void> | undefined;
+let consoleBuildPromise: Promise<ReturnType<typeof requireConsoleBuild>> | null = null;
+let consoleConsumerExitObserved = true;
+
+after(async () => {
+  await cleanupOwnedConsoleBuildAfterExit(ownedConsoleBuild, consoleConsumerExitObserved);
+});
 
 async function closeServer(server: ClosableServer): Promise<void> {
   server.asServer.closeAllConnections();
@@ -132,62 +137,6 @@ function runCommand(
       );
     });
   });
-}
-
-async function ensureConsoleBuild() {
-  if (!consoleBuildPromise) {
-    consoleBuildPromise = (async () => {
-      try {
-        await assertCompleteConsoleBuild();
-        return;
-        // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
-      } catch {}
-
-      try {
-        // This repo's package manager is npm (root package.json declares
-        // "workspaces", not a pnpm-workspace.yaml), which already wires
-        // apps/console's @pdpp/brand /-brand-react/-operator-ui/
-        // pdpp-reference-implementation deps to reference-implementation/
-        // vendor/* via workspace symlinks in the root node_modules/. `pnpm
-        // --dir` ignores that entirely and tries (and fails) to fetch those
-        // private, never-published packages from the public npm registry.
-        await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
-          cwd: REPO_ROOT,
-          env: {
-            ...process.env,
-            NEXT_TELEMETRY_DISABLED: "1",
-          },
-        });
-      } catch (error) {
-        if (error instanceof Error && error.message.includes("Another next build process is already running")) {
-          await waitForExistingConsoleBuild();
-          return;
-        }
-        throw error;
-      }
-    })();
-  }
-  await consoleBuildPromise;
-}
-
-async function waitForExistingConsoleBuild(timeoutMs = 120_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential because each iteration advances shared test state.
-      await assertCompleteConsoleBuild();
-      return;
-      // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error("Timed out waiting for another next build process to finish");
-}
-
-async function assertCompleteConsoleBuild() {
-  await access(CONSOLE_BUILD_ID_PATH);
-  await access(CONSOLE_PRERENDER_MANIFEST_PATH);
-  await access(CONSOLE_STANDALONE_SERVER_PATH);
 }
 
 async function allocatePort(): Promise<number> {
@@ -253,6 +202,7 @@ async function startWebServer({
   rsUrl: string;
   ownerPassword: string;
 }): Promise<{ child: ChildProcessByStdio<null, Readable, Readable>; getOutput: () => string }> {
+  const consoleBuildPaths = await ensureConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
@@ -262,6 +212,7 @@ async function startWebServer({
   // test honest even if the runner inherits secrets from a developer shell.
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
+    ...(ownedConsoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir } : {}),
     HOSTNAME: host,
     NEXT_TELEMETRY_DISABLED: "1",
     PDPP_AS_URL: asUrl,
@@ -275,8 +226,8 @@ async function startWebServer({
     childEnv.PDPP_OWNER_PASSWORD = ownerPassword;
   }
 
-  const child = spawn(process.execPath, [CONSOLE_STANDALONE_SERVER_PATH], {
-    cwd: dirname(CONSOLE_STANDALONE_SERVER_PATH),
+  const child = spawn(process.execPath, [consoleBuildPaths.standaloneServerPath], {
+    cwd: dirname(consoleBuildPaths.standaloneServerPath),
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -313,44 +264,61 @@ async function startWebServer({
     return { child, getOutput: () => output };
   } catch (error) {
     unregisterEphemeralOrigin(webOrigin);
-    child.kill("SIGTERM");
+    consoleConsumerExitObserved = await stopChildProcess(child);
     const message = error instanceof Error ? error.message : String(error);
     // biome-ignore lint/style/useErrorCause: the test double intentionally throws the original error shape.
     throw new Error(`${message}\n\nWeb server output:\n${output}`);
   }
 }
 
-async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Readable>): Promise<void> {
+async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Readable>): Promise<boolean> {
   if (child.exitCode !== null || child.signalCode) {
-    return;
+    return true;
   }
 
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      child.kill("SIGKILL");
-      resolve();
-    }, 3000);
-
-    child.once("exit", () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    });
-
+  return new Promise<boolean>((resolve) => {
+    const killTimer: NodeJS.Timeout | undefined = setTimeout(() => child.kill("SIGKILL"), 3000);
+    const exitTimer = setTimeout(() => finish(false), 6000);
+    const finish = (observed: boolean) => {
+      if (killTimer) clearTimeout(killTimer);
+      clearTimeout(exitTimer);
+      resolve(observed);
+    };
+    child.once("exit", () => finish(true));
     child.kill("SIGTERM");
   });
 }
 
+async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBuild>> {
+  if (!consoleBuildPromise) {
+    consoleBuildPromise = (async () => {
+      if (process.env.CI === "true") {
+        // CI's shard runner owns the shared build. Keep the helper's shard-specific error.
+        return requireConsoleBuild(REPO_ROOT);
+      }
+
+      try {
+        return requireConsoleBuild(REPO_ROOT);
+      } catch {
+        // Reuse a complete shared/developer build; otherwise build privately.
+      }
+
+      ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
+      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
+          NEXT_TELEMETRY_DISABLED: "1",
+        },
+      });
+      return requireConsoleBuild(REPO_ROOT, ownedConsoleBuild.distDir);
+    })();
+  }
+  return consoleBuildPromise;
+}
+
 test("proxy redirects unauthenticated clean owner-console hits to /owner/login when owner-auth is enabled", async (t) => {
-  await ensureConsoleBuild();
   const webPort = await allocatePort();
   const webOrigin = `http://127.0.0.1:${webPort}`;
 
@@ -379,10 +347,20 @@ test("proxy redirects unauthenticated clean owner-console hits to /owner/login w
       assert.equal(resp.headers.get("location"), "/owner/login?return_to=%2F");
     });
 
-    await t.test("GET /sources/spotify with no cookie -> 307 with deep return_to", async () => {
-      const resp = await fetch(`${webOrigin}/sources/spotify`, { redirect: "manual" });
+    await t.test("GET /data-sources/spotify with no cookie -> 307 with deep return_to", async () => {
+      const resp = await fetch(`${webOrigin}/data-sources/spotify`, { redirect: "manual" });
       assert.equal(resp.status, 307);
-      assert.equal(resp.headers.get("location"), "/owner/login?return_to=%2Fsources%2Fspotify");
+      assert.equal(resp.headers.get("location"), "/owner/login?return_to=%2Fdata-sources%2Fspotify");
+    });
+
+    await t.test("legacy /sources address redirects permanently and keeps its query", async () => {
+      const resp = await fetch(`${webOrigin}/sources/spotify?tab=owned`, { redirect: "manual" });
+      assert.equal(resp.status, 308);
+      const location = resp.headers.get("location");
+      assert.ok(location, "expected Next's permanent page-address redirect");
+      const destination = new URL(location, webOrigin);
+      assert.equal(destination.pathname, "/data-sources/spotify");
+      assert.equal(destination.search, "?tab=owned");
     });
 
     await t.test("redirect carries X-Robots-Tag: noindex, nofollow", async () => {
@@ -394,7 +372,7 @@ test("proxy redirects unauthenticated clean owner-console hits to /owner/login w
     // Withdraw the explicit guard handoff granted in startWebServer once the
     // console child is gone, so the port is not implicitly trusted afterward.
     unregisterEphemeralOrigin(webOrigin);
-    await stopChildProcess(webServer.child);
+    consoleConsumerExitObserved = await stopChildProcess(webServer.child);
     await closeServer(server);
   }
 });

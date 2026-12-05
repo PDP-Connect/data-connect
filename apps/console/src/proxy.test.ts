@@ -154,6 +154,53 @@ test("the /chat page is owner-only like Explore: signed-out owners are sent to s
   }
 })
 
+test("the Apps and Activity pages are owner-only at their new addresses", async () => {
+  const previousNodeEnv = Object.getOwnPropertyDescriptor(process.env, "NODE_ENV")
+  Object.defineProperty(process.env, "NODE_ENV", {
+    configurable: true,
+    enumerable: true,
+    value: "production",
+    writable: true,
+  })
+  try {
+    for (const route of ["/apps", "/apps/:path*", "/activity", "/activity/:path*"]) {
+      assert.ok(config.matcher.includes(route), `Next must run the proxy for ${route}`)
+    }
+    for (const path of ["/apps", "/apps/grant-1/technical?peek=1", "/activity", "/activity/trace-1"]) {
+      const signedOut = await proxy(routeRequest(path, "console.test"))
+      assert.equal(signedOut.status, 307, path)
+      const location = new URL(signedOut.headers.get("location") ?? "")
+      assert.equal(location.pathname, "/owner/login")
+      assert.equal(location.searchParams.get("return_to"), path)
+
+      const signedIn = await proxy(routeRequest(path, "console.test", "session"))
+      assert.equal(signedIn.status, 200, path)
+      assert.equal(signedIn.headers.get("x-robots-tag"), "noindex, nofollow")
+    }
+  } finally {
+    if (previousNodeEnv) {
+      Object.defineProperty(process.env, "NODE_ENV", previousNodeEnv)
+    } else {
+      Reflect.deleteProperty(process.env, "NODE_ENV")
+    }
+  }
+})
+
+test("POST /grants/:grantId/revoke is the AS protocol endpoint: it stays at that address and reaches the AS", async () => {
+  assert.ok(config.matcher.includes("/grants/:grantId/revoke"), "Next must run the proxy for the revoke endpoint")
+  const response = await proxy(
+    new NextRequest("http://console.test/grants/grant-1/revoke", { headers: { host: "console.test" }, method: "POST" })
+  )
+  const rewrite = response.headers.get("x-middleware-rewrite")
+  assert.ok(rewrite, "revoke must be rewritten to the authorization server")
+  assert.equal(new URL(rewrite).pathname, "/grants/grant-1/revoke")
+  // The old Apps page addresses are redirects, not owner pages or AS paths.
+  for (const path of ["/grants", "/grants/grant-1", "/apps/grant-1/revoke", "/grants/a/b/revoke"]) {
+    const other = await proxy(new NextRequest(`http://console.test${path}`, { headers: { host: "console.test" } }))
+    assert.equal(other.headers.get("x-middleware-rewrite"), null, path)
+  }
+})
+
 test("public /setup route is matched by the console Host allowlist", async () => {
   const previousHostname = Object.getOwnPropertyDescriptor(process.env, "HOSTNAME")
   const previousTrustedHosts = Object.getOwnPropertyDescriptor(process.env, "PDPP_TRUSTED_HOSTS")

@@ -174,6 +174,10 @@ const REFUSAL = new Set([401, 403, 404]);
 const ok = (status: number | "error") =>
 	typeof status === "number" && status >= 200 && status < 300;
 
+function isHtmlPage(response: { readonly headers: Headers }): boolean {
+	return (response.headers.get("content-type") ?? "").includes("text/html");
+}
+
 function personNeedles(p: Person, extra: readonly string[] = []): string[] {
 	const label = p.id.toLowerCase();
 	return [
@@ -579,7 +583,12 @@ function build(
 	const connection = `connector_id=gmail&connector_instance_id=${A.connectionId}`;
 	let query = "";
 	if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
-		query = connection;
+		// A single record is selected by `instance_id`; the route refuses `connector_instance_id`. A's own
+		// connection id is one her owner scope holds, so for B the same id is an instance he cannot see.
+		query =
+			method === "GET" && /\/records\/:id(\/field-window)?$/.test(template)
+				? `connector_id=gmail&instance_id=${A.connectionId}`
+				: connection;
 		if (/records\/:id\/field-window/.test(template)) query += "&field=subject";
 		if (/\/aggregate$/.test(template)) query += "&metric=count";
 	}
@@ -667,7 +676,7 @@ function build(
 		body = { state: { cursor: "b" } };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
 		body = { request_uri: A.pendingConsent.requestUri };
-	if (template === "/device/approve" || template === "/device/deny")
+	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
 	if (template === "/oauth/owner_bearer") body = { client_id: "dataconnect-console" };
@@ -957,8 +966,9 @@ export async function driveRoutes(
 					(needle) =>
 						answerText(response).includes(needle) &&
 						// A needle B itself put in the request and the server echoed back is not A's answer:
-						// in the answer to a change, or in an error naming the id B asked for.
-						((!mutating && ok(response.status)) ||
+						// in the answer to a change, in an error naming the id B asked for, or in a page that
+						// puts the code B typed into its own form (the device page shows the form, checks nothing).
+						((!mutating && ok(response.status) && !isHtmlPage(response)) ||
 							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
 				),
 				...(ownStatus === undefined ? {} : { ownStatus }),

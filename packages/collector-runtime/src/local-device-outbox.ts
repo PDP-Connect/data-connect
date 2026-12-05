@@ -321,7 +321,10 @@ export class LocalDeviceOutbox {
         existing.kind !== input.kind ||
         existing.source_instance_id !== input.sourceInstanceId
       ) {
-        throw new Error(`local outbox id collision with different payload: ${input.id}`);
+        throw Object.assign(new Error(`local outbox id collision with different payload: ${input.id}`), {
+          // A stable code, so a caller that must not repeat the message (see BlobCaptureError) can still name the cause.
+          code: "LOCAL_OUTBOX_ID_COLLISION",
+        });
       }
       return existing;
     }
@@ -1851,13 +1854,15 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 const DEAD_LETTER_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/gi;
-const DEAD_LETTER_OTP_RE = /\b\d{6}\b/g;
-const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
-const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/g;
-const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/gi;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/gi;
+const DEAD_LETTER_OTP_RE = /\b\d{6}\b/gu;
+const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
+const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/gu;
+const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/giu;
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
 const DEAD_LETTER_HEX_ID_RE = /\b[0-9a-f]{8,}\b/gi;
-const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/g;
+const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/gu;
 const DEAD_LETTER_MAX_LENGTH = 160;
 
 /**
@@ -1873,12 +1878,12 @@ export function classifyDeadLetterError(raw: string): string {
   let s = raw.split("\n", 1)[0] ?? "";
   s = s.replace(DEAD_LETTER_PATH_RE, "[PATH]");
   s = s.replace(DEAD_LETTER_URL_RE, "[URL]");
-  s = s.replace(DEAD_LETTER_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`);
+  s = s.replace(DEAD_LETTER_SECRET_RE, "$<marker>=[REDACTED]");
   s = s.replace(DEAD_LETTER_OTP_RE, "[REDACTED_OTP]");
   s = s.replace(DEAD_LETTER_LONG_OPAQUE_RE, "[REDACTED]");
   s = s.replace(DEAD_LETTER_HEX_ID_RE, "[ID]");
   s = s.replace(DEAD_LETTER_NUMBER_RE, "[N]");
-  s = s.replace(/\s+/g, " ").trim();
+  s = s.replace(/\s+/gu, " ").trim();
   if (s === "") {
     return "(unclassified)";
   }

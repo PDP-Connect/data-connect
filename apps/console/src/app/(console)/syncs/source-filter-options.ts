@@ -10,7 +10,7 @@ interface SourceFilterItem {
 }
 
 type SourceFilterPage<T> =
-  | { kind: "error" }
+  | { kind: "error" | "unreachable" }
   | { hasMore: boolean; items: readonly T[]; kind: "ok"; nextCursor?: string };
 
 // Each server page holds up to CONNECTOR_SUMMARY_PAGE_SIZE (100) data sources, so
@@ -28,7 +28,7 @@ export async function loadSourceFilterOptions<T extends SourceFilterItem>(
   const connectors: T[] = [];
   let page = firstPage;
   let pagesLoaded = 0;
-  let note: string | null = page.kind === "error" ? "Some data sources could not be loaded for this filter." : null;
+  let note: string | null = page.kind !== "ok" ? "Some data sources could not be loaded for this filter." : null;
 
   while (page.kind === "ok") {
     connectors.push(...page.items);
@@ -49,7 +49,7 @@ export async function loadSourceFilterOptions<T extends SourceFilterItem>(
       note = "Some data sources could not be loaded for this filter.";
       break;
     }
-    if (page.kind === "error") {
+    if (page.kind !== "ok") {
       note = "Some data sources could not be loaded for this filter.";
       break;
     }

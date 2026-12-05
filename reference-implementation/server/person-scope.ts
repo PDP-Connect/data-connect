@@ -1,0 +1,188 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Whose data a storage call may touch.
+ *
+ * A store that reads or changes a person's data takes a `PersonScope` as a
+ * required argument and filters by it. Work that is install-wide on purpose
+ * (a maintenance sweep, an admin-only total) takes a `SystemScope` instead,
+ * which names its purpose. There is no optional form: a store cannot be
+ * called "for nobody in particular" and so return everyone's rows.
+ *
+ * Only this module makes a scope. Each maker takes a credential that the
+ * sign-in middleware has already checked, and resolves the person the same
+ * way the request path always has. On an install with one owner every maker
+ * returns that owner, so requiring a scope changes no result. A multi-person
+ * read authority (one per signed-in person) adds its own maker here.
+ *
+ * A scope is frozen and recorded in a WeakSet when it is made, so a value
+ * built by hand or cast with `as PersonScope` is refused at run time by
+ * `requirePersonScope` / `requireStorageScope`. The type brand stops the same
+ * mistake at compile time.
+ */
+
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-session-constants.ts";
+
+declare const madeByPersonScopeModule: unique symbol;
+
+interface PersonScopeFields {
+  readonly kind: "person";
+  /** The person whose rows the call may read or change (the `owner_subject_id`). */
+  readonly personId: string;
+  /** Which checked credential the person came from. */
+  readonly source: "owner_session" | "bearer" | "owner_token";
+}
+
+interface SystemScopeFields {
+  readonly kind: "system";
+  /** Why the call is install-wide. Shown in errors and reviews. */
+  readonly purpose: string;
+}
+
+export type PersonScope = PersonScopeFields & {
+  readonly [madeByPersonScopeModule]: true;
+};
+export type SystemScope = SystemScopeFields & {
+  readonly [madeByPersonScopeModule]: true;
+};
+export type StorageScope = PersonScope | SystemScope;
+
+const made = new WeakSet<object>();
+
+function make<T extends PersonScopeFields | SystemScopeFields>(
+  fields: T
+): T & { readonly [madeByPersonScopeModule]: true } {
+  const scope = Object.freeze({ ...fields });
+  made.add(scope);
+  return scope as unknown as T & { readonly [madeByPersonScopeModule]: true };
+}
+
+function personScope(personId: string, source: PersonScopeFields["source"]): PersonScope {
+  return make({ kind: "person", personId, source });
+}
+
+export function isStorageScope(value: unknown): value is StorageScope {
+  return typeof value === "object" && value !== null && made.has(value);
+}
+
+/** Refuses anything this module did not make, and system scopes. Stores call it on entry. */
+export function requirePersonScope(value: unknown): PersonScope {
+  if (!isStorageScope(value)) {
+    throw new TypeError("a person scope is required: it is made by server/person-scope.ts from a checked credential");
+  }
+  if (value.kind !== "person") {
+    throw new TypeError(`a person scope is required, not an install-wide scope (${value.purpose})`);
+  }
+  return value;
+}
+
+export function requireStorageScope(value: unknown): StorageScope {
+  if (!isStorageScope(value)) {
+    throw new TypeError("a storage scope is required: it is made by server/person-scope.ts");
+  }
+  return value;
+}
+
+// --- Makers. Each mirrors the resolution its request path already used. ---
+
+/**
+ * The owner signed in with a session cookie. The person is the session's
+ * subject, else the configured owner, else the install's default owner.
+ */
+export function personScopeFromOwnerSession(
+  req: { readonly ownerSession?: unknown },
+  configuredOwnerSubjectId: string | null | undefined
+): PersonScope {
+  const sessionSubject = (req.ownerSession as { sub?: string } | null | undefined)?.sub;
+  return personScope(sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session");
+}
+
+/**
+ * A bearer token checked by `requireToken`: the subject of the token's grant,
+ * else the token's own subject, else the install's default owner.
+ */
+export function personScopeFromBearer(
+  tokenInfo: { readonly grant?: unknown; readonly subject_id?: string | null } | null | undefined
+): PersonScope {
+  const grant = tokenInfo?.grant as { subject?: { id?: unknown } | null } | null | undefined;
+  const grantSubject = typeof grant?.subject?.id === "string" ? grant.subject.id : undefined;
+  return personScope(grantSubject || tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "bearer");
+}
+
+/** An owner token checked by `requireOwnerToken`: its subject, else the install's default owner. */
+export function personScopeFromOwnerToken(req: {
+  readonly tokenInfo?: { readonly subject_id?: string | null } | null;
+}): PersonScope {
+  return personScope(req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_token");
+}
+
+/**
+ * A subject the request path already resolved from a checked credential
+ * (session cookie, token, or the sole person of an install with sign-in off),
+ * for routes that do not run the read-authority middleware. The caller must
+ * have refused a request with no such subject; this maker takes none by default.
+ */
+export function personScopeFromCheckedSubject(
+  subjectId: string,
+  source: PersonScopeFields["source"]
+): PersonScope {
+  if (typeof subjectId !== "string" || subjectId.length === 0) {
+    throw new TypeError("a checked subject is required: this maker has no default owner");
+  }
+  return personScope(subjectId, source);
+}
+
+/**
+ * Install-wide work. Every call site is listed in the person-scope ratchet
+ * (test/person-scope-ratchet.test.ts), so a new one is reviewed.
+ */
+export function systemScope(purpose: string): SystemScope {
+  if (purpose.trim().length === 0) {
+    throw new TypeError("an install-wide scope must name its purpose");
+  }
+  return make({ kind: "system", purpose });
+}
+
+// --- SQL filters for tables that reach a person through connector_instance_id. ---
+
+/**
+ * The rows of a table keyed by `connector_instance_id` that a person may see:
+ * none of another person's connections.
+ *
+ * Rows whose connection id has no `connector_instances` row (no owner on
+ * record) stay visible. `records` and the tables beside it have no foreign
+ * key to `connector_instances`, and today some rows have no connection row:
+ * provider-native records keyed by the default-account id, and rows written
+ * before a connection was registered. On an install with one owner they are
+ * that owner's, so hiding them would change what the owner sees. Before a
+ * second person can sign in, those rows need an owner, and this filter
+ * becomes `connector_instance_id IN (connections the person owns)`.
+ *
+ * The subquery is uncorrelated: both databases evaluate it once per
+ * statement (SQLite as a temporary index, PostgreSQL as a hashed subplan),
+ * and on a one-owner install it returns no rows.
+ */
+export function sqlitePersonConnectionFilter(
+  scope: PersonScope,
+  column = "connector_instance_id"
+): { readonly sql: string; readonly binds: readonly [string] } {
+  const { personId } = requirePersonScope(scope);
+  return {
+    binds: [personId],
+    sql: `${column} NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> ?)`,
+  };
+}
+
+/** The PostgreSQL form of `sqlitePersonConnectionFilter`; `parameterIndex` is the `$n` that holds the person id. */
+export function postgresPersonConnectionFilter(
+  scope: PersonScope,
+  parameterIndex: number,
+  column = "connector_instance_id"
+): { readonly sql: string; readonly param: string } {
+  const { personId } = requirePersonScope(scope);
+  return {
+    param: personId,
+    sql: `${column} NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> $${parameterIndex})`,
+  };
+}

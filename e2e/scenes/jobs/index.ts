@@ -591,7 +591,7 @@ export const jobs: readonly Job[] = [
     uses: [],
     validFirstSteps: ["Open navigation", "Scene Assistant", "apps can read"],
     worlds: ["routes-app-request"],
-    note: "Path not verified with the hands; /grants/approvals/<id> shows \"Don't allow\".",
+    note: "Path not verified with the hands; /apps/approvals/<id> shows \"Don't allow\".",
   },
   {
     id: "revoke-app-access",

@@ -212,14 +212,14 @@ export function consoleProxyKeys(): string[] {
 }
 
 /**
- * One name per `setInterval(` call: the variable it is assigned to, else the
- * function it sits in, else its position. Two calls never share a key.
+ * One name per `setInterval(` call, or `setDispatchInterval(` (the scheduler's injectable copy of it): the
+ * variable it is assigned to, else the function it sits in, else its position. Two calls never share a key.
  */
 export function intervalJobNames(rawSource: string): string[] {
 	const source = stripComments(rawSource);
 	const names: string[] = [];
 	const seen = new Map<string, number>();
-	for (const match of source.matchAll(/\bsetInterval\(/g)) {
+	for (const match of source.matchAll(/\b(?:setInterval|setDispatchInterval)\(/g)) {
 		const before = source.slice(0, match.index);
 		const assigned = /([A-Za-z0-9_$.]+)\s*=\s*(?:globalThis\.)?$/.exec(before);
 		let name = assigned?.[1]?.replace(/^this\./, "");

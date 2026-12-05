@@ -24,12 +24,12 @@ export async function loadHomeSourcePages<T>(
   cap = HOME_SOURCE_PAGE_CAP,
 ): Promise<ConnectorSummaryPageResult<T>> {
   const first = await loadConnectorSummaryPage<T, undefined, undefined>(state, fetchPage as never);
-  if (first.kind === "error") return first;
+  if (first.kind !== "ok") return first;
   const items = [...first.items];
   let last = first;
   for (let page = 1; page < cap && last.hasMore && last.nextCursor; page += 1) {
     const next = await loadConnectorSummaryPage<T, undefined, undefined>({ cursor: last.nextCursor }, fetchPage as never);
-    if (next.kind === "error") return { ...last, items, hasMore: true, runtime: undefined };
+    if (next.kind !== "ok") return { ...last, items, hasMore: true, runtime: undefined };
     items.push(...next.items);
     last = next;
   }

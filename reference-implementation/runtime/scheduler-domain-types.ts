@@ -12,24 +12,18 @@
  * it references from their real homes (all `import type`, fully erased at
  * runtime). It must NEVER import a VALUE from `scheduler.ts` or any spoke, and
  * never create a runtime (load-time) import edge. The terminal-reason union
- * (`TerminalGrantFailureReason` / `TerminalNonGrantReason` / `TerminalReason`)
- * now lives here in full, so this module no longer imports back from the retry
- * classifier; the prior type-graph edge to that spoke is gone.
+ * (`TerminalReason`) now lives here in full, so this module no longer imports
+ * back from the retry classifier; the prior type-graph edge to that spoke is gone.
  */
 
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
+import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
+import type { LaunchAuthority } from "./index.ts";
 import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
-
-/**
- * Terminal reasons the runtime reports for a deterministic grant-lifecycle
- * failure. When any of these surface, the scheduler disables the connector
- * until it's restarted with a new grant — retrying would only loop.
- */
-export type TerminalGrantFailureReason = "grant_consumed" | "grant_expired" | "grant_invalid" | "grant_revoked";
 
 /**
  * `controller_restarted` and `controller_terminated_before_run_finished` are
@@ -49,7 +43,7 @@ export type TerminalGrantFailureReason = "grant_consumed" | "grant_expired" | "g
  * `controller_restarted` with `status='failed'` — so code distinguishing
  * restart-ended runs must key on the REASON, not the status.
  */
-export type TerminalNonGrantReason =
+export type TerminalReason =
   | "authentication_error"
   | "connector_protocol_violation"
   | "connector_reported_cancelled"
@@ -62,8 +56,6 @@ export type TerminalNonGrantReason =
   | "scheduler_dispatch_wedged"
   | "permission_error";
 
-export type TerminalReason = TerminalGrantFailureReason | TerminalNonGrantReason;
-
 /**
  * `abandoned` is the status restart reconciliation writes for a run whose
  * owning process died before it could terminalize (`run-history-writer.ts`
@@ -73,7 +65,7 @@ export type TerminalReason = TerminalGrantFailureReason | TerminalNonGrantReason
  */
 export type RunStatus = "abandoned" | "cancelled" | "failed" | "skipped" | "succeeded";
 
-export type GrantAccessMode = "continuous" | "single_use";
+export type RefreshOwnerToken = (ownerSubjectId: string) => Promise<string>;
 
 export interface ConnectorError {
   /** Connector-declared DONE.error.code, when the run reported one. */
@@ -132,7 +124,6 @@ export interface ConnectorSchedule {
   readonly connectorId: string;
   readonly connectorInstanceId?: string;
   readonly connectorPath: string;
-  readonly grantAccessMode?: GrantAccessMode;
   readonly intervalMs: number;
   readonly manifest: SchedulerManifest;
   readonly maxRetries?: number;
@@ -346,7 +337,33 @@ export type HumanRequiredStateEscalationHandler = (info: {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
   readonly reason: "blocked" | "needs_attention";
-}) => void | Promise<void>;
+  /**
+   * Present on escalations raised by an automatic dispatch. A handler that
+   * awaits before its side effect (e.g. a push) calls it immediately before
+   * that side effect and skips delivery when it resolves false: the scheduler
+   * was stopped or the schedule disabled in the meantime.
+   */
+  readonly shouldDeliver?: () => Promise<boolean>;
+}) => EscalationOutcome | Promise<EscalationOutcome>;
+
+/**
+ * What a handler reports for an escalation. `"dropped"` means nothing was
+ * delivered (the dispatch was stale), so the scheduler raises it again on a later
+ * valid tick; anything else counts as delivered or attempted.
+ */
+export type EscalationOutcome = void | "dropped";
+
+/**
+ * How the dispatch governor and the pre-run gate raise an escalation: the
+ * escalation plus the admission ticket of the automatic dispatch that raised it,
+ * passed explicitly by the caller. The scheduler binds the escalation to that
+ * ticket and drops it when there is none (nothing to bind it to), so no
+ * escalation is ever attributed to a dispatch that did not raise it.
+ */
+export type DispatchEscalationHandler = (
+  info: Omit<Parameters<HumanRequiredStateEscalationHandler>[0], "shouldDeliver">,
+  ticket: DispatchTicket | undefined
+) => EscalationOutcome | Promise<EscalationOutcome>;
 
 /**
  * Routes a managed-connector scheduled run through `controller.runNow` so it
@@ -370,8 +387,9 @@ export type HumanRequiredStateEscalationHandler = (info: {
  * handle that `controller.runNow` returns immediately.
  *
  * Early-exit statuses (browser_surface_queued, browser_surface_probe_failed,
- * browser_surface_lost, surface_failed) are returned without awaiting, since
- * no run was started and there is nothing to await.
+ * browser_surface_lost, surface_failed, not_started) are returned without
+ * awaiting, since no run was started and there is nothing to await.
+ * `not_started` means admission refused the run.
  *
  * Returning null signals that this connector is not managed; launchRun falls
  * through to the direct runConnector path unchanged.
@@ -394,14 +412,46 @@ interface ManagedConnectorRun {
   readonly trace_id: string;
 }
 
+/**
+ * What a launch that does not go through `controller.runNow` starts: the
+ * implementation installed at admission, and the guard that holds the connector
+ * lifecycle lock across the spawn (`signal` is the attempt's cancellation).
+ * Throws when nothing is runnable. The schedule it is asked about carries the
+ * implementation captured when the schedule was built, which may be stale.
+ */
+export interface SchedulerLaunchAdmission {
+  readonly connectorPath: string;
+  readonly manifest: SchedulerManifest;
+  readonly withLaunchAuthority: (signal?: AbortSignal) => LaunchAuthority;
+}
+
+export type AdmitSchedulerLaunch = (
+  schedule: Pick<ConnectorSchedule, "connectorId" | "connectorInstanceId" | "connectorPath" | "manifest">
+) => Promise<SchedulerLaunchAdmission>;
+
 export type RunManagedConnectorViaController = (
   connectorId: string,
   opts: {
     connectorInstanceId: string;
+    /**
+     * The adapter calls this once `controller.runNow` has started a run, before it
+     * awaits the run's outcome. Until then a rejection or a surface-unavailable
+     * status is a no-start outcome: the scheduler records it only while the
+     * dispatch is still valid. From then on the run is an attempt, and whatever
+     * ends it is recorded. An adapter that never calls it has all its outcomes
+     * treated as no-start outcomes.
+     */
+    onStarted?: () => void;
     ownerSubjectId: string;
     ownerToken: string;
     priorityClass: "background";
     recoveryOnly?: boolean;
+    /**
+     * The schedule generation the dispatch was admitted under. The adapter passes
+     * it to `controller.runNow`, which refuses to start the run (`not_started`)
+     * unless the schedule still has it. Absent for a scheduler with no schedule table.
+     */
+    scheduleGeneration?: string;
     triggerKind: "scheduled";
     runId?: string;
     traceContext?: unknown;
@@ -411,6 +461,29 @@ export type RunManagedConnectorViaController = (
 ) => ManagedConnectorRun | null | Promise<ManagedConnectorRun | null>;
 
 export interface SchedulerOptions {
+  /** Test clock hooks for periodic dispatch; production defaults to Node timers. */
+  setInterval?: typeof globalThis.setInterval;
+  clearInterval?: typeof globalThis.clearInterval;
+  /** Test clock for the schedule due/backoff decision; defaults to Date.now. */
+  now?: () => number;
+  /** Test observer for a dispatch tick after its async work settles. */
+  onDispatchSettled?: () => void;
+  /** Test observer after an admitted run clears its active-run guard. */
+  onRunSettledForTest?: (connectorInstanceId: string) => void;
+  /** Test observer for whether start() found the scheduler already running. */
+  onStartDecisionForTest?: (alreadyRunning: boolean) => void;
+  /** Test-only clock seam for retry backoff; production keeps the configured delay. */
+  retryBackoffForTest?: (ms: number) => Promise<void>;
+  /** Test-only clock seam for token-renewal deadlines; production keeps Node timers. */
+  dispatchLivenessTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
+  /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
+  ingestRetrySleepForTest?: (ms: number) => Promise<void>;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
+  /** Test-only watchdog timer seam; production keeps the executor's Node timer. */
+  watchdogTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
+  /** Test-only notification when a directly launched connector child has spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   admitRunConnection?: (input: {
     connectorId: string;
     connectorInstanceId: string | null;
@@ -486,6 +559,23 @@ export interface SchedulerOptions {
   resolveStaticSecretRunEnv?: ResolveStaticSecretRunEnv | null;
   rsUrl?: string;
   /**
+   * Admits each attempt that `runConnector` launches directly: the scheduler
+   * starts the implementation installed at that moment, under the lifecycle
+   * lock, never a path captured when the schedule was built. Absent: the
+   * runtime refuses the launch, since it requires a launch authority.
+   */
+  admitLaunch?: AdmitSchedulerLaunch | null;
+  /**
+   * Returns a live owner token for a schedule's owner. A schedule's own
+   * `ownerToken` is minted once, when the schedule is built, so it can expire or
+   * be revoked while the schedule lives. Each scheduled run asks for a live token
+   * here before it starts, and a run whose token the server refused (401
+   * `authentication_error`) is retried only after this supplies a new one.
+   * Absent: the schedule's token is sent, and that refusal is not retried, since
+   * the same refused token would be sent again.
+   */
+  refreshOwnerToken?: RefreshOwnerToken | null;
+  /**
    * When provided, managed-connector scheduled runs are routed through
    * `controller.runNow` (which acquires the neko browser-surface lease with
    * a warm, persistent CF profile) instead of launching a bare headless
@@ -515,6 +605,10 @@ export interface SchedulerOptions {
     | "hasLegacySchedulerEventMarker"
     | "upsertActiveRun"
     | "upsertLastRunTime"
-  >;
+  > &
+    // Optional so fakes without a schedule table keep working. When present, a
+    // tick mints its admission ticket from the schedule row, and every launch
+    // re-reads the row so a disable or a stop is honoured even by a stale dispatch.
+    Partial<Pick<SchedulerStore, "bumpScheduleGenerations" | "getSchedule" | "reconcileScheduleInvalidations">>;
   setState?: SetStateHandler;
 }

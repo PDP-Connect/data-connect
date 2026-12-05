@@ -41,6 +41,7 @@ import {
 } from "./oauth-client-auth.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
+import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
@@ -76,8 +77,12 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -497,6 +502,8 @@ interface OwnerDeviceAuthRow extends DbRow {
   token_id: string | null;
   trace_id: string | null;
   user_code: string;
+  /** Wrong user codes typed against this request; the limit-th closes it. */
+  wrong_attempts?: number;
 }
 
 export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void | Promise<void>;
@@ -519,6 +526,7 @@ interface OwnerDeviceApprovalInput {
    * transaction, so the request is never visible as pending.
    */
   insertPending?: boolean | undefined;
+  ownerSessionIdHash: string | null;
   pendingSnapshot: OwnerDeviceAuthRow;
   /**
    * Set for `REUSED_OWNER_BEARER_CLIENT_IDS`: approve with the subject's live
@@ -610,6 +618,8 @@ interface TokenIntrospectionRow extends DbRow {
   grant_id: string | null;
   grant_json: string | null;
   grant_status: string | null;
+  owner_session_expires_at: number | string | null;
+  owner_session_id_hash: string | null;
   package_id: string | null;
   package_json: string | null;
   package_scenario_id: string | null;
@@ -720,7 +730,33 @@ interface OwnerDeviceAuthStore {
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
+  /**
+   * Count one wrong user code against a request, in one conditional update: it changes the row only while
+   * the row is pending, unexpired (by the server's clock, read after the row is locked) and under `limit`, and the `limit`-th wrong code moves it to expired in
+   * the same statement. Returns null when the row did not change (unknown, no longer pending, expired, or
+   * already out of attempts); otherwise whether this code closed the request.
+   */
+  recordWrongCode: (input: { approvalId: string; limit: number }) => MaybePromise<{ closed: boolean } | null>;
   updateLastPolled: (input: { deviceCode: string; polledAt: string }) => MaybePromise<StoreWriteResult>;
+}
+
+/**
+ * One window per owner for device user codes typed with no approval_id. Such a code names no request when it is
+ * wrong, so there is no request row to count it on; the owner's own row carries the count, in the database, so
+ * the bound holds across restarts and across every server process on the same database.
+ */
+interface OwnerDeviceCodeGuessStore {
+  /** Give back a place taken in the window that began at `windowStartedAt` (epoch seconds), if one is held. */
+  refund: (input: { ownerSubjectId: string; windowStartedAt: number }) => MaybePromise<void>;
+  /**
+   * Take one place with a single conditional upsert whose WHERE clause is the limit: the row changes only when
+   * the window has ended (a new window starts at one place) or fewer than `limit` places are taken. When
+   * refused, how many seconds remain in the window; otherwise the start of the window the place was taken in.
+   * Time is the database's own clock.
+   */
+  reserve: (input: { limit: number; ownerSubjectId: string; windowSeconds: number }) => MaybePromise<
+    { windowStartedAt: number } | { retryAfterSeconds: number }
+  >;
 }
 
 interface RegisteredClientStore {
@@ -1373,16 +1409,7 @@ export function parsePendingConsentRequestUri(requestUri: unknown): string | nul
   return deviceCode || null;
 }
 
-export function buildPendingConsentAuthorizationUrl(requestUri: string, opts: { baseUrl?: string } = {}): string {
-  const baseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
-  return `${baseUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`;
-}
-
-function defaultAsBaseUrl(): string {
-  const bindHost = process.env.PDPP_BIND_HOST?.trim() || "127.0.0.1";
-  const urlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
-  return `http://${urlHost}:${process.env.AS_PORT || "7662"}`;
-}
+export { buildPendingConsentAuthorizationUrl };
 
 export function configureNativeManifest(manifest: DbRow | null = null): void {
   configuredNativeManifest = manifest ? cloneJson(manifest) : null;
@@ -2912,6 +2939,10 @@ function buildOwnerDeviceApprovalSessionConflictError(): AuthError {
   });
 }
 
+function limitOwnerBearerExpiry(expiresAt: string, sessionExpiresAt: number | string): string {
+  return new Date(Math.min(Date.parse(expiresAt), Number(sessionExpiresAt) * 1000)).toISOString();
+}
+
 function requireOwnerDeviceApprovedSubject(row: OwnerDeviceAuthRow, subjectId: string): void {
   if (row.subject_id === subjectId) {
     return;
@@ -2954,9 +2985,13 @@ function requireDynamicClientSubject(registeredClient: RegisteredClient, subject
   return registeredClient;
 }
 
+/** Thrown inside the transaction to roll back a wrong-code count that arrived after the request's lifetime. */
+const EXPIRED_BEFORE_COUNT = Symbol("owner-device-expired-before-count");
+
 const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     withPostgresTransaction(async (client) => {
+      let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         await lockOwnerPasswordVerifierRevision(client);
         const verifier = (
@@ -2972,13 +3007,15 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         }
         if (input.authorizationFence.sessionIdHash !== undefined) {
           const session = (
-            await client.query<{ id_hash: string }>(
-              `SELECT id_hash FROM owner_sessions
-               WHERE id_hash = $1 AND subject_id = $2 AND revoked_at IS NULL AND expires_at > $3`,
+            await client.query<{ expires_at: number | string }>(
+              `SELECT expires_at FROM owner_sessions
+               WHERE id_hash = $1 AND subject_id = $2 AND revoked_at IS NULL AND expires_at > $3
+               FOR SHARE`,
               [input.authorizationFence.sessionIdHash, input.subjectId, Math.floor(Date.now() / 1000)]
             )
           ).rows[0];
           if (!session) throw buildOwnerDeviceApprovalSessionConflictError();
+          if (input.ownerSessionIdHash !== null) expiresAt = limitOwnerBearerExpiry(expiresAt, session.expires_at);
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
@@ -3059,15 +3096,29 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         );
       }
       // The oauth_clients row lock above serializes approvals for this client.
+      if (input.ownerSessionIdHash !== null) {
+        await client.query(
+          `DELETE FROM tokens t
+           WHERE t.token_kind = 'owner' AND t.subject_id = $1 AND t.client_id = $2
+             AND t.owner_session_id_hash IS NOT NULL
+             AND (t.revoked OR t.expires_at <= $3 OR NOT EXISTS (
+               SELECT 1 FROM owner_sessions s
+               WHERE s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id
+                 AND s.revoked_at IS NULL AND s.expires_at > $4
+             ))`,
+          [input.subjectId, input.clientId, nowIso(), Math.floor(Date.now() / 1000)]
+        );
+      }
       const reusedTokenId = input.reuseLiveTokenExpiringAfter
         ? ((
             await client.query<{ token_id: string }>(
               `SELECT token_id FROM tokens
                WHERE token_kind = 'owner' AND subject_id = $1 AND client_id = $2
                  AND revoked = FALSE AND expires_at > $3
+                 AND owner_session_id_hash IS NOT DISTINCT FROM $4::text
                ORDER BY expires_at DESC
                LIMIT 1`,
-              [input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter]
+              [input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter, input.ownerSessionIdHash]
             )
           ).rows[0]?.token_id ?? null)
         : null;
@@ -3075,9 +3126,9 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await input.faultHook?.("before_token_insert");
         await client.query(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-           VALUES($1, NULL, $2, $3, 'owner', $4)`,
-          [input.tokenId, input.subjectId, input.clientId, input.expiresAt]
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
+           VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
+          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash]
         );
         await input.faultHook?.("after_token_insert");
       }
@@ -3088,6 +3139,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await postgresEmitSpineEventInTransaction(client, input.tokenIssuedEvent as SpineEventInput);
       }
+      // The row was locked (FOR UPDATE) above, so the clock is read after the lock, as SQLite reads it inside its
+      // write transaction. It is the server's clock, the one that wrote expires_at.
       const approved = await client.query<OwnerDeviceAuthRow>(
         `UPDATE owner_device_auth
          SET status = 'approved',
@@ -3096,11 +3149,16 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
              approved_at = $4
          WHERE device_code = $1
            AND status = 'pending'
+           AND expires_at > $4
         RETURNING *`,
         [input.deviceCode, input.subjectId, tokenId, nowIso()]
       );
       const [approvedRow] = approved.rows;
-      return approvedRow as OwnerDeviceAuthRow;
+      if (!approvedRow) {
+        // The row was locked and pending above, so only its own expiry can have passed since.
+        throw buildOwnerDeviceExpiredError(row);
+      }
+      return approvedRow;
     }),
   getByApprovalId: (approvalId) =>
     pgOne<OwnerDeviceAuthRow>(
@@ -3188,13 +3246,116 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     pgExec("UPDATE owner_device_auth SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
+  recordWrongCode: async ({ approvalId, limit }) => {
+    try {
+      return await withPostgresTransaction(async (client) => {
+        // One statement. The UPDATE takes the row lock, so a wrong code that waited behind another writer reads the
+        // clock only after the wait. The clock is the server's, the one that wrote expires_at. A code past its
+        // lifetime counts nothing: the transaction is rolled back and the caller sees "no longer open".
+        const counted = await client.query<{ status: string; expires_at: string }>(
+          `UPDATE owner_device_auth
+           SET wrong_attempts = wrong_attempts + 1,
+               status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
+           WHERE approval_id = $1
+             AND status = 'pending'
+             AND wrong_attempts < $2
+           RETURNING status, expires_at`,
+          [approvalId, limit]
+        );
+        const [row] = counted.rows;
+        if (!row) {
+          return null;
+        }
+        if (row.expires_at <= nowIso()) {
+          throw EXPIRED_BEFORE_COUNT;
+        }
+        return { closed: row.status !== "pending" };
+      });
+    } catch (err) {
+      if (err === EXPIRED_BEFORE_COUNT) {
+        return null;
+      }
+      throw err;
+    }
+  },
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE owner_device_auth SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
 
+const postgresOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
+  refund: async ({ ownerSubjectId, windowStartedAt }) => {
+    await pgExec(
+      `UPDATE owner_device_code_guesses
+       SET reserved = reserved - 1
+       WHERE owner_subject_id = $1 AND window_started_at = $2 AND reserved > 0`,
+      [ownerSubjectId, windowStartedAt]
+    );
+  },
+  reserve: async ({ limit, ownerSubjectId, windowSeconds }) => {
+    const row = await pgOne<{ window_started_at: number | string }>(
+      `INSERT INTO owner_device_code_guesses AS g (owner_subject_id, window_started_at, reserved)
+       VALUES ($1, floor(extract(epoch FROM clock_timestamp()))::bigint, 1)
+       ON CONFLICT (owner_subject_id) DO UPDATE SET
+         reserved = CASE WHEN g.window_started_at <= EXCLUDED.window_started_at - $2 THEN 1 ELSE g.reserved + 1 END,
+         window_started_at = CASE WHEN g.window_started_at <= EXCLUDED.window_started_at - $2
+                                  THEN EXCLUDED.window_started_at ELSE g.window_started_at END
+       WHERE g.window_started_at <= EXCLUDED.window_started_at - $2 OR g.reserved < $3
+       RETURNING window_started_at`,
+      [ownerSubjectId, windowSeconds, limit]
+    );
+    if (row) {
+      return { windowStartedAt: Number(row.window_started_at) };
+    }
+    const window = await pgOne<{ now: number | string; window_started_at: number | string }>(
+      `SELECT window_started_at, floor(extract(epoch FROM clock_timestamp()))::bigint AS now
+       FROM owner_device_code_guesses WHERE owner_subject_id = $1`,
+      [ownerSubjectId]
+    );
+    return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
+  },
+};
+
+/** Seconds left in a window, from its start and the database's clock; at least one, since it was just full. */
+function retryAfterSeconds(
+  window: { now: number | string; window_started_at: number | string } | null | undefined,
+  windowSeconds: number
+): number {
+  if (!window) return 1;
+  return Math.max(1, Number(window.window_started_at) + windowSeconds - Number(window.now));
+}
+
+const sqliteOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
+  refund: ({ ownerSubjectId, windowStartedAt }) => {
+    exec(referenceQueries.authOwnerDeviceCodeGuessesRefund, [ownerSubjectId, windowStartedAt]);
+  },
+  reserve: ({ limit, ownerSubjectId, windowSeconds }) =>
+    writeTransaction(() => {
+      const taken = exec(referenceQueries.authOwnerDeviceCodeGuessesReserve, [
+        ownerSubjectId,
+        windowSeconds,
+        windowSeconds,
+        windowSeconds,
+        limit,
+      ]);
+      const window = getOne<{ now: number; window_started_at: number }>(
+        referenceQueries.authOwnerDeviceCodeGuessesGetWindow,
+        [ownerSubjectId]
+      );
+      if (taken.changes !== 1 || !window) {
+        return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
+      }
+      return { windowStartedAt: window.window_started_at };
+    }),
+};
+
+function getOwnerDeviceCodeGuessStore() {
+  return isPostgresStorageBackend() ? postgresOwnerDeviceCodeGuessStore : sqliteOwnerDeviceCodeGuessStore;
+}
+
 const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     writeTransaction(() => {
+      let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         const verifier = getDb()
           .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
@@ -3207,15 +3368,16 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         if (input.authorizationFence.sessionIdHash !== undefined) {
           const session = getDb()
             .prepare(
-              `SELECT id_hash FROM owner_sessions
+              `SELECT expires_at FROM owner_sessions
                WHERE id_hash = ? AND subject_id = ? AND revoked_at IS NULL AND expires_at > ?`
             )
-            .get<{ id_hash: string }>(
+            .get<{ expires_at: number }>(
               input.authorizationFence.sessionIdHash,
               input.subjectId,
               Math.floor(Date.now() / 1000)
             );
           if (!session) throw buildOwnerDeviceApprovalSessionConflictError();
+          if (input.ownerSessionIdHash !== null) expiresAt = limitOwnerBearerExpiry(expiresAt, session.expires_at);
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
@@ -3274,29 +3436,57 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
           nowIso(),
         ]);
       }
+      if (input.ownerSessionIdHash !== null) {
+        getDb().prepare(
+          `DELETE FROM tokens AS t
+           WHERE t.token_kind = 'owner' AND t.subject_id = ? AND t.client_id = ?
+             AND t.owner_session_id_hash IS NOT NULL
+             AND (t.revoked = 1 OR t.expires_at <= ? OR NOT EXISTS (
+               SELECT 1 FROM owner_sessions s
+               WHERE s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id
+                 AND s.revoked_at IS NULL AND s.expires_at > ?
+             ))`
+        ).run(input.subjectId, input.clientId, nowIso(), Math.floor(Date.now() / 1000));
+      }
       const reusedTokenId = input.reuseLiveTokenExpiringAfter
         ? (getDb()
             .prepare(
               `SELECT token_id FROM tokens
                WHERE token_kind = 'owner' AND subject_id = ? AND client_id = ?
                  AND revoked = 0 AND expires_at > ?
+                 AND owner_session_id_hash IS ?
                ORDER BY expires_at DESC
                LIMIT 1`
             )
-            .get<{ token_id: string }>(input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter)?.token_id ??
+            .get<{ token_id: string }>(
+              input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter, input.ownerSessionIdHash
+            )?.token_id ??
           null)
         : null;
       const tokenId = reusedTokenId ?? input.tokenId;
       if (!reusedTokenId) {
         input.faultHook?.("before_token_insert");
-        exec(referenceQueries.authTokensInsertOwner, [input.tokenId, input.subjectId, input.clientId, input.expiresAt]);
+        getDb().prepare(
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
+           VALUES(?, NULL, ?, ?, 'owner', ?, ?)`
+        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash);
         input.faultHook?.("after_token_insert");
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
       if (!reusedTokenId) {
         emitRawSpineEvent(input.tokenIssuedEvent as SpineEventInput, getDb());
       }
-      exec(referenceQueries.authOwnerDeviceAuthMarkApproved, [input.subjectId, tokenId, nowIso(), input.deviceCode]);
+      const approvedNow = exec(referenceQueries.authOwnerDeviceAuthApproveIfPending, [
+        input.subjectId,
+        tokenId,
+        nowIso(),
+        input.deviceCode,
+        nowIso(),
+      ]);
+      if (approvedNow.changes !== 1) {
+        // The row was pending above, inside this same write transaction, so only its own expiry can have passed.
+        throw buildOwnerDeviceExpiredError(row);
+      }
       return {
         ...row,
         status: "approved",
@@ -3352,6 +3542,15 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       return result;
     }),
   markExpired: ({ deviceCode }) => exec(referenceQueries.authOwnerDeviceAuthMarkExpired, [deviceCode]),
+  recordWrongCode: ({ approvalId, limit }) =>
+    writeTransaction(() => {
+      const counted = exec(referenceQueries.authOwnerDeviceAuthRecordWrongCode, [limit, approvalId, limit, nowIso()]);
+      if (counted.changes !== 1) {
+        return null;
+      }
+      const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByApprovalId, [approvalId]);
+      return { closed: row?.status !== "pending" };
+    }),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     exec(referenceQueries.authOwnerDeviceAuthUpdateLastPolled, [polledAt, deviceCode]),
 };
@@ -3618,52 +3817,130 @@ export async function getAcceptedDeclarationDigest(connectorId: string, version:
   return row?.content_digest ?? null;
 }
 
-/** Streams whose lexical or semantic index a manifest change can invalidate. */
-function retrievalIndexedStreamNames(manifest: unknown): string[] {
-  const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
-  const streams = (parsed as { streams?: unknown } | null)?.streams;
-  if (!Array.isArray(streams)) {
-    return [];
-  }
-  return streams.flatMap((stream: unknown) => {
-    const search = (stream as { query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } } })?.query
-      ?.search;
-    const declares = (fields: unknown) => Array.isArray(fields) && fields.length > 0;
-    const name = (stream as { name?: unknown })?.name;
-    return typeof name === "string" && (declares(search?.lexical_fields) || declares(search?.semantic_fields))
-      ? [name]
-      : [];
-  });
+interface DerivedInputs {
+  /** Inputs of the record columns: cursor_value, semantic_time, primary_key_text. */
+  readonly columns: string;
+  /** Inputs of the lexical and semantic indexes: the stored field fingerprints. */
+  readonly search: string;
+  readonly searchDeclared: boolean;
+  /** Fingerprint of the declared lexical fields, or null when the stream declares none. */
+  readonly lexicalFingerprint: string | null;
+  /** Fingerprint of the declared semantic fields, or null when the stream declares none. */
+  readonly semanticFingerprint: string | null;
 }
 
-function manifestStreamNames(manifest: unknown): string[] {
+/** Streams of a manifest by name, with the inputs that feed each stream's derived record state. */
+function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
   const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
   const streams = (parsed as { streams?: unknown } | null)?.streams;
-  return Array.isArray(streams)
-    ? streams.flatMap((stream: unknown) => {
-        const name = (stream as { name?: unknown } | null)?.name;
-        return typeof name === "string" && name ? [name] : [];
-      })
-    : [];
+  const byName = new Map<string, DerivedInputs>();
+  if (!Array.isArray(streams)) {
+    return byName;
+  }
+  for (const stream of streams as unknown[]) {
+    const entry = stream as {
+      consent_time_field?: unknown;
+      cursor_field?: unknown;
+      name?: unknown;
+      primary_key?: unknown;
+      query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } };
+    } | null;
+    if (typeof entry?.name !== "string" || !entry.name) {
+      continue;
+    }
+    const fields = (value: unknown): string[] => (Array.isArray(value) ? value.filter((f): f is string => typeof f === "string") : []);
+    const lexical = fields(entry.query?.search?.lexical_fields);
+    const semantic = fields(entry.query?.search?.semantic_fields);
+    // A manifest cannot declare one stream name twice: the registry refuses it (source.declaration.duplicate_stream_name).
+    byName.set(entry.name, {
+      columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
+      search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
+      searchDeclared: lexical.length > 0 || semantic.length > 0,
+      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
+      semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
+    });
+  }
+  return byName;
+}
+
+/**
+ * Streams of the new manifest whose declared search fields have no matching stored index metadata: a lexical or
+ * semantic metadata row is missing, or its `fields_fingerprint` differs from the declared fields. That is the state
+ * a failed or lost index build leaves, and the state the search repairs act on (they rebuild when the row is missing
+ * or its fingerprint differs). A version-only publication must not skip such a stream. Semantic metadata is only
+ * expected when a semantic backend is configured. Reads no records; the caller drops streams with no records.
+ */
+function streamsMissingSearchMeta(
+  manifestJson: string,
+  stored: {
+    readonly lexical: ReadonlyMap<string, string>;
+    readonly semantic: ReadonlyMap<string, string>;
+    readonly semanticConfigured: boolean;
+  }
+): string[] {
+  return [...derivedInputsByStream(manifestJson)].flatMap(([name, inputs]) => {
+    const lexicalGap = inputs.lexicalFingerprint !== null && stored.lexical.get(name) !== inputs.lexicalFingerprint;
+    const semanticGap =
+      stored.semanticConfigured && inputs.semanticFingerprint !== null && stored.semantic.get(name) !== inputs.semanticFingerprint;
+    return lexicalGap || semanticGap ? [name] : [];
+  });
 }
 
 /**
  * The durable repair a publication queues, in the same transaction as the
- * manifest. Search-index scopes: every stream indexed by the old OR the new
- * manifest, so a stream that lost its last search field still gets its stale
- * index removed. Record-column repair: every stream of the new manifest.
- * Queued even when the manifest is unchanged, because an earlier attempt may
- * have persisted it and then failed its repair.
+ * manifest, for the streams whose derived inputs the publication changes.
+ *
+ * Record-column repair: a stream of the new manifest that is new, or whose
+ * cursor, consent-time or primary-key declaration differs from the previous
+ * manifest's. Search-index scopes: a stream that is new, gone, or whose lexical
+ * or semantic field fingerprint differs, and that either manifest indexes (so a
+ * stream that lost its last search field still gets its stale index removed).
+ *
+ * A stream whose inputs are all unchanged queues nothing: its columns and
+ * indexes were derived from those same inputs, so the repair would read every
+ * record and write none. Two facts defeat that, per connection, because the
+ * manifest comparison cannot see them:
+ *   - `lagging`: the connection's summary evidence is behind its manifest
+ *     generation (see `evidence-generation-lag.ts`), so an earlier publication
+ *     was not absorbed and its repair may have been lost. Every stream queues,
+ *     as before this skip existed.
+ *   - `semanticBehind`: a stream's stored semantic index identity (model,
+ *     dimensions, metric, profile, dtype) differs from the configured backend.
+ *     It is read from the index meta rows, never from records.
+ *   - `searchMetaGaps`: a stream with records declares search fields but its
+ *     lexical or semantic index metadata is missing or carries another fields
+ *     fingerprint (see `streamsMissingSearchMeta`): an index build failed or was
+ *     lost, and only a queued repair would rebuild it.
+ * An earlier failed repair is not lost by the skip: its queue rows were written
+ * in the manifest transaction and stay until done.
  */
-function derivedRepairPlan(
+function derivedRepairPlanner(
   previousManifest: unknown,
   manifestJson: string
-): { readonly columnStreams: string[]; readonly searchStreams: string[] } {
-  return {
-    columnStreams: manifestStreamNames(manifestJson),
-    searchStreams: [
-      ...new Set([...retrievalIndexedStreamNames(previousManifest), ...retrievalIndexedStreamNames(manifestJson)]),
-    ],
+): (state: {
+  readonly lagging: boolean;
+  readonly searchMetaGaps: readonly string[];
+  readonly semanticBehind: readonly string[];
+}) => {
+  readonly columnStreams: string[];
+  readonly searchStreams: string[];
+} {
+  const before = derivedInputsByStream(previousManifest);
+  const after = derivedInputsByStream(manifestJson);
+  return ({ lagging, searchMetaGaps, semanticBehind }) => {
+    const columnStreams = [...after].flatMap(([name, inputs]) =>
+      lagging || before.get(name)?.columns !== inputs.columns ? [name] : []
+    );
+    const searchStreams = [...new Set([...before.keys(), ...after.keys()])].flatMap((name) => {
+      const previous = before.get(name);
+      const next = after.get(name);
+      const changed =
+        lagging ||
+        previous?.search !== next?.search ||
+        (next?.searchDeclared === true && (semanticBehind.includes(name) || searchMetaGaps.includes(name)));
+      return changed && (previous?.searchDeclared || next?.searchDeclared) ? [name] : [];
+    });
+    return { columnStreams, searchStreams };
   };
 }
 
@@ -3757,14 +4034,45 @@ async function persistManifestAndAdvanceGenerations(
         [connectorId, persistedManifestJson]
       );
       if (options.queueDerivedRepair) {
-        const plan = derivedRepairPlan(previous, persistedManifestJson);
+        const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         const instances = await client.query<{ connector_instance_id: string }>(
           "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
           [connectorId]
         );
         for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+          const meta = await client.query<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const lexicalMeta = await client.query<{ stream: string; fields_fingerprint: string }>(
+            "SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const gaps = [];
+          for (const stream of streamsMissingSearchMeta(persistedManifestJson, {
+            lexical: new Map(lexicalMeta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semantic: new Map(meta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semanticConfigured: getSemanticBackend() !== null,
+          })) {
+            const any = await client.query(
+              "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = $2 LIMIT 1",
+              [connectorInstanceId, stream]
+            );
+            if ((any.rowCount ?? 0) > 0) gaps.push(stream);
+          }
+          const plan = planFor({
+            lagging: await connectionEvidenceLagsPostgres(client, connectorInstanceId),
+            searchMetaGaps: gaps,
+            semanticBehind: semanticStreamsBehindBackend(meta.rows),
+          });
           for (const stream of plan.searchStreams) {
-            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
+            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt, true);
           }
           for (const stream of plan.columnStreams) {
             await markRecordDerivedRepairPendingPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
@@ -3813,13 +4121,41 @@ async function persistManifestAndAdvanceGenerations(
       moveSourceIdentitySqlite(identityMove);
     }
     if (options.queueDerivedRepair) {
-      const plan = derivedRepairPlan(existing?.manifest ?? null, persistedManifestJson);
+      const planFor = derivedRepairPlanner(existing?.manifest ?? null, persistedManifestJson);
       const instances = db
         .prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id")
         .all<{ connector_instance_id: string }>(connectorId);
       for (const { connector_instance_id: connectorInstanceId } of instances) {
+        const meta = db
+          .prepare(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = ?"
+          )
+          .all<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(connectorInstanceId);
+        const lexicalMeta = db
+          .prepare("SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = ?")
+          .all<{ stream: string; fields_fingerprint: string }>(connectorInstanceId);
+        const gaps = streamsMissingSearchMeta(persistedManifestJson, {
+          lexical: new Map(lexicalMeta.map((row) => [row.stream, row.fields_fingerprint])),
+          semantic: new Map(meta.map((row) => [row.stream, row.fields_fingerprint])),
+          semanticConfigured: getSemanticBackend() !== null,
+        }).filter(
+          (stream) =>
+            db.prepare("SELECT 1 FROM records WHERE connector_instance_id = ? AND stream = ? LIMIT 1").get(connectorInstanceId, stream) !==
+            undefined
+        );
+        const plan = planFor({
+          lagging: connectionEvidenceLagsSqlite(db, connectorInstanceId),
+          searchMetaGaps: gaps,
+          semanticBehind: semanticStreamsBehindBackend(meta),
+        });
         for (const stream of plan.searchStreams) {
-          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt);
+          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt, true);
         }
         for (const stream of plan.columnStreams) {
           markRecordDerivedRepairPendingSqlite({ connectorId, connectorInstanceId, stream }, markedAt);
@@ -4958,6 +5294,49 @@ async function markOwnerDeviceAuthExpired(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().markExpired({ deviceCode });
 }
 
+/** Wrong user codes one owner-device request tolerates; the fifth closes it (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_MAX_WRONG_CODES = 5;
+
+/**
+ * Count one wrong user code against the request with this approval id, in a single conditional update
+ * (see `OwnerDeviceAuthStore.recordWrongCode`). Null: the request is no longer open to codes.
+ */
+export async function recordOwnerDeviceWrongCode(approvalId: string): Promise<{ closed: boolean } | null> {
+  return await getOwnerDeviceAuthStore().recordWrongCode({ approvalId, limit: OWNER_DEVICE_MAX_WRONG_CODES });
+}
+
+/** Places an owner has per window for device user codes typed with no approval_id (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_CODE_GUESS_MAX = 5;
+export const OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS = 10 * 60;
+
+/**
+ * Take one place in the owner's code-guess window, in one conditional upsert in the database (see
+ * `OwnerDeviceCodeGuessStore.reserve`). Call it before the typed code is looked up. `refund` gives the place
+ * back, once, when the code was right; a refused reservation has nothing to refund.
+ */
+export async function reserveOwnerDeviceCodeGuess(
+  ownerSubjectId: string
+): Promise<{ admitted: boolean; refund: () => Promise<void>; retryAfterSeconds?: number }> {
+  const store = getOwnerDeviceCodeGuessStore();
+  const taken = await store.reserve({
+    limit: OWNER_DEVICE_CODE_GUESS_MAX,
+    ownerSubjectId,
+    windowSeconds: OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS,
+  });
+  if ("retryAfterSeconds" in taken) {
+    return { admitted: false, refund: async () => undefined, retryAfterSeconds: taken.retryAfterSeconds };
+  }
+  let refunded = false;
+  return {
+    admitted: true,
+    refund: async () => {
+      if (refunded) return;
+      refunded = true;
+      await store.refund({ ownerSubjectId, windowStartedAt: taken.windowStartedAt });
+    },
+  };
+}
+
 async function updateOwnerDeviceAuthLastPolled(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().updateLastPolled({ deviceCode, polledAt: nowIso() });
 }
@@ -5854,7 +6233,7 @@ export async function registerConnector(
   manifest: Record<string, unknown>,
   options: {
     backfillRetrievalIndexes?: boolean;
-    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlan). */
+    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlanner). */
     queueDerivedRepair?: boolean;
     /**
      * Trusted internal publication (startup reconcile, installer): replace the
@@ -6145,8 +6524,11 @@ export function retainedSourceIdentityChange(
   if (move) {
     return move;
   }
+  // Only a retained identity that is still the server's synthetic projection can be called an older
+  // setup. A current identity (declared, or moved by an earlier verified install) is a conflict.
   throw invalidConnectorManifest(
-    `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`
+    `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`,
+    isSyntheticConnectorProjection(manifestRecordOf(previousManifest)) ? SOURCE_IDENTITY_REFUSED : SOURCE_IDENTITY_COLLISION
   );
 }
 
@@ -6261,17 +6643,20 @@ function assertSourceIdentityMovable(
 ) {
   if (sharedWith !== undefined) {
     throw invalidConnectorManifest(
-      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: connector ${sharedWith} also retains ${move.from}, so the grants and handles that name it cannot be attributed to one connector.`
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: connector ${sharedWith} also retains ${move.from}, so the grants and handles that name it cannot be attributed to one connector.`,
+      SOURCE_IDENTITY_COLLISION
     );
   }
   if (handleCollision) {
     throw invalidConnectorManifest(
-      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`,
+      SOURCE_IDENTITY_COLLISION
     );
   }
   if (webhookCollision) {
     throw invalidConnectorManifest(
-      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`,
+      SOURCE_IDENTITY_COLLISION
     );
   }
 }
@@ -9410,6 +9795,7 @@ const postgresTokenStore: TokenStore = {
                 END AS refresh_family_active,
                 t.subject_id, t.client_id, t.token_kind, t.expires_at, t.revoked,
                 COALESCE(p.removed_at, p.paused_at) AS person_disabled_at,
+                t.owner_session_id_hash, s.expires_at AS owner_session_expires_at,
                 g.status AS grant_status,
                 g.grant_id AS persisted_grant_id,
                 g.subject_id AS grant_subject_id,
@@ -9432,6 +9818,8 @@ const postgresTokenStore: TokenStore = {
          LEFT JOIN grants g ON t.grant_id = g.grant_id
          LEFT JOIN grant_packages gp ON t.package_id = gp.package_id
          LEFT JOIN people p ON t.subject_id = p.subject_id
+         LEFT JOIN owner_sessions s
+           ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL
          WHERE t.token_id = $1`,
       [token]
     ),
@@ -9687,8 +10075,8 @@ function prepareChildGrantForPackage({
    * date, or the surface offered no choice — both resolve to a grant with no
    * expiry, which is the pre-existing behavior for `continuous`.
    *
-   * Only consulted for `continuous`: a `single_use` grant is consumed at first
-   * token issuance (spec-core.md:920), and keeps its existing 24h backstop.
+   * Only consulted for `continuous`: a `single_use` grant ends 24 hours after
+   * approval (HOSTED_SINGLE_USE_TTL_MS), whatever the owner chose.
    */
   grantExpiresAt?: string | null;
   /**
@@ -9713,11 +10101,12 @@ function prepareChildGrantForPackage({
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
-  // single_use keeps its 24h backstop: the grant is consumed at first token
-  // issuance (spec-core.md:920), so a longer window would only widen the
-  // period in which an unused code stays live. continuous now honors the
-  // owner's choice, defaulting to no expiry when none was made — which is
-  // what this flow always did before the control existed.
+  // single_use ends 24 hours after approval. Its one token is inserted in this
+  // same approval for a hosted package (persistHostedPackageAtomically), so the
+  // grant is marked consumed now, and the 24 hours bound how long that one
+  // token can read. continuous honors the owner's choice, defaulting to no
+  // expiry when none was made — which is what this flow always did before the
+  // control existed.
   const expiresAt =
     selection.access_mode === "single_use"
       ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
@@ -12531,6 +12920,8 @@ export async function getOwnerDeviceAuthorizationByUserCode(
 }
 
 interface OwnerDeviceApprovalOptions {
+  /** Approve this exact pending request: it must exist and hold the given user code. */
+  approvalId?: string;
   authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
   faultHook?: OwnerDeviceApprovalFaultHook;
 }
@@ -12543,11 +12934,13 @@ export async function approveOwnerDeviceAuthorization(
   subjectId = "owner_local",
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
-  const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
+  const pending = opts.approvalId
+    ? await getOwnerDeviceAuthRowByApprovalId(opts.approvalId)
+    : await getOwnerDeviceAuthRowByUserCode(userCode);
   if (pending?.subject_id && pending.subject_id !== subjectId) {
     throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
   }
-  if (!pending) {
+  if (!pending || (opts.approvalId && pending.user_code !== userCode)) {
     const err: AuthError = new Error("Unknown user code");
     err.code = "not_found";
     throw err;
@@ -12601,13 +12994,22 @@ async function approveOwnerDevicePending(
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
+  // Console bearers follow the approving session for both self-issued and
+  // device-flow approvals. Other client families stay independently usable,
+  // and local-open approval has no session fence to bind.
+  const ownerSessionIdHash =
+    pending.client_id === CONSOLE_OWNER_CLIENT_ID
+      ? (opts.authorizationFence?.sessionIdHash ?? null)
+      : null;
   const tokenExpiresAt = new Date(now + OWNER_TOKEN_TTL_MS).toISOString();
-  // Reuse a bearer only while it has at least half its life left, so a
-  // reused bearer never lives past a fresh one and a long-lived consumer is
-  // not handed one that is about to expire.
-  const reuseLiveTokenExpiringAfter = REUSED_OWNER_BEARER_CLIENT_IDS.includes(pending.client_id)
-    ? new Date(now + OWNER_TOKEN_TTL_MS / 2).toISOString()
-    : undefined;
+  // An independent credential must have at least half its lifetime left to
+  // be reused. A console credential shares its session's earlier end, so it
+  // can be reused for the same live session up to that end.
+  const reuseLiveTokenExpiringAfter = ownerSessionIdHash !== null
+    ? new Date(now).toISOString()
+    : REUSED_OWNER_BEARER_CLIENT_IDS.includes(pending.client_id)
+      ? new Date(now + OWNER_TOKEN_TTL_MS / 2).toISOString()
+      : undefined;
   let approved: OwnerDeviceAuthRow;
   try {
     approved = await getOwnerDeviceAuthStore().approveAtomically({
@@ -12623,6 +13025,7 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
+      ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,
       subjectId,
@@ -12647,7 +13050,7 @@ async function approveOwnerDevicePending(
   // A reused bearer, or one an earlier approval of this code issued, has less
   // than a full lifetime left.
   const expiresInSeconds =
-    approved.token_id === token
+    approved.token_id === token && ownerSessionIdHash === null
       ? OWNER_TOKEN_TTL_MS / 1000
       : Math.max(((await introspect(approved.token_id)).exp ?? 0) - Math.floor(Date.now() / 1000), 0);
   return ownerDeviceApprovalResponse(approved, subjectId, expiresInSeconds);
@@ -12893,9 +13296,11 @@ async function requireApprovedOwnerDeviceCode(row: OwnerDeviceAuthRow, deviceCod
 export async function exchangeOwnerDeviceCode({
   clientId,
   deviceCode,
+  requireConsoleOwnerSessionBinding = false,
 }: {
   clientId: unknown;
   deviceCode: unknown;
+  requireConsoleOwnerSessionBinding?: boolean;
 }): Promise<Record<string, unknown>> {
   if (!(isNonEmptyString(clientId) && isNonEmptyString(deviceCode))) {
     const err: AuthError = new Error("client_id and device_code are required");
@@ -12911,7 +13316,7 @@ export async function exchangeOwnerDeviceCode({
   }
   await requireOwnerDeviceClient(row, clientId);
   await requireApprovedOwnerDeviceCode(row, deviceCode);
-  const tokenInfo = await introspect(row.token_id);
+  const tokenInfo = await introspect(row.token_id, { requireConsoleOwnerSessionBinding });
   if (!(tokenInfo.active && tokenInfo.exp)) {
     throw attachOwnerDeviceTraceContext(
       Object.assign(new Error("Owner token is no longer active"), {
@@ -13284,7 +13689,10 @@ function enrichClientTokenIntrospection(
 /**
  * RFC 7662-style introspection with PDPP extensions
  */
-export async function introspect(token: unknown): Promise<TokenIntrospectionResult> {
+export async function introspect(
+  token: unknown,
+  opts: { requireConsoleOwnerSessionBinding?: boolean } = {}
+): Promise<TokenIntrospectionResult> {
   if (!isNonEmptyString(token)) {
     return { active: false };
   }
@@ -13306,6 +13714,28 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     return {
       active: false,
       inactive_reason: "refresh_family_revoked",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
+  if (
+    opts.requireConsoleOwnerSessionBinding &&
+    row.token_kind === "owner" &&
+    row.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    row.owner_session_id_hash === null
+  ) {
+    return {
+      active: false,
+      inactive_reason: "token_revoked",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
+  const ownerSessionExpiry = row.owner_session_id_hash === null ? null : Number(row.owner_session_expires_at);
+  if (ownerSessionExpiry !== null && !(ownerSessionExpiry > Math.floor(Date.now() / 1000))) {
+    return {
+      active: false,
+      inactive_reason: row.owner_session_expires_at === null ? "token_revoked" : "token_expired",
       ...getInactiveTokenBinding(row),
     };
   }
@@ -13356,6 +13786,9 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
   };
   if (row.expires_at) {
     result.exp = Math.floor(new Date(row.expires_at).getTime() / 1000);
+  }
+  if (ownerSessionExpiry !== null) {
+    result.exp = Math.min(result.exp ?? ownerSessionExpiry, ownerSessionExpiry);
   }
 
   if (row.token_kind === "owner" && row.client_id) {

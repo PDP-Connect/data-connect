@@ -147,3 +147,28 @@ test("missing SQLite manifest retains grouped debt; backoff and requeue recover"
 		closeDb();
 	}
 });
+
+test("a round is incomplete when the due list was cut by its cap", async () => {
+	initDb(":memory:");
+	try {
+		const markedAt = "2026-01-01T00:00:00.000Z";
+		for (const n of [1, 2, 3])
+			markRecordDerivedRepairPendingSqlite(
+				{
+					connectorId: `cap-connector-${n}`,
+					connectorInstanceId: `cin_cap_${n}`,
+					stream: "items",
+				},
+				markedAt,
+			);
+		const cut = await runRecordDerivedRepairRound({ limit: 2 });
+		assert.equal(cut.attempted, 2);
+		assert.equal(cut.incomplete, true);
+		// One row is left (the failed two are backing off): exactly at the cap.
+		const exact = await runRecordDerivedRepairRound({ limit: 1 });
+		assert.equal(exact.attempted, 1);
+		assert.equal(exact.incomplete, false);
+	} finally {
+		closeDb();
+	}
+});

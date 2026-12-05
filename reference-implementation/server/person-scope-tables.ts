@@ -1,0 +1,187 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * How each storage table reaches a person, for SQLite (server/db.ts) and
+ * PostgreSQL (server/postgres-storage.ts and the modules that create their
+ * own tables).
+ *
+ * test/person-scope-ratchet.test.ts checks this list against the live schema
+ * of both databases: every table must be in exactly one class, and the owner
+ * or connection column named here must exist. It also uses the first two
+ * classes to find SQL that reads or writes a person's rows without a person
+ * filter. A new table fails that test until it is classified here.
+ *
+ * Classes:
+ * - BY_OWNER_COLUMN: the table names its person in a column.
+ * - BY_CONNECTION: the table names a connection; `connector_instances.owner_subject_id`
+ *   names the person. None of these tables has a foreign key to `connector_instances`,
+ *   so a row can name a connection that has no row there (see person-scope.ts).
+ * - BY_OTHER_KEY: the table reaches a person through another table's key.
+ * - NEEDS_OWNER_PATH: holds or summarises a person's data, but has no way to say whose.
+ *   Each must get an owner path before a second person can use the install.
+ * - INSTALL_WIDE: about the install, not about a person.
+ */
+
+export const BY_OWNER_COLUMN: Readonly<Record<string, string>> = {
+  acquisition_batches: "owner_subject_id",
+  browser_surface_leases: "surface_subject_id",
+  browser_surface_replacement_receipts: "surface_subject_id",
+  browser_surface_replacement_selection_override_batches: "surface_subject_id",
+  browser_surface_replacement_selection_overrides: "surface_subject_id",
+  browser_surfaces: "surface_subject_id",
+  client_event_subscriptions: "subject_id",
+  connector_instance_credentials: "owner_subject_id",
+  connector_instance_groups: "owner_subject_id",
+  connector_instance_tombstones: "owner_subject_id",
+  connector_instances: "owner_subject_id",
+  consent_challenges: "owner_subject_id",
+  device_enrollment_codes: "owner_subject_id",
+  device_exporters: "owner_subject_id",
+  grant_packages: "subject_id",
+  grants: "subject_id",
+  manual_import_sets: "owner_subject_id",
+  manual_upload_artifacts: "owner_subject_id",
+  oauth_refresh_tokens: "subject_id",
+  owner_device_auth: "subject_id",
+  owner_device_code_guesses: "owner_subject_id",
+  owner_sessions: "subject_id",
+  owner_show_on_today_preferences: "owner_subject_id",
+  pairwise_as_instance_authority: "subject_id",
+  pairwise_as_instance_authority_versions: "subject_id",
+  pairwise_identity_handles: "subject_id",
+  pending_consents: "subject_id",
+  record_rejection_quota: "owner_subject_id",
+  record_rejections: "owner_subject_id",
+  source_webhook_run_receipts: "owner_subject_id",
+  spine_events: "subject_id",
+  tokens: "subject_id",
+  web_push_subscriptions: "owner_subject_id",
+};
+
+export const BY_CONNECTION: Readonly<Record<string, string>> = {
+  blob_bindings: "connector_instance_id",
+  blobs: "connector_instance_id",
+  collection_run_sequences: "connector_instance_id",
+  connector_attention_records: "connector_instance_id",
+  connector_checkpoint_withholds: "connector_instance_id",
+  connector_coverage_horizons: "connector_instance_id",
+  connector_detail_gaps: "connector_instance_id",
+  connector_instance_config_current: "connector_instance_id",
+  connector_instance_config_revisions: "connector_instance_id",
+  connector_observation_runs: "connector_instance_id",
+  connector_schedules: "connector_instance_id",
+  connector_state: "connector_instance_id",
+  connector_summary_evidence: "connector_instance_id",
+  connector_summary_evidence_repair_chunk: "connector_instance_id",
+  controller_active_runs: "connector_instance_id",
+  device_ingest_batch_outcomes: "connector_instance_id",
+  device_source_instances: "connector_instance_id",
+  grant_connector_state: "connector_instance_id",
+  lexical_search_index: "connector_instance_id",
+  lexical_search_meta: "connector_instance_id",
+  manifest_write_violations: "connector_instance_id",
+  provider_invalidation_proofs: "connection_id",
+  record_acquisition_provenance: "connector_instance_id",
+  record_changes: "connector_instance_id",
+  record_derived_repair_pending: "connector_instance_id",
+  records: "connector_instance_id",
+  retained_size_connection: "connector_instance_id",
+  retained_size_record_family: "connector_instance_id",
+  retained_size_stream: "connector_instance_id",
+  retained_size_top_rows: "connector_instance_id",
+  run_history: "connector_instance_id",
+  scheduler_last_run_times: "connector_instance_id",
+  scheduler_run_history: "connector_instance_id",
+  search_index_dirty: "connector_instance_id",
+  semantic_search_backfill_progress: "connector_instance_id",
+  semantic_search_blob: "connector_instance_id",
+  semantic_search_meta: "connector_instance_id",
+  semantic_search_rowid: "connector_instance_id",
+  stream_evidence_run_registry: "connector_instance_id",
+  version_counter: "connector_instance_id",
+};
+
+export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
+  agent_connect_attempts:
+    "grant_id -> grants.subject_id, once the person approves; before that the row is reached only by its polling code",
+  browser_surface_replacement_selection_override_audit_outbox:
+    "replacement_batch_id -> browser_surface_replacement_selection_override_batches.surface_subject_id",
+  client_event_attempts: "queue_id -> client_event_queue.subscription_id -> client_event_subscriptions.subject_id",
+  client_event_queue: "subscription_id -> client_event_subscriptions.subject_id",
+  consent_exchange_codes: "token_id -> tokens.subject_id",
+  device_ingest_credentials: "device_id -> device_exporters.owner_subject_id",
+  explore_cursor_store:
+    "a random handle; the blob holds connection ids and positions, and every read through it applies the person filter again (explore-timeline-substrate.ts)",
+  grant_package_members: "package_id -> grant_packages.subject_id",
+  lexical_search_index_config: "SQLite FTS5 shadow table of lexical_search_index",
+  lexical_search_index_content: "SQLite FTS5 shadow table of lexical_search_index",
+  lexical_search_index_data: "SQLite FTS5 shadow table of lexical_search_index",
+  lexical_search_index_docsize: "SQLite FTS5 shadow table of lexical_search_index",
+  lexical_search_index_idx: "SQLite FTS5 shadow table of lexical_search_index",
+  lexical_search_snapshots:
+    "query_digest digests the authority key (the actor and the connections searched) with the query; a snapshot loads only for the same key (search.ts loadSnapshot)",
+  oauth_authorization_codes: "grant_id -> grants.subject_id",
+  presentation_screen_states: "lease_id -> browser_surface_leases.surface_subject_id",
+  rs_opaque_cursors:
+    "token_digest and scope_digest bind a cursor to the reader's token and query scope (rs-opaque-cursors.ts)",
+  semantic_search_snapshots:
+    "query_digest digests the authority key (the actor and the connections searched) with the query (operations/rs-search-semantic)",
+};
+
+export const NEEDS_OWNER_PATH: Readonly<Record<string, string>> = {
+  dataset_summary_projection:
+    "SQLite only: one summary of every record on the install, keyed by projection_key; the owner's dataset page reads it (dataset-summary-read-model.ts)",
+  dataset_summary_stream_projection:
+    "SQLite only: record counts and byte totals per connector_id and stream, summed over every connection of that connector, whoever owns it",
+  retained_size_global:
+    "storage totals for the whole install; the owner's dataset page serves it as the owner's own summary (routes/ref-dataset.ts buildRetainedSizeProjection); a person's total must come from retained_size_connection",
+};
+
+export const INSTALL_WIDE: Readonly<Record<string, string>> = {
+  accepted_source_declaration_revisions: "accepted source declarations per source, not per person",
+  as_issuance_cohort: "token issuance cutover state",
+  as_issuance_cutover: "token issuance cutover state",
+  cimd_client_documents: "client metadata documents the install publishes for apps",
+  client_domain_verifications: "verified web domains of registered apps",
+  connector_accepted_declarations: "connector catalog",
+  connector_activation_source_identity_evidence: "connector manifest activation history, per connector type",
+  connector_activations: "connector manifest activations, per connector type",
+  connector_install_catalog_state: "connector install catalog",
+  connector_installs: "installed connector packages",
+  connector_lifecycle_locks: "process locks",
+  connector_maintenance_cursor: "maintenance sweep position",
+  connectors: "connector catalog",
+  controller_identity: "the install's own identity",
+  oauth_clients: "registered apps",
+  owner_password_verifier: "the single owner's password; a multi-person install keeps one per person",
+  people: "the install's list of who can sign in; read by the sign-in and People pages, admin-only to change",
+  people_install_state: "whether the install has been claimed and by whom",
+  people_invites: "invitations an admin issued to join the install",
+  pairwise_identity_deployment: "pairwise identifier keys",
+  pairwise_identity_issuer_migrations: "pairwise identifier key migrations",
+  pairwise_identity_legacy_backfills: "pairwise identifier backfill state",
+  pairwise_identity_root_keys: "pairwise identifier root keys",
+  pairwise_trusted_client_sectors: "trusted app sectors",
+  postgres_derived_index_maintenance_receipts: "PostgreSQL index maintenance log",
+  provider_app_config: "provider app credentials the install uses",
+  semantic_hnsw_index_build: "PostgreSQL vector index build state",
+  source_webhook_events:
+    "duplicate check for inbound webhooks: source id, event id and body hash only; the run receipt carries the owner",
+  storage_migration_ledger: "schema migration log",
+};
+
+/** Tables whose rows belong to a person and that a person filter applies to directly. */
+export function personalTableOwnerPath(
+  table: string
+): { readonly column: string; readonly via: "owner" | "connection" } | null {
+  const ownerColumn = BY_OWNER_COLUMN[table];
+  if (ownerColumn) {
+    return { column: ownerColumn, via: "owner" };
+  }
+  const connectionColumn = BY_CONNECTION[table];
+  if (connectionColumn) {
+    return { column: connectionColumn, via: "connection" };
+  }
+  return null;
+}

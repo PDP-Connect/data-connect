@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getRunStatus, getRunTimeline, listSyncHistory, getConnectionSetupStatus } from "../../lib/ref-client.ts";
 import { getCurrentRunAssistance } from "../../lib/run-assistance.ts";
-import { classifyKnownGaps, extractKnownGapsFromEventData } from "../../lib/run-gaps.ts";
+import { classifyKnownGaps, extractKnownGapsFromEventData, setAsideGaps } from "../../lib/run-gaps.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { historyRange } from "../../history/day-cut.ts";
 import { loadHistorySources, sourceName } from "../../history/load-sources.ts";
@@ -44,6 +44,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const terminal = getCollectionTerminalEvent(events);
   const kinds = getCollectedKinds(terminal);
   const gaps = classifyKnownGaps(extractKnownGapsFromEventData({ known_gaps: status?.known_gaps ?? terminal?.data.known_gaps }).gaps).coverageGaps;
+  const setAside = setAsideGaps(gaps).map(gap => (gap.stream ? currentSource?.kinds?.find(kind => kind.name === gap.stream)?.display?.label ?? null : null));
   const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection) : null;
   return { offset, model: { currentSource, id, name: sourceName(sources,connection,connector), connector, connection,
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
@@ -53,7 +54,13 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {})]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,
-    missing: persisted?.missing?.map(gap=>({name:historyKindName(sources,connection,gap.stream),canRetry:gap.retryable})) ?? gaps.filter(gap => gap.stream).map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })), assistance,
-    retryHref: setup ? setupHref(setup) : connection ? `/sources/${encodeURIComponent(connection)}` : null,
+    // The run's own gap evidence and the persisted list are two readings of the same gaps: show the
+    // union, so a present-but-empty persisted list never hides a gap the run recorded, and a gap
+    // with no stream still shows ("records").
+    missing: [...new Map([
+      ...gaps.map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })),
+      ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })),
+    ].map(row => [row.name, row])).values()], setAside, assistance,
+    retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
   } };
 }

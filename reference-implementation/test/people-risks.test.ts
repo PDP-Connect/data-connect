@@ -258,17 +258,14 @@ test("console recovery export uses the current person's session after another wa
 	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
 	try {
-		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
 		const denied = await consoleHarness.asRequest("B", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
-		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("B", () => consoleHarness.ownerToken.getOwnerToken());
 		const allowed = await consoleHarness.asRequest("A", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
 		assert.equal(denied.ok, false, "non-admin must not export using the cached admin bearer");
 		assert.equal(allowed.ok, true, "admin export must use their own session");
 		assert.ok(allowed.code, "admin receives a recovery kit");
 	} finally {
-		consoleHarness.ownerToken.clearOwnerToken();
 		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
 	}
@@ -583,7 +580,6 @@ function leakedFromA(text: string): string[] {
 // P1. The console keeps one owner bearer for the whole process. B passes the
 // session check and is then handed whatever bearer is cached.
 peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () =>
 		consoleHarness.ownerToken.getOwnerToken(),
 	);
@@ -618,7 +614,6 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 // is stubbed so unavailable search backends do not hide which bearer was sent;
 // the reference server's real token store resolves that bearer to its person.
 async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>): Promise<string | null | undefined> {
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
 	const originalFetch = globalThis.fetch;
 	let bearer: string | undefined;
@@ -634,7 +629,6 @@ async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>
 		await consoleHarness.asRequest("B", invoke);
 	} finally {
 		globalThis.fetch = originalFetch;
-		consoleHarness.ownerToken.clearOwnerToken();
 	}
 	assert.ok(bearer, `control: console sent a bearer to ${path}`);
 	const token = await introspect(bearer);
@@ -715,7 +709,6 @@ peopleTest("console-connector-install-requires-admin", async () => {
 		manifestPath: "test", manifestSha256: "test", provenancePath: "test", provenanceSha256: "test",
 		registry: "ghcr.io", repository: "test", root: "test", tier: null, version: null });
 	try {
-		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
 		await assert.rejects(() => consoleHarness.asRequest("B", () => client.uninstallConnector(connectorId)), (error: unknown) =>
 			typeof error === "object" && error !== null && "status" in error && error.status === 403 &&
@@ -726,7 +719,7 @@ peopleTest("console-connector-install-requires-admin", async () => {
 		assert.ok(await store.getActive(connectorId), "unsigned caller did not uninstall");
 		await consoleHarness.asRequest("A", () => client.uninstallConnector(connectorId));
 		assert.equal(await store.getActive(connectorId), null, "admin uninstalled the connector");
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); await store.deactivate(connectorId); }
+	} finally { await store.deactivate(connectorId); }
 });
 peopleTest("console-reachability-requires-admin", async () => {
 	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<{ status: number }> };
@@ -734,34 +727,28 @@ peopleTest("console-reachability-requires-admin", async () => {
 	const body = { generation: 1, acknowledgeDisconnect: true };
 	remoteEnabled = true;
 	const stopped = new Promise<void>((resolve) => { notifyStopped = resolve; });
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-	try {
-		assert.equal((await consoleHarness.asRequest("B", () => client.forwardReachability(path, body))).status, 403);
-		assert.equal(remoteEnabled, true, "non-admin cannot stop remote access");
-		const unsigned = await fetch(`${world.rsUrl}/v1/owner/reachability${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-		assert.ok([401, 403].includes(unsigned.status));
-		assert.equal(remoteEnabled, true, "unsigned caller cannot stop remote access");
-		assert.equal((await consoleHarness.asRequest("A", () => client.forwardReachability(path, body))).status, 200);
-		await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), EVENT_DEADLINE_MS))]);
-		assert.equal(remoteEnabled, false, "admin stopped remote access");
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
+	assert.equal((await consoleHarness.asRequest("B", () => client.forwardReachability(path, body))).status, 403);
+	assert.equal(remoteEnabled, true, "non-admin cannot stop remote access");
+	const unsigned = await fetch(`${world.rsUrl}/v1/owner/reachability${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	assert.ok([401, 403].includes(unsigned.status));
+	assert.equal(remoteEnabled, true, "unsigned caller cannot stop remote access");
+	assert.equal((await consoleHarness.asRequest("A", () => client.forwardReachability(path, body))).status, 200);
+	await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), EVENT_DEADLINE_MS))]);
+	assert.equal(remoteEnabled, false, "admin stopped remote access");
 });
 peopleTest("console-app-config-requires-admin", async () => {
 	const client = await import(new URL("app-config-client.ts", consoleLibUrl).href) as { patchAppConfig: (patch: { field: "startMinimized"; value: boolean }, revision: string) => Promise<unknown> };
 	const patch = { field: "startMinimized" as const, value: true };
 	startMinimized = false;
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-	try {
-		await assert.rejects(() => consoleHarness.asRequest("B", () => client.patchAppConfig(patch, "test-1")), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
-		assert.equal(startMinimized, false, "non-admin did not change the setting");
-		const unsigned = await fetch(`${world.rsUrl}/v1/owner/app-config`, { method: "POST", headers: { "content-type": "application/json", "if-match": "test-1" }, body: JSON.stringify(patch) });
-		assert.ok([401, 403].includes(unsigned.status));
-		assert.equal(startMinimized, false, "unsigned caller did not change the setting");
-		await consoleHarness.asRequest("A", () => client.patchAppConfig(patch, "test-1"));
-		assert.equal(startMinimized, true, "admin changed the setting");
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
+	await assert.rejects(() => consoleHarness.asRequest("B", () => client.patchAppConfig(patch, "test-1")), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+	assert.equal(startMinimized, false, "non-admin did not change the setting");
+	const unsigned = await fetch(`${world.rsUrl}/v1/owner/app-config`, { method: "POST", headers: { "content-type": "application/json", "if-match": "test-1" }, body: JSON.stringify(patch) });
+	assert.ok([401, 403].includes(unsigned.status));
+	assert.equal(startMinimized, false, "unsigned caller did not change the setting");
+	await consoleHarness.asRequest("A", () => client.patchAppConfig(patch, "test-1"));
+	assert.equal(startMinimized, true, "admin changed the setting");
 });
 peopleTest("console-autostart-requires-admin", async () => {
 	const client = await import(new URL("autostart-client.ts", consoleLibUrl).href) as { setAutostart: (enabled: boolean) => Promise<unknown> };
@@ -769,32 +756,29 @@ peopleTest("console-autostart-requires-admin", async () => {
 	const results = join(autostartDir, "autostart-results");
 	await mkdir(commands, { recursive: true });
 	await mkdir(results, { recursive: true });
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-	try {
-		await assert.rejects(() => consoleHarness.asRequest("B", () => client.setAutostart(true)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
-		assert.deepEqual(await readdir(commands), [], "non-admin did not request autostart");
-		const unsigned = await fetch(`${world.rsUrl}/v1/owner/autostart`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
-		assert.ok([401, 403].includes(unsigned.status));
-		assert.deepEqual(await readdir(commands), [], "unsigned caller did not request autostart");
-		let watcher: ReturnType<typeof watch>;
-		let deadline: ReturnType<typeof setTimeout>;
-		const command = new Promise<string>((resolve, reject) => {
-			deadline = setTimeout(() => reject(new Error("autostart command was not published")), EVENT_DEADLINE_MS);
-			watcher = watch(commands, (_event, name) => {
-				if (name && isCommandFileName(String(name))) { watcher.close(); resolve(String(name)); }
-			});
-			watcher.on("error", reject);
+	await assert.rejects(() => consoleHarness.asRequest("B", () => client.setAutostart(true)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+	assert.deepEqual(await readdir(commands), [], "non-admin did not request autostart");
+	const unsigned = await fetch(`${world.rsUrl}/v1/owner/autostart`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
+	assert.ok([401, 403].includes(unsigned.status));
+	assert.deepEqual(await readdir(commands), [], "unsigned caller did not request autostart");
+	let watcher: ReturnType<typeof watch>;
+	let deadline: ReturnType<typeof setTimeout>;
+	const command = new Promise<string>((resolve, reject) => {
+		deadline = setTimeout(() => reject(new Error("autostart command was not published")), EVENT_DEADLINE_MS);
+		watcher = watch(commands, (_event, name) => {
+			if (name && isCommandFileName(String(name))) { watcher.close(); resolve(String(name)); }
 		});
-		try {
-			const changed = consoleHarness.asRequest("A", () => client.setAutostart(true));
-			const name = await Promise.race([command, changed.then(() => { throw new Error("autostart returned before publishing"); })]);
-			const body = JSON.parse(await readFile(join(commands, name), "utf8")) as { commandId: string; desiredEnabled: boolean };
-			assert.equal(body.desiredEnabled, true);
-			await writeFile(join(results, name), JSON.stringify({ commandId: body.commandId, kind: "set_autostart_enabled", desiredEnabled: true, status: "succeeded", enabled: true, error: null }));
-			assert.deepEqual(await changed, { enabled: true, error: null, pending: false });
-		} finally { clearTimeout(deadline!); watcher!.close(); }
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
+		watcher.on("error", reject);
+	});
+	try {
+		const changed = consoleHarness.asRequest("A", () => client.setAutostart(true));
+		const name = await Promise.race([command, changed.then(() => { throw new Error("autostart returned before publishing"); })]);
+		const body = JSON.parse(await readFile(join(commands, name), "utf8")) as { commandId: string; desiredEnabled: boolean };
+		assert.equal(body.desiredEnabled, true);
+		await writeFile(join(results, name), JSON.stringify({ commandId: body.commandId, kind: "set_autostart_enabled", desiredEnabled: true, status: "succeeded", enabled: true, error: null }));
+		assert.deepEqual(await changed, { enabled: true, error: null, pending: false });
+	} finally { clearTimeout(deadline!); watcher!.close(); }
 });
 
 // P2. Consent resolves the configured install owner, not the person signed in.
@@ -1334,7 +1318,7 @@ peopleTest(
 		);
 		const ownReads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of ownReads) {
@@ -1347,7 +1331,7 @@ peopleTest(
 		assert.equal(bOwn.status, 200, `control: B's own read gave ${bOwn.status}`);
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of reads) {

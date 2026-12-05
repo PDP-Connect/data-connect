@@ -44,15 +44,25 @@ export interface PairwiseAsIdentityContext
 		| Promise<PairwiseAsSourceAuthority | null>;
 }
 
-export async function initializePairwiseAsContextAfterListen(
-	context: { initializeFromStorage(issuer: string): Promise<void> },
-	issuer: string,
-	closeListener: () => Promise<void>,
-): Promise<void> {
+/**
+ * Everything the AS does after it binds and before startup completes: read the recorded issuer, initialise the
+ * identity context, backfill the bindings. It is one block, so a failure in any step closes the listener when the
+ * caller gave one (a half started AS must not stay bound while startup fails) and the error goes on. A caller that
+ * wants the AS to keep serving through a failed step gives no listener and catches the error. Returns the issuer.
+ */
+export async function startPairwiseAfterListen(steps: {
+	backfill: () => Promise<void>;
+	closeListener?: () => Promise<void>;
+	context: { initializeFromStorage(issuer: string): Promise<void> };
+	resolveIssuer: () => Promise<string>;
+}): Promise<string> {
 	try {
-		await context.initializeFromStorage(issuer);
+		const issuer = await steps.resolveIssuer();
+		await steps.context.initializeFromStorage(issuer);
+		await steps.backfill();
+		return issuer;
 	} catch (error) {
-		await closeListener().catch(() => undefined);
+		await steps.closeListener?.().catch(() => undefined);
 		throw error;
 	}
 }
@@ -162,6 +172,12 @@ export class PairwiseAsIdentityContextSlot
 			issuer: current.issuer,
 		});
 		this.sectors.set(clientId, sector);
+	}
+
+	/** Register a client the first time one of its tokens is introspected; a no-op afterwards. */
+	async ensureClientSector(clientId: string): Promise<void> {
+		this.requireCurrent();
+		if (!this.sectors.has(clientId)) await this.registerOAuthClient(clientId);
 	}
 
 	private requireCurrent(): PairwiseAsIdentityContext {

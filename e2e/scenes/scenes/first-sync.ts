@@ -35,8 +35,8 @@ export const manifestWithoutDisplay = defineScene({
   image: "deployed",
   journey: "source-status",
   pages: [
-    { expect: "Venmo", name: "sources", path: "/sources" },
-    { expect: "Venmo", name: "source", path: "/sources/{conn:a}" },
+    { expect: "Venmo", name: "sources", path: "/data-sources" },
+    { expect: "Venmo", name: "source", path: "/data-sources/{conn:a}" },
     { expect: "Venmo", name: "first-sync", path: "/connect/status/{conn:a}" },
   ],
   steps: [venmo("a", venmoPartial)],

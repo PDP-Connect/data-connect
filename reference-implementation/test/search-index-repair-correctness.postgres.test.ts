@@ -16,8 +16,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { ingestRecord, ingestRecords } from "../server/records.ts";
+import {
+  closePostgresStorage,
+  getPostgresBulkPool,
+  getPostgresPool,
+  initPostgresStorage,
+  postgresQuery,
+} from "../server/postgres-storage.ts";
+import { drainConnectorInstanceIndexWork, ingestRecord, ingestRecords } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
@@ -79,9 +85,25 @@ const rows = async (instance: string) =>
   ).rows;
 const view = (r: Awaited<ReturnType<typeof rows>>) => r.map((x) => `${x.record_key}/${x.field}=${x.value}`);
 
+async function flushPostgresBackendStats(): Promise<void> {
+  const pools = [getPostgresPool(), getPostgresBulkPool()];
+  await Promise.all(
+    pools.flatMap((pool) =>
+      Array.from({ length: pool.options.max ?? 8 }, async () => {
+        const client = await pool.connect();
+        try {
+          await client.query("SELECT pg_stat_force_next_flush()");
+        } finally {
+          client.release();
+        }
+      })
+    )
+  );
+}
+
 async function scopeOf(connectorId: string, instance: string) {
-  const { rows: r } = await postgresQuery<{ revision: string; marked_at: string }>(
-    "SELECT revision::text AS revision, marked_at FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'alpha'",
+  const { rows: r } = await postgresQuery<{ revision: string; marked_at: string; needs_full_check: number }>(
+    "SELECT revision::text AS revision, marked_at, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'alpha'",
     [instance]
   );
   assert.ok(r[0]);
@@ -89,6 +111,7 @@ async function scopeOf(connectorId: string, instance: string) {
     connectorId,
     connectorInstanceId: instance,
     markedAt: r[0].marked_at,
+    needsFullCheck: Boolean(r[0].needs_full_check),
     revision: Number(r[0].revision),
     stream: "alpha",
   };
@@ -240,6 +263,11 @@ if (POSTGRES_URL) {
        VALUES ($1, $2, 'alpha', 'ghost', 'subject', 'orphan')`,
       [connectorId, instance]
     );
+    // The first round reads the three tombstones through the saved position and
+    // reads pages, so it does not sweep. The ghost has no tombstone: the next round
+    // finds nothing new and removes it.
+    await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
     assert.deepEqual(view(await rows(instance)), [], "no canonical rows: every index row removed");
   });
@@ -258,11 +286,25 @@ if (POSTGRES_URL) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential fixture ingest in batches.
       await ingestRecords(target(connectorId, instance), batch);
     }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // 20k records of deferred index work can outlast the 5 s default on a busy runner.
+    await drainConnectorInstanceIndexWork(60_000);
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance)); // converge (build)
-    assert.equal((await rows(instance)).length, TOTAL);
-    const before = JSON.stringify((await rows(instance)).slice(0, 2000).map((r) => r.xmin));
+    const indexFingerprint = async () =>
+      (
+        await postgresQuery<{ row_count: string; digest: string }>(
+          `SELECT COUNT(*)::text AS row_count,
+                  md5(string_agg(
+                    json_build_array(record_key, field, xmin::text)::text,
+                    E'\\n' ORDER BY record_key, field
+                  )) AS digest
+             FROM lexical_search_index
+            WHERE connector_instance_id = $1 AND stream = 'alpha'`,
+          [instance]
+        )
+      ).rows[0];
+    const before = await indexFingerprint();
+    assert.equal(Number(before?.row_count), TOTAL);
     const temp = async () => {
       await postgresQuery("SELECT pg_stat_clear_snapshot()");
       return Number(
@@ -273,17 +315,17 @@ if (POSTGRES_URL) {
         ).rows[0]?.t
       );
     };
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await flushPostgresBackendStats();
     const t0 = await temp();
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     const started = performance.now();
     const outcome = await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
     const ms = performance.now() - started;
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await flushPostgresBackendStats();
     const tempDelta = (await temp()) - t0;
     console.log(`MEASURE-20k in-sync repair: ${ms.toFixed(0)}ms, temp_bytes delta ${tempDelta}`);
     assert.equal(outcome.outcome, "converged");
-    assert.equal(JSON.stringify((await rows(instance)).slice(0, 2000).map((r) => r.xmin)), before, "no rewrite");
+    assert.deepEqual(await indexFingerprint(), before, "no row anywhere in the 20k-row index was rewritten");
     assert.ok(tempDelta < 4_000_000, `temp spill ${tempDelta} bytes (old FULL JOIN spilled ~61MB at this size)`);
     assert.ok(ms < 15_000, `repair took ${ms}ms`);
 
@@ -326,13 +368,13 @@ if (POSTGRES_URL) {
         await ingestRecord(target(connectorId, instance), rec("k1", { subject: "NEWER k1" }));
         await ingestRecord(target(connectorId, instance), rec("k2", {}, "delete"));
         await ingestRecord(target(connectorId, instance), rec("k3", { body: "added body", subject: "NEWER k3" }));
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await drainConnectorInstanceIndexWork();
       }
       if (point === "after-page-upsert" && !upserted) {
         upserted = true;
         // Between upsert and prune: another delete.
         await ingestRecord(target(connectorId, instance), rec("k1", {}, "delete"));
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await drainConnectorInstanceIndexWork();
       }
     });
     try {
@@ -374,15 +416,71 @@ if (POSTGRES_URL) {
           "SELECT n_tup_ins::text ins, n_tup_upd::text upd, n_tup_del::text del FROM pg_stat_user_tables WHERE relname='lexical_search_index'"
         )
       ).rows[0];
-    await new Promise((resolve) => setTimeout(resolve, 800)); // let the initial build's stats flush first
+    await flushPostgresBackendStats();
     await postgresQuery("SELECT pg_stat_clear_snapshot()");
     const s0 = await stat();
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     const t0 = performance.now();
-    await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    const pool = getPostgresPool();
+    const originalQuery = pool.query;
+    const recordTableQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const readsRecordsTable =
+      /\b(?:FROM|JOIN)\s+(?:(?:[a-z_][\w$]*|"[^"]+")\s*\.\s*)?"?records"?(?=\W|$)/i;
+    pool.query = new Proxy(originalQuery, {
+      apply(target, thisArg, args) {
+        const query = args[0] as string | { text?: string; values?: unknown[] } | undefined;
+        const sql = typeof query === "string" ? query : query?.text;
+        const params = Array.isArray(args[1])
+          ? args[1]
+          : query && typeof query === "object"
+            ? query.values
+            : undefined;
+        if (typeof sql === "string" && readsRecordsTable.test(sql)) {
+          recordTableQueries.push({ sql, params: Array.isArray(params) ? params.slice() : [] });
+        }
+        return Reflect.apply(target, thisArg, args);
+      },
+    });
+    try {
+      await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    } finally {
+      pool.query = originalQuery;
+    }
     const ms = performance.now() - t0;
     assert.equal(JSON.stringify((await rows(instance)).map((r) => r.xmin)), before, "no row rewritten");
-    await new Promise((resolve) => setTimeout(resolve, 600)); // stats collector flush
+    const expectedContentPageQuery =
+      "select id, record_key, record_json::text as record_json, version from records where connector_instance_id = $1 and stream = $2 and deleted = false and id > $3 order by id asc limit $4";
+    const expectedMaxVersionQuery =
+      "select coalesce(max(version), 0)::text as max_version from records where connector_instance_id = $1 and stream = $2";
+    const expectedLiveRecordKeysQuery =
+      "select record_key from records where connector_instance_id = $1 and stream = $2 and deleted = false and record_key = any($3::text[])";
+    const normalizeSql = (sql: string) => sql.replace(/\s+/g, " ").trim().toLowerCase();
+    const expectedRecordQueries = [
+      { sql: expectedMaxVersionQuery, parameterCount: 2 },
+      ...Array.from({ length: 4 }, () => ({ sql: expectedContentPageQuery, parameterCount: 4 })),
+      ...Array.from({ length: 3 }, () => ({ sql: expectedLiveRecordKeysQuery, parameterCount: 3 })),
+    ]
+      .map(({ sql, parameterCount }) => ({ sql, scope: [instance, "alpha"], parameterCount }))
+      .sort((left, right) => left.sql.localeCompare(right.sql));
+    assert.deepEqual(
+      recordTableQueries
+        .map(({ sql, params }) => ({
+          sql: normalizeSql(sql),
+          scope: params.slice(0, 2),
+          parameterCount: params.length,
+        }))
+        .sort((left, right) => left.sql.localeCompare(right.sql)),
+      expectedRecordQueries,
+      "every records read uses an expected query shape scoped to this instance and stream"
+    );
+    assert.deepEqual(
+      recordTableQueries
+        .filter(({ sql }) => normalizeSql(sql) === expectedContentPageQuery)
+        .map(({ params }) => params.slice(0, 2)),
+      Array.from({ length: 4 }, () => [instance, "alpha"]),
+      "one scoped content scan reads three full pages and one final empty page"
+    );
+    await flushPostgresBackendStats();
     await postgresQuery("SELECT pg_stat_clear_snapshot()");
     const s1 = await stat();
     console.log(
