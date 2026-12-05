@@ -125,7 +125,7 @@ test("a storage error while attaching bindings logs a fixed reason and the class
     subject_id: SENTINEL,
   });
   assert.equal(log.records.length, 1);
-  assert.deepEqual(log.records[0]?.record, { errorClass: "other", grantId: "grant_1" });
+  assert.deepEqual(log.records[0]?.record, { errorClass: "other" }, "a grant id is not logged: nothing constrains it to a correlation id");
   assert.equal(log.records[0]?.message, "pairwise bindings: could not build one binding; the answer went on without it");
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
   assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
