@@ -33,6 +33,7 @@ import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
+import { collectIds, idsOnlyIn, openPersonalDb, readSchema } from "./personal-data.ts";
 import { sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
 	B_PASSWORD,
@@ -151,28 +152,6 @@ const REFUSAL = new Set([401, 403, 404]);
 const ok = (status: number | "error") =>
 	typeof status === "number" && status >= 200 && status < 300;
 
-function personNeedles(p: Person, extra: readonly string[] = []): string[] {
-	const label = p.id.toLowerCase();
-	return [
-		p.app.grantId,
-		p.blobId,
-		p.collector.connectorInstanceId,
-		p.collector.deviceId,
-		p.collector.sourceInstanceId,
-		p.connectionId,
-		p.pushEndpoint,
-		p.recordKey,
-		p.runs.finished,
-		p.runs.running,
-		p.webhook.subscriptionId,
-		`private to ${label}`,
-		`approved app of ${label}`,
-		`pending request of ${label}`,
-		`${label}@example.invalid`,
-		...extra,
-	];
-}
-
 interface Creds {
 	asCookie: string;
 	rsToken: string;
@@ -279,14 +258,15 @@ class Caller {
 
 interface PersonTargets {
 	ids: Record<string, string>;
-	needles: string[];
 	rsSubscriptionId: string;
 	sessionId: string;
 	bearerId: string;
 }
 
 interface Targets extends PersonTargets {
+	/** What marks an answer as holding A's things: A's ids that B has no equal of, and the text A's rows carry. */
 	needlesA: string[];
+	/** The same for B. */
 	needlesB: string[];
 }
 
@@ -323,13 +303,13 @@ async function seedPerson(
 			{
 				body: `${JSON.stringify({
 					data: {
-						id: "msg_a_2",
+						id: "message_a_2",
 						received_at: "2026-04-02T00:00:00Z",
 						subject: "private to a, second",
 						thread_id: "t_a",
 					},
 					emitted_at: "2026-04-02T00:00:00Z",
-					key: "msg_a_2",
+					key: "message_a_2",
 				})}\n`,
 				headers: { "Content-Type": "application/x-ndjson" },
 				method: "POST",
@@ -485,29 +465,7 @@ async function seedPerson(
 	ids.userCode =
 		(device.body as { user_code?: string } | null)?.user_code ?? "no-code";
 
-	const needles = personNeedles(P, [
-		rsSubscriptionId,
-		sessionId,
-		bearerId,
-		ids.approvalId as string,
-		ids.documentId as string,
-		ids.registeredClientId ?? "no-client",
-		ids.tokenIdPublic ?? "no-token",
-		ids.packageId as string,
-		ids.artifactId as string,
-		ids.receiptId as string,
-		`private rejected line of ${Label}`,
-		`private client of ${Label}`,
-		`private document of ${Label}`,
-		`package of ${Label}`,
-		`private file of ${Label}`,
-		ids.challenge as string,
-		`trace_people_${Label}`,
-		ids.userCode as string,
-		P.pendingConsent.requestUri,
-		P.pendingConsent.userCode,
-	]).filter((needle) => needle.length > 5 && !/^no-/.test(needle));
-	return { bearerId, ids, needles, rsSubscriptionId, sessionId };
+	return { bearerId, ids, rsSubscriptionId, sessionId };
 }
 
 async function seedTargets(
@@ -516,8 +474,16 @@ async function seedTargets(
 	b: Caller,
 ): Promise<Targets> {
 	const forA = await seedPerson(world, a, world.people.A);
-	const forB = await seedPerson(world, b, world.people.B);
-	return { ...forA, needlesA: forA.needles, needlesB: forB.needles };
+	await seedPerson(world, b, world.people.B);
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	const idsA = await collectIds(db, schema, world.people.A.subject);
+	const idsB = await collectIds(db, schema, world.people.B.subject);
+	return {
+		...forA,
+		needlesA: [...idsOnlyIn(idsA.ids, idsB.ids).keys(), "private to a"],
+		needlesB: [...idsOnlyIn(idsB.ids, idsA.ids).keys(), "private to b"],
+	};
 }
 
 interface BuiltRequest {
