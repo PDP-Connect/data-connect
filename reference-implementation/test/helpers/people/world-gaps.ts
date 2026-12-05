@@ -53,6 +53,7 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	manual_import_sets: "written by a manual import (manual-import-set-store.ts); the world imports nothing by hand",
 	oauth_authorization_codes: "written by the authorization-code flow (auth.ts); the world approves grants without a browser round trip",
 	oauth_refresh_tokens: "written when an app exchanges a code for a refresh token (auth.ts)",
+	people_oidc_identities: "written when a person signs in through an external identity provider and links it (stores/people-oidc-store.ts); the world signs people in by password",
 	pairwise_as_instance_authority: "written when an app on a pairwise sector reads (pairwise-as-context.ts); the world's app is not on one",
 	pairwise_as_instance_authority_versions: "written when an app on a pairwise sector reads (pairwise-as-context.ts); the world's app is not on one",
 	pairwise_identity_handles: "written when an app on a pairwise sector reads (pairwise-identity.ts); the world's app is not on one",
@@ -70,6 +71,8 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 
 /** Text columns, in tables A does have rows in, that no row of A's holds a value in. `table.column` -> why. */
 export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
+	"client_event_queue.delivery_claim_id": "set while the delivery worker holds a claim on a queued event; the world's worker is not ticked",
+	"client_event_queue.delivery_claim_until": "set while the delivery worker holds a claim on a queued event; the world's worker is not ticked",
 	"connector_instances.collection_revision_run_id": "set when a collector run commits a collection revision; the world's collector runs nothing",
 	"connector_instances.run_order_run_id": "set when a run-order event is recorded for a run; the world starts no run through the scheduler",
 	"grant_packages.parent_package_id": "set when a package is derived from another package; the world's packages are not",
