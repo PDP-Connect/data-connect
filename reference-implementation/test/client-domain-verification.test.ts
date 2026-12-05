@@ -16,6 +16,8 @@ import {
   verifyClientDomains,
 } from "../server/client-domain-verification.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 
@@ -518,8 +520,11 @@ test("a Postgres dry run is one read-only transaction on the URL exactly as give
   assert.deepEqual(live.pools, [url]);
 });
 
-test("a Postgres dry run's store cannot write", { skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL as string;
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+
+test("a Postgres dry run's store cannot write", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  const url = POSTGRES_URL;
   await initPostgresStorage({ backend: "postgres", databaseUrl: url });
   await closePostgresStorage();
   const opened = openStore({ ...fileArgs(null as never, false), sqlitePath: null }, { PDPP_DATABASE_URL: url });
