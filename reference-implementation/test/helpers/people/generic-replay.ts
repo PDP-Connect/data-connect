@@ -32,6 +32,8 @@ import {
 import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
+import { reconcilePersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import { readShippedManifests } from "../shipped-manifests.ts";
@@ -384,13 +386,6 @@ const earliestOf = (holds: readonly StreamHold[], pick: (hold: StreamHold) => st
 const latestOf = (holds: readonly StreamHold[], pick: (hold: StreamHold) => string | null) =>
 	holds.reduce<string | null>((found, one) => later(found, pick(one)), null);
 
-/**
- * On PostgreSQL the summary routes report no time bounds and no record-time field for anyone: the answer has `null`
- * where SQLite's has the seeded times. That is a gap in the route, not an isolation question; null is pinned, so a
- * time in B's answer, whoever's, is still wrong.
- */
-const summaryTimes = <T>(times: T): T | null => (isPostgresStorageBackend() ? null : times);
-
 /** What a person's dataset projection says about itself when it is up to date: the same for everyone, so pinned too. */
 const PROJECTION_STATE = { last_error: null, rebuild_status: "idle", source_high_watermark: null, stale_since: null, state: "fresh" } as const;
 const METADATA_STATE = { last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" } as const;
@@ -550,23 +545,24 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 			return {
 				blob_bytes: sum(holds, (one) => one.blobBytes),
 				connector_count: perConnector.size,
-				earliest_ingested_at: summaryTimes(earliestOf(records, (one) => one.firstIngested)),
-				earliest_record_time: summaryTimes(earliestOf(records, (one) => one.firstRecordTime)),
-				latest_ingested_at: summaryTimes(latestOf(records, (one) => one.lastIngested)),
-				latest_record_time: summaryTimes(latestOf(records, (one) => one.lastRecordTime)),
+				earliest_ingested_at: earliestOf(records, (one) => one.firstIngested),
+				earliest_record_time: earliestOf(records, (one) => one.firstRecordTime),
+				latest_ingested_at: latestOf(records, (one) => one.lastIngested),
+				latest_record_time: latestOf(records, (one) => one.lastRecordTime),
 				object: "dataset_summary",
 				projection: PROJECTION_STATE,
 				record_changes_json_bytes: sum(holds, (one) => one.historyBytes),
 				record_count: sum(records, (one) => one.recordCount),
 				record_json_bytes: sum(records, (one) => one.recordBytes),
+				record_rejection_payload_bytes: sum(holds, (one) => one.rejectionBytes),
 				stream_count: new Set(records.map((one) => `${one.connectorId}/${one.stream}`)).size,
 				top_connectors: [...perConnector].map(([connector_id, record_count]) => ({
 					connector_id,
 					object: "dataset_connector_summary",
 					record_count,
 				})),
-				// The summary's total leaves out the payloads of rejected rows, which the size and top routes count.
-				total_retained_bytes: sum(holds, (one) => one.recordBytes + one.historyBytes + one.blobBytes),
+				// One definition of retained bytes on every route: records, history, blobs and the payloads of rejected rows.
+				total_retained_bytes: sum(holds, totalBytes),
 			};
 		},
 		seen: (body) => withoutPaths(body, ["projection.computed_at"]),
@@ -584,12 +580,12 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 					const first = list[0] as StreamHold;
 					return {
 						connector_id: first.connectorId,
-						consent_time_field: summaryTimes(consentTimeField(first.connectorId, first.stream)),
+						consent_time_field: consentTimeField(first.connectorId, first.stream),
 						dirty_record_time_bounds: false,
-						earliest_ingested_at: summaryTimes(earliestOf(list, (one) => one.firstIngested)),
-						earliest_record_time: summaryTimes(earliestOf(list, (one) => one.firstRecordTime)),
-						latest_ingested_at: summaryTimes(latestOf(list, (one) => one.lastIngested)),
-						latest_record_time: summaryTimes(latestOf(list, (one) => one.lastRecordTime)),
+						earliest_ingested_at: earliestOf(list, (one) => one.firstIngested),
+						earliest_record_time: earliestOf(list, (one) => one.firstRecordTime),
+						latest_ingested_at: latestOf(list, (one) => one.lastIngested),
+						latest_record_time: latestOf(list, (one) => one.lastRecordTime),
 						record_count: sum(list, (one) => one.recordCount),
 						record_json_bytes: sum(list, (one) => one.recordBytes),
 						stream: first.stream,
@@ -875,6 +871,8 @@ async function seedPerson(
 			},
 		);
 	}
+	// A write leaves the person's stored time bounds to the next refresh; the replay asks its pages once they are settled.
+	await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(P.subject, "owner_session"));
 	const adminPerson = await createPeopleStore().findBySubject(P.subject);
 	const ids: Record<string, string> = {
 		blob_id: P.blobId,

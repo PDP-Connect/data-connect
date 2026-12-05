@@ -224,9 +224,6 @@ import {
   setConnectorSummaryReconcileObservationSink,
 } from "./connector-summary-read-model.ts";
 import { createConnectorSummaryReconcileObservationSink } from "./connector-summary-reconcile-observability.ts";
-import {
-  applyDatasetSummaryBlobDelta,
-} from "./dataset-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "./db.ts";
 import {
   collectDeploymentDiagnostics,
@@ -412,6 +409,7 @@ import {
 } from "./trusted-resource.ts";
 import {
   applyRetainedSizeBlobDelta,
+  markRetainedSizeTopRowsStale,
   listRetainedSizeStreams,
 } from "./retained-size-read-model.ts";
 import {
@@ -4339,16 +4337,13 @@ async function persistContentAddressedBlobWithinFence({
       // call here is an external write that must be refused if the
       // connection was deleted concurrently.
       requireConnectionAdmission: true,
+      // The blob's size is added inside the write's own transaction, so it is never counted twice or lost.
+      applyRetainedSize: true,
       stream,
     });
-    if (stored.binding_inserted) {
-      await applyRetainedSizeBlobDelta({
-        blobBytesDelta: Number(stored.size_bytes || 0),
-        blobCountDelta: 1,
-        connectorId,
-        connectorInstanceId,
-        stream,
-      });
+    // The blob's size, or the mark that says it is missing, committed with the blob.
+    if (stored.retained_size_applied) {
+      await markRetainedSizeTopRowsStale("blob delta changed retained-size ordering");
     }
     return stored;
   }
@@ -4364,7 +4359,7 @@ async function persistContentAddressedBlobWithinFence({
     // transaction as the insert below, mirroring the Postgres arm's
     // in-transaction call.
     assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
-    const insertResult = exec(referenceQueries.blobsInsertBlob, [
+    const blobResult = exec(referenceQueries.blobsInsertBlob, [
       blobId,
       connectorId,
       connectorInstanceId,
@@ -4391,13 +4386,11 @@ async function persistContentAddressedBlobWithinFence({
       stream,
       recordKey,
     ]);
-    if (insertResult.changes > 0) {
-      applyDatasetSummaryBlobDelta({ blobBytesDelta: sizeBytes });
-    }
     if (bindingResult.changes > 0) {
       applyRetainedSizeBlobDelta({
         blobBytesDelta: sizeBytes,
         blobCountDelta: 1,
+        blobOwnedBytesDelta: blobResult.changes > 0 ? sizeBytes : 0,
         connectorId,
         connectorInstanceId,
         stream,
@@ -6168,7 +6161,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // §2.3. Context wires the same substrate functions that previously lived
   // inline here; behaviour is identical.
   const refDatasetContext = {
-    forPerson: (subjectId: string) => personalDatasetReads(subjectId, {
+    forPerson: (scope: PersonScope) => personalDatasetReads(scope, {
       createRequestAbortSignal: (request, message) => createRequestAbortSignal(request as ReqLike, message),
       createRequestConnectorInstanceStore,
     }),

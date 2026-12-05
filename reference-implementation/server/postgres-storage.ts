@@ -131,7 +131,9 @@ let activeDatabaseUrl: string | null = null;
  * single-process deployment. `max_connections` on this instance is 100, so
  * 8 + 3 + 1 is nowhere near the server ceiling; the point is not to conserve
  * connections but to make the interactive lane's supply independent of bulk
- * demand.
+ * demand. A refresh run's deadline cancel (`bounded-pg-statement.ts`) opens a
+ * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
+ * in the process, so the process holds at most 8 + 3 + 1 + 4.
  */
 const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
@@ -1055,15 +1057,29 @@ async function migratePostgresConfigRevisionRejectedStatus(client: PoolClient): 
   }
 }
 
+async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
+  await client.query(`
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS consent_time_field TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS bounds_dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0
+  `);
+}
+
 async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): Promise<void> {
   const existingColumn = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
-        AND table_name = 'retained_size_global'
+        AND table_name = 'retained_size_connection'
         AND column_name = 'record_rejection_payload_bytes'`
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -1090,10 +1106,7 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
     SELECT connector_instance_id, MAX(connector_id), 1
       FROM record_rejections
      GROUP BY connector_instance_id
-    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections)
+    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1
   `);
 }
 
@@ -3910,7 +3923,10 @@ async function bootstrapPostgresSchemaOnce({
         blob_count                BIGINT NOT NULL DEFAULT 0,
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
-        computed_at               TEXT
+        computed_at               TEXT,
+        blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
+        generation                BIGINT NOT NULL DEFAULT 0,
+        initialised               INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_retained_size_connection_connector
         ON retained_size_connection(connector_id);
@@ -3929,6 +3945,13 @@ async function bootstrapPostgresSchemaOnce({
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
+        earliest_ingested_at      TEXT,
+        latest_ingested_at        TEXT,
+        earliest_record_time      TEXT,
+        latest_record_time        TEXT,
+        consent_time_field        TEXT,
+        bounds_dirty              INTEGER NOT NULL DEFAULT 1,
+        generation                BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -4448,6 +4471,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresRecordRejectionBytePayload(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(client);
+    await migratePostgresRetainedSizeStoredFigureColumns(client);
     await migratePostgresSpineSourceColumns(client);
     await migratePostgresDeviceExporterColumns(client);
     await migratePostgresManifestWriteViolations(client);

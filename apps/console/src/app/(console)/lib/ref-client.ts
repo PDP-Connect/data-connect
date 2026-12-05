@@ -2124,11 +2124,9 @@ export async function getDatasetSummary(): Promise<DatasetSummary> {
 /**
  * Force a synchronous rebuild of the dataset-summary projection via the
  * existing owner-authenticated `POST /_ref/dataset/summary/rebuild` route.
- * This is the owner recovery path for a projection auto-heal has given up
- * on (`failed` after exhausting its bounded consecutive-failure cap in
- * `dataset-summary-read-model.ts`) — it calls the same bounded-retry
- * rebuild directly, independent of the read path's own cooldown/cap, so an
- * owner is never blocked from trying again immediately.
+ * This is the owner recovery path for a projection the read path's retained-size
+ * auto-reconcile has not repaired — it rebuilds directly, independent of the
+ * read path's own cooldown, so an owner is never blocked from trying again.
  */
 export async function rebuildDatasetSummary(): Promise<DatasetSummary> {
   return (await refFetch("/_ref/dataset/summary/rebuild", undefined, {
