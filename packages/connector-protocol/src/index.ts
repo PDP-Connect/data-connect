@@ -104,4 +104,13 @@ export {
   type TimeRange,
 } from "./scope-filters.ts";
 
-export { type FeedRole, type FeedStream, parseFeedRole, streamFeedRole } from "./stream-display.ts";
+export {
+  type BelongsTo,
+  type ChildTitleSource,
+  type FeedRole,
+  type FeedStream,
+  parseFeedRole,
+  streamBelongsTo,
+  streamFeedRole,
+  streamTitleFromChild,
+} from "./stream-display.ts";

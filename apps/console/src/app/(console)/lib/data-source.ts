@@ -210,11 +210,16 @@ export interface DashboardDataSource {
     connectorId: string,
     stream: string,
     opts?: {
+      connectionId?: string | null;
       connectorInstanceId?: string | null;
       cursor?: string;
       count?: "estimated" | "exact" | "none";
+      /** Exact-match field filters, sent as `filter[field]=value`. */
+      filter?: Record<string, string>;
       limit?: number;
       order?: "asc" | "desc";
+      /** Sort by this field (the stream's declared cursor field), ascending. */
+      sort?: string;
       window?: "exact" | "none";
     }
   ) => Promise<RecordsPage>;
