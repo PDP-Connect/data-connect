@@ -11,6 +11,7 @@
  * and are read and written through `owner-password-verifier-store.ts`.
  */
 
+import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
@@ -357,6 +358,9 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 }
 
 async function endPersonAccess(tx: FenceTransaction, person: PersonRecord, now: number): Promise<void> {
+	// Every writer of this person's refresh rows and tokens holds the person's key shared (`server/access-keys.ts`), so
+	// with it exclusive none runs while the person's access ends, and none can start one that is missed.
+	await lockPersonAccessExclusive((sql, params) => tx.query(sql, params), person.subjectId);
 	for (const [sql, params] of accessEndOperations(person, now)) await tx.exec(sql, params);
 }
 
