@@ -4,14 +4,23 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import referencePackage from "../package.json" with { type: "json" };
+import receiptSchema from "../test/seam-spike/pr89-receipt.schema.json" with { type: "json" };
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export const CASE_OUTPUT_SCHEMA = "pdpp.pr89.case-output.v1";
 export const CASE_EVIDENCE_SCHEMA = "pdpp.pr89.case-evidence.v1";
 export const RECEIPT_SCHEMA = "pdpp.pr89.receipt.v2";
-export const RECEIPT_COMMAND = "pnpm --filter pdpp-reference-implementation test:seam:pr89 -- --backend postgresql";
+export const RECEIPT_COMMAND = receiptSchema.properties.command.const;
 export const FIXED_CLOCK = "2026-08-11T12:00:00Z";
+
+const REPORTER_PATH = "reference-implementation/scripts/test-accounting/node-reporter.ts";
+const referenceContract = referencePackage.dependencies["@pdpp/reference-contract"];
+if (!referenceContract.startsWith("file:./vendor/")) {
+  throw new Error("PR89 receipts require a checked-in reference contract archive");
+}
+const REFERENCE_CONTRACT_ARCHIVE = `reference-implementation/${referenceContract.slice("file:./".length)}`;
 
 export type CaseOracle =
   | "authorization_state.unsupported_legacy_shape"
@@ -72,7 +81,7 @@ export const CASE_DEFINITIONS = {
     ],
     implementationInputPaths: [
       "reference-implementation/server/source-approved-authorization.ts",
-      "packages/reference-contract/src/public/source.ts",
+      REFERENCE_CONTRACT_ARCHIVE,
       "reference-implementation/server/core-source-authorization.ts",
       "reference-implementation/server/source-declaration.ts",
     ],
@@ -99,7 +108,7 @@ export const CASE_DEFINITIONS = {
       "reference-implementation/test/seam-spike/fixtures/pr89/rar-request.json",
     ],
     implementationInputPaths: [
-      "packages/reference-contract/src/public/source.ts",
+      REFERENCE_CONTRACT_ARCHIVE,
       "reference-implementation/operations/as-consent-decision/index.ts",
       "reference-implementation/server/auth.ts",
       "reference-implementation/server/source-approved-authorization.ts",
@@ -391,6 +400,18 @@ export const CASE_DEFINITIONS = {
 
 export type CaseId = keyof typeof CASE_DEFINITIONS;
 
+export function caseCommand(caseId: CaseId): string[] {
+  return [
+    "node",
+    "--test",
+    "--import",
+    "tsx",
+    "--test-reporter",
+    `./${REPORTER_PATH}`,
+    CASE_DEFINITIONS[caseId].testFile,
+  ];
+}
+
 export const CASE_IDS = Object.keys(CASE_DEFINITIONS).sort() as CaseId[];
 export const CASE_EXECUTION_ORDER: readonly CaseId[] = [
   "case-5",
@@ -422,20 +443,16 @@ export const RECEIPT_DECISION_CASES = {
 } as const satisfies Record<string, readonly CaseId[]>;
 
 export const RECEIPT_STATIC_PATHS = [
-  ".github/workflows/pr89-seam-receipt.yml",
-  "design-notes/seam-spike/corpus.md",
-  "openspec/changes/harden-pdpp-authorization-and-0-1-migration/design.md",
-  "openspec/changes/harden-pdpp-authorization-and-0-1-migration/proposal.md",
-  "openspec/changes/harden-pdpp-authorization-and-0-1-migration/specs/pdpp-authorization-hardening/spec.md",
-  "openspec/changes/harden-pdpp-authorization-and-0-1-migration/tasks.md",
+  ".github/workflows/reference-implementation-postgres.yml",
+  "package-lock.json",
   "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
   "reference-implementation/package.json",
   "reference-implementation/scripts/check-pr89-seam-receipt.test.ts",
   "reference-implementation/scripts/check-pr89-seam-receipt.ts",
   "reference-implementation/scripts/pr89-seam-evidence-contract.ts",
   "reference-implementation/scripts/run-pr89-seam.ts",
+  "reference-implementation/scripts/test-postgres-private.sh",
+  "reference-implementation/scripts/test-sandboxed.sh",
   "reference-implementation/test/seam-spike/pr89-case-output.ts",
   "reference-implementation/test/seam-spike/pr89-case-5-lifecycle.test.ts",
   "reference-implementation/test/seam-spike/artifacts/.gitignore",
@@ -444,9 +461,8 @@ export const RECEIPT_STATIC_PATHS = [
   "reference-implementation/test/as-oauth-token-cache-headers.test.ts",
   "reference-implementation/test/batch-consent-per-source-gate.test.ts",
   "reference-implementation/test/security-consent-token-handoff.test.ts",
-  "scripts/test-accounting/node-reporter.ts",
-  "scripts/test-accounting/receipt.ts",
-  "test-accounting.manifest.json",
+  REPORTER_PATH,
+  "reference-implementation/scripts/test-accounting/receipt.ts",
 ] as const;
 
 function compareStrings(left: string, right: string): number {

@@ -37,9 +37,7 @@ permissions:
   contents: read
 
 jobs:
-  # Schedule, manual and push runs always run the lane. A PR runs it when its base
-  # is `integration` or a design/set1-on-integration-* branch, or when it changes
-  # the lane's files.
+  # scripts/ci/postgres-lane-gate.sh decides; its test runs first.
   gate:
     name: decide whether the postgres lane runs
     runs-on: ubuntu-24.04
@@ -60,16 +58,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          run=false
-          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == integration || "${BASE_REF}" == design/set1-on-integration-* ]]; then
-            run=true
-          else
+          bash scripts/ci/postgres-lane-gate-test.sh
+          changes=""
+          if [[ "${EVENT}" == pull_request ]]; then
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/(test-(postgres-private|sandboxed)\.sh|run-tests(-discovery|-shard)?\.ts|verify-test-shards(\.test)?\.ts|shard-timings/postgres\.json|test-accounting/)|scripts/(test-sandbox/|console-custom-distdir-proof\.mjs|test-scratch/console-build-output\.mjs|reachability/disk-floor\.mjs)|e2e/harness(-safety)?\.mjs|apps/console/(next\.config\.mjs|package\.json)|package-lock\.json|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
-              run=true
-            fi
           fi
-          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" <<<"$changes" >> "$GITHUB_OUTPUT"
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
   # list (scripts/run-tests-shard.ts), each on its own runner with its own
@@ -200,10 +194,28 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres-test-shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
           overwrite: true
+          path: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 1
+
+      - name: Verify the PR89 PostgreSQL receipt
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+        run: npm run test:seam:pr89 -- --backend postgresql
+
+      - name: Upload verified PR89 receipt
+        if: matrix.shard == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-pr89-receipt
+          overwrite: true
+          path: reference-implementation/test/seam-spike/artifacts/pr89-receipt.json
+          if-no-files-found: error
+          retention-days: 3
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL
@@ -222,8 +234,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres-count-${{ matrix.shard }}
-          path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
           overwrite: true
+          path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
           if-no-files-found: warn
           retention-days: 1
 

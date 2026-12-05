@@ -6,12 +6,17 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+import receiptSchema from "../test/seam-spike/pr89-receipt.schema.json" with { type: "json" };
 
 import {
   buildReceipt,
   fileSetDigest,
   generateReceipt,
   parseCaseOutput,
+  REPOSITORY_ROOT,
+  receiptInputPaths,
   verifyReceipt,
 } from "./check-pr89-seam-receipt.ts";
 import {
@@ -20,12 +25,11 @@ import {
   CASE_IDS,
   CASE_OUTPUT_SCHEMA,
   type CaseEvidence,
-  type CaseId,
   canonicalJson,
+  caseCommand,
   digest,
   exactSortedValues,
   type Json,
-  RECEIPT_STATIC_PATHS,
 } from "./pr89-seam-evidence-contract.ts";
 
 const MISSING_EVIDENCE = /case-4 evidence is missing/;
@@ -39,18 +43,6 @@ async function writeRepositoryFile(root: string, path: string): Promise<void> {
   await writeFile(absolute, `${path}\n`, "utf8");
 }
 
-function caseCommand(caseId: CaseId): string[] {
-  return [
-    "node",
-    "--test",
-    "--import",
-    "tsx",
-    "--test-reporter",
-    "scripts/test-accounting/node-reporter.ts",
-    CASE_DEFINITIONS[caseId].testFile,
-  ];
-}
-
 async function createEvidenceWorkspace(): Promise<{
   evidenceRoot: string;
   receiptPath: string;
@@ -59,18 +51,7 @@ async function createEvidenceWorkspace(): Promise<{
   const repositoryRoot = await mkdtemp(join(tmpdir(), "pr89-receipt-"));
   const evidenceRoot = resolve(repositoryRoot, "generated/evidence");
   const receiptPath = resolve(repositoryRoot, "generated/pr89-receipt.json");
-  const sourcePaths = new Set<string>(RECEIPT_STATIC_PATHS);
-  for (const caseId of CASE_IDS) {
-    const definition = CASE_DEFINITIONS[caseId];
-    sourcePaths.add(definition.testFile);
-    for (const path of definition.fixturePaths) {
-      sourcePaths.add(path);
-    }
-    for (const path of definition.implementationInputPaths) {
-      sourcePaths.add(path);
-    }
-  }
-  await Promise.all([...sourcePaths].map((path) => writeRepositoryFile(repositoryRoot, path)));
+  await Promise.all(receiptInputPaths().map((path) => writeRepositoryFile(repositoryRoot, path)));
   await mkdir(evidenceRoot, { recursive: true });
   await Promise.all(
     CASE_IDS.map(async (caseId) => {
@@ -117,12 +98,18 @@ async function createEvidenceWorkspace(): Promise<{
   return { evidenceRoot, receiptPath, repositoryRoot };
 }
 
+test("the checked-in DataConnect tree contains every receipt input", async () => {
+  await assert.doesNotReject(() => fileSetDigest(REPOSITORY_ROOT, receiptInputPaths()));
+});
+
 test("receipt is generated only from complete executed case evidence", async () => {
   const workspace = await createEvidenceWorkspace();
   await generateReceipt(workspace);
   await verifyReceipt(workspace);
   const receipt = await buildReceipt(workspace);
   assert.equal(receipt.schema, "pdpp.pr89.receipt.v2");
+  const validateReceipt = new Ajv2020().compile(receiptSchema);
+  assert.ok(validateReceipt(receipt), JSON.stringify(validateReceipt.errors));
   assert.deepEqual(Object.keys(receipt.cases), CASE_IDS);
   assert.equal(receipt.assertions.postgresql_races, true);
   assert.equal(receipt.assertions.legacy_refresh_state_rejected, true);
