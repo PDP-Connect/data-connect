@@ -6,7 +6,7 @@
 // the returned surface id opaque.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(test)]
@@ -39,6 +39,12 @@ const NO_USABLE_SANDBOX_SIGNATURE: &str = "No usable sandbox!";
 pub(crate) const BROWSER_SANDBOX_UNAVAILABLE: &str = "browser_sandbox_unavailable";
 const SURFACE_START_FAILED: &str = "surface_start_failed";
 const BROWSER_PROFILE_IN_USE: &str = "browser_profile_in_use";
+/// The run was released, so the host refuses to start a browser for it again.
+const RUN_RELEASED: &str = "run_released";
+/// How many released run ids the host remembers. A late start arrives within
+/// seconds of its release, so older ids are forgotten instead of growing for
+/// as long as the app runs.
+const RELEASED_RUNS_CAPACITY: usize = 1024;
 const BROWSER_PROFILE_IN_USE_MESSAGE: &str =
     "A DataConnect browser window for this account is still open. Close it and try again.";
 
@@ -93,6 +99,13 @@ impl BrowserLaunchError {
         }
     }
 
+    fn run_released() -> Self {
+        Self {
+            code: RUN_RELEASED,
+            message: "Run id has already been released".into(),
+        }
+    }
+
     fn profile_in_use() -> Self {
         Self {
             code: BROWSER_PROFILE_IN_USE,
@@ -123,6 +136,32 @@ pub(crate) fn sandbox_unavailable_message() -> String {
      DataConnect uses the first of /usr/bin/google-chrome, \
      /usr/bin/google-chrome-stable, /usr/bin/chromium or /usr/bin/chromium-browser."
         .into()
+}
+
+/// The most recently released run ids, oldest first, bounded by
+/// `RELEASED_RUNS_CAPACITY`.
+#[derive(Default)]
+struct ReleasedRuns {
+    order: VecDeque<String>,
+    ids: HashSet<String>,
+}
+
+impl ReleasedRuns {
+    fn insert(&mut self, run_id: String) {
+        if !self.ids.insert(run_id.clone()) {
+            return;
+        }
+        self.order.push_back(run_id);
+        while self.order.len() > RELEASED_RUNS_CAPACITY {
+            if let Some(oldest) = self.order.pop_front() {
+                self.ids.remove(&oldest);
+            }
+        }
+    }
+
+    fn contains(&self, run_id: &str) -> bool {
+        self.ids.contains(run_id)
+    }
 }
 
 struct BrowserSurfaceLease {
@@ -157,7 +196,7 @@ struct HostState {
     #[cfg(test)]
     fail_termination: AtomicBool,
     /// Prevent a late POST from recreating a lease after its run was released.
-    cancelled_runs: Mutex<HashSet<String>>,
+    cancelled_runs: Mutex<ReleasedRuns>,
     closed: AtomicBool,
 }
 
@@ -175,7 +214,7 @@ impl HostState {
             browsers: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fail_termination: AtomicBool::new(false),
-            cancelled_runs: Mutex::new(HashSet::new()),
+            cancelled_runs: Mutex::new(ReleasedRuns::default()),
             closed: AtomicBool::new(false),
         }
     }
@@ -201,7 +240,7 @@ impl HostState {
             .map_err(|_| "Browser surface lease state is unavailable".to_string())?
             .contains(&request.run_id)
         {
-            return Err("Run id has already been released".into());
+            return Err(BrowserLaunchError::run_released());
         }
         // Failed launches own the profile even though no surface was returned.
         // Retry their cleanup before either idempotent reuse or a fresh launch.
@@ -2022,10 +2061,27 @@ wait "$server_pid"
         assert_eq!(b_while_failing.status, 500, "run B is refused while the browser cannot be terminated");
         assert_eq!(b_body["error"], BROWSER_PROFILE_IN_USE);
         assert_eq!(late_a.status, 500, "a delayed acquire for A is refused after teardown became possible");
+        assert_eq!(late_a_body["error"], RUN_RELEASED);
         assert_eq!(late_a_body["message"], "Run id has already been released");
         assert_eq!(leases_after_late_a, 1, "no lease was added for the stopped run");
         assert_eq!(browsers_after_late_a, 1, "no browser was spawned for the stopped run");
         assert_ne!(surface_b, surface_id);
+    }
+
+    #[test]
+    fn the_released_run_list_forgets_the_oldest_ids_past_its_capacity() {
+        let mut released = ReleasedRuns::default();
+        for index in 0..RELEASED_RUNS_CAPACITY + 10 {
+            released.insert(format!("run-{index}"));
+        }
+        released.insert("run-1033".into());
+
+        assert_eq!(released.order.len(), RELEASED_RUNS_CAPACITY);
+        assert_eq!(released.ids.len(), RELEASED_RUNS_CAPACITY);
+        assert!(!released.contains("run-0"), "the oldest id was forgotten");
+        assert!(!released.contains("run-9"), "the ten oldest ids were forgotten");
+        assert!(released.contains("run-10"), "the oldest id kept is still fenced");
+        assert!(released.contains("run-1033"), "the newest id is fenced");
     }
 
     #[test]
@@ -2056,7 +2112,9 @@ wait "$server_pid"
         let tracked = host.state.browsers.lock().expect("browsers").len();
         host.shutdown();
 
-        assert_eq!(fenced.expect_err("a released run is refused").message, "Run id has already been released");
+        let fenced = fenced.expect_err("a released run is refused");
+        assert_eq!(fenced.code, RUN_RELEASED);
+        assert_eq!(fenced.message, "Run id has already been released");
         assert!(repeat.is_ok(), "the same run and request returns the same surface");
         assert_eq!(
             different.expect_err("a different request for the same run is refused").message,
