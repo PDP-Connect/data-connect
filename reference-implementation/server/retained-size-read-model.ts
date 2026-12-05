@@ -2224,9 +2224,10 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
 }
 
 /**
- * A seeding statement the server cancelled (SQLSTATE 57014) that the run took for reaching its own deadline: a quiet stop.
- * PostgreSQL gives the same SQLSTATE for a statement timeout and for an explicit cancel, so the server's own message and
- * the bound that was armed travel with it, and an ambiguous stop is visible in the result instead of silent.
+ * A seeding statement the run's own deadline ended: a quiet stop. It is one only when the server says the statement
+ * timeout did it and the timeout armed was the run's deadline (`endedByDeadline`); PostgreSQL gives an administrator's
+ * `pg_cancel_backend` the same SQLSTATE (57014), and that is a failure the caller sees. The server's own message and
+ * the bound that was armed are kept so the stop can be read back from the result.
  */
 export interface SeedStop {
   /** Which bound the statement was armed with: the run's deadline, or the configured limit. */
@@ -2242,7 +2243,7 @@ export interface SeedStop {
 export interface ReconcileResult {
   connections: number;
   residual?: number;
-  /** Every 57014 stop a seeding pass took for its deadline, with the server's reason. Absent when there were none. */
+  /** Every stop a seeding pass took for its deadline, with the server's own message. Absent when there were none. */
   stops?: SeedStop[];
   streams: number;
 }
@@ -2298,9 +2299,16 @@ export class SeedDeferrals {
 
   private readonly capPerPerson: number;
 
-  /** `capPerPerson`: how many streams one person may have deferred; past it the oldest entry goes, one at a time. */
-  constructor(capPerPerson = 1000) {
+  private readonly capPeople: number;
+
+  /**
+   * `capPerPerson`: how many streams one person may have deferred; past it the oldest entry goes, one at a time.
+   * `capPeople`: how many people may hold entries; past it the person who deferred longest ago goes, so a person who
+   * has left, with a stream that was never seeded, does not stay in memory.
+   */
+  constructor(capPerPerson = 1000, capPeople = 1000) {
     this.capPerPerson = capPerPerson;
+    this.capPeople = capPeople;
   }
 
   defer(personId: string, key: string): void {
@@ -2311,7 +2319,11 @@ export class SeedDeferrals {
     while (mine.size > this.capPerPerson) {
       mine.delete(mine.keys().next().value as string);
     }
+    this.byPerson.delete(personId); // and the person last, for the same reason
     this.byPerson.set(personId, mine);
+    while (this.byPerson.size > this.capPeople) {
+      this.byPerson.delete(this.byPerson.keys().next().value as string);
+    }
   }
 
   count(personId: string, key: string): number {

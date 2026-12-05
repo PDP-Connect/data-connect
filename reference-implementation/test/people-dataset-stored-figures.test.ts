@@ -838,13 +838,13 @@ eachBackend("a stream whose write the run's time cancels is put behind the other
   }
 });
 
-eachBackend("a quiet stop at the deadline is reported with the server's reason, so a timeout and an administrator's cancel can be told apart", async () => {
+eachBackend("only a stop the server says the run's own timeout caused is quiet; an administrator's cancel at the same moment fails the run", async () => {
   if (!isPostgresStorageBackend()) {
     return; // SQLite cannot cancel a statement.
   }
   const scope = ownerScope(OWNER);
   await coldWithThreeStreams("cin_reason");
-  const stopOfRun = async (cancelledAtFraction?: number) => {
+  const run = async (cancelledAtFraction?: number) => {
     const hung = await hangWritesOfStream("stream_b", cancelledAtFraction);
     try {
       return await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 1500, units: 10 }) });
@@ -852,20 +852,18 @@ eachBackend("a quiet stop at the deadline is reported with the server's reason, 
       await hung.release();
     }
   };
-  // The same stuck write, twice. The first ends when the run's deadline cancels it. The second is cancelled by an
-  // administrator at 95% of the bound it had. Both are SQLSTATE 57014; the result tells them apart by the server's message.
-  const byTimeout = await stopOfRun();
-  const byCancel = await stopOfRun(0.95);
-  for (const result of [byTimeout, byCancel]) {
-    assert.ok(result.residual, "a stop leaves the connection cold, as before");
-    assert.equal(result.stops?.length, 1, "every 57014 stop is in the result, not only the failures");
-    assert.equal(result.stops?.[0]?.armedBy, "deadline");
-    assert.equal(result.stops?.[0]?.phase, "statement");
-    assert.equal(typeof result.stops?.[0]?.ranMs, "number");
-    assert.ok((result.stops?.[0]?.boundMs ?? 0) > 0);
-  }
-  assert.match(byTimeout.stops?.[0]?.message ?? "", /statement timeout/u, "the timeout says it was a timeout");
-  assert.match(byCancel.stops?.[0]?.message ?? "", /user request/u, "the administrator's cancel says it was a cancel");
+  // The same stuck write, twice. The first ends when the run's deadline cancels it: a quiet stop, with the server's
+  // message in the result. The second is cancelled, as pg_cancel_backend would, at 95% of the bound it had: the same
+  // SQLSTATE (57014) at about the same time, but the server says "user request", so the run fails with it.
+  const byTimeout = await run();
+  assert.ok(byTimeout.residual, "the stop leaves the connection cold");
+  assert.equal(byTimeout.stops?.length, 1);
+  assert.equal(byTimeout.stops?.[0]?.armedBy, "deadline");
+  assert.equal(byTimeout.stops?.[0]?.phase, "statement");
+  assert.ok((byTimeout.stops?.[0]?.boundMs ?? 0) > 0);
+  assert.match(byTimeout.stops?.[0]?.message ?? "", /due to statement timeout/u);
+  await assert.rejects(run(0.95), /due to user request/u, "an administrator's cancel is a failure the caller sees, however late it lands");
+  assert.deepEqual(await seededStreamsOf("cin_reason"), ["stream_a", "stream_c"], "the streams that were not cancelled are still seeded");
 });
 
 eachBackend("deferrals are kept per person and evicted one at a time, so one person cannot reset another's order", async () => {
@@ -883,6 +881,25 @@ eachBackend("deferrals are kept per person and evicted one at a time, so one per
   deferrals.settle("person_a", "cin_1\u0000slow");
   assert.equal(deferrals.count("person_a", "cin_1\u0000slow"), 0, "a seeded stream leaves");
   assert.equal(deferrals.size("person_a"), 0, "a person with none left holds no room");
+});
+
+eachBackend("deferrals of people who have not deferred for longest are dropped past a cap, so a person who left does not stay in memory", async () => {
+  const deferrals = new SeedDeferrals(10, 3);
+  for (const person of ["p1", "p2", "p3"]) {
+    deferrals.defer(person, "cin\u0000slow");
+  }
+  deferrals.defer("p1", "cin\u0000slow"); // p1 deferred again: p2 is now the one longest ago
+  deferrals.defer("p4", "cin\u0000slow");
+  assert.equal(deferrals.count("p2", "cin\u0000slow"), 0, "the person who deferred longest ago was dropped");
+  for (const person of ["p1", "p3", "p4"]) {
+    assert.ok(deferrals.count(person, "cin\u0000slow") >= 1, `${person} kept`);
+  }
+  assert.equal(deferrals.count("p1", "cin\u0000slow"), 2, "a person who keeps deferring keeps their count");
+  for (let person = 5; person < 50; person += 1) {
+    deferrals.defer(`p${person}`, "k");
+  }
+  const held = ["p1", "p3", "p4", ...Array.from({ length: 45 }, (_, i) => `p${i + 5}`)].filter((person) => deferrals.size(person) > 0);
+  assert.equal(held.length, 3, "never more people than the cap");
 });
 
 eachBackend("a stream whose write is cancelled by the configured limit is an error the run reports, and the other streams are still seeded", async () => {

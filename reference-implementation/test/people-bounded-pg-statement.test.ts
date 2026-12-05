@@ -16,7 +16,13 @@ import { type BoundedPool, boundedPostgresStatement, endedByDeadline } from "../
 type Step = "begin" | "set" | "statement" | "commit" | "rollback";
 
 /** A pool whose connection hangs at `hangAt`, and that records what was done to it. */
-function fakePool(options: { hangAt?: Step | "acquire"; failAt?: Step; lateAcquire?: boolean; cancelStatementAfterMs?: number }) {
+function fakePool(options: {
+  hangAt?: Step | "acquire";
+  failAt?: Step;
+  lateAcquire?: boolean;
+  cancelStatementAfterMs?: number;
+  cancelMessage?: string;
+}) {
   const events: string[] = [];
   const pending: (() => void)[] = [];
   const client = {
@@ -38,7 +44,7 @@ function fakePool(options: { hangAt?: Step | "acquire"; failAt?: Step; lateAcqui
       if (options.cancelStatementAfterMs !== undefined && step === "statement") {
         // The server cancelling the statement: SQLSTATE 57014, after the time it ran.
         await new Promise((resolve) => setTimeout(resolve, options.cancelStatementAfterMs));
-        throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+        throw Object.assign(new Error(options.cancelMessage ?? "canceling statement due to statement timeout"), { code: "57014" });
       }
       if (options.failAt === step) {
         throw new Error(`${step} failed`);
@@ -137,6 +143,20 @@ test("only a cancellation that the run's own deadline armed, and that ran to it,
   assert.equal(await outcome("configured", 110), false, "a configured limit that lands at the same moment is a failure, not a stop");
   assert.equal(await outcome(undefined, 110), false, "a caller that does not say what set the limit gets no stop");
   assert.equal(await outcome("deadline", 5), false, "another cancellation with the same SQLSTATE, long before the deadline, is not the deadline");
+});
+
+test("a cancel the server words as a user request is never a deadline stop, however late it lands", async () => {
+  const outcome = async (cancelMessage: string, cancelAfterMs: number) => {
+    const { pool } = fakePool({ cancelMessage, cancelStatementAfterMs: cancelAfterMs });
+    return await boundedPostgresStatement(pool, "SELECT 1", [], { limitedBy: "deadline", phaseTimeoutMs: 2000, statementTimeoutMs: 100 }).then(
+      () => assert.fail("the statement was cancelled"),
+      (error: unknown) => endedByDeadline(error)
+    );
+  };
+  assert.equal(await outcome("canceling statement due to statement timeout", 110), true, "the server says the timeout did it");
+  assert.equal(await outcome("canceling statement due to user request", 110), false, "pg_cancel_backend at the deadline: same SQLSTATE, not ours");
+  assert.equal(await outcome("canceling statement due to user request", 95), false, "and at 95% of the bound");
+  assert.equal(await outcome("the connection was reset", 110), false, "a message that does not say it is not shown to be ours");
 });
 
 test("a phase limit is never a deadline stop, whichever bound set the statement's limit", async () => {

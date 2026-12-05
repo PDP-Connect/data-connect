@@ -57,10 +57,16 @@ const timeoutOrigins = new WeakMap<object, TimeoutOrigin>();
 /** How much of its limit a cancelled statement must have used to count as having reached it. */
 const REACHED_LIMIT_SHARE = 0.9;
 
+/** The server's own words for a statement the statement timeout ended; an explicit cancel says "due to user request". */
+const SERVER_TIMEOUT_MESSAGE = /due to statement timeout/u;
+
 /**
- * True only when the server cancelled the statement itself (SQLSTATE 57014), the statement's limit was the run's
- * deadline, and it ran for about that limit. A configured limit, a phase limit (acquire, BEGIN, COMMIT, or a
- * server that did not answer the cancel) and a cancellation that arrives early for another reason are not.
+ * True only for a stop that can be shown to be ours: the server says the statement timeout ended it (SQLSTATE 57014
+ * and its own "due to statement timeout"), the timeout armed was the run's deadline, and the statement ran for about
+ * that long. SQLSTATE 57014 alone proves nothing: an administrator's `pg_cancel_backend` gives it too, with "due to
+ * user request", whenever it lands. That, a configured limit, a phase limit (acquire, BEGIN, COMMIT, or a server that
+ * did not answer the cancel) and a cancellation that arrives early are failures the caller sees. A server that words
+ * its messages in another language is never told apart this way, so its stops are failures too: the safe side.
  */
 export function endedByDeadline(error: unknown): boolean {
   if (typeof error !== "object" || error === null) {
@@ -71,6 +77,7 @@ export function endedByDeadline(error: unknown): boolean {
     origin?.limitedBy === "deadline" &&
     origin.phase === "statement" &&
     (error as { code?: unknown }).code === "57014" &&
+    SERVER_TIMEOUT_MESSAGE.test(String((error as { message?: unknown }).message)) &&
     origin.ranMs >= origin.boundMs * REACHED_LIMIT_SHARE
   );
 }
