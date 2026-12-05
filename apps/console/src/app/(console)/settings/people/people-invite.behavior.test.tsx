@@ -231,3 +231,28 @@ test("the invitation dialog dims the page even though the page shell is a dialog
     dom.window.close();
   }
 });
+
+test("over plain http, where crypto.randomUUID does not exist, an invitation is still made with a key the server accepts", async () => {
+  creates.length = 0;
+  createAnswer = unconfirmed;
+  const original = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+  Object.defineProperty(globalThis.crypto, "randomUUID", { configurable: true, value: undefined });
+  const { dom, root } = await open(true);
+  try {
+    await typeName("Alex Rivera");
+    await submit();
+    assert.equal(creates.length, 1, "the create was sent");
+    const key = creates[0]!.key;
+    // The server takes 32 to 64 characters (server/owner-people-routes.ts); the key is 128 random bits.
+    assert.match(key, /^attempt-[0-9a-f]{32}$/);
+    assert.ok(key.length >= 32 && key.length <= 64);
+    await typeName("Bea Chen");
+    await submit();
+    assert.notEqual(creates[1]?.key, key, "another name is another attempt");
+  } finally {
+    if (original) Object.defineProperty(globalThis.crypto, "randomUUID", original);
+    else Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+    await React.act(async () => root.unmount());
+    dom.window.close();
+  }
+});

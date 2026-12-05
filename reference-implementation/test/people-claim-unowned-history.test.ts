@@ -98,6 +98,44 @@ test("once inviting was allowed, the claim is refused", async () => {
 	}
 });
 
+test("an app registration whose document holds data that is not an object is left as it is, and the check says so", async () => {
+	const [grant] = await rows<{ client_id: string }>("SELECT client_id FROM grants LIMIT 1");
+	assert.ok(grant, "set-up: the install has an app");
+	const document = () =>
+		rows<{ doc: string }>(`SELECT CAST(metadata_json AS TEXT) AS doc FROM oauth_clients WHERE client_id = '${grant.client_id}'`).then(
+			(found) => found[0]?.doc,
+		);
+	// Invalid JSON cannot be stored in a PostgreSQL JSONB column; SQLite keeps whatever text it is given.
+	const kinds: Array<[string, string]> = [
+		["an array", '["keep", "me"]'],
+		["a string", '"keep me"'],
+		["a number", "42"],
+		...(isPostgresStorageBackend() ? [] : ([["text that is not JSON", "keep me, not json"]] as Array<[string, string]>)),
+	];
+	await addStrayDocument("doc_beside");
+	try {
+		for (const [what, text] of kinds) {
+			const stored = isPostgresStorageBackend() ? `'${text.replace(/'/g, "''")}'::jsonb` : `'${text.replace(/'/g, "''")}'`;
+			if (isPostgresStorageBackend() && what === "text that is not JSON") continue;
+			await change(`UPDATE oauth_clients SET registration_mode = 'dynamic', metadata_json = ${stored} WHERE client_id = '${grant.client_id}'`);
+			const before = await document();
+			const checked = await post("/owner/people/first-invite", { signInName: "ada" });
+			assert.equal(checked.status, 200, `${what}: the check runs`);
+			assert.equal(checked.body.invitingAllowed, false, `${what}: it is not the admin's, so the check fails`);
+			assert.ok(checked.body.ownership.unowned["app registrations"] >= 1, `${what}: the check names it`);
+			assert.equal(checked.body.ownership.claimable, 1, `${what}: only the stray document can be claimed`);
+			const claimed = await post("/owner/people/claim-unowned");
+			assert.equal(claimed.status, 200, `${what}: the claim goes through`);
+			assert.equal(claimed.body.claimed, 1, `${what}: and takes only what it can`);
+			assert.equal(claimed.body.invitingAllowed, false);
+			assert.equal(await document(), before, `${what}: its content is untouched`);
+			await change("UPDATE cimd_client_documents SET owner_subject_id = NULL WHERE document_id = 'doc_beside'");
+		}
+	} finally {
+		await change("DELETE FROM cimd_client_documents WHERE document_id = 'doc_beside'");
+	}
+});
+
 test("an app registration whose document is JSON null is claimed, and the check then passes", async () => {
 	const [grant] = await rows<{ client_id: string }>("SELECT client_id FROM grants LIMIT 1");
 	assert.ok(grant, "set-up: the install has an app");

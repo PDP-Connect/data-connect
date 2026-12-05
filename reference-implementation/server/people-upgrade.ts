@@ -48,6 +48,12 @@ interface Root {
 	 * the check fails closed on NULL.
 	 */
 	readonly ownerlessOk?: string | { readonly pg: string; readonly sqlite: string };
+	/**
+	 * Only for a root whose owner sits inside a document: the rows "Make them mine" can write an owner into.
+	 * A row this does not cover (a document that is not an object, or is not valid JSON) still counts as
+	 * unowned, so the check fails and says so, but it is never rewritten: its content is not ours to replace.
+	 */
+	readonly claimableShape?: { readonly pg: string; readonly sqlite: string };
 }
 
 /** The app a pending consent names; it is kept inside the request JSON, not in a column. */
@@ -76,7 +82,14 @@ export const ROOTS: readonly Root[] = [
 		noun: "app registrations",
 		subject: {
 			pg: "(metadata_json::jsonb)->>'issuer_subject_id'",
-			sqlite: "json_extract(metadata_json, '$.issuer_subject_id')",
+			// A document that is not valid JSON makes json_extract raise and stop the whole check.
+			sqlite: "CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.issuer_subject_id') END",
+		},
+		// A JSON object takes the key; JSON null (or a missing document) starts from {}. An array, a string, a
+		// number or invalid text holds something else: leave it as it is.
+		claimableShape: {
+			pg: "(metadata_json IS NULL OR jsonb_typeof(metadata_json::jsonb) IN ('object', 'null'))",
+			sqlite: "(metadata_json IS NULL OR (json_valid(metadata_json) AND json_type(metadata_json) IN ('object', 'null')))",
 		},
 		// Pre-registered clients ship with the server and never carry an issuer. A
 		// dynamic registration gets its issuer the first time anyone uses it, so
@@ -187,7 +200,12 @@ function ownerlessAllowed(root: Root): string | undefined {
 		: root.ownerlessOk;
 }
 
-/** `owned`: the admin's. `unowned`: no owner, or someone else. `unassigned`: no owner at all. */
+function claimableShape(root: Root): string {
+	if (!root.claimableShape) return "";
+	return ` AND ${isPostgresStorageBackend() ? root.claimableShape.pg : root.claimableShape.sqlite}`;
+}
+
+/** `owned`: the admin's. `unowned`: no owner, or someone else. `unassigned`: no owner at all, and a claim can set one. */
 function rootCount(root: Root, mode: "owned" | "unowned" | "unassigned"): string {
 	const subject = subjectExpression(root);
 	const ownerless = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})`;
@@ -195,7 +213,7 @@ function rootCount(root: Root, mode: "owned" | "unowned" | "unassigned"): string
 		mode === "owned"
 			? `${subject} = ?`
 			: mode === "unassigned"
-				? ownerless
+				? `${ownerless}${claimableShape(root)}`
 				: `((${ownerless}) OR ${subject} <> ?)`;
 	const what = root.distinct ? `COUNT(DISTINCT ${root.distinct})` : "COUNT(*)";
 	return `SELECT ${what} AS n FROM ${root.table} WHERE ${who}${root.live ? ` AND ${root.live}` : ""}`;
@@ -429,13 +447,14 @@ export type ClaimOutcome =
 /** Set `adminSubject` as the owner of the rows of `root` that have none. Never touches a row that has an owner. */
 function claimStatement(root: Root): string {
 	const subject = subjectExpression(root);
-	const where = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})${root.live ? ` AND ${root.live}` : ""}`;
+	const where = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})${claimableShape(root)}${root.live ? ` AND ${root.live}` : ""}`;
 	if (typeof root.subject === "string") {
 		return `UPDATE ${root.table} SET ${root.subject} = ? WHERE ${where}`;
 	}
 	// The one root that keeps its owner inside a JSON document: an app registration's issuer.
-	// A document that is not an object (JSON null, or missing) cannot take a key, and `jsonb_set` / `json_set`
-	// would leave it as it was: the claim would report success and the check would keep failing. Start from `{}`.
+	// JSON null (or a missing document) cannot take a key, and `jsonb_set` / `json_set` would leave it as it
+	// was: the claim would report success and the check would keep failing. Start from `{}`. The where clause
+	// (claimableShape) lets only objects and null through, so no other document is replaced.
 	const set = isPostgresStorageBackend()
 		? `metadata_json = jsonb_set(CASE WHEN jsonb_typeof(metadata_json::jsonb) = 'object' THEN metadata_json::jsonb ELSE '{}'::jsonb END, '{issuer_subject_id}', to_jsonb(?::text))`
 		: `metadata_json = json_set(CASE WHEN json_type(metadata_json) = 'object' THEN metadata_json ELSE '{}' END, '$.issuer_subject_id', ?)`;

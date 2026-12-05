@@ -34,7 +34,13 @@ const INVITE_PARAMETER = "invite";
 
 /** One key per attempt at making an invitation; the server returns the same invitation for the same key. */
 function newAttemptKey() {
-  return `attempt-${crypto.randomUUID()}`;
+  // crypto.randomUUID exists only in secure contexts: over plain http on a LAN address (a supported
+  // self-host setup) it is undefined. getRandomValues exists everywhere; 16 bytes keep the key at 128 bits.
+  if (typeof crypto.randomUUID === "function") {
+    return `attempt-${crypto.randomUUID()}`;
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `attempt-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** The address without `invite=1`, keeping every other parameter and the hash. */
