@@ -230,7 +230,7 @@ test("the diagnostics warn about missing indexes once the background pass is ove
 			],
 		}),
 	});
-	assert.match(gaveUp?.message ?? "", /stopped retrying/);
+	assert.match(gaveUp?.message ?? "", /keeps checking/);
 	assert.equal(codes({ ...base, maintenance: null }).length, 1);
 	assert.equal(
 		codes({ ...base, maintenance: maintenance({}), missing: [] }).length,
@@ -964,6 +964,7 @@ if (POSTGRES_URL) {
 			freeBytes: () => Promise<number | null>,
 			retryDelaysMs: number[],
 			counter: { passes: number },
+			resumeAfterMs?: number,
 		) =>
 			createPostgresRelationKeyIndexMaintainer({
 				build: (options) => {
@@ -981,6 +982,7 @@ if (POSTGRES_URL) {
 					freeBytes,
 				},
 				retryDelaysMs,
+				...(resumeAfterMs === undefined ? {} : { resumeAfterMs }),
 			});
 
 		await t.test("a skip for low disk space is retried, and the index is built once space is free", async () => {
@@ -1045,6 +1047,51 @@ if (POSTGRES_URL) {
 			} finally {
 				await stillLow.stop();
 				await blind.stop();
+			}
+		});
+
+		await t.test("when the quick retries have run out and capacity returns with no manifest change, the periodic check builds the index", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			let free: number | null = 1024;
+			const counter = { passes: 0 };
+			// No quick retries at all, so the first skip is final for them; the declared set never changes here.
+			const maintainer = retryingMaintainer(async () => free, [], counter, 0);
+			try {
+				await maintainer.runAfterStart();
+				assert.equal(counter.passes, 1);
+				assert.equal(await indexExists(indexName), false, "skipped for space");
+				await maintainer.checkManifests();
+				assert.equal(await indexExists(indexName), false, "still no room: skipped again");
+				free = 100 * GIB;
+				await maintainer.checkManifests();
+				assert.equal(await indexExists(indexName), true, "built once room came back, with no restart and no manifest change");
+				const passes = counter.passes;
+				await maintainer.checkManifests();
+				assert.equal(counter.passes, passes, "nothing is owed, so the check does nothing");
+			} finally {
+				await maintainer.stop();
+			}
+		});
+
+		await t.test("the periodic check waits out its interval, and does not retry a skip that cannot clear by itself", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			let free: number | null = 1024;
+			const early = { passes: 0 };
+			const tooSoon = retryingMaintainer(async () => free, [], early, 3_600_000);
+			const blind = { passes: 0 };
+			const unmeasurable = retryingMaintainer(async () => null, [], blind, 0);
+			try {
+				await tooSoon.runAfterStart();
+				free = 100 * GIB;
+				await tooSoon.checkManifests();
+				assert.equal(early.passes, 1, "not yet: the last attempt was moments ago");
+				assert.equal(await indexExists(indexName), false);
+				await unmeasurable.runAfterStart();
+				await unmeasurable.checkManifests();
+				assert.equal(blind.passes, 1, "free space that cannot be measured is not checked again by the sweep");
+			} finally {
+				await tooSoon.stop();
+				await unmeasurable.stop();
 			}
 		});
 

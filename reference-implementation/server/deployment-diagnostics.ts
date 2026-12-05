@@ -750,7 +750,7 @@ function buildRelationKeyIndexWarnings(report: RelationKeyIndexReport | null): r
     retry?.state === "scheduled"
       ? ` DataConnect tries again by itself${retry.next_attempt_at ? ` (next attempt ${retry.next_attempt_at})` : ""}.`
       : retry?.state === "exhausted"
-        ? " DataConnect stopped retrying."
+        ? " DataConnect has used its quick retries and keeps checking about every 30 minutes."
         : "";
   return [
     {

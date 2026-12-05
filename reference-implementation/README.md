@@ -253,8 +253,12 @@ raises the `relation_key_indexes_missing` warning, with the reason the pass stop
 
 A skip that can clear on its own (low disk, open transactions, another builder, a schema bootstrap) is retried with
 backoff, each retry going through the same lock and disk check: after 1, 2, 4, 8 and 15 minutes, then three times after
-30 minutes, then it stops until the declared set changes or the server restarts. A skip that cannot clear by itself
-(free space not measurable, a deadline passed) is not retried. The deployment diagnostics say when the next attempt is.
+30 minutes. After those, the check of the declared set that runs every five minutes tries again, no sooner than 30
+minutes after the last attempt, for as long as the indexes are missing, so room that comes back later is used without a
+restart or a manifest change. A blocked repair drop (`DROP INDEX CONCURRENTLY` of an invalid or differently defined
+index) is a skip of this kind; any other drop error is a failure of that index. A skip that cannot clear by itself (free
+space not measurable, a deadline passed) and a failure are not retried until the declared set changes or the server
+restarts. The deployment diagnostics say when the next attempt is.
 
 **Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
 

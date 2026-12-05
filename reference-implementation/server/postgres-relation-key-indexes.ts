@@ -66,12 +66,14 @@ export function defaultRelationKeyIndexDeadlineMs(heapBytes: number): number {
 
 /**
  * Waits between retries of a pass that skipped for a reason that can clear on its own (low disk, open transactions,
- * another builder, a schema bootstrap): 1, 2, 4, 8, 15, then three times 30 minutes, then it stops until the declared
- * set changes or the server restarts.
+ * another builder, a schema bootstrap): 1, 2, 4, 8, 15, then three times 30 minutes. After that the periodic check of
+ * the declared set tries again, no sooner than `RESUME_AFTER_RETRIES_MS` after the last attempt, while the indexes are
+ * still missing.
  */
 export const DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS: readonly number[] = [
 	60_000, 120_000, 240_000, 480_000, 900_000, 1_800_000, 1_800_000, 1_800_000,
 ];
+const RESUME_AFTER_RETRIES_MS = 30 * 60_000;
 const APPLICATION_NAME = "pdpp_relation_key_index_build";
 const CANCEL_RETRY_MS = 1000;
 const STOP_DEADLINE_MS = 5000;
@@ -719,6 +721,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 	build = buildPostgresRelationKeyIndexes,
 	overrides = {},
 	retryDelaysMs = DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS,
+	resumeAfterMs = RESUME_AFTER_RETRIES_MS,
 }: {
 	build?: typeof buildPostgresRelationKeyIndexes;
 	databaseUrl: string;
@@ -737,10 +740,21 @@ export function createPostgresRelationKeyIndexMaintainer({
 			| "headroomPercent"
 		>
 	>;
-	/** Waits before each retry; the retries stop when this runs out. */
+	/**
+	 * Once the retries have run out after a skip that can clear on its own, the periodic check tries again when this
+	 * long has passed since the last attempt, for as long as the indexes are still missing.
+	 */
+	resumeAfterMs?: number;
+	/** Waits before each retry; the quick retries stop when this runs out. */
 	retryDelaysMs?: readonly number[];
 }): RelationKeyIndexMaintainer {
-	let lastSignature: string | null = null;
+	// Two different facts. What is declared: the set of indexes the installed manifests ask for, as last seen; a change
+	// starts a pass. What is built: the declared set a pass finished with nothing skipped or failed; a declared set
+	// that differs from it is still owed, whether or not the manifests have changed since.
+	let declaredSignature: string | null = null;
+	let builtSignature: string | null = null;
+	let resumable = false;
+	let lastFinishedAtMs = 0;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
 	let stopped = false;
@@ -798,7 +812,15 @@ export function createPostgresRelationKeyIndexMaintainer({
 					signal: own.signal,
 					...overrides,
 				});
-				lastSignature = declaredRelationKeyIndexesSignature(result.declared);
+				declaredSignature = declaredRelationKeyIndexesSignature(result.declared);
+				if (
+					result.exitCode === 0 &&
+					result.failed.length === 0 &&
+					result.skipped.length === 0
+				) {
+					builtSignature = declaredSignature;
+				}
+				lastFinishedAtMs = Date.now();
 				const canRetry =
 					!stopped &&
 					result.failed.length === 0 &&
@@ -818,9 +840,10 @@ export function createPostgresRelationKeyIndexMaintainer({
 					);
 				} else if (canRetry) {
 					prefix(
-						`gave up retrying after ${retryDelaysMs.length} retries; run the build command, or it is tried again when the declared set changes or the server restarts.`,
+						`no more quick retries after ${retryDelaysMs.length}; it is checked again about every ${formatDuration(resumeAfterMs)} while the indexes are missing, or run the build command.`,
 					);
 				}
+				resumable = canRetry && delay === undefined;
 				latestReceipt = {
 					built: result.built,
 					failed: result.failed,
@@ -859,8 +882,19 @@ export function createPostgresRelationKeyIndexMaintainer({
 			const signature = declaredRelationKeyIndexesSignature(
 				await listDeclared(),
 			);
-			if (lastSignature !== null && signature !== lastSignature) {
+			if (declaredSignature !== null && signature !== declaredSignature) {
 				await pass("manifests_changed");
+				return;
+			}
+			// The declared set is unchanged but not built, and the quick retries ran out on a skip that can clear on
+			// its own (low disk, a busy lock): capacity may have come back since, so look again from time to time.
+			if (
+				resumable &&
+				signature !== builtSignature &&
+				retryTimer === null &&
+				Date.now() - lastFinishedAtMs >= resumeAfterMs
+			) {
+				await pass("retry");
 			}
 		},
 		runAfterStart() {
