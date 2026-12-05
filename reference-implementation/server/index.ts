@@ -649,9 +649,22 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
-import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
-import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
+import {
+  bootPairwiseIdentity,
+  createPairwiseBindingProducer,
+  createPairwiseShutdownHandle,
+  type PairwiseBindingProducer,
+  type PairwiseShutdownHandle,
+  retryPairwiseBackfill,
+} from "./pairwise-as-bindings.ts";
+import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
+import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
+import {
+  describePairwiseIssuerMismatch,
+  PairwiseAsIdentityContextSlot,
+  resolvePairwiseDeploymentIssuer,
+  startPairwiseAfterListen,
+} from "./pairwise-as-context.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -909,7 +922,15 @@ interface MutationContext {
   [key: string]: unknown;
 }
 
+
 interface ServerOpts {
+  /**
+   * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
+   * it calls `startServer` makes the handle first, uses it in those handlers, and passes it here, so a signal at any
+   * point (even before `startServer` runs) reaches the drain, and a boot that begins after the signal never starts
+   * its storage work. Without one, `startServer` makes its own and returns its drain as `drainPairwiseBackfill`.
+   */
+  pairwiseShutdown?: PairwiseShutdownHandle;
   /** Timer seam for runtime interaction deadlines; production uses global timers. */
   interactionTimeoutTimers?: import("../runtime/controller.ts").ControllerOptions["interactionTimeoutTimers"];
   /** Test-only hooks for advancing periodic scheduler dispatch without wall-clock waits. */
@@ -945,6 +966,8 @@ interface ServerOpts {
   asPublicUrl?: string | null;
   autoEnrollEligibleSchedules?: boolean;
   awaitStartupBackfill?: boolean;
+  /** How long a failed start waits for each clean-up (and for pairwise work to stop) before it reports it as still running. Default 10 s. */
+  startCleanupDeadlineMs?: number;
   bindHost?: string;
   reachabilityContract?: ReachabilityContract | null;
   browserSurfaceAllocator?: BrowserSurfaceAllocator;
@@ -1280,6 +1303,9 @@ const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE = 25;
 const STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS = 2000;
 const STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE = 25;
 const STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS = 20;
+// A boot backfill that could not record everything tries again after each delay, then leaves the rest to the
+// introspection-time repair and the next boot.
+const PAIRWISE_BACKFILL_RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000] as const;
 // Run provenance (run_history.actor_type) for rows that predate the column.
 // Rounds are short single statements over this many rows; see
 // server/stores/run-history-actor-backfill.ts.
@@ -3791,17 +3817,25 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
 /**
  * The source an instance's connector declares, the one fact both the AS (binding producer, instance authority)
  * and the RS (binding ownership check) use. A configured native source declares for its own storage connector;
- * every other connector declares through its registered manifest.
+ * every other connector declares through its registered manifest. A connector that is not registered, or whose
+ * manifest has no declaration, declares nothing (null). A failure to read the manifest is not "declares nothing": it
+ * throws, so the caller can tell the two apart.
  */
-async function declaredSourceForConnector(
+export async function declaredSourceForConnector(
   connectorId: string,
-  nativeManifest: Record<string, unknown> | null | undefined
+  nativeManifest: Record<string, unknown> | null | undefined,
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = resolveRegisteredConnectorManifest
 ): Promise<{ declarationVersion: string; sourceId: string } | null> {
   const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
   const manifest =
     native?.storage_binding?.connector_id === connectorId
       ? nativeManifest
-      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+      : await resolveManifest(connectorId).catch((err: unknown) => {
+          if ((err as { code?: unknown } | null)?.code === "not_found") {
+            return null;
+          }
+          throw err;
+        });
   const declaration = (manifest?.source_declaration ?? null) as {
     declaration_version?: unknown;
     source?: { id?: unknown };
@@ -8564,11 +8598,41 @@ function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabl
   return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+/** How long a failed start waits for pairwise backfill work to stop before it reports that it could not. */
+const START_FAILURE_DRAIN_DEADLINE_MS = 10_000;
+
+/**
+ * Starts the servers. The whole start runs under one owner (`createStartOwner`): every listener and service it opens
+ * is registered as it opens, and a start that fails, is cancelled by shutdown, or finishes just as shutdown began
+ * closes all of them through one path and rejects, so no await inside the start needs its own guard.
+ */
 export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
+  const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
+  const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const cleanupDeadlineMs = opts.startCleanupDeadlineMs ?? START_FAILURE_DRAIN_DEADLINE_MS;
+  const owner = createStartOwner({
+    cleanupDeadlineMs,
+    // A failed start must not reject while pairwise backfill work is still writing: stop it and wait, within a limit.
+    // Work that ignores the abort past the limit is still running; the error carries a promise for it (`startCleanupOf`).
+    drain: () => pairwiseShutdown.drain(cleanupDeadlineMs),
+    logger,
+    settled: () => pairwiseShutdown.settled(),
+    signal: pairwiseShutdown.signal,
+  });
+  return await owner.run(() => startServerOwned(opts, dependencies, { logger, owner, pairwiseShutdown }));
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+async function startServerOwned(
+  opts: ServerOpts,
+  dependencies: { connectorRegistry?: ConnectorRegistryDependencies },
+  start: { logger: LoggerLike; owner: StartOwner; pairwiseShutdown: PairwiseShutdownHandle }
+) {
+  const { owner, pairwiseShutdown } = start;
   let testTiming: ReturnType<typeof currentTestTimingContext>;
   try {
     testTiming = currentTestTimingContext();
@@ -8590,7 +8654,7 @@ export async function startServer(
     startupProfilePhaseStartedAt = now;
   };
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
-  const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const logger = start.logger;
   const requestedAsPort = opts.asPort ?? AS_PORT;
   const requestedRsPort = opts.rsPort ?? RS_PORT;
   const ignoreAmbientPublicUrls =
@@ -9353,30 +9417,17 @@ export async function startServer(
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
-    listAllInstances: async () => {
+    listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
       const store = createRequestConnectorInstanceStore();
-      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
+      return rows.map((row) => ({ instances: async () => await store.listByOwner(row.owner_subject_id) }));
     },
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
-  }, {
-    onAttachError: (info, err) => {
-      logger.error?.(
-        { err, grantId: info.grant_id },
-        "pairwise bindings: could not build them for a token check; it was answered without them"
-      );
-    },
-    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
-      logger.error?.(
-        { connectorId, connectorInstanceId, err },
-        "pairwise bindings: could not record one instance's authority at boot; the others went on"
-      );
-    },
-  });
+  }, pairwiseBindingLogHooks(logger));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     pairwiseBindingProducer,
@@ -9457,7 +9508,7 @@ export async function startServer(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const bindHost = reachabilityContract.bindHost;
 
-  const asServer = await asApp.listen(requestedAsPort, bindHost);
+  const asServer = await owner.openListener("as", () => asApp.listen(requestedAsPort, bindHost));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
@@ -9471,18 +9522,56 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
-  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
-  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
-  await startPairwiseAfterListen({
-    backfill: () => pairwiseBindingProducer.backfill(),
-    closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
-    context: pairwiseIdentity,
-    resolveIssuer: async () =>
-      configuredAsIssuer ||
-      (await readPairwiseDeploymentIssuer()) ||
-      configuredAsPublicUrl ||
-      `http://localhost:${asPort}`,
-  });
+  asServer.once("close", () => pairwiseShutdown.abort());
+  // Start-up is owned by `owner` (see startServer): the AS listener above is already registered with it, so a shutdown
+  // or failure at any later point closes it. `checkpoint` below only stops the start early.
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
+  // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
+  // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
+  // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
+  // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
+  await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+      backfill: async () => {
+        const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
+        if (outcome.undeclared.length > 0) {
+          writePairwiseDiagnostic(() =>
+            logger.info?.(
+              { instances: outcome.undeclared },
+              "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
+            )
+          );
+        }
+        if (outcome.failures > 0 && !pairwiseShutdown.signal.aborted) {
+          // Not awaited here, so it cannot hold the AS back; it is the one retry worker, tracked in
+          // pairwiseShutdown so shutdown can wait for it.
+          pairwiseShutdown.track(retryPairwiseBackfill({
+            backfill: (signal) => pairwiseBindingProducer.backfill(signal),
+            delaysMs: PAIRWISE_BACKFILL_RETRY_DELAYS_MS,
+            signal: pairwiseShutdown.signal,
+          })
+            .then((last) => {
+              if (last && last.failures > 0 && !pairwiseShutdown.signal.aborted) {
+                writePairwiseDiagnostic(() =>
+                  logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry")
+                );
+              }
+            })
+            .catch((err) =>
+              writePairwiseDiagnostic(() => logger.error?.(describeErrorForLog(err), "pairwise bindings: the backfill retry failed"))
+            ));
+        }
+      },
+      closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
+      context: pairwiseIdentity,
+      resolveIssuer: () =>
+        resolvePairwiseDeploymentIssuer({
+          configuredIssuer: configuredAsIssuer,
+          configuredPublicUrl: configuredAsPublicUrl,
+          ephemeralIssuer: `http://localhost:${asPort}`,
+          onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
+        }),
+    }));
+  owner.checkpoint("identity preparation");
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
@@ -9521,6 +9610,14 @@ export async function startServer(
     path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"),
     !!reachability?.service
   );
+  // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
+  const ownedReachability = opts.reachability ? undefined : reachability?.service;
+  if (ownedReachability) {
+    owner.own("reachability", async () => {
+      await ownedReachability.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+    });
+  }
+  owner.checkpoint("reachability setup");
   // A crash or SIGKILL leaves the last owner's route behind. Close it with its
   // retained handle before any start is accepted. The call raises the start
   // fence synchronously and returns at once; readiness does not wait for the
@@ -9591,9 +9688,11 @@ export async function startServer(
     trustedMetadataHosts,
   } as unknown as ServerOpts);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
-  const rsServer = await rsApp.listen(requestedRsPort, bindHost);
+  const rsServer = await owner.openListener("rs", () => rsApp.listen(requestedRsPort, bindHost));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
+  // A shutdown that arrived during the bind stops the start here, before any further work on a listener that is closing.
+  owner.checkpoint("resource server bind");
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
   // than routing large NDJSON payloads through the browser-facing web origin.
@@ -9605,6 +9704,7 @@ export async function startServer(
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
   }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
+  owner.checkpoint("resource server bound");
 
   // HNSW is a derived acceleration structure. Its durable builder is bounded,
   // advisory-locked, and retryable, but it must never join the readiness await
@@ -9737,7 +9837,10 @@ export async function startServer(
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
   });
-  await schedulerManager.start();
+  const startingScheduler = schedulerManager;
+  owner.own("scheduler", () => startingScheduler.stop());
+  await startingScheduler.start();
+  owner.checkpoint("scheduler start");
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone
@@ -10041,8 +10144,14 @@ export async function startServer(
     }
   }
   return {
-    abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
+    abortStartupBackfill: (reason: unknown) => {
+      startupBackfillAbortController.abort(reason);
+      pairwiseShutdown.abort(reason);
+    },
     asPort,
+    // Stops the pairwise backfill and waits for the pass in progress and the retry worker to return. Rejects when a
+    // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
+    drainPairwiseBackfill: (timeoutMs: number) => pairwiseShutdown.drain(timeoutMs),
     asServer,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
@@ -11006,10 +11115,19 @@ export interface ShutdownStorageCloseDependencies {
   readonly closeDb: () => void;
   readonly closePostgresStorage: () => Promise<void>;
   readonly drainConnectorInstanceIndexWork: (timeoutMs?: number) => Promise<void>;
+  /** Waits for the pairwise identity backfill to stop; rejects when a write outlasts the deadline. */
+  readonly drainPairwiseBackfill?: (timeoutMs: number) => Promise<void>;
   readonly onDrainTimeout?: (err: unknown) => void;
 }
 
-export type ShutdownStorageCloseOutcome = { readonly closed: true } | { readonly closed: false; readonly err: unknown };
+export type ShutdownStorageCloseOutcome =
+  | { readonly closed: true }
+  | {
+      readonly closed: false;
+      readonly err: unknown;
+      /** Set when a storage backend's own close failed, as opposed to a drain that did not finish. */
+      readonly closeFailed?: true;
+    };
 
 /**
  * Pure (dependency-injected, no process.exit/no module-scope state) decision
@@ -11041,15 +11159,122 @@ export async function shutdownStorageClose(
   deps: ShutdownStorageCloseDependencies
 ): Promise<ShutdownStorageCloseOutcome> {
   try {
+    await deps.drainPairwiseBackfill?.(2000);
     await deps.drainConnectorInstanceIndexWork(2000);
   } catch (err) {
     deps.onDrainTimeout?.(err);
     return { closed: false, err };
   }
-  await deps.closePostgresStorage();
-  deps.closeDb();
+  // A backend that fails to close is reported, not thrown: a caller that is already handling another failure (a
+  // startup error) must not lose it to this one. closeDb is not attempted after a Postgres close failure, so a
+  // failed close never leaves the process half closed under work it did not wait for.
+  try {
+    await deps.closePostgresStorage();
+    deps.closeDb();
+  } catch (err) {
+    return { closeFailed: true, closed: false, err };
+  }
   return { closed: true };
 }
+
+/**
+ * The guarded storage close for a host that embeds `startServer` and closes its own servers: it stops the pairwise
+ * identity backfill, waits for it, drains the deferred index work, and closes storage only if both finished. A host
+ * that called `closeDb()` straight after closing the servers could close it under a running identity write. On
+ * timeout nothing is closed, the reason is logged through `onDrainTimeout`, and the outcome says so.
+ */
+export async function closeStartedServerStorage(
+  started: Pick<Awaited<ReturnType<typeof startServer>>, "abortStartupBackfill" | "drainPairwiseBackfill">,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): Promise<ShutdownStorageCloseOutcome> {
+  started.abortStartupBackfill("shutdown");
+  return await shutdownStorageClose({
+    closeDb: deps.closeDb ?? closeDb,
+    closePostgresStorage: deps.closePostgresStorage ?? closePostgresStorage,
+    drainConnectorInstanceIndexWork: deps.drainConnectorInstanceIndexWork ?? drainConnectorInstanceIndexWork,
+    drainPairwiseBackfill: started.drainPairwiseBackfill,
+    onDrainTimeout:
+      deps.onDrainTimeout ??
+      ((err) => {
+        buildLogger().warn?.({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
+      }),
+  });
+}
+
+/**
+ * The CLI's guarded storage close: abort the pairwise work through the handle the CLI made before it registered its
+ * signal listeners, wait for it, drain the deferred index work, and close storage only if both finished. The handle
+ * is the CLI's own, not one published by `startServer`, so the drain is present whenever the signal arrives.
+ */
+export async function closeStorageOnCliShutdown(
+  handle: PairwiseShutdownHandle,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): Promise<ShutdownStorageCloseOutcome> {
+  return await closeStartedServerStorage(
+    { abortStartupBackfill: (reason) => handle.abort(reason), drainPairwiseBackfill: (ms) => handle.drain(ms) },
+    deps
+  );
+}
+
+/**
+ * The one guarded close every CLI exit uses, signal or startup failure. It is made once, from the handle the CLI
+ * created before it registered its signal listeners, and it is idempotent: a second caller (a signal during a failed
+ * start, or a failure after a signal) gets the first call's outcome and storage is closed once.
+ */
+export function createCliStorageClose(
+  handle: PairwiseShutdownHandle,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): () => Promise<ShutdownStorageCloseOutcome> {
+  let closing: Promise<ShutdownStorageCloseOutcome> | null = null;
+  return () => {
+    closing ??= closeStorageOnCliShutdown(handle, deps);
+    return closing;
+  };
+}
+
+/**
+ * The CLI's startup, with `startServer` passed in as `start`: a result goes to `onStarted`; a failure first closes
+ * storage through the guarded close (which waits for pairwise work already running) and then goes to `onFailed`
+ * with the original error and the close outcome, so the process never closes storage under a running identity write
+ * on this path either. A failed start's error carries a promise for clean-up that ran out of time (`startCleanupOf`):
+ * storage is closed only after it settles, and is left open, with the reason in the outcome, if it is still running
+ * after `cleanupWaitMs`. A close that fails, or rejects, becomes a failed outcome carrying its own error, so the
+ * startup error is never lost. It always ends in an explicit result.
+ */
+export async function runCliStartup<T>(steps: {
+  cleanupWaitMs?: number;
+  closeStorage: () => Promise<ShutdownStorageCloseOutcome>;
+  onFailed: (error: unknown, closeOutcome: ShutdownStorageCloseOutcome) => void;
+  onStarted: (result: T) => void;
+  start: () => Promise<T>;
+}): Promise<{ readonly ok: boolean }> {
+  let result: T;
+  try {
+    result = await steps.start();
+  } catch (error) {
+    let closeOutcome: ShutdownStorageCloseOutcome;
+    try {
+      closeOutcome = (await awaitStartCleanup(error, steps.cleanupWaitMs ?? CLI_START_CLEANUP_WAIT_MS))
+        ? await steps.closeStorage()
+        : {
+            closed: false,
+            err: new Error("the failed start's clean-up is still running; storage was left open to avoid closing it under that work"),
+          };
+    } catch (closeError) {
+      closeOutcome = { closeFailed: true, closed: false, err: closeError };
+    }
+    steps.onFailed(error, closeOutcome);
+    return { ok: false };
+  }
+  steps.onStarted(result);
+  return { ok: true };
+}
+
+/** How long the CLI waits for a failed start's clean-up to finish before it leaves storage open and exits. */
+const CLI_START_CLEANUP_WAIT_MS = 30_000;
+
+const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
+  "work still running did not stop before shutdown; skipping storage close to avoid closing a handle under an active write";
 
 // ─── CLI entrypoint ──────────────────────────────────────────────────────────
 //
@@ -11062,6 +11287,14 @@ export async function shutdownStorageClose(
 // run directly as `node server/index.ts`.
 if (isMainModule(import.meta.url, process.argv[1])) {
   const cliLogger = buildLogger();
+  // Made before any listener below is registered and handed to startServer, so the close path always has it.
+  const pairwiseShutdown = createPairwiseShutdownHandle();
+  // The one guarded storage close for every exit below (signal, startup failure); idempotent.
+  const closeCliStorage = createCliStorageClose(pairwiseShutdown, {
+    onDrainTimeout: (err) => {
+      cliLogger.warn({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
+    },
+  });
   let shuttingDown = false;
   let pipeWarnEmitted = false;
   // Every containment is logged (not deduplicated like the pipe warning):
@@ -11225,6 +11458,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // checks the abort flag between page transactions and at the
     // top of each connector iteration, so this releases on a clean
     // boundary. Bounded await with a 2s timeout matches the HTTP drain.
+    pairwiseShutdown.abort("shutdown");
     try {
       server.abortStartupBackfill?.("shutdown");
       // biome-ignore lint/suspicious/noEmptyBlockStatements: The empty handler intentionally absorbs this best-effort cleanup failure.
@@ -11276,30 +11510,29 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     // invariant and why exit(1) here does not mean the in-flight job
     // finishes safely -- only that this process is not the one that raced
     // it with a controlled close.
-    const closeOutcome = await shutdownStorageClose({
-      closeDb,
-      closePostgresStorage,
-      drainConnectorInstanceIndexWork,
-      onDrainTimeout: (err) => {
-        cliLogger.warn(
-          { err },
-          "deferred index work did not drain before shutdown; skipping storage close to avoid closing a handle under an active job"
-        );
-      },
-    });
+    const closeOutcome = await closeCliStorage();
+    if (!closeOutcome.closed && closeOutcome.closeFailed) {
+      cliLogger.error({ err: closeOutcome.err }, "storage close failed during shutdown");
+    }
     process.exit(closeOutcome.closed ? 0 : 1);
   };
   process.on("SIGTERM", exitOnSignal("SIGTERM"));
   process.on("SIGINT", exitOnSignal("SIGINT"));
 
-  startServer({
-    ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
-    logger: cliLogger,
-    warmConnectorCatalog: true,
-    // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
-    reachabilityProfile: "server",
-  })
-    .then((result) => {
+  // Startup failure takes the same guarded close as a signal (see runCliStartup), so a failure after the pairwise
+  // work began never closes storage under it.
+  // biome-ignore lint/complexity/noVoid: the CLI entrypoint is fire-and-forget; every path inside exits the process.
+  void runCliStartup({
+    closeStorage: closeCliStorage,
+    onFailed: (err, closeOutcome) => {
+      // Both errors are kept: the startup failure, and a storage close that also failed.
+      cliLogger.fatal(
+        { closeErr: closeOutcome.closed ? undefined : closeOutcome.err, err, storageClosed: closeOutcome.closed },
+        "startup failed"
+      );
+      process.nextTick(() => process.exit(1));
+    },
+    onStarted: (result) => {
       server.asServer = result.asServer;
       server.rsServer = result.rsServer;
       server.abortStartupBackfill = result.abortStartupBackfill;
@@ -11313,10 +11546,16 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       server.stopConnectorMaintenanceSweep = result.stopConnectorMaintenanceSweep;
       server.stopPostgresDerivedIndexMaintenance = result.stopPostgresDerivedIndexMaintenance;
       server.stopReachability = result.stopReachability;
-    })
-    .catch((err) => {
-      closePostgresStorage().finally(() => closeDb());
-      cliLogger.fatal({ err }, "startup failed");
-      process.nextTick(() => process.exit(1));
-    });
+    },
+    start: () =>
+      startServer({
+        ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
+        // The handle made above, before the listeners: a SIGTERM at any point drains the pairwise work.
+        pairwiseShutdown,
+        logger: cliLogger,
+        warmConnectorCatalog: true,
+        // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
+        reachabilityProfile: "server",
+      }),
+  });
 }
