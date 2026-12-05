@@ -273,7 +273,9 @@ if (POSTGRES_URL) {
       childrenExited.reject = false;
       try {
         await rejectChild.waitFor(["rejected"], 30_000);
-        assert.equal(await portIsListening(rejectAsPort as number), true, "AS bound before the invalid RS port rejected startup");
+        // The AS bound first; the invalid RS port then failed the start, and a failed start closes what it had opened
+        // before it rejects, so no listener outlives the rejection (the child itself stays up until it is killed below).
+        assert.equal(await portIsListening(rejectAsPort as number), false, "the AS listener the failed start had bound is closed when it rejects");
       } finally {
         const stopped = await stopHnswChild(rejectChild, true);
         childrenExited.reject = true;
