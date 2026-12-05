@@ -33,7 +33,7 @@ const base = "/owner/provider";
 /** A request that has not finished, body included, by now is given up on. */
 const DEADLINE_MS = 10_000;
 
-const reloadFirst = "Couldn’t confirm the change. Reload the page before trying again.";
+const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved. Reload the page to check before trying again.";
 const loadFailedMessage = "Couldn’t load the sign-in settings. Try again.";
 
 /**
@@ -165,46 +165,56 @@ function readConfig(lifetime: AbortSignal, deadlineMs: number): Promise<Config> 
   );
 }
 
-function saveDraft(fields: Fields, clientSecret: string, lifetime: AbortSignal, deadlineMs: number): Promise<string> {
-  const unconfirmed = "Couldn’t confirm the saved draft. Reload the page before trying again.";
-  return within(
-    async (signal) => {
-      const saved = await request(
-        "/config",
-        {
-          issuer: fields.issuer.trim(),
-          clientId: fields.clientId.trim(),
-          label: fields.label.trim(),
-          clientSecret,
-        },
-        signal
-      );
-      if (!saved.ok) {
-        throw await problem(saved, "Couldn’t save the sign-in settings. Try again.");
-      }
-      const result = revisionSchema.safeParse(await saved.json().catch(() => null));
-      if (!result.success) {
-        throw new Error(unconfirmed);
-      }
-      return result.data.revision;
-    },
-    lifetime,
-    deadlineMs,
-    unconfirmed
-  );
+/**
+ * What a write on this page can come to. Only a refusal the server actually sent is "refused": the settings
+ * were not changed. Anything else that goes wrong (no answer in time, a broken connection, an answer that
+ * cannot be read) is "unknown": the change may have gone through, so nothing further is written until the
+ * settings have been read again.
+ */
+type Written<T> = { kind: "done"; value: T } | { kind: "refused"; code: string } | { kind: "unknown" };
+
+async function write<T>(
+  path: string,
+  payload: object,
+  lifetime: AbortSignal,
+  deadlineMs: number,
+  accept: (response: Response) => Promise<T | undefined>
+): Promise<Written<T>> {
+  try {
+    return await within(
+      async (signal): Promise<Written<T>> => {
+        const response = await request(path, payload, signal);
+        if (response.ok) {
+          const value = await accept(response);
+          return value === undefined ? { kind: "unknown" } : { kind: "done", value };
+        }
+        const body = errorSchema.safeParse(await response.json().catch(() => null));
+        return body.success ? { kind: "refused", code: body.data.error.code } : { kind: "unknown" };
+      },
+      lifetime,
+      deadlineMs,
+      unconfirmedMessage
+    );
+  } catch (error) {
+    if (lifetime.aborted) {
+      throw error;
+    }
+    return { kind: "unknown" };
+  }
 }
 
-/** A change whose answer never came: the server may or may not have applied it. */
-function change(path: string, payload: object, lifetime: AbortSignal, deadlineMs: number) {
-  return within(
-    async (signal) => {
-      const response = await request(path, payload, signal);
-      const body = response.ok ? null : errorSchema.safeParse(await response.json().catch(() => null));
-      return { ok: response.ok, code: body?.success ? body.data.error.code : "" };
+function saveDraft(fields: Fields, clientSecret: string, lifetime: AbortSignal, deadlineMs: number) {
+  return write(
+    "/config",
+    {
+      issuer: fields.issuer.trim(),
+      clientId: fields.clientId.trim(),
+      label: fields.label.trim(),
+      clientSecret,
     },
     lifetime,
     deadlineMs,
-    reloadFirst
+    async (response) => revisionSchema.safeParse(await response.json().catch(() => null)).data?.revision
   );
 }
 
@@ -309,10 +319,26 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     }
     const lifetime = life.current.signal;
     setBusy(true);
+    let saved = false;
     try {
-      const revision = mustSave
-        ? await saveDraft(fields, clearSecret ? "" : clientSecret, lifetime, deadlineMs)
-        : config.draft?.revision;
+      let revision = config.draft?.revision;
+      if (mustSave) {
+        const written = await saveDraft(fields, clearSecret ? "" : clientSecret, lifetime, deadlineMs);
+        if (written.kind === "unknown") {
+          setLoad({ problem: unconfirmedMessage });
+          return;
+        }
+        if (written.kind === "refused") {
+          setFeedback(
+            saveProblems.get(written.code) ??
+              testProblems.get(written.code) ??
+              "Couldn’t save the sign-in settings. Try again."
+          );
+          return;
+        }
+        revision = written.value;
+        saved = true;
+      }
 
       const current = await readConfig(lifetime, deadlineMs);
       if (lifetime.aborted) {
@@ -326,12 +352,36 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       setProof(true);
     } catch (error) {
       if (!lifetime.aborted) {
-        setFeedback(error instanceof Error ? error.message : "Couldn’t prepare the test sign-in. Try again.");
+        if (saved) {
+          // The draft was saved but what is on screen is now out of date, and nothing newer could be read.
+          setLoad({ problem: unconfirmedMessage });
+        } else {
+          setFeedback(error instanceof Error ? error.message : "Couldn’t prepare the test sign-in. Try again.");
+        }
       }
     } finally {
       if (!lifetime.aborted) {
         setBusy(false);
       }
+    }
+  }
+
+  /** Runs one write; whatever it comes to, the page ends up in a state whose next action is safe. */
+  async function settle<T>(
+    written: Written<T>,
+    lifetime: AbortSignal,
+    refusal: (code: string) => Promise<void> | void
+  ): Promise<void> {
+    if (lifetime.aborted) {
+      return;
+    }
+    if (written.kind === "unknown") {
+      // No form, no buttons: only "Try again", which reads the settings and shows what is really there.
+      setLoad({ problem: unconfirmedMessage });
+    } else if (written.kind === "refused") {
+      await refusal(written.code);
+    } else {
+      await retry();
     }
   }
 
@@ -343,23 +393,16 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     const lifetime = life.current.signal;
     setBusy(true);
     try {
-      const saved = await change("/enable", { revision: config.draft.revision }, lifetime, deadlineMs);
-      if (lifetime.aborted) {
-        return;
-      }
-      if (!saved.ok) {
-        const { code } = saved;
+      const written = await write("/enable", { revision: config.draft.revision }, lifetime, deadlineMs, async () => true);
+      await settle(written, lifetime, (code) => {
         if (code === "stale") {
           setNeedsTest(true);
         }
         setFeedback(saveProblems.get(code) ?? "Couldn’t turn on the sign-in service. Try again.");
-        return;
-      }
-      await retry();
-    } catch {
+      });
+    } catch (error) {
       if (!lifetime.aborted) {
-        // The change may or may not have gone through: show the one safe thing, reading the settings again.
-        setLoad({ problem: reloadFirst });
+        loadFailed(error);
       }
     } finally {
       if (!lifetime.aborted) {
@@ -376,12 +419,14 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     const lifetime = life.current.signal;
     setBusy(true);
     try {
-      const saved = await change("/disable", { revision: config.active.revision, currentPassword }, lifetime, deadlineMs);
-      if (lifetime.aborted) {
-        return;
-      }
-      if (!saved.ok) {
-        const { code } = saved;
+      const written = await write(
+        "/disable",
+        { revision: config.active.revision, currentPassword },
+        lifetime,
+        deadlineMs,
+        async () => true
+      );
+      await settle(written, lifetime, async (code) => {
         setFeedback(turnOffProblems.get(code) ?? "Couldn’t turn off the sign-in service. Try again.");
         // The list of people may have changed under the page: show the current one.
         if (code === "provider_only_people" || code === "stale") {
@@ -390,13 +435,10 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
             setLoaded(current);
           }
         }
-        return;
-      }
-      await retry();
-    } catch {
+      });
+    } catch (error) {
       if (!lifetime.aborted) {
-        // The change may or may not have gone through: show the one safe thing, reading the settings again.
-        setLoad({ problem: reloadFirst });
+        loadFailed(error);
       }
     } finally {
       if (!lifetime.aborted) {

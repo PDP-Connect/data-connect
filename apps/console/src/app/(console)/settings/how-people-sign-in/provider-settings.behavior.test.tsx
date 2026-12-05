@@ -29,7 +29,9 @@ const inviteOnly = /Only people you invite can join/;
 const stalled = Symbol("stalled");
 /** A request whose headers arrive (as a failure) but whose body never does, and which ignores being aborted. */
 const stalledBody = Symbol("stalled body");
-type Answer = Response | typeof stalled | typeof stalledBody;
+/** A connection that breaks before any answer: fetch itself rejects. */
+const broken = Symbol("broken");
+type Answer = Response | typeof stalled | typeof stalledBody | typeof broken;
 
 async function withSettings(
   respond: (path: string, request: RequestInit) => Answer,
@@ -51,6 +53,9 @@ async function withSettings(
       const answer = respond(path, init);
       if (answer === stalledBody) {
         return Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 500 }));
+      }
+      if (answer === broken) {
+        return Promise.reject(new TypeError("Failed to fetch (secret internal detail)"));
       }
       if (answer === stalled) {
         return new Promise((_, reject) =>
@@ -463,7 +468,7 @@ test("turning the service on, with no answer, ends in a reload-first state inste
     async (container) => {
       await act(async () => button(container, "Turn on Pocket ID").click());
       await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
-      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page before trying again/);
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page to check before trying again/);
       assert.ok(button(container, "Try again"), "reading the settings again is one press away");
     },
     "?test=success",
@@ -483,7 +488,7 @@ test("turning the service off, with a body that never arrives, ends in a reload-
       password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
       await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
-      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page before trying again/);
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page to check before trying again/);
     },
     "",
     true,
@@ -513,5 +518,97 @@ test("an unreachable return address is not offered, whatever form it is written 
   await withSettings(
     () => Response.json({ active: null, callback: "https://dc.example.test/owner/provider/callback", csrfToken: "csrf", draft: null }),
     (container) => assert.doesNotMatch(container.textContent ?? "", /no address people can reach it at/)
+  );
+});
+
+/** The page the admin starts from when setting up: saved settings, no draft yet, a secret typed in. */
+async function startTest(container: HTMLElement) {
+  const appSecret = container.querySelector<HTMLInputElement>('input[name="clientSecret"]');
+  assert.ok(appSecret);
+  appSecret.value = "synthetic app secret";
+  await act(async () => button(container, "Test sign-in").click());
+}
+
+const setupPage = { active: null, callback, csrfToken: "csrf", draft: { ...active, hasClientSecret: false, tested: false } };
+
+test("a draft save whose connection breaks may have been saved: no raw error, no more writes, Try again reads it", async () => {
+  const writes: string[] = [];
+  let reads = 0;
+  await withSettings(
+    (path, init) => {
+      if (init.method === "POST") {
+        writes.push(path);
+        return broken;
+      }
+      reads += 1;
+      return Response.json(reads === 1 ? { ...setupPage, draft: null, active } : { ...setupPage, draft: { ...active, revision: "saved-draft" } });
+    },
+    async (container) => {
+      await startTest(container);
+      const text = container.textContent ?? "";
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
+      assert.doesNotMatch(text, /Failed to fetch|secret internal detail/, "the raw exception is not shown");
+      assert.equal(container.querySelector("form"), null, "nothing can be written until the settings are read again");
+      assert.deepEqual(writes, ["/owner/provider/config"]);
+      await act(async () => button(container, "Try again").click());
+      assert.ok(button(container, "Test sign-in"), "after a fresh read the form is back");
+      assert.deepEqual(writes, ["/owner/provider/config"], "reading is not writing");
+    }
+  );
+});
+
+test("a draft that was saved, then could not be read back, leaves no stale draft to act on", async () => {
+  const writes: string[] = [];
+  let reads = 0;
+  await withSettings(
+    (path, init) => {
+      if (init.method === "POST") {
+        writes.push(path);
+        return Response.json({ revision: "saved-draft" }, { status: 201 });
+      }
+      reads += 1;
+      return reads === 1 ? Response.json({ ...setupPage, draft: null, active }) : stalled;
+    },
+    async (container) => {
+      await startTest(container);
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
+      assert.equal(container.querySelector("form"), null, "the old page, with its stale draft, is gone");
+      assert.equal(container.querySelectorAll("button").length, 1, "only Try again");
+      assert.deepEqual(writes, ["/owner/provider/config"]);
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("a draft save the server refuses shows the refusal and leaves the form to fix", async () => {
+  await withSettings(
+    (path, init) =>
+      init.method === "POST"
+        ? Response.json({ error: { code: "invalid_provider_config" } }, { status: 400 })
+        : Response.json({ ...setupPage, draft: null, active }),
+    async (container) => {
+      await startTest(container);
+      assert.match(container.textContent ?? "", /Check the provider address, Client ID and name on the button/);
+      assert.ok(button(container, "Test sign-in"), "the form is still there");
+    }
+  );
+});
+
+test("turning the service on over a broken connection may have worked: reload first, no form", async () => {
+  await withSettings(
+    (path) =>
+      path === "/owner/provider/enable"
+        ? broken
+        : Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } }),
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
+      assert.doesNotMatch(container.textContent ?? "", /Failed to fetch/);
+      assert.equal(container.querySelector("form"), null);
+    },
+    "?test=success"
   );
 });
