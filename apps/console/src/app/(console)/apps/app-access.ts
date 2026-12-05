@@ -17,7 +17,7 @@ import {
   connectorDisplayNamesFromManifests,
   mergeAppAccessSources,
 } from "pdpp-reference-implementation/app-access";
-import { LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "pdpp-reference-implementation/reference-local-defaults";
+import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 export interface AppAccess {
@@ -187,8 +187,7 @@ export function groupGrantAccessByApp(
   now = Date.now(),
   pending: readonly import("../lib/ref-client.ts").PendingApproval[] = [],
   inventory: ReadonlyMap<string, string> | undefined = undefined,
-  { includeOwnerKey = false, namePendingSource = appSourceName }: {
-    includeOwnerKey?: boolean;
+  { namePendingSource = appSourceName }: {
     namePendingSource?: AppSourceNamer;
   } = {}
 ): AppAccess[] {
@@ -202,18 +201,17 @@ export function groupGrantAccessByApp(
       : sourceNames.get(row.source.connection_id ?? "") || service;
   };
   for (const registration of registrations) {
-    const ownerKey = registration.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID;
-    if (ownerKey && !includeOwnerKey) continue;
+    // The console and the owner key are the person's own, not apps: no list of apps has them.
+    if (isInternalOwnerClient(registration.client_id)) continue;
     const suppliedName = registration.client_name.trim();
-    const name = ownerKey ? LEGACY_POLYFILL_OWNER_KEY_LABEL
-      : registration.client_name_source === "client_id" && suppliedName === registration.client_id
-        ? "" : suppliedName;
+    const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
+      ? "" : suppliedName;
     const place = registration.returns_to_this_computer
       ? "this computer"
       : registration.return_host || "no address given";
     // One row per verified origin. A registration with no verified origin never joins one, whatever name it gives
     // itself: its key lives in a different space, so trust is a property of how the group is built.
-    const origin = ownerKey ? null : verifiedAppOrigin(registration);
+    const origin = verifiedAppOrigin(registration);
     const verifiedHost = origin ? new URL(origin).host : null;
     // Unverified registrations are keyed by their own client id: a name and a return place are only what the
     // registration says about itself, so two unrelated registrations that give the same ones stay two apps.
