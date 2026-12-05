@@ -9,7 +9,7 @@
 // file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
@@ -546,4 +546,38 @@ test("the kernel binds both Gozar sockets at the chosen home and refuses them at
   // The old placement, where it is over the limit (macOS: always; a short Linux scratch folder may fit).
   const old = join(dataDir, "reachability");
   if (!socketHomeFit(old).fits) await assert.rejects(bind(old)(), "the old placement is too long for a socket");
+});
+
+// The destination counts as a copy only when it is a real folder. A link at the destination leads
+// somewhere else (even back to the earlier folder, where every digest matches), so it is a conflict.
+for (const kind of ["a link back to the earlier folder", "a link to an identical copy", "a regular file"] as const) {
+  test(`${kind} at the new home is a conflict: the earlier identity is kept and nothing is removed`, { skip: process.platform === "win32" }, async (t) => {
+    const { dataDir, ...where } = await scratch(t);
+    const target = await remoteHome(dataDir, where);
+    await mkdir(join(target, ".."), { recursive: true });
+    if (kind === "a link back to the earlier folder") await symlink(where.legacy, target);
+    else if (kind === "a regular file") await writeFile(target, "not a folder");
+    else {
+      const copy = `${target}-copy`;
+      await cp(where.legacy, copy, { recursive: true });
+      await symlink(copy, target);
+    }
+    const settled = await settleWithConflict(dataDir, where);
+    assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
+    assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+    if (kind === "a link to an identical copy") assert.deepEqual(await tree(`${target}-copy`), identity, "the copy is untouched");
+  });
+}
+
+// Reset refuses a relative override; startup must refuse it the same way, not use it from whatever the
+// working folder is.
+test("startup refuses a relative PDPP_REACHABILITY_HOME with the message the reset gives", async () => {
+  await assert.rejects(
+    settleWithConflict("/anywhere", { env: { [REACHABILITY_HOME_ENV]: "relative/home" }, files: noRemoval, userHome: "/Users/x" }),
+    (error: Error & { code?: string }) => {
+      assert.match(error.message, /^PDPP_REACHABILITY_HOME is set \(relative\/home\) but is not an absolute path\b/);
+      assert.equal(error.code, "reachability_home_unusable");
+      return true;
+    },
+  );
 });

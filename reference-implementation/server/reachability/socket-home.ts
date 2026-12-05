@@ -34,6 +34,8 @@ export function socketHomeLimit(platform: NodeJS.Platform = process.platform): n
 
 /** The variable that names a different home when the default one is too long. */
 export const REACHABILITY_HOME_ENV = "PDPP_REACHABILITY_HOME";
+/** The `code` of the error a start throws for a hand-set home it cannot use. */
+export const HOME_UNUSABLE = "reachability_home_unusable";
 
 /** Room a Linux state-folder home must leave under the limit, so a longer account name still fits. */
 const SPARE_BYTES = 8;
@@ -64,16 +66,14 @@ export type HomeWhere = {
   files?: Partial<MoveFiles>;
   /** How long to wait for another process that is moving the same folder. */
   lockWaitMs?: number;
-  /** A reset's folder identity: two spellings of one folder give one answer. Default: device and inode. A test seam. */
+  /** A reset's one followed lookup of a path: its identity (two spellings of one folder give one answer) and whether it is a folder. Default: one stat, device and inode. A test seam. */
   identify?: Identify;
-  /** Whether a path, links followed, is a folder. Default: stat. A test seam. */
-  isFolder?: (path: string) => Promise<boolean>;
   /** A reset adds here each folder it left in place because it could not be checked against the hand-set home. */
   skipped?: string[];
 };
 
 /** What a folder is, apart from how it is spelled: on a case-insensitive volume `Data` and `data` are one folder. */
-export type Identify = (path: string) => Promise<string>;
+export type Identify = (path: string) => Promise<{ id: string; isFolder: boolean }>;
 /**
  * The identity of a stat result. A device or inode of 0 is an identity the platform cannot supply: it
  * throws, so that two such folders are never "the same" and the folder is left in place.
@@ -82,7 +82,10 @@ export function identityOf(info: { dev: bigint; ino: bigint }): string {
   if (info.dev === 0n || info.ino === 0n) throw new Error("this file system gives no folder identity");
   return `${info.dev}:${info.ino}`;
 }
-const fileIdentity: Identify = async (path) => identityOf(await stat(path, { bigint: true }));
+const fileIdentity: Identify = async (path) => {
+  const info = await stat(path, { bigint: true });
+  return { id: identityOf(info), isFolder: info.isDirectory() };
+};
 
 /** The home to start with. `conflict` is set when two sets of files exist and the earlier one was kept. */
 export type SettledHome = { home: string; conflict?: { kept: string; other: string } };
@@ -227,6 +230,12 @@ async function coveredBy(part: string, whole: string): Promise<boolean> {
   return walk(part, whole).catch(() => false);
 }
 
+/** Whether something is at `path` that is not a real folder: a link (to anywhere, even back to the earlier folder) or a file. */
+const notAFolder = (path: string) => lstat(path).then((info) => !info.isDirectory(), (error: NodeJS.ErrnoException) => {
+  if (error.code === "ENOENT") return false;
+  throw error;
+});
+
 async function readMarker(target: string, files: MoveFiles): Promise<{ from?: unknown } | null> {
   return files.readFile(join(target, MARKER), "utf8").then((text) => JSON.parse(text) as { from?: unknown }, () => null);
 }
@@ -238,6 +247,8 @@ async function readMarker(target: string, files: MoveFiles): Promise<{ from?: un
  * identity: keep `legacy`.
  */
 async function reconcile(legacy: string, target: string, files: MoveFiles): Promise<SettledHome> {
+  // A link or a file is not a copy: its digest can match trivially (a link back to `legacy`), so it is another identity.
+  if (await notAFolder(target)) return { home: legacy, conflict: { kept: legacy, other: target } };
   const marker = await readMarker(target, files);
   const ours = (marker?.from === legacy && (await coveredBy(legacy, target))) || (await treeDigest(target)) === (await treeDigest(legacy));
   if (!ours) return { home: legacy, conflict: { kept: legacy, other: target } };
@@ -256,6 +267,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   }
   // An empty earlier folder (recreated after a move finished, say) holds no identity.
   const hasLegacy = await occupied(legacy);
+  if (hasLegacy && await notAFolder(target)) return { home: legacy, conflict: { kept: legacy, other: target } };
   const hasTarget = await occupied(target);
   if (!hasLegacy) {
     if (hasTarget) await files.rm(join(target, MARKER), { force: true });
@@ -266,7 +278,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   // Look again just before publishing, still under the lock. Rename replaces an empty folder, which
   // is fine, and refuses one with files in it, which is an error; this check turns the second case
   // into the same kept-original conflict as a folder found at the start.
-  const stillFree = async () => !(await occupied(target));
+  const stillFree = async () => !(await notAFolder(target)) && !(await occupied(target));
   // Windows will not rename onto an existing folder, even an empty one, so clear an empty one first.
   // `rmdir` refuses a folder with anything in it, so this can never remove files.
   const clearEmpty = () => rmdir(target).catch((error: NodeJS.ErrnoException) => {
@@ -379,10 +391,13 @@ async function aboveIds(path: string, identify: Identify): Promise<Set<string>> 
   const real = await realpath(dirname(path)).then((parent) => join(parent, basename(path)), () => path);
   const ids = new Set<string>();
   for (const folder of new Set([...parentsOf(path), ...parentsOf(real)])) {
-    try { ids.add(await identify(folder)); } catch { throw new Unchecked(`could not check ${folder}`); }
+    try { ids.add((await identify(folder)).id); } catch { throw new Unchecked(`could not check ${folder}`); }
   }
   return ids;
 }
+
+/** What is wrong with a hand-set home; a reset and a start both say it this way. */
+const homeSettingProblem = (chosen: string, why: string) => `${REACHABILITY_HOME_ENV} is set (${chosen}) but ${why}`;
 
 const chosenPath = (where: HomeWhere) => (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim() || null;
 
@@ -391,17 +406,18 @@ async function keepOf(where: HomeWhere): Promise<HomeKeep | null> {
   if (chosen === null) return null;
   // Startup uses a set override verbatim, so a reset that cannot turn it into an existing absolute folder
   // does not know what to spare: it removes nothing, and says which setting blocked it.
-  const blocked = (why: string) => new Unchecked(`${REACHABILITY_HOME_ENV} is set (${chosen}) but ${why}, so nothing was removed. Fix or unset it, then run the reset again`);
+  const blocked = (why: string) => new Unchecked(`${homeSettingProblem(chosen, why)}, so nothing was removed. Fix or unset it, then run the reset again`);
   if (!isAbsolute(chosen)) throw blocked("is not an absolute path");
   const identify = where.identify ?? fileIdentity;
-  let homeId: string;
-  try { homeId = await identify(chosen); } catch (error) {
+  // One followed lookup gives both the identity and whether it is a folder. A file, or a link to one, is no
+  // folder: startup would use it verbatim and fail, so the reset cannot know what to spare.
+  let looked: { id: string; isFolder: boolean };
+  try { looked = await identify(chosen); } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     throw blocked(code === "ENOENT" || code === "ENOTDIR" ? "is not an existing folder" : "could not be checked");
   }
-  // A file, or a link to one, is no folder: startup would use it verbatim and fail, so the reset cannot know what to spare.
-  const isFolder = where.isFolder ?? (async (path: string) => (await stat(path)).isDirectory());
-  if (!(await isFolder(chosen).catch(() => { throw blocked("could not be checked"); }))) throw blocked("is not a folder");
+  if (!looked.isFolder) throw blocked("is not a folder");
+  const homeId = looked.id;
   const linkId = await linkIdentity(chosen);
   const real = await realpath(chosen).catch(() => null);
   const above = await aboveIds(chosen, identify);
@@ -421,7 +437,7 @@ async function fateOf(path: string, keep: HomeKeep | null, identify: Identify): 
     try { return keep.linkId === identityOf(info) ? "keep" : "remove"; } catch { throw new Unchecked(`could not check ${path}`); }
   }
   let id: string;
-  try { id = await identify(path); } catch { throw new Unchecked(`could not check ${path}`); }
+  try { id = (await identify(path)).id; } catch { throw new Unchecked(`could not check ${path}`); }
   if (id === keep.homeId) return "keep";
   return info.isDirectory() && keep.above.has(id) ? "descend" : "remove";
 }
@@ -543,8 +559,12 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
  * The caller checks the result with `socketHomeFit`; a home that is still too long is a real limit.
  */
 export async function settleDesktopGozarHome(dataDir: string, where: HomeWhere = {}): Promise<SettledHome> {
-  const chosen = (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim();
-  if (chosen) return { home: chosen };
+  const chosen = chosenPath(where);
+  if (chosen !== null) {
+    // Used verbatim, so a relative path would depend on the working folder: refuse it, as a reset does.
+    if (!isAbsolute(chosen)) throw Object.assign(new Error(`${homeSettingProblem(chosen, "is not an absolute path")}. Fix or unset it, then start DataConnect again`), { code: HOME_UNUSABLE });
+    return { home: chosen };
+  }
   const platform = where.platform ?? process.platform;
   const legacy = join(dataDir, "reachability");
   const files = { ...realFiles, ...where.files };

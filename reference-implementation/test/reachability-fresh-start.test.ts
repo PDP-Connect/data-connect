@@ -252,8 +252,7 @@ test("a remove that fails part-way reports that it may have removed part of the 
 // The guard compares folders by identity (device and inode), never by their spelling: on a case-insensitive
 // volume `Data` and `data` are one folder. These tests do not depend on the volume: `identify` is the one
 // seam, and here it says two spellings are one folder, the way such a volume does.
-const caseBlind = async (path: string) => path.toLowerCase();
-const yes = async () => true;
+const caseBlind = async (path: string) => ({ id: path.toLowerCase(), isFolder: true });
 
 async function scratch(t: test.TestContext) {
   const base = await mkdtemp(join(await realpath(tmpdir()), "id-"));
@@ -274,11 +273,11 @@ test("a hand-set home is found by identity, so a different spelling of its folde
   await writeFile(join(base, "data", "other.txt"), "x");
   const spelled = join(base, "Data", "Reachability");
   const skipped: string[] = [];
-  await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(spelled, { identify: caseBlind, isFolder: yes, skipped }));
+  await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(spelled, { identify: caseBlind, skipped }));
   assert.equal(await exists(join(real, "identities", "key.json")), true, "the home survives");
   assert.equal(await exists(join(base, "data", "other.txt")), false, "the rest of the root is removed");
   assert.deepEqual(skipped, []);
-  const plan = await remoteAccessPlan(join(base, "data", "unified"), where(spelled, { identify: caseBlind, isFolder: yes }));
+  const plan = await remoteAccessPlan(join(base, "data", "unified"), where(spelled, { identify: caseBlind }));
   assert.equal(plan.notes.some((note) => note.includes("left alone")), true);
 });
 
@@ -292,7 +291,7 @@ test("a root that cannot be checked against the hand-set home is left in place a
   await writeFile(join(base, "fine", "b.txt"), "x");
   const identify = async (path: string) => {
     if (path.endsWith("data")) throw Object.assign(new Error("EIO"), { code: "EIO" });
-    return path.toLowerCase();
+    return { id: path.toLowerCase(), isFolder: true };
   };
   const skipped: string[] = [];
   const removed = await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data"), join(base, "fine")], where(home, { identify, skipped }));
@@ -310,7 +309,7 @@ test("a hand-set home whose folder changes between the check and the remove is n
   await mkdir(join(base, "data"), { recursive: true });
   await writeFile(join(base, "data", "a.txt"), "x");
   let calls = 0;
-  const identify = async (path: string) => (path === home ? `home-${calls++ === 0 ? "a" : "b"}` : path.toLowerCase());
+  const identify = async (path: string) => ({ id: path === home ? `home-${calls++ === 0 ? "a" : "b"}` : path.toLowerCase(), isFolder: true });
   const skipped: string[] = [];
   const removed = await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(home, { identify, skipped }));
   assert.deepEqual(removed, []);
@@ -419,4 +418,16 @@ test("a device or inode of 0 is no identity", () => {
   assert.throws(() => identityOf({ dev: 7n, ino: 0n }));
   assert.equal(identityOf({ dev: 7n, ino: 5n }), "7:5");
   assert.notEqual(identityOf({ dev: 7n, ino: 5n }), identityOf({ dev: 5n, ino: 7n }));
+});
+
+// One followed stat answers both "which folder" and "is it a folder": the identity function reports both.
+test("whether the hand-set home is a folder comes from the same lookup as its identity", async (t) => {
+  const { base, where } = await scratch(t);
+  const home = join(base, "chosen");
+  await mkdir(home, { recursive: true });
+  const looked: string[] = [];
+  const identify = async (path: string) => { looked.push(path); return { id: path.toLowerCase(), isFolder: false }; };
+  const plan = await remoteAccessPlan(join(base, "data", "unified"), where(home, { identify }));
+  assert.equal(plan.blocked, true, "a lookup that says it is no folder blocks the reset");
+  assert.equal(looked.filter((path) => path === home).length, 1, "the home is looked up once");
 });

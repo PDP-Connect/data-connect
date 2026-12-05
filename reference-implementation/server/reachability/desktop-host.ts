@@ -13,7 +13,7 @@ import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
 import { createReachabilityService } from "./factory.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
-import { REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
+import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
@@ -90,7 +90,12 @@ export async function startDesktopReachability(input: {
   if (reference?.pid !== launcherPid()) return;
   // A move that fails leaves the earlier folder whole; starting from it makes `prepare` say why
   // remote access cannot turn on, instead of the server failing to start.
-  const settled = await settleDesktopGozarHome(dataDir).catch(() => ({ home: join(dataDir, "reachability"), conflict: undefined }));
+  // A hand-set home it cannot use (a relative path) is refused at `prepare` with its message, not used.
+  let refusal: Error | null = null;
+  const settled = await settleDesktopGozarHome(dataDir).catch((error: unknown) => {
+    if ((error as { code?: unknown }).code === HOME_UNUSABLE) refusal = error as Error;
+    return { home: join(dataDir, "reachability"), conflict: undefined };
+  });
   const { home, conflict } = settled;
   const passwordReady = async () => input.passwordConfigured && await ownerPasswordOwnerSet(dataDir);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
@@ -143,6 +148,7 @@ export async function startDesktopReachability(input: {
     },
     ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
     prepare: async () => {
+      if (refusal !== null) throw refusal;
       requireUsableSocketHome(home);
       if (!await passwordReady()) throw new ReachabilityError("owner_password_required");
       if ((await config.load()).posture !== "off") throw new ReachabilityError("host_policy_denied");
