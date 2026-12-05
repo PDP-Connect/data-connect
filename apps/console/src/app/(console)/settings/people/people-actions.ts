@@ -89,9 +89,8 @@ export async function checkFirstInvite(signInName: string): Promise<CheckFirstIn
   if (!outcome.success) {
     return { ok: false, message: "Could not check who owns the data. Try again." };
   }
-  if (outcome.data.invitingAllowed) {
-    revalidatePath(PEOPLE_PATH);
-  }
+  // No revalidation here: it would re-render this page under the result the admin has not read yet.
+  // The roster is dynamic and reads the pass afresh when "Invite someone" opens it.
   return { ok: true, ...outcome.data };
 }
 

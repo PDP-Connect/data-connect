@@ -4,6 +4,9 @@
 import { z } from "zod";
 
 export const PEOPLE_PATH = "/settings/people";
+export const BEFORE_INVITE_PATH = "/settings/people/before-invite";
+/** Opens the invitation dialog over the roster once the first-invite check has passed. */
+export const INVITE_DIALOG_PATH = `${PEOPLE_PATH}?invite=1`;
 
 const person = z.object({
   id: z.string().min(1),
@@ -44,8 +47,31 @@ export type FirstInviteState = z.infer<typeof firstInviteState>;
 export const firstInviteOutcome = z.object({
   invitingAllowed: z.boolean(),
   signInName: z.string().nullable(),
-  ownership: z.object({ summary: z.string() }).nullable(),
+  ownership: z.object({ summary: z.string(), counts: z.record(z.string(), z.number()).default({}) }).nullable(),
 });
+
+function countOf(counts: Readonly<Record<string, number>>, noun: string) {
+  const value = counts[noun];
+  return typeof value === "number" && value > 0 ? value : 0;
+}
+
+/**
+ * What a passed check says is the admin's: data sources, apps and tokens, as the approved screen
+ * counts them. The server's own sentence lists every root it checked, which is more than a person reads.
+ */
+export function passedSummary(counts: Readonly<Record<string, number>>): string {
+  const parts = [
+    [countOf(counts, "sources"), "data source", "data sources"],
+    [countOf(counts, "apps"), "app", "apps"],
+    [countOf(counts, "tokens"), "token", "tokens"],
+  ].flatMap(([n, one, many]) => (n ? [`${n} ${n === 1 ? one : many}`] : []));
+  if (parts.length === 0) {
+    return "Everything here is yours.";
+  }
+  const last = parts.pop();
+  const list = parts.length ? `${parts.join(", ")} and ${last}` : last;
+  return `Everything here is yours. ${list}.`;
+}
 
 export const createdInvitation = z.object({
   link: z.url(),

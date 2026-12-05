@@ -67,6 +67,23 @@ export async function loadPeople() {
   };
 }
 
+/** The first-invite check as the admin's own page reads it. A member's session gets a 404 and sees "not found". */
+export async function loadFirstInvite(path: string) {
+  await requireDashboardAccess(path);
+  const response = await requestPeople("/owner/people/first-invite");
+  if (response.status === 401) {
+    await redirectToOwnerLogin(path);
+  }
+  if (response.status === 404) {
+    notFound();
+  }
+  if (!response.ok) {
+    return null;
+  }
+  const state = firstInviteState.safeParse(await response.json().catch(() => null));
+  return state.success ? state.data : null;
+}
+
 // On a desktop, the listener can be loopback-only even after a separate
 // public route has been verified. Use the same address proof as Remote access.
 export async function peopleInviteTarget() {
