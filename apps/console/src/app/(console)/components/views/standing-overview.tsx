@@ -234,9 +234,12 @@ export function AppsBlock({ data }: { data: HomeData }) {
         </Text>
       ) : null}
       {data.appsState === "incomplete" ? (
-        <Link className={`${SECOND_LINE} block py-3 underline underline-offset-4 hover:text-foreground`} href={data.allAppsHref}>
-          Some apps may not be listed here. See all apps.
-        </Link>
+        <Text as="p" className={SECOND_LINE}>
+          Some apps may not be listed here.{" "}
+          <Link className="text-primary underline-offset-4 hover:underline" href={data.allAppsHref}>
+            See all apps.
+          </Link>
+        </Text>
       ) : null}
       {data.appsState === "failed" ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
     </RowGroup>

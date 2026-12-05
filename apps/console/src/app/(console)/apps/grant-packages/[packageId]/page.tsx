@@ -38,6 +38,7 @@ import {
 } from "../../../lib/ref-client.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
+import { StateMark } from "../../../components/state-mark.tsx";
 import { lastReadSnapshot } from "../last-read.ts";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
@@ -154,8 +155,8 @@ export default async function GrantPackageDetailPage({
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {summariesUnavailable ? (
-        <p className="rr-g-text-small mb-4 text-muted-foreground" role="status">
-          The app name and last read could not be loaded. You can still remove access.
+        <p role="status">
+          <StateMark tone="attention">The app name and last read could not be loaded. You can still remove access.</StateMark>
         </p>
       ) : null}
 
