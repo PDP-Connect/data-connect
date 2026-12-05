@@ -13,7 +13,13 @@
  */
 
 import type { PoolClient, QueryResultRow } from "pg";
-import { boundedPostgresStatement, cancelOnNewConnection, endedByDeadline, timeoutOriginOf } from "./bounded-pg-statement.ts";
+import {
+  boundedPostgresStatement,
+  cancelOnNewConnection,
+  deadlineBackstopMinMs,
+  endedByDeadline,
+  timeoutOriginOf,
+} from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -2188,8 +2194,10 @@ const REFRESH_PHASE_GRACE_MS = 5000;
  *
  * The run's time is a limit checked between statements, not a total deadline. SQLite statements are synchronous and
  * cannot be cancelled, so `withinMs` does nothing there: a statement that is already running finishes, and the run
- * stops before the next one. On PostgreSQL `withinMs` is a deadline the statement helper owns: it cancels the statement then,
- * with its own cancel, while the server's own statement timeout stays at the configured limit. Each phase around the
+ * stops before the next one. On PostgreSQL `withinMs` is a deadline the statement helper owns when the configured limit
+ * leaves room for it: it cancels the statement then, with its own cancel, while the server's statement timeout stays at
+ * the configured limit. When the configured limit leaves no room, the server's timeout is armed at `withinMs` and its
+ * firing is a failure. Each phase around the
  * statement (getting a connection, BEGIN, COMMIT, and the server answering a cancel) may take up to
  * `REFRESH_PHASE_GRACE_MS` more, so a run can end that much past its time. It is not made tighter because a real
  * total deadline would need the shared helper's phase limits changed, which #1134 owns; the overrun is bounded
@@ -2211,13 +2219,15 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
   const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined) => {
     const timeoutMs = Math.max(1, Math.trunc(Math.min(configuredMs, withinMs ?? Number.POSITIVE_INFINITY)));
     const pool = getPostgresPool();
+    // The run's own deadline is the helper's to enforce only when the configured limit leaves room for it (see
+    // `deadlineBackstopMinMs`). Then the server's timeout stays at the configured limit, a backstop whose firing is a
+    // failure. When it does not (a short configured limit, or a run with almost no time left on a long one), the
+    // deadline is not dropped: the server's timeout is armed at the shorter of the two, and its firing is a failure.
+    const withDeadline = withinMs !== undefined && configuredMs >= deadlineBackstopMinMs(timeoutMs) && withinMs < configuredMs;
     return boundedPostgresStatement(pool, forPostgres(sql), params, {
-      // The run's own deadline, when it is sooner than the configured limit: the helper cancels the statement then,
-      // and only a statement it cancelled that way is a clean stop. The server's timeout stays at the configured
-      // limit, a backstop whose firing is a failure.
-      ...(withinMs !== undefined && withinMs < configuredMs ? { deadline: { afterMs: timeoutMs, cancel: cancelOnNewConnection(pool) } } : {}),
+      ...(withDeadline ? { deadline: { afterMs: timeoutMs, cancel: cancelOnNewConnection(pool) } } : {}),
       phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS,
-      statementTimeoutMs: configuredMs,
+      statementTimeoutMs: withDeadline ? configuredMs : timeoutMs,
     });
   };
   return {

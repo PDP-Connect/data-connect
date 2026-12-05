@@ -19,6 +19,13 @@
  * while the cancel is still being made waits, with a bound, for its answer. No message text is read, so what language
  * the server speaks does not matter, and an administrator's `pg_cancel_backend` or the configured limit, which give
  * the same SQLSTATE (57014), are failures.
+ *
+ * A true from `pg_cancel_backend` shows the signal reached the backend, not that it caused the 57014, and PostgreSQL
+ * gives no causal signal short of the message text. So the overlap is made impossible by timing: the configured
+ * backstop must be at least `deadlineBackstopMinMs` (the deadline, two cancel bounds and a margin), the helper throws at
+ * the call if it is not, and it stops asking for a cancel one cancel bound after the deadline, so no cancel of ours can
+ * come back true after the backstop could have fired. The one case that stays: an administrator's cancel landing in the
+ * same instant as our accepted cancel counts as ours, which is the same result because the run had reached its deadline.
  */
 
 import { randomUUID } from "node:crypto";
@@ -55,6 +62,20 @@ export interface StatementBounds {
    * after recording that it did. Absent, there is no deadline of the run's and no stop is ever "the deadline's".
    */
   deadline?: { afterMs: number; cancel: CancelStatement };
+  /** The clock for the deadline window, in ms. A seam for tests; `performance.now` otherwise. */
+  now?: () => number;
+}
+
+/** Room between the last moment a cancel of ours may still be answered and the moment the configured backstop may fire. */
+export const BACKSTOP_MARGIN_MS = 1000;
+
+/**
+ * The smallest configured `statement_timeout` that may go with a deadline `afterMs`: a cancel is asked for until one
+ * cancel bound after the deadline, and the last one may take a whole bound to be answered, so the backstop must not
+ * come sooner than that plus a margin.
+ */
+export function deadlineBackstopMinMs(afterMs: number): number {
+  return afterMs + 2 * CANCEL_BOUND_MS + BACKSTOP_MARGIN_MS;
 }
 
 /** What `cancelOnNewConnection` needs of a client; the default is a `pg` client on a connection of its own. */
@@ -62,7 +83,10 @@ export interface CancelClient {
   connect(): Promise<unknown>;
   query(text: string, values: readonly unknown[]): Promise<{ rows: { sent?: boolean }[] }>;
   end(): Promise<void>;
-  /** Closes the socket at once, without waiting for the server. */
+  /**
+   * Force-close: closes the socket at once, without waiting for the server. It may be called at any time and more than
+   * once, and must not leave the connection open. If it throws, the connection is treated as closed all the same.
+   */
   destroy(): void;
 }
 
@@ -98,9 +122,11 @@ function newPgCancelClient(config: ClientConfig): CancelClient {
 }
 
 /**
- * `cancel` for a pool: a short-lived connection of its own, so a pool with no free connection can still cancel. Every
- * step is bounded, a client that is past its bound is destroyed, and no more than `MAX_CANCELS_IN_FLIGHT` are open at
- * once in the process. True only when `pg_cancel_backend` returned true for the active statement carrying the tag.
+ * `cancel` for a pool: a short-lived connection of its own, so a pool with no free connection can still cancel. The
+ * whole cancel (connect, query and close) has one absolute deadline of `boundMs`; close gets what is left, and a client
+ * past it is destroyed. No more than `MAX_CANCELS_IN_FLIGHT` are open at once in the process, and the count goes down
+ * exactly once on every path, including a client factory or a `destroy` that throws. True only when
+ * `pg_cancel_backend` returned true for the active statement carrying the tag.
  */
 export function cancelOnNewConnection(
   pool: { options: ClientConfig },
@@ -111,32 +137,54 @@ export function cancelOnNewConnection(
     if (cancelsInFlight >= MAX_CANCELS_IN_FLIGHT) {
       return false;
     }
-    cancelsInFlight += 1;
-    const client = (options.newClient ?? (() => newPgCancelClient(pool.options)))();
-    let healthy = true;
+    const endsAt = performance.now() + boundMs;
+    const remaining = () => Math.max(0, endsAt - performance.now());
+    let raised = false;
+    let client: CancelClient | undefined;
+    let destroyed = false;
+    const destroy = () => {
+      if (destroyed || !client) {
+        return;
+      }
+      destroyed = true;
+      try {
+        client.destroy();
+      } catch {
+        // A destroy that throws leaves nothing more to do: the connection is treated as closed.
+      }
+    };
     try {
+      cancelsInFlight += 1;
+      raised = true;
+      client = (options.newClient ?? (() => newPgCancelClient(pool.options)))();
+      const open = client;
       const attempt = async (): Promise<boolean> => {
-        await client.connect();
-        const sent = await client.query(
+        await open.connect();
+        const sent = await open.query(
           "SELECT pg_cancel_backend(pid) AS sent FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE $2",
           [pid, `/* ${tag} */%`]
         );
         return sent.rows.some((row) => row.sent === true);
       };
-      return await within(attempt(), "cancel", boundMs);
+      let sent = false;
+      let healthy = true;
+      try {
+        sent = await within(attempt(), "cancel", remaining());
+      } catch {
+        healthy = false;
+      }
+      if (healthy) {
+        // Close gets whatever is left of the one deadline; when that runs out, the client is destroyed.
+        await within(open.end(), "cancel close", remaining()).catch(destroy);
+      } else {
+        destroy();
+      }
+      return sent;
     } catch {
-      healthy = false;
+      destroy();
       return false;
     } finally {
-      try {
-        if (healthy) {
-          await within(client.end(), "cancel close", boundMs);
-        } else {
-          client.destroy();
-        }
-      } catch {
-        client.destroy();
-      } finally {
+      if (raised) {
         cancelsInFlight -= 1;
       }
     }
@@ -224,7 +272,15 @@ export async function boundedPostgresStatement(
   bounds: StatementBounds
 ): Promise<StatementResult> {
   const { phaseTimeoutMs, statementTimeoutMs } = bounds;
-  const callStartedAt = performance.now();
+  if (bounds.deadline && statementTimeoutMs < deadlineBackstopMinMs(bounds.deadline.afterMs)) {
+    // The deadline is never quietly dropped: a backstop this close could fire while one of our cancels may still be
+    // answered, and then a stop could not be told from ours. The caller chooses bounds that fit, or gives no deadline.
+    throw new Error(
+      `statementTimeoutMs ${statementTimeoutMs} is below ${deadlineBackstopMinMs(bounds.deadline.afterMs)}: the deadline ${bounds.deadline.afterMs} ms needs the backstop at least two cancel bounds and a margin after it`
+    );
+  }
+  const now = bounds.now ?? (() => performance.now());
+  const callStartedAt = now();
   const connecting = pool.connect();
   let client: BoundedClient;
   const acquiring = performance.now();
@@ -273,15 +329,19 @@ export async function boundedPostgresStatement(
     let retryTimer: NodeJS.Timeout | undefined;
     let wake: (() => void) | undefined;
     let cancelInFlight: Promise<void> = Promise.resolve();
+    // No cancel is asked for after one cancel bound past the deadline (retries included, and those after a refusal at the
+    // cap): after that the statement's own limits end it, and that ending is a failure.
+    const askingEndsAt = deadline.afterMs + CANCEL_BOUND_MS;
+    const mayAsk = () => !(state.finished || state.errored) && now() - callStartedAt < askingEndsAt;
     const cancelForDeadline = async (): Promise<void> => {
-      while (!(state.finished || state.errored)) {
+      while (mayAsk()) {
         state.requested = true;
         const sent = await deadline.cancel(pid, tag).catch(() => false);
         if (sent) {
           state.issued = true;
           return;
         }
-        if (state.finished || state.errored) {
+        if (!mayAsk()) {
           return;
         }
         // Nothing of ours was running to cancel yet, or no cancel could be made: ask again in a moment.
@@ -295,13 +355,22 @@ export async function boundedPostgresStatement(
      * Whether the 57014 that ended the statement is ours. When it arrives while our cancel is still being made, the
      * cancel's answer decides, with a bound: true is ours; false, an error or a timeout is not.
      */
+    // One bounded wait for the pending cancel, shared by whoever needs it: the 57014 that arrives meanwhile and the cleanup.
+    let settled: Promise<void> | undefined;
+    const cancelSettled = (): Promise<void> => {
+      settled ??= within(cancelInFlight, "cancel", phaseTimeoutMs).then(
+        () => undefined,
+        () => undefined
+      );
+      return settled;
+    };
     const isOurs = async (error: unknown): Promise<boolean> => {
       if ((error as { code?: unknown } | null)?.code !== "57014" || !state.requested) {
         return false;
       }
       state.errored = true;
       wake?.();
-      await within(cancelInFlight, "cancel", phaseTimeoutMs).catch(() => undefined);
+      await cancelSettled();
       return state.issued;
     };
     const timer = setTimeout(() => {
@@ -314,7 +383,7 @@ export async function boundedPostgresStatement(
       clearTimeout(timer);
       clearTimeout(retryTimer);
       wake?.();
-      await within(cancelInFlight, "cancel", phaseTimeoutMs).catch(() => undefined);
+      await cancelSettled();
     }
   };
 
