@@ -20,14 +20,15 @@ import { join } from "node:path";
 import { mock } from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { startHouseholdProviderFixture } from "../../e2e/household-provider-fixture.mjs";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { buildAsApp } from "../server/index.ts";
 import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
+import { startOidc } from "../server/people-oidc.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
-import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { isOidcIdentityLinked } from "../server/stores/people-oidc-store.ts";
+import { isOidcIdentityLinked, linkOidcIdentity, readOidcConfig } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -436,6 +437,103 @@ peopleTest("sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step
 	const failedHtml = await failed.text();
 	assert.match(failedHtml, /name="password"/u);
 	assert.match(failedHtml, /Continue with Household/u);
+})));
+
+peopleTest("provider-attempt-ends-at-its-deadline", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const password = "a password for the deadline test";
+	await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_deadline",
+		verifier: await createOwnerPasswordVerifier(password),
+	});
+	const maya = await signInAs(world.origin, "maya", password);
+	const linkedMaya = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null });
+
+	// A callback admitted just before the cutoff, whose exchange finishes after it, links nothing.
+	const start = await world.post("/owner/provider/link", { currentPassword: password }, maya);
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	mock.timers.tick(599 * 1000);
+	const attempt = await world.authorize(start, "maya");
+	const release = fixture.holdTokens();
+	const slow = world.get(attempt.callback, `${maya}; ${attempt.browser}`);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	mock.timers.tick(5 * 1000);
+	release();
+	const late = await slow;
+	assert.equal(late.status, 400, "a link whose exchange ran past the attempt's end is refused");
+	// The exchange is cut off at the deadline (verification fails) or its result is dropped (attempt over).
+	const lateCode = ((await late.json()) as { error: { code: string } }).error.code;
+	assert.ok(["provider_verification_failed", "invalid_provider_attempt"].includes(lateCode), lateCode);
+	assert.equal(await linkedMaya(), false);
+	mock.timers.reset();
+
+	// The write itself refuses past the deadline, even if every earlier check passed.
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const identity = { issuer: fixture.issuer, subject: "household-maya", email: null };
+	const input = { revision: active.revision, identity, subjectId: "person_maya_deadline", sessionHash: sessionHash(maya) };
+	assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() - 1 }), "expired");
+	assert.equal(await linkedMaya(), false);
+	assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() + 60_000 }), "linked", "the same write passes inside the deadline");
+
+	// A provider that never answers cannot hold the exchange past the deadline.
+	const stuck = fixture.holdTokens();
+	try {
+		const oidc = await startOidc({ issuer: fixture.issuer, client_id: fixture.clientId, sealed_client_secret: null },
+			`${world.origin}/owner/provider/callback`, "a-state");
+		const began = Date.now();
+		await assert.rejects(oidc.exchange("any-code", undefined, began + 300));
+		assert.ok(Date.now() - began < 2_000, `the exchange gave up at the deadline, not at the request limit (${Date.now() - began} ms)`);
+	} finally {
+		stuck();
+	}
+})));
+
+peopleTest("password-sign-in-works-while-the-provider-lookup-fails", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const rename = async (from: string, to: string) => {
+		const sql = `ALTER TABLE ${from} RENAME TO ${to}`;
+		if (isPostgresStorageBackend()) await postgresQuery(sql, []);
+		else getDb().prepare(sql).run();
+	};
+	await rename("people_oidc_config", "people_oidc_config_away");
+	try {
+		for (const path of ["/owner/login", "/owner/login?method=password"]) {
+			const page = await world.get(path);
+			assert.equal(page.status, 200, `${path} still renders with the provider lookup failing`);
+			const html = await page.text();
+			assert.match(html, /name="password"/u);
+			assert.doesNotMatch(html, /Continue with/u);
+		}
+		assert.ok(await signInAs(world.origin, "", OWNER_PASSWORD), "a password still signs in");
+	} finally {
+		await rename("people_oidc_config_away", "people_oidc_config");
+	}
+})));
+
+peopleTest("provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture } = world;
+	const fetchedBy = async (signIn: () => Promise<Response>) => {
+		const before = fixture.jwksRequests();
+		const response = await signIn();
+		return { response, fetched: fixture.jwksRequests() - before };
+	};
+	const ordinary = await fetchedBy(() => world.providerSignIn("sam"));
+	assert.equal(ordinary.response.status, 303);
+	assert.equal(ordinary.fetched, 1, "a sign-in reads the provider's keys once");
+
+	// The provider rotates to a new key id; the next sign-in picks it up, still with one fetch.
+	fixture.rotateKey();
+	const rotated = await fetchedBy(() => world.providerSignIn("sam"));
+	assert.equal(rotated.response.status, 303, "a new key id signs people in without a restart");
+	assert.equal(rotated.fetched, 1);
+
+	// A key id the provider never published is refused, and does not make the server fetch keys in a loop.
+	fixture.setFault("unknown-kid");
+	const unknown = await fetchedBy(() => world.providerSignIn("sam"));
+	assert.equal(unknown.response.status, 400);
+	assert.deepEqual(await unknown.response.json(), { error: { code: "provider_verification_failed" } });
+	assert.ok(unknown.fetched <= 1, `an unknown key id costs at most one key fetch (${unknown.fetched})`);
+	fixture.setFault("none");
 })));
 
 registerCompletenessCheck("people-provider-contract.test.ts");

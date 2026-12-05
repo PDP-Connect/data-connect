@@ -254,6 +254,24 @@
 			"reason": "With a sign-in service on, the sign-in page leads with it, and the password form is one link away and shown after any failure.",
 			"slice": "S5",
 			"status": "green_guard"
+		},
+		"provider-attempt-ends-at-its-deadline": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A provider callback admitted before an attempt ends cannot finish or write after it, and a provider that never answers cannot hold the exchange past it.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"password-sign-in-works-while-the-provider-lookup-fails": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A failed provider lookup never stops the password sign-in page or a password sign-in.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A rotated provider key signs people in with one key fetch, and an unpublished key id is refused.",
+			"slice": "S5",
+			"status": "green_guard"
 		}
 	}
 }

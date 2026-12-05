@@ -1725,8 +1725,16 @@ export function createOwnerAuthPlaceholder({
       notifySessionLogout,
       passwordMatches,
       providerName,
-      providerSignInLabel: async (req) => householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured
-        ? (await readOidcConfig("active"))?.label : undefined,
+      // The password page is the way in when the provider is down, so a failed
+      // provider lookup must never stop it: no label means a plain password page.
+      providerSignInLabel: async (req) => {
+        if (!householdProviderOrigin || householdProviderOrigin.request(req) !== householdProviderOrigin.configured) return undefined;
+        try {
+          return (await readOidcConfig("active"))?.label;
+        } catch {
+          return undefined;
+        }
+      },
       resolvedSubjectId,
       rotateCsrfCookie,
       session,

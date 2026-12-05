@@ -211,8 +211,12 @@ export async function linkOidcIdentity(people: PeopleStore, input: {
 	identity: OidcIdentity;
 	subjectId: string;
 	sessionHash: string;
-}): Promise<"linked" | "stale" | "person_unavailable" | "identity_taken" | "already_linked"> {
+	/** Epoch ms when the attempt's password proof runs out. The write refuses past it. */
+	deadline: number;
+}): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
 	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		// Checked inside the fence, after any wait for it, so waiting cannot extend the proof.
+		if (Date.now() >= input.deadline) return "expired";
 		const [active] = await tx.query<{ issuer: string }>(
 			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?",
 			[input.revision, input.identity.issuer],

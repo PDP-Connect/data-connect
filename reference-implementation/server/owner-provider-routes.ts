@@ -488,10 +488,12 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 
 		let identity: OidcIdentity;
 		try {
-			identity = await attempt.exchange(code, typeof req.query?.iss === "string" ? req.query.iss : undefined);
+			identity = await attempt.exchange(code, typeof req.query?.iss === "string" ? req.query.iss : undefined, attempt.expires);
 		} catch {
 			return replyAttemptError(req, res, purpose, 400, "provider_verification_failed");
 		}
+		// The attempt was live when the callback arrived, but the exchange takes time.
+		if (attempt.expires <= Date.now()) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
 		if (!(await bindingMatches(req, purpose))) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
 		if ((await readOidcConfig(slot))?.revision !== revision) return replyAttemptError(req, res, purpose, 409, "stale_provider_config");
 
@@ -538,6 +540,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (purpose.kind === "link") {
 			const outcome = await linkOidcIdentity(deps.people, {
 				revision, identity, subjectId: purpose.session.sub, sessionHash: purpose.session.idHash,
+				deadline: attempt.expires,
 			});
 			browserCookie(res, "", 0);
 			if (outcome === "linked") {
@@ -547,8 +550,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			}
 			const failure: LinkFailure = outcome === "identity_taken" ? "provider_identity_already_linked"
 				: outcome === "already_linked" ? "provider_already_linked"
-				: outcome === "stale" ? "stale_provider_config" : "provider_person_unavailable";
-			return replyLinkFailure(req, res, 409, failure);
+				: outcome === "stale" ? "stale_provider_config"
+				: outcome === "expired" ? "invalid_provider_attempt" : "provider_person_unavailable";
+			return replyLinkFailure(req, res, outcome === "expired" ? 400 : 409, failure);
 		}
 
 		const invite = await previewPeopleInvite(purpose.token);

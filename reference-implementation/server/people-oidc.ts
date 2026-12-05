@@ -6,7 +6,10 @@ import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
-const timeout = () => AbortSignal.timeout(5_000);
+const REQUEST_MS = 5_000;
+/** Each request to the provider ends by its own limit or by the attempt's deadline, whichever is first. */
+const timeout = (deadline?: number) =>
+	AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, deadline === undefined ? REQUEST_MS : deadline - Date.now())));
 
 export interface OidcClient {
 	issuer: string;
@@ -37,8 +40,8 @@ export function isOidcIssuer(value: string): boolean {
 	}
 }
 
-async function json(url: URL, init?: RequestInit): Promise<Record<string, unknown>> {
-	const res = await fetch(url, { ...init, redirect: "error", signal: timeout() });
+async function json(url: URL, init?: RequestInit, deadline?: number): Promise<Record<string, unknown>> {
+	const res = await fetch(url, { ...init, redirect: "error", signal: timeout(deadline) });
 	if (!res.ok) {
 		await res.body?.cancel();
 		throw new Error("OIDC endpoint refused the request");
@@ -116,7 +119,8 @@ export async function startOidc(
 
 	return {
 		authorization: authorization.href,
-		async exchange(code: string, responseIssuer: string | undefined): Promise<OidcIdentity> {
+		// `deadline` (epoch ms) is when the attempt expires. The exchange cannot run past it.
+		async exchange(code: string, responseIssuer: string | undefined, deadline?: number): Promise<OidcIdentity> {
 			if ((responseIssuer !== undefined || metadata.authorization_response_iss_parameter_supported === true) &&
 				responseIssuer !== client.issuer) throw new Error("Authorization issuer mismatch");
 			const body = new URLSearchParams({
@@ -135,9 +139,12 @@ export async function startOidc(
 				if (authMethod === "client_secret_post") body.set("client_secret", createCredentialCipherFromEnv().open(client.sealed_client_secret!));
 			}
 
-			const result = await json(token, { method: "POST", body, headers });
+			const result = await json(token, { method: "POST", body, headers }, deadline);
 			if (typeof result.id_token !== "string") throw new Error("Provider returned no ID token");
-			const keys = createRemoteJWKSet(jwks, { [customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }) });
+			const keys = createRemoteJWKSet(jwks, {
+				timeoutDuration: Math.max(1, Math.min(REQUEST_MS, deadline === undefined ? REQUEST_MS : deadline - Date.now())),
+				[customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }),
+			});
 			const { payload } = await jwtVerify(result.id_token, keys, {
 				algorithms,
 				audience: client.client_id,
