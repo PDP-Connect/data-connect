@@ -26,6 +26,7 @@ import pg from "pg";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { buildDeploymentDiagnostics } from "../server/deployment-diagnostics.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { __buildPostgresExpansionQueryForTest } from "../server/postgres-records.ts";
 import {
 	buildPostgresRelationKeyIndexes,
@@ -36,7 +37,9 @@ import {
 	readRelationKeyIndexMaintenanceReceipt,
 	readRelationKeyIndexReport,
 	readRelationKeyIndexStatuses,
-	relationKeyIndexDiskBudgetBytes,
+	estimateRelationKeyIndexSpace,
+	readRelationKeyIndexSpaceEstimates,
+	readRecordsSizes,
 	resetRelationKeyIndexMaintenanceReceipt,
 } from "../server/postgres-relation-key-indexes.ts";
 import {
@@ -60,6 +63,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const scope = systemScope("test: build the declared indexes");
 const GIB = 1024 ** 3;
 
 test("declaredRelationKeyIndexes lists each declared foreign key once, in a stable order, and only plain identifiers", () => {
@@ -130,12 +134,55 @@ test("relationKeyIndexName is a bounded identifier of one fixed shape, and diffe
 	}
 });
 
-test("the disk headroom is twice the table's heap size, never below 1 GiB, and covers an index plus its sort files", () => {
-	assert.equal(relationKeyIndexDiskBudgetBytes(10 * 1024 ** 2), GIB);
-	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB), 200 * GIB);
-	// A 10 GiB heap with a 6 GiB index needs the index and sort files of about its size: 12 GiB. 10 GiB free must not pass.
-	assert.ok(relationKeyIndexDiskBudgetBytes(10 * GIB) >= 12 * GIB);
-	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB, 50), 50 * GIB);
+test("the space estimate follows the key widths and the row count, not the heap", () => {
+	const MIB = 1024 ** 2;
+	// A narrow key over a million rows: the index is tens of MiB, so the 1 GiB floor is what is required.
+	const narrow = estimateRelationKeyIndexSpace({
+		keyBytes: 60,
+		maintenanceWorkMemBytes: 64 * MIB,
+		matchedInSample: 1000,
+		rows: 1_000_000,
+		sampledRows: 1000,
+	});
+	assert.equal(narrow.matchedRows, 1_000_000);
+	assert.ok(narrow.indexBytes > 80 * MIB && narrow.indexBytes < 100 * MIB, String(narrow.indexBytes));
+	assert.equal(narrow.requiredFreeBytes, GIB);
+	// The same row count with 1,500-byte keys (a field read out of a body): the index alone is well over a GiB.
+	const wide = estimateRelationKeyIndexSpace({
+		keyBytes: 1500,
+		maintenanceWorkMemBytes: 64 * MIB,
+		matchedInSample: 1000,
+		rows: 1_000_000,
+		sampledRows: 1000,
+	});
+	assert.ok(wide.indexBytes > 1.5 * GIB, String(wide.indexBytes));
+	assert.equal(wide.spillBytes, wide.indexBytes, "the sort spills about the index's size again");
+	assert.ok(wide.requiredFreeBytes > 3.5 * GIB, String(wide.requiredFreeBytes));
+	// A sort that fits in maintenance_work_mem does not spill.
+	const held = estimateRelationKeyIndexSpace({
+		keyBytes: 60,
+		maintenanceWorkMemBytes: 1024 * MIB,
+		matchedInSample: 1000,
+		rows: 1_000_000,
+		sampledRows: 1000,
+	});
+	assert.equal(held.spillBytes, 0);
+	// Only rows that carry the field are indexed (the index is partial).
+	const partial = estimateRelationKeyIndexSpace({
+		keyBytes: 60,
+		maintenanceWorkMemBytes: 64 * MIB,
+		matchedInSample: 100,
+		rows: 1_000_000,
+		sampledRows: 1000,
+	});
+	assert.equal(partial.matchedRows, 100_000);
+	assert.equal(estimateRelationKeyIndexSpace({
+		keyBytes: 60,
+		maintenanceWorkMemBytes: 64 * MIB,
+		matchedInSample: 0,
+		rows: 1_000_000,
+		sampledRows: 1000,
+	}).indexBytes, 0);
 });
 
 function diagnosticsWith(report: RelationKeyIndexReport | null) {
@@ -196,6 +243,7 @@ test("a resume that throws after the retries ran out is paced like one that skip
 	resetRelationKeyIndexMaintenanceReceipt();
 	const maintainer = createPostgresRelationKeyIndexMaintainer({
 		build: fakeBuild as unknown as typeof buildPostgresRelationKeyIndexes,
+		scope,
 		databaseUrl: "postgres://unused",
 		listDeclared: async () => [],
 		log: () => undefined,
@@ -286,6 +334,7 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 	resetRelationKeyIndexMaintenanceReceipt();
 	const maintainer = createPostgresRelationKeyIndexMaintainer({
 		build: fakeBuild as unknown as typeof buildPostgresRelationKeyIndexes,
+		scope,
 		databaseUrl: "postgres://unused",
 		listDeclared: async () => {
 			if (state.listFails) {
@@ -717,6 +766,7 @@ if (POSTGRES_URL) {
 			buildPostgresRelationKeyIndexes({
 				apply: true,
 				dataDir: "/the/database/volume",
+				scope,
 				databaseUrl: POSTGRES_URL,
 				fields: ["message_id"],
 				freeBytes: BIG_DISK,
@@ -897,24 +947,96 @@ if (POSTGRES_URL) {
 			assert.equal(low.exitCode, 2);
 			assert.match(
 				low.skipped[0]?.reason ?? "",
-				/0\.0 GiB free on \/the\/database\/volume, below the headroom of 1\.0 GiB/,
+				/0\.0 GiB free on \/the\/database\/volume, below the 1\.0 GiB this build is estimated to need/,
 			);
 			const unknown = await build({ freeBytes: async () => null });
 			assert.equal(unknown.exitCode, 2);
 			assert.match(unknown.skipped[0]?.reason ?? "", /cannot be measured/);
 			assert.equal(await indexExists(indexName), false, "nothing was built");
-			// The headroom is relative to `pg_relation_size(records)`: one byte less than that budget skips.
-			const heap = Number(
-				(await postgresQuery("SELECT pg_relation_size('records')::text AS n"))
-					.rows[0]?.n,
-			);
-			const budget = relationKeyIndexDiskBudgetBytes(heap, 200);
-			const tight = await build({
-				freeBytes: async () => budget - 1,
-				headroomPercent: 200,
+		});
+
+		const estimateOf = async () =>
+			withPoolSession(async (session) => {
+				const declared = (await readDeclaredRelationKeyIndexes(session)).filter(
+					(index) => index.field === "message_id",
+				);
+				const sizes = await readRecordsSizes(session);
+				return readRelationKeyIndexSpaceEstimates(session, declared, sizes.heapBytes, scope);
 			});
-			assert.equal(tight.exitCode, 2);
-			assert.equal(await indexExists(indexName), false);
+
+		await t.test("a narrow-key store builds with only the 1 GiB floor free", async () => {
+			const estimate = await estimateOf();
+			assert.equal(estimate.kind, "estimated");
+			const needed = estimate.kind === "estimated" ? estimate.byName.get(indexName) : undefined;
+			assert.equal(needed?.requiredFreeBytes, GIB, "a small narrow index asks only for the floor");
+			output.length = 0;
+			const built = await build({ freeBytes: async () => GIB });
+			assert.equal(built.exitCode, 0, output.join("\n"));
+			assert.deepEqual(built.built, ["message_id"]);
+			await postgresQuery(`DROP INDEX ${indexName}`);
+		});
+
+		await t.test("a TOAST-heavy store with a small heap and wide keys is deferred by the estimate, though twice its heap is free", async () => {
+			// Rows whose message_id is 1,500 bytes of text: the heap holds little more than pointers, the index holds the text.
+			await postgresQuery(
+				`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+         SELECT $1, $2, $3, 'w_' || n, jsonb_build_object('id', 'w_' || n, 'message_id', repeat(md5(n::text), 47), 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'w_' || n
+           FROM generate_series(1, 3000) AS n`,
+				[connectorId, connectorInstanceId, childStream],
+			);
+			try {
+				await postgresQuery("ANALYZE records");
+				// The table is far larger than this fixture: its row count, which is what ANALYZE records, says 50 million.
+				await postgresQuery(
+					"UPDATE pg_class SET reltuples = 50000000 WHERE oid = to_regclass('records')",
+				);
+				const heap = Number(
+					(await postgresQuery("SELECT pg_relation_size('records')::text AS n")).rows[0]?.n,
+				);
+				assert.ok(heap < 200 * 1024 ** 2, "the heap is small");
+				const estimate = await estimateOf();
+				assert.equal(estimate.kind, "estimated");
+				const needed = estimate.kind === "estimated" ? estimate.byName.get(indexName) : undefined;
+				assert.ok(
+					(needed?.requiredFreeBytes ?? 0) > 20 * GIB,
+					`the estimate needs far more than the heap's share: ${JSON.stringify(needed)}`,
+				);
+				// Twice the heap, and more than the 1 GiB floor, is free: the old rule built here.
+				const free = Math.max(2 * heap, 10 * GIB);
+				output.length = 0;
+				const deferred = await build({ freeBytes: async () => free });
+				assert.equal(deferred.exitCode, 2, output.join("\n"));
+				assert.equal(deferred.skipped[0]?.retryable, true);
+				assert.match(deferred.skipped[0]?.reason ?? "", /below the .* GiB this build is estimated to need/);
+				assert.match(deferred.skipped[0]?.reason ?? "", /rows of \d+ bytes of key/);
+				assert.equal(await indexExists(indexName), false, "nothing was built");
+			} finally {
+				await postgresQuery("DELETE FROM records WHERE record_key LIKE 'w\\_%'");
+				await postgresQuery("ANALYZE records");
+			}
+		});
+
+		await t.test("a store with no usable statistics defers, says why, and is retried; report-only says there is no estimate", async () => {
+			await postgresQuery(
+				"UPDATE pg_class SET reltuples = -1 WHERE oid = to_regclass('records')",
+			);
+			try {
+				output.length = 0;
+				const unknown = await build();
+				assert.equal(unknown.exitCode, 2, output.join("\n"));
+				assert.equal(unknown.skipped[0]?.retryable, true);
+				assert.match(unknown.skipped[0]?.reason ?? "", /never been analyzed/);
+				assert.equal(await indexExists(indexName), false, "nothing was built");
+				output.length = 0;
+				await build({ apply: false });
+				assert.match(output.join("\n"), /disk: no estimate: records has never been analyzed/);
+			} finally {
+				await postgresQuery("ANALYZE records");
+			}
+			output.length = 0;
+			const analyzed = await build();
+			assert.equal(analyzed.exitCode, 0, output.join("\n"));
+			await postgresQuery(`DROP INDEX ${indexName}`);
 		});
 
 		await t.test("a build that cannot get past open transactions gives up; a partial index it cannot drop in time is repaired by the next run", async () => {
@@ -1180,6 +1302,7 @@ if (POSTGRES_URL) {
 					passes += 1;
 					return buildPostgresRelationKeyIndexes(options);
 				},
+				scope,
 				databaseUrl: POSTGRES_URL,
 				listDeclared: () =>
 					withPoolSession((session) => readDeclaredRelationKeyIndexes(session)),
@@ -1227,6 +1350,7 @@ if (POSTGRES_URL) {
 			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
 			const writer = await holdWriter();
 			const maintainer = createPostgresRelationKeyIndexMaintainer({
+				scope,
 				databaseUrl: POSTGRES_URL,
 				listDeclared: () =>
 					withPoolSession((session) => readDeclaredRelationKeyIndexes(session)),
@@ -1274,6 +1398,7 @@ if (POSTGRES_URL) {
 					counter.passes += 1;
 					return buildPostgresRelationKeyIndexes(options);
 				},
+				scope,
 				databaseUrl: POSTGRES_URL,
 				listDeclared: () =>
 					withPoolSession((session) => readDeclaredRelationKeyIndexes(session)),

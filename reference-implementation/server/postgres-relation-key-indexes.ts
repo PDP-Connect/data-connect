@@ -4,6 +4,7 @@
 import { statfs } from "node:fs/promises";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import type { SystemScope } from "./person-scope.ts";
 import { POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK } from "./postgres-storage.ts";
 import {
 	type DeclaredRelationKeyIndex,
@@ -28,8 +29,9 @@ const { Client } = pg;
  *   - holds the schema-bootstrap key in shared mode, as the other background index builders do, so a starting process's
  *     bootstrap cancels the build instead of waiting behind its locks;
  *   - builds one index at a time with `CREATE INDEX CONCURRENTLY`, which takes no write lock;
- *   - before each build checks the free space on the data volume against a headroom of the table's size, and skips with
- *     the reason when it is short or cannot be measured;
+ *   - before each build checks the free space on the data volume against an estimate of what that index takes (its size
+ *     from the row count, a sample of key widths and the share of rows that carry the field, plus the sort's spill),
+ *     and skips with the reason when it is short, cannot be measured, or has no usable statistics to estimate from;
  *   - judges an index by its definition (`pg_get_indexdef`), not its name, and drops and rebuilds one that is invalid
  *     (an interrupted build) or defined differently;
  *   - on cancel or failure drops the partial index it started.
@@ -39,9 +41,6 @@ const { Client } = pg;
 export const RELATION_KEY_INDEX_BUILD_LOCK = [482_571, 155] as const;
 
 const GIB = 1024 ** 3;
-const HEADROOM_FLOOR_BYTES = GIB;
-/** Free space required on the data volume, as a share of `pg_relation_size(records)`; see `relationKeyIndexDiskBudgetBytes`. */
-export const DEFAULT_HEADROOM_PERCENT = 200;
 /** How long the background build waits to start, or to get past an open transaction, before it gives the attempt up. */
 export const BACKGROUND_LOCK_TIMEOUT_MS = 30_000;
 
@@ -95,18 +94,192 @@ export function dropRelationKeyIndexSql(
 	return `DROP INDEX ${concurrently ? "CONCURRENTLY " : ""}IF EXISTS ${index.name}`;
 }
 
+/** Free space a build never runs below, whatever the estimate says: room for the log, the sort's first files, bloat. */
+const RESERVE_FLOOR_BYTES = GIB;
+/** The estimate is multiplied by this: statistics lag the table by up to a tenth, and index pages are never packed exactly. */
+const ESTIMATE_MARGIN = 1.25;
+/** A btree entry is an 8-byte header and a 4-byte line pointer, and its key is aligned: about 8 bytes more on average. */
+const INDEX_ENTRY_OVERHEAD_BYTES = 8 + 4 + 8;
+/** Leaf pages are filled to 90%. */
+const INDEX_FILL_FACTOR = 0.9;
+/** The sample that measures key widths: about this many pages of `records`, at most this many rows, for at most this long. */
+const SAMPLE_PAGES = 512;
+const SAMPLE_MAX_ROWS = 30_000;
+const SAMPLE_TIMEOUT = "30s";
+const PAGE_BYTES = 8192;
+/** Used when `maintenance_work_mem` cannot be read: the PostgreSQL default, so the sort is assumed to spill. */
+const DEFAULT_MAINTENANCE_WORK_MEM_BYTES = 64 * 1024 ** 2;
+
+/** What one index is expected to take on the data volume while it is built. */
+export interface RelationKeyIndexSpaceEstimate {
+	/** Rows of `records` that carry the field (the index is partial). */
+	readonly matchedRows: number;
+	/** The finished index. */
+	readonly indexBytes: number;
+	/** Sort files, about the size of the index again unless `maintenance_work_mem` holds the whole sort. */
+	readonly spillBytes: number;
+	/** Average bytes of the three key columns of one entry. */
+	readonly keyBytes: number;
+	/** The free space the build needs: the larger of the reserve floor and (index + sort) with the margin. */
+	readonly requiredFreeBytes: number;
+}
+
 /**
- * The free space a build needs on the data volume: the larger of 1 GiB and `percent` of the heap size of `records`
- * (`pg_relation_size`, which leaves out TOAST and indexes), twice the heap by default. The heap is a proxy: the index
- * holds three of a row's columns (two of them text keys) for the rows that carry the field, which can be most of a
- * heap's size (a 6 GiB index on a 10 GiB heap), and the build needs the index and sort files of about the same size
- * beside it, so one heap's worth is not enough and two is. It is still an estimate, not a measure of key widths.
+ * The space one index build is expected to need, from what is measured about `records`: its size in rows (`reltuples`),
+ * the share of a sample of rows that carry the field, and the average width of the three keys. TOAST is why this is not
+ * a share of the heap: a table whose bodies live in TOAST has a small heap, and an index over a field read out of a
+ * body holds the field's text, however many bytes it is.
  */
-export function relationKeyIndexDiskBudgetBytes(
+export function estimateRelationKeyIndexSpace(input: {
+	keyBytes: number;
+	maintenanceWorkMemBytes: number;
+	matchedInSample: number;
+	rows: number;
+	sampledRows: number;
+}): RelationKeyIndexSpaceEstimate {
+	const matchedRows =
+		input.sampledRows > 0
+			? Math.ceil((input.rows * input.matchedInSample) / input.sampledRows)
+			: 0;
+	const indexBytes = Math.ceil(
+		(matchedRows * (input.keyBytes + INDEX_ENTRY_OVERHEAD_BYTES)) /
+			INDEX_FILL_FACTOR,
+	);
+	const spillBytes =
+		indexBytes > input.maintenanceWorkMemBytes ? indexBytes : 0;
+	return {
+		indexBytes,
+		keyBytes: input.keyBytes,
+		matchedRows,
+		requiredFreeBytes: Math.max(
+			RESERVE_FLOOR_BYTES,
+			Math.ceil((indexBytes + spillBytes) * ESTIMATE_MARGIN),
+		),
+		spillBytes,
+	};
+}
+
+/** Estimates for the indexes about to be built, or why none can be made (a build never starts on a guess). */
+export type RelationKeyIndexSpaceEstimates =
+	| { byName: Map<string, RelationKeyIndexSpaceEstimate>; kind: "estimated" }
+	| { kind: "unusable"; reason: string };
+
+/**
+ * Estimate every index in `indexes` in one pass over a sample of `records`. `pg_stats` cannot be the source for the
+ * field: it holds statistics for columns, and for an expression only once an index over it exists. A sample of pages
+ * measures the three keys and the share of rows that carry the field; the row count is `reltuples`, which only
+ * `ANALYZE` (autovacuum runs it) sets. Without that count, or without a sample, there is no usable statistic.
+ */
+export async function readRelationKeyIndexSpaceEstimates(
+	session: RelationKeyIndexSession,
+	indexes: readonly DeclaredRelationKeyIndex[],
 	heapBytes: number,
-	percent: number = DEFAULT_HEADROOM_PERCENT,
-): number {
-	return Math.max(HEADROOM_FLOOR_BYTES, Math.ceil((heapBytes * percent) / 100));
+	scope: SystemScope,
+): Promise<RelationKeyIndexSpaceEstimates> {
+	// The sample reads every person's rows to size an index over all of them: install-wide work.
+	if (scope.kind !== "system") {
+		throw new TypeError("sizing an index over every person's records needs an install-wide scope");
+	}
+	const empty = (): RelationKeyIndexSpaceEstimates => ({
+		byName: new Map(
+			indexes.map((index) => [
+				index.name,
+				estimateRelationKeyIndexSpace({
+					keyBytes: 0,
+					maintenanceWorkMemBytes: 0,
+					matchedInSample: 0,
+					rows: 0,
+					sampledRows: 1,
+				}),
+			]),
+		),
+		kind: "estimated",
+	});
+	if (indexes.length === 0 || heapBytes === 0) {
+		return empty();
+	}
+	const stats = await session.query<{ tuples: number }>(
+		"SELECT reltuples::float8 AS tuples FROM pg_class WHERE oid = to_regclass('records')",
+	);
+	const tuples = Number(stats.rows[0]?.tuples ?? -1);
+	if (!(tuples > 0)) {
+		return {
+			kind: "unusable",
+			reason:
+				"records has never been analyzed, so its size in rows is unknown and the size of the indexes cannot be estimated (autovacuum analyzes it, or run ANALYZE records); it is tried again later",
+		};
+	}
+	let maintenanceWorkMemBytes = DEFAULT_MAINTENANCE_WORK_MEM_BYTES;
+	try {
+		const setting = await session.query<{ bytes: string }>(
+			"SELECT (setting::bigint * 1024)::text AS bytes FROM pg_settings WHERE name = 'maintenance_work_mem'",
+		);
+		const read = Number(setting.rows[0]?.bytes);
+		if (Number.isFinite(read) && read > 0) {
+			maintenanceWorkMemBytes = read;
+		}
+	} catch {
+		// The default stands.
+	}
+	const columns = indexes.map((index, position) => ({
+		expression: postgresRecordJsonTextExpression(index.field),
+		name: index.name,
+		position,
+	}));
+	const pages = Math.max(1, Math.ceil(heapBytes / PAGE_BYTES));
+	const percent = Math.min(100, (SAMPLE_PAGES / pages) * 100);
+	const sql = `SELECT count(*)::int AS sampled,
+       avg(pg_column_size(connector_instance_id))::float8 AS w_instance,
+       avg(pg_column_size(stream))::float8 AS w_stream
+       ${columns.map(({ position }) => `, count(e${position})::int AS m${position}, avg(pg_column_size(e${position}))::float8 AS w${position}`).join("")}
+  FROM (SELECT connector_instance_id, stream
+               ${columns.map(({ expression, position }) => `, ${expression} AS e${position}`).join("")}
+          FROM records TABLESAMPLE SYSTEM (${percent})
+         LIMIT ${SAMPLE_MAX_ROWS}) sample`;
+	let row: Record<string, number | null> | undefined;
+	await session.query("BEGIN");
+	try {
+		await session.query(`SET LOCAL statement_timeout = '${SAMPLE_TIMEOUT}'`);
+		row = (await session.query<Record<string, number | null>>(sql)).rows[0];
+	} catch (error) {
+		return {
+			kind: "unusable",
+			reason: `a sample of records to measure the indexes could not be read (${error instanceof Error ? error.message : String(error)}); it is tried again later`,
+		};
+	} finally {
+		await session.query("ROLLBACK").catch(() => undefined);
+	}
+	const sampled = Number(row?.sampled ?? 0);
+	if (!row || sampled === 0) {
+		return {
+			kind: "unusable",
+			reason:
+				"a sample of records returned no rows, so the size of the indexes cannot be estimated; it is tried again later",
+		};
+	}
+	const byName = new Map<string, RelationKeyIndexSpaceEstimate>();
+	for (const { name, position } of columns) {
+		const matched = Number(row[`m${position}`] ?? 0);
+		const keyBytes =
+			Number(row.w_instance ?? 0) +
+			Number(row.w_stream ?? 0) +
+			Number(row[`w${position}`] ?? 0);
+		byName.set(
+			name,
+			estimateRelationKeyIndexSpace({
+				keyBytes,
+				maintenanceWorkMemBytes,
+				matchedInSample: matched,
+				rows: tuples,
+				sampledRows: sampled,
+			}),
+		);
+	}
+	return { byName, kind: "estimated" };
+}
+
+function describeEstimate(estimate: RelationKeyIndexSpaceEstimate): string {
+	return `an index of about ${formatBytes(estimate.indexBytes)} (about ${Math.round(estimate.matchedRows).toLocaleString("en-US")} rows of ${Math.round(estimate.keyBytes)} bytes of key) plus about ${formatBytes(estimate.spillBytes)} of sort files`;
 }
 
 /** One connection's `query`: a client checked out of a pool, or a dedicated client. */
@@ -283,10 +456,11 @@ export interface RelationKeyIndexBuildOptions {
 	 * `null`: no deadline (the operator's command, which can be stopped with Ctrl-C).
 	 */
 	deadlineMs?: number | null;
-	headroomPercent?: number;
 	/** 0 waits as long as open transactions last (the operator's run); a number gives an attempt up after that long. */
 	lockTimeoutMs: number;
 	log: (line: string) => void;
+	/** The build indexes, and samples, every person's rows: install-wide work. */
+	scope: SystemScope;
 	/** Aborting cancels the build in progress and drops its partial index. */
 	signal?: AbortSignal;
 }
@@ -525,17 +699,30 @@ export async function buildPostgresRelationKeyIndexes(
 				.catch(() => null);
 			dataDir = shown?.rows[0]?.data_directory ?? null;
 		}
-		const percent = options.headroomPercent ?? DEFAULT_HEADROOM_PERCENT;
+		const estimates = await readRelationKeyIndexSpaceEstimates(
+			session,
+			todo.map((status) => status.index),
+			sizes.heapBytes,
+			options.scope,
+		);
 		if (!options.apply) {
-			const budget = relationKeyIndexDiskBudgetBytes(sizes.heapBytes, percent);
 			const free = dataDir ? await measureFree(dataDir) : null;
-			log(
-				`disk: free space on the data volume must be at least ${formatBytes(budget)} (the larger of 1 GiB and ${percent}% of the heap size of records), checked before each index.`,
-			);
+			if (estimates.kind === "unusable") {
+				log(`disk: no estimate: ${estimates.reason}`);
+			} else {
+				for (const status of todo) {
+					const estimate = estimates.byName.get(status.index.name);
+					if (estimate) {
+						log(
+							`disk: ${status.index.field} is estimated at ${describeEstimate(estimate)}, so at least ${formatBytes(estimate.requiredFreeBytes)} must be free on the data volume when it starts.`,
+						);
+					}
+				}
+			}
 			log(
 				free === null
 					? "free space: not measurable from here; pass --data-dir=<a path on the database volume> with --apply."
-					: `free space: ${formatBytes(free)} on ${dataDir}: ${free >= budget ? "enough" : "NOT enough"} for one build.`,
+					: `free space: ${formatBytes(free)} on ${dataDir}.`,
 			);
 			log(
 				`report only: nothing was built. Re-run with --apply to build ${todo.length}, one at a time.`,
@@ -552,7 +739,6 @@ export async function buildPostgresRelationKeyIndexes(
 				return { ...result, exitCode: 130 };
 			}
 			sizes = await readRecordsSizes(session);
-			const budget = relationKeyIndexDiskBudgetBytes(sizes.heapBytes, percent);
 			const free = dataDir ? await measureFree(dataDir) : null;
 			if (free === null) {
 				skip(
@@ -562,10 +748,15 @@ export async function buildPostgresRelationKeyIndexes(
 				);
 				return { ...result, exitCode: 2 };
 			}
-			if (free < budget) {
+			if (estimates.kind === "unusable") {
+				skip(status.index.field, `${estimates.reason}; nothing more was started`, true);
+				return { ...result, exitCode: 2 };
+			}
+			const estimate = estimates.byName.get(status.index.name);
+			if (estimate && free < estimate.requiredFreeBytes) {
 				skip(
 					status.index.field,
-					`${formatBytes(free)} free on ${dataDir}, below the headroom of ${formatBytes(budget)}; nothing more was started`,
+					`${formatBytes(free)} free on ${dataDir}, below the ${formatBytes(estimate.requiredFreeBytes)} this build is estimated to need (${describeEstimate(estimate)}); nothing more was started`,
 					true,
 				);
 				return { ...result, exitCode: 2 };
@@ -736,6 +927,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 	overrides = {},
 	retryDelaysMs = DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS,
 	resumeAfterMs = RESUME_AFTER_RETRIES_MS,
+	scope,
 }: {
 	build?: typeof buildPostgresRelationKeyIndexes;
 	databaseUrl: string;
@@ -743,6 +935,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 	listDeclared: () => Promise<readonly DeclaredRelationKeyIndex[]>;
 	lockTimeoutMs?: number;
 	log: (message: string) => void;
+	/** The build indexes, and samples, every person's rows: install-wide work. */
+	scope: SystemScope;
 	/** Test seams for the build core. */
 	overrides?: Partial<
 		Pick<
@@ -751,7 +945,6 @@ export function createPostgresRelationKeyIndexMaintainer({
 			| "dataDir"
 			| "deadlineMs"
 			| "freeBytes"
-			| "headroomPercent"
 		>
 	>;
 	/**
@@ -839,6 +1032,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					databaseUrl,
 					lockTimeoutMs,
 					log: prefix,
+					scope,
 					signal: own.signal,
 					...overrides,
 				});

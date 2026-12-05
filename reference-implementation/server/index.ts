@@ -9300,6 +9300,7 @@ export async function startServer(
           databaseUrl: storageBackend.databaseUrl,
           listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session)),
           log: relationKeyIndexLog,
+          scope: relationKeyIndexScope,
         })
       : null;
   const sqliteRelationKeyIndexMaintainer =

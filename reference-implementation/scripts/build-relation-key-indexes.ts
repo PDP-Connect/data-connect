@@ -22,7 +22,7 @@
  * Usage (from the repository root):
  *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation
  *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation -- \
- *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] [--headroom-percent=200] \
+ *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] \
  *     [--deadline-minutes=N]
  *
  * `--deadline-minutes` cancels an index build that runs longer than that (default: none). `--field` (repeatable) limits the run to the named foreign keys. `--data-dir` is where free space is measured: any
@@ -36,6 +36,7 @@
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { systemScope } from "../server/person-scope.ts";
 import { buildPostgresRelationKeyIndexes } from "../server/postgres-relation-key-indexes.ts";
 
 async function main(): Promise<void> {
@@ -45,7 +46,6 @@ async function main(): Promise<void> {
 			"data-dir": { type: "string" },
 			"deadline-minutes": { type: "string" },
 			field: { multiple: true, type: "string" },
-			"headroom-percent": { type: "string" },
 		},
 	});
 	const databaseUrl =
@@ -54,17 +54,6 @@ async function main(): Promise<void> {
 		console.error(
 			"Set PDPP_DATABASE_URL (or DATABASE_URL) to the PostgreSQL database.",
 		);
-		process.exit(2);
-	}
-	const headroomPercent =
-		values["headroom-percent"] === undefined
-			? undefined
-			: Number(values["headroom-percent"]);
-	if (
-		headroomPercent !== undefined &&
-		!(Number.isFinite(headroomPercent) && headroomPercent >= 0)
-	) {
-		console.error("--headroom-percent must be a number of at least 0.");
 		process.exit(2);
 	}
 	const deadlineMinutes =
@@ -89,9 +78,9 @@ async function main(): Promise<void> {
 		fields: values.field?.flatMap((field) => field.split(",")) ?? [],
 		// The command has no deadline unless asked: Ctrl-C stops it. The server's background build has one.
 		deadlineMs: deadlineMinutes === null ? null : deadlineMinutes * 60_000,
-		...(headroomPercent === undefined ? {} : { headroomPercent }),
 		lockTimeoutMs: 0,
 		log: (line) => console.log(line),
+		scope: systemScope("the operator command builds the declared relationship-key indexes over every person's records"),
 		signal: controller.signal,
 	});
 	process.exit(exitCode);

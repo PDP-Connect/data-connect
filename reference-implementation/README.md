@@ -236,9 +236,16 @@ The builder (`server/postgres-relation-key-indexes.ts`):
 
 - holds one advisory lock across all processes (a second process skips), on a dedicated connection, not the pool;
 - builds one index at a time with `CREATE INDEX CONCURRENTLY`, which does not block reads or writes;
-- before each build checks that free space on the data volume is at least the larger of 1 GiB and twice the heap size of
-  `records` (`--headroom-percent`, default 200: the index can be most of a heap's size and the build needs the index and
-  its sort files beside it; the heap is an estimate, not a measure of key widths), and skips with a logged reason if it is not, or cannot be measured;
+- before each build estimates what that index takes on the data volume and skips, with a logged reason, if less than
+  that is free, if free space cannot be measured, or if there is nothing to estimate from. The estimate is the number of
+  rows of `records` (`reltuples`, set by `ANALYZE`; autovacuum runs it) times the share of a sample of pages that carry the
+  field (the index is partial) times the average width of the three keys (read from that sample, because `pg_stats`
+  has nothing for `record_json->>'field'` until an index over it exists) plus 20 bytes of entry overhead, over a 90% fill;
+  plus sort files of about the same size again unless `maintenance_work_mem` holds the whole sort; times 1.25. At least
+  1 GiB is always required. A heap-based rule cannot do this: a store whose bodies live in TOAST has a small heap and
+  wide keys. A table that was never analyzed has no row count, so the build defers, says so, and is retried (an empty
+  table needs nothing). The report (no `--apply`) prints each estimate. The estimate trails the table by what changed
+  since the last `ANALYZE`, which autovacuum keeps to about a tenth; the 1.25 covers that;
 - waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
 - cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
   100 GB table), because a volume that slow is too busy for it; the command has no deadline unless `--deadline-minutes` is given;
