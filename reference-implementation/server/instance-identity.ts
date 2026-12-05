@@ -143,16 +143,38 @@ function syncFile(file: string): void {
 }
 
 /**
+ * Flush every folder from `dataDir` up to the root, so each name on the path is durable: a folder that
+ * a start-up made (or a peer did) is only reachable after a crash if the entry for it in its parent was
+ * flushed too. Folders this process may not open for reading (a parent that allows only passing through)
+ * were not made by it, and are skipped.
+ */
+function syncPath(dataDir: string): void {
+  syncDirectory(dataDir);
+  for (let dir = path.resolve(dataDir); ; ) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return;
+    try {
+      syncDirectory(parent);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EACCES" && code !== "EPERM" && code !== "EINVAL" && code !== "ENOTSUP") throw error;
+    }
+    dir = parent;
+  }
+}
+
+/**
  * Read an identity that is already visible under its name, and make it durable before returning it.
- * Another start-up may have made the name a moment ago and not yet flushed its directory; the database
- * records the fingerprint of whatever this returns, so every process that hands out a visible identity
- * flushes the file and the directory itself first. A pin must never outlive the identity it names.
+ * Another start-up may have made the name, or the folders above it, a moment ago and not yet flushed
+ * them; the database records the fingerprint of whatever this returns, so every process that hands out a
+ * visible identity flushes the file, its folder and every folder above it itself first. A pin must never
+ * outlive the identity it names, or the path that leads to it.
  */
 function readDurable(dataDir: string, file: string): crypto.KeyObject | null {
   const key = readExisting(file);
   if (!key) return null;
   syncFile(file);
-  syncDirectory(dataDir);
+  syncPath(dataDir);
   return key;
 }
 
@@ -167,7 +189,7 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
   const existing = readDurable(dataDir, file);
   if (existing) return fromPrivateKey(existing);
 
-  const madeFolder = fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
   const { privateKey } = crypto.generateKeyPairSync("ed25519");
   const body = JSON.stringify({
     version: 1,
@@ -197,17 +219,8 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  syncDirectory(dataDir);
-  // Folders made just now are new entries in their parents, up to the first one this call made.
-  if (madeFolder !== undefined) {
-    for (let dir = dataDir; ; ) {
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      syncDirectory(parent);
-      if (parent === path.dirname(madeFolder)) break;
-      dir = parent;
-    }
-  }
+  // The file's name, then every folder name on the path to it (some may be new, made here or by a peer).
+  syncPath(dataDir);
   return fromPrivateKey(privateKey);
 }
 

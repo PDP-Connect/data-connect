@@ -226,7 +226,10 @@ test("a new identity file is flushed to disk, then given its name, then its dire
 	});
 	try {
 		loadOrCreateInstanceIdentity(dir);
-		assert.deepEqual(events, ["fsync file", "name", "fsync directory"]);
+		// The file, then its name, then its folder and every folder above it.
+		assert.deepEqual(events.slice(0, 3), ["fsync file", "name", "fsync directory"]);
+		assert.ok(events.length >= 4, "the folders above it are flushed too");
+		assert.ok(events.slice(2).every((event) => event === "fsync directory"));
 	} finally {
 		fsync.mock.restore();
 		fs.rmSync(dir, { force: true, recursive: true });
@@ -239,13 +242,23 @@ test("a new identity file is flushed to disk, then given its name, then its dire
  * has flushed the directory; a crash then leaves a durable pin and no durable file. Oracle: the order of
  * flushes and returns, with the first start-up held at the moment before its own directory flush.
  */
-function holdCreatorBeforeDirectoryFlush(otherStartUp: () => void): { events: string[]; restore: () => void } {
+function holdCreatorBeforeDirectoryFlush(otherStartUp: () => void): { events: string[]; flushed: string[]; restore: () => void } {
 	const events: string[] = [];
+	/** Folders flushed by the second start-up, in order, by path. */
+	const flushed: string[] = [];
+	const names = new Map<number, string>();
+	const realOpen = fs.openSync;
+	const open = mock.method(fs, "openSync", (target: fs.PathLike, flags: fs.OpenMode = "r", mode?: fs.Mode | null) => {
+		const handle = realOpen(target, flags, mode);
+		names.set(handle, String(target));
+		return handle;
+	});
 	let who = "creator";
 	let held = false;
 	const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
 		const kind = fs.fstatSync(fd).isDirectory() ? "directory" : "file";
 		events.push(`${who} fsync ${kind}`);
+		if (who === "second" && kind === "directory") flushed.push(names.get(fd) ?? "?");
 		if (who === "creator" && kind === "directory" && !held) {
 			held = true;
 			who = "second";
@@ -257,7 +270,14 @@ function holdCreatorBeforeDirectoryFlush(otherStartUp: () => void): { events: st
 			}
 		}
 	});
-	return { events, restore: () => fsync.mock.restore() };
+	return {
+		events,
+		flushed,
+		restore: () => {
+			fsync.mock.restore();
+			open.mock.restore();
+		},
+	};
 }
 
 test("a start-up that sees a file another start-up has just named flushes the directory before it returns", () => {
@@ -269,9 +289,10 @@ test("a start-up that sees a file another start-up has just named flushes the di
 	try {
 		const creator = loadOrCreateInstanceIdentity(dir);
 		assert.equal(secondFingerprint, creator.fingerprint, "both start-ups got the same identity");
-		const second = held.events.slice(held.events.indexOf("second fsync file"));
-		assert.deepEqual(second.slice(0, 3), ["second fsync file", "second fsync directory", "second returned"], "the second flushed before it returned");
-		assert.ok(held.events.indexOf("second fsync directory") < held.events.indexOf("second returned"));
+		const second = held.events.slice(held.events.indexOf("second fsync file"), held.events.indexOf("second returned") + 1);
+		assert.equal(second[0], "second fsync file");
+		assert.equal(second.at(-1), "second returned", "the second flushed before it returned");
+		assert.ok(second.slice(1, -1).length >= 1 && second.slice(1, -1).every((event) => event === "second fsync directory"));
 	} finally {
 		held.restore();
 		fs.rmSync(dir, { force: true, recursive: true });
@@ -299,7 +320,8 @@ test("a start-up that loses the race for the name flushes the directory before i
 		const loser = loadOrCreateInstanceIdentity(dir);
 		assert.equal(loser.fingerprint, winnerFingerprint);
 		const after = events.slice(events.indexOf("loser link") + 1);
-		assert.deepEqual(after, ["loser fsync file", "loser fsync directory"], "the loser flushed the file and directory itself");
+		assert.equal(after[0], "loser fsync file", "the loser flushed the file itself");
+		assert.ok(after.length >= 2 && after.slice(1).every((event) => event === "loser fsync directory"), "and the folders on the path to it");
 	} finally {
 		fsync.mock.restore();
 		link.mock.restore();
@@ -323,5 +345,33 @@ test("a folder the start-up made is flushed into its parent", () => {
 	} finally {
 		open.mock.restore();
 		fs.rmSync(parent, { force: true, recursive: true });
+	}
+});
+
+test("a start-up that sees a file in folders another start-up has just made flushes those folders' entries before it returns", () => {
+	const root = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-chain-"));
+	const dir = join(root, "made", "here");
+	let secondFingerprint = "";
+	// The creator has named the file and flushed nothing above it when the second start-up looks: neither
+	// `here` in `made`, nor `made` in the root is durable yet. The pin the second one's caller writes
+	// would name a file that a power loss makes unreachable unless the second flushes those entries itself.
+	const held = holdCreatorBeforeDirectoryFlush(() => {
+		secondFingerprint = loadOrCreateInstanceIdentity(dir).fingerprint;
+	});
+	try {
+		const creator = loadOrCreateInstanceIdentity(dir);
+		assert.equal(secondFingerprint, creator.fingerprint);
+		const returned = held.events.indexOf("second returned");
+		assert.ok(returned > 0, "the second start-up returned");
+		const upToRoot = [dir, join(root, "made"), root];
+		for (const folder of upToRoot) assert.ok(held.flushed.includes(folder), `the second flushed ${folder} before it returned`);
+		assert.deepEqual(
+			held.flushed.filter((folder) => upToRoot.includes(folder)),
+			upToRoot,
+			"in order, from the file's folder upward",
+		);
+	} finally {
+		held.restore();
+		fs.rmSync(root, { force: true, recursive: true });
 	}
 });
