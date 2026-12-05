@@ -3526,8 +3526,8 @@ function StreamStage({
     >
       {wayBackHref ? (
         <div className="rr-g-text-body flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
-          <Link className="font-medium underline-offset-4 hover:underline" href={wayBackHref}>← DataConnect</Link>
-          <span className="text-muted-foreground">· signing in to {connectorName}</span>
+          <Link aria-label="Back to DataConnect" className="-ml-1 inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center font-medium" href={wayBackHref}>←</Link>
+          <span className="min-w-0 truncate font-medium">Signing in to {connectorName}</span>
         </div>
       ) : null}
       {nekoSession && (
