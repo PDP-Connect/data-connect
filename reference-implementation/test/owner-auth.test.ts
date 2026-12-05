@@ -421,7 +421,7 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     });
     assert.equal(devicePage.status, 200);
     const deviceText = await devicePage.text();
-    assert.ok(deviceText.includes("Account name"), "unauth mode shows the existing account field");
+    assert.ok(!deviceText.includes("Account name"), "unauth mode has one owner, so it asks for no account name");
     // server-consent.md #3: the device page keeps the registered name and folds its id into Details.
     assert.match(deviceText, /<dt>App<\/dt><dd>Longview<\/dd>/, "shows the registered app name");
     assert.match(deviceText, /<details class="hosted-ui-details">[\s\S]*<dt>App ID<\/dt><dd><code>longview<\/code>/, "keeps the app id in Details");

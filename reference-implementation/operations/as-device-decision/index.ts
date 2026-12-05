@@ -113,6 +113,17 @@ function plausibleUserCode(value: string): boolean {
   return value.length <= MAX_RAW_USER_CODE_LENGTH && PLAUSIBLE_USER_CODE.test(normalizeUserCode(value));
 }
 
+/**
+ * The code as the store knows it, taken once at the entry so that the budget, the lookup and the decision all see
+ * the same value. A plausible code is returned normalized; anything else is returned as typed, and is refused.
+ */
+function enteredUserCode(typed: string | null | undefined): string | null {
+  if (!typed) {
+    return null;
+  }
+  return plausibleUserCode(typed) ? normalizeUserCode(typed) : typed;
+}
+
 /** Equal after normalizing, compared in constant time over fixed-length digests, so length and content do not leak. */
 function sameUserCode(typed: string, expected: string): boolean {
   const digest = (value: string) => createHash("sha256").update(normalizeUserCode(value)).digest();
@@ -142,7 +153,7 @@ export async function executeAsDeviceDecision(
   input: AsDeviceDecisionInput,
   deps: AsDeviceDecisionDependencies
 ): Promise<AsDeviceDecisionOutcome> {
-  let userCode = input.userCode || null;
+  let userCode = enteredUserCode(input.userCode);
   let approvalMatch: string | undefined;
   let codeGuess: Awaited<ReturnType<AsDeviceDecisionCodeGuessBudget["reserve"]>> | undefined;
   if (input.action === "approve" && input.approvalId) {
@@ -260,7 +271,7 @@ export async function executeAsDeviceCodeLookup<Row>(
   input: { readonly subjectId: string; readonly userCode: string | null | undefined },
   deps: AsDeviceCodeLookupDependencies<Row>
 ): Promise<AsDeviceCodeLookupOutcome<Row>> {
-  const userCode = input.userCode || null;
+  const userCode = enteredUserCode(input.userCode);
   if (!userCode) {
     return { outcome: "not_found" };
   }

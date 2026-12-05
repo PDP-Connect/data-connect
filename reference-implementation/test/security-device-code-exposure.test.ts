@@ -586,6 +586,42 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
     });
   });
 
+  // Risk: with owner sign-in off, the form's own `subject_id` named the owner whose budget a guess spent, so
+  // a caller who changed it on every request got a fresh budget each time and could walk the code space.
+  await t.test("with owner sign-in off, a changed subject_id does not give a fresh budget", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      const statuses: number[] = [];
+      for (let i = 1; i <= 5; i += 1) {
+        statuses.push((await approveVia(asUrl, { subject_id: `rotating_${i}`, user_code: `CCCCC${i}` })).status);
+      }
+      assert.deepEqual(statuses, [400, 400, 400, 400, 400]);
+      assert.equal(
+        (await approveVia(asUrl, { subject_id: "rotating_6", user_code: "CCCCC6" })).status,
+        429,
+        "the sixth wrong guess is refused whatever subject_id it names"
+      );
+      assert.equal(
+        (await approveVia(asUrl, { subject_id: "rotating_7", user_code: device.user_code })).status,
+        429,
+        "and so is the right code under yet another subject_id"
+      );
+      assert.notEqual((await pollToken(asUrl, device)).status, 200);
+    });
+  });
+
+  // Risk: the operation treats case, spaces and hyphens as the same code, but the code-only paths looked the raw
+  // text up, so a right code typed in lower case failed and used one of the owner's places.
+  await t.test("a right code typed in lower case approves and uses no place", async () => {
+    await withHarness(async ({ asUrl }) => {
+      for (let i = 0; i < 7; i += 1) {
+        const device = await startOwnerDeviceFlow(asUrl);
+        const typed = i % 2 === 0 ? device.user_code.toLowerCase() : ` ${device.user_code.toLowerCase()} `;
+        assert.equal((await approveVia(asUrl, { user_code: typed })).status, 200, `approval ${i} by ${typed}`);
+      }
+    });
+  });
+
   await t.test("wrong codes without an approval_id are budgeted per owner, then the owner is refused for a while", async () => {
     await withHarness(async ({ asUrl }) => {
       const device = await startOwnerDeviceFlow(asUrl);

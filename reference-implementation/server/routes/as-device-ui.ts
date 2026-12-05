@@ -200,7 +200,7 @@ export interface MountAsDeviceUiContext {
   getByUserCode: (userCode: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
-  /** Default subject ID used when owner-auth is disabled and no subject_id in form body. */
+  /** The one owner used when owner-auth is disabled. A `subject_id` in a form body is ignored. */
   ownerAuthDefaultSubjectId: string;
   /** Whether owner-session auth is enabled on this server instance. */
   ownerAuthEnabled: boolean;
@@ -327,13 +327,6 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
 ${ui.renderKeyValueList(detailRows)}
 </details>`;
 
-    const ownerBlock = ctx.ownerAuthEnabled
-      ? ""
-      : `<div class="hosted-ui-field">
-  <label for="hosted-ui-subject_id">Account name</label>
-  <input id="hosted-ui-subject_id" name="subject_id" value="owner_local" type="text" />
-</div>`;
-
     const csrfToken = ctx.ensureCsrfToken(req, res);
     const csrfField = ctx.renderCsrfField(csrfToken);
     const formOpen = `<form class="hosted-ui-surface" method="POST" action="/device/approve"
@@ -342,7 +335,6 @@ ${ui.renderKeyValueList(detailRows)}
   <input type="hidden" name="user_code" value="${ui.escapeHtml(pending.user_code)}" />
   ${facts}
   ${appDetails}
-  ${ownerBlock}
   <p class="pdpp-body">Allowing this device lets it read and manage your data in DataConnect as you.</p>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Allow this device</button>
@@ -376,9 +368,9 @@ ${ui.renderKeyValueList(detailRows)}
   // result rendering.
   const approveHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    // The owner comes from the session, or is the fixed default owner when sign-in is off. Never from the form:
+    // a name the caller picks would pick the code-guess budget too, and a new name would be a new budget.
+    const subjectId = lookupSubjectId();
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       replyDeviceError(
@@ -444,9 +436,9 @@ ${ui.renderKeyValueList(detailRows)}
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    // The owner comes from the session, or is the fixed default owner when sign-in is off. Never from the form:
+    // a name the caller picks would pick the code-guess budget too, and a new name would be a new budget.
+    const subjectId = lookupSubjectId();
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",

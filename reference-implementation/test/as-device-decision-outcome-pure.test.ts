@@ -90,8 +90,8 @@ test("executeAsDeviceDecision: approve dispatches deps.approve with the resolved
     })
   );
   assert.ok(out.outcome === "success");
-  assert.equal(out.userCode, "UC-1");
-  assert.deepEqual(calls.approve, [["UC-1", "owner"]], "approve called");
+  assert.equal(out.userCode, "UC1");
+  assert.deepEqual(calls.approve, [["UC1", "owner"]], "approve called");
   assert.deepEqual(calls.deny, [], "deny NOT called for an approve action");
 });
 
@@ -637,4 +637,48 @@ test("a refusal carries how long until the owner may try again, from the budget"
     { codeGuessBudget: deps.codeGuessBudget, getByUserCode: async () => ({ user_code: "RIGHT1" }) }
   );
   assert.deepEqual(look, { outcome: "too_many_attempts", retryAfterSeconds: 425 });
+});
+
+// Risk: a person types the code as it reads on the device (lower case, a space or a hyphen in the middle). The
+// operation compared those forms as equal for an approval_id, but the code-only paths passed the raw text to the
+// store, so a right code failed the lookup and used a place in the owner's budget. Oracle: the code the store
+// is asked for, and the places the budget still has afterwards.
+test("a right code typed in lower case, with spaces or a hyphen, is the same code and uses no place", async () => {
+  const budget = createFakeCodeGuessBudget({ max: 1 });
+  const stored = { client_id: "c", expires_at: "x", user_code: "ABCD1234" };
+  const asked: string[] = [];
+  const approved: string[] = [];
+  const denied: string[] = [];
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      approved.push(uc);
+    },
+    codeGuessBudget: budget,
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    deny: async (uc) => {
+      denied.push(uc);
+    },
+  });
+  const lookupDeps = {
+    codeGuessBudget: budget,
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    getByUserCode: async (uc: string) => {
+      asked.push(uc);
+      return uc === stored.user_code ? stored : null;
+    },
+  };
+  for (const typed of ["abcd1234", "abcd-1234", " ab cd 12 34 ", "AbCd-1234"]) {
+    assert.deepEqual(await executeAsDeviceCodeLookup({ subjectId: "owner", userCode: typed }, lookupDeps), {
+      outcome: "found",
+      row: stored,
+    });
+    assert.equal((await executeAsDeviceDecision(inputFor({ action: "approve", userCode: typed }), deps)).outcome, "success");
+    assert.equal((await executeAsDeviceDecision(inputFor({ action: "deny", userCode: typed }), deps)).outcome, "success");
+  }
+  assert.deepEqual([...new Set(asked)], ["ABCD1234"], "the store is asked for the normalized code");
+  assert.deepEqual([...new Set([...approved, ...denied])], ["ABCD1234"], "so is every decision");
+  // Nothing was spent: the single place is still there, and only a second one is refused.
+  assert.equal((await budget.reserve("owner")).admitted, true);
+  assert.equal((await budget.reserve("owner")).admitted, false);
 });
