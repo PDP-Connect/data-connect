@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type ReadingItem, readingAuthorLabel, singularKind } from "../sources/lib/reading-view.ts";
 import { TechnicalDisclosure } from "./page-kinds.tsx";
+import { RecordBodyText } from "./record-body-text.tsx";
 import { ReadingFocus } from "./reading-focus.tsx";
 import { Row, RowGroup } from "./row.tsx";
 
@@ -42,7 +43,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
           ) : (
             <li key={item.id} id={`record-${item.id}`} className="rr-g-reading__item" data-focus={marked(item.id)}>
               {item.by ? <p className="rr-g-reading__who">{readingAuthorLabel(item.by, sourceName)}</p> : null}
-              <p className="rr-g-record-text">{item.text}</p>
+              <RecordBodyText text={item.text} />
             </li>
           ),
         )}

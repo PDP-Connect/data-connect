@@ -82,3 +82,31 @@ test("a message past what the page could reach is shown, then one line and a lin
   assert.equal(html.match(/data-focus/g)?.length, 1);
   assert.ok(!render().includes("far into") && !render().includes("from the start"));
 });
+
+test("record messages render authored emphasis and unlabeled fenced code", () => {
+  const text = [
+    "An *important* and **strong** point.",
+    "",
+    "```unknown",
+    "print(a * b)",
+    "```",
+    "",
+    "```",
+    "plain code",
+    "```",
+  ].join("\n");
+  const html = render({ items: [{ by: { who: "service" }, id: "conversation:message", kind: "message", text }] });
+  assert.match(html, /<em>important<\/em>/);
+  assert.match(html, /<strong>strong<\/strong>/);
+  assert.match(html, /<pre><code>print\(a \* b\)/);
+  assert.match(html, /<pre><code>plain code/);
+  assert.doesNotMatch(html, /```|language-unknown|\*important\*/);
+});
+
+test("record formatting does not create markup or remote image elements from authored text", () => {
+  const text = ["**Heading**", "", "<aside>literal HTML</aside>", "", "![diagram](https://example.invalid/diagram.png)"].join("\n");
+  const html = render({ items: [{ by: null, id: "conversation:message", kind: "message", text }] });
+  assert.match(html, /<strong>Heading<\/strong>/);
+  assert.match(html, /&lt;aside&gt;literal HTML&lt;\/aside&gt;/);
+  assert.doesNotMatch(html, /<aside|<img|https:\/\/example.invalid/);
+});
