@@ -82,6 +82,9 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const relation = (child.relationships ?? []).find(
     (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
   );
+  // A child with an explicit amount is a record row, not prose, even when it
+  // also declares an actor and a primary title.
+  if (fieldWithRole(child, "amount")) return null;
   const actorField = fieldWithRole(child, "actor");
   const bodyField = fieldWithRole(child, "primary-title");
   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
