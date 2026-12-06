@@ -296,7 +296,7 @@ test("file keywords match prefixes of at least two letters, not arbitrary substr
   const model = build();
   const file = model.rows.find((row) => row.group === "file");
   assert.ok(file);
-  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr", way: undefined }], blocked: [] };
   for (const query of ["file", "fil", "import", "imp", "csv"]) {
     assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
   }

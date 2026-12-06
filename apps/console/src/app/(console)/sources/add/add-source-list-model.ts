@@ -326,11 +326,14 @@ export type AddSourceSearchResult =
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => {
-    const labels = [row.displayName, row.serviceName, row.way?.title]
+    const names = [row.displayName, row.serviceName]
       .filter((label): label is string => typeof label === "string")
       .map((label) => label.toLowerCase());
-    if (labels.includes(needle)) return 2;
-    return labels.some((label) => label.includes(needle)) ? 1 : 0;
+    if (names.includes(needle)) return 4;
+    if (names.some((name) => name.includes(needle))) return 3;
+    const way = row.way?.title.toLowerCase();
+    if (way === needle) return 2;
+    return way?.includes(needle) ? 1 : 0;
   };
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
