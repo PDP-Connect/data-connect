@@ -110,7 +110,7 @@ export interface PairwiseBackfillScope {
 }
 
 export interface PairwiseAttachFailure {
-  connectorId?: string;
+  connectorId?: string | undefined;
   stage: "owner_source" | "owner_handle" | "client_authority" | "attach";
 }
 
