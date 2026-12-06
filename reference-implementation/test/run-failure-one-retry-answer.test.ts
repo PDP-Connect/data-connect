@@ -8,7 +8,7 @@ import { buildKnownGap } from "../runtime/connector-gap-bounding.ts";
 import { runRequiresOwnerAuthRepair, shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
 import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
 
-const stopped = "Northwind stopped and reported a problem. Your records are kept. What it said is under Technical details.";
+const stopped = "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Northwind. What it recorded is under Technical details.";
 const unknown = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 
 test("gated advice uses one object at the run gap boundary", () => {
@@ -57,19 +57,27 @@ test("the technical retry summary preserves an explicit false over legacy defaul
 });
 
 test("typed connector failures name the report without repeating connector-specific text", () => {
-  for (const code of ["upstream_unavailable", "example_connector_timeout", "session_expired"]) {
+  for (const code of ["example_connector_timeout", "example_no_result"]) {
     const result = resolveSyncCause({
       reason: "connector_reported_failed",
       connector_error: { code, message: "The example service did not return a result." },
     }, "Northwind");
     assert.equal(result.sentence, stopped);
     assert.equal(result.needsPerson, false);
+    assert.equal(result.stop?.list(false), "Stopped: couldn’t finish copying.");
+    assert.equal(result.stop?.retry, false);
   }
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed" }, "Northwind").sentence, unknown);
   assert.equal(resolveSyncCause({
     reason: "connector_reported_failed",
     connector_error: { message: "  " },
   }, "Northwind").sentence, unknown);
+  for (const message of [undefined, "Please renew the session."]) {
+    const signIn = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: "session_expired", message } }, "Northwind");
+    assert.equal(signIn.sentence, "Northwind asked for a new sign-in.");
+    assert.equal(signIn.action, "Sign in again");
+    assert.equal(signIn.needsPerson, true);
+  }
   assert.match(resolveSyncCause({
     reason: "authentication_error",
     connector_error: { message: "The connector reported a problem." },

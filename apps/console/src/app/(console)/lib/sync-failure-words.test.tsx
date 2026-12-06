@@ -122,14 +122,17 @@ test("the connector's own error stays in Technical details, not the headline", (
   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
     const headline = code === "connector_reported_failed"
-      ? "Northwind stopped and reported a problem. Your records are kept. What it said is under Technical details."
+      ? "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Northwind. What it recorded is under Technical details."
       : DOESNT_KNOW_WHY;
-    assert.equal(answer.words, `${headline} ${ON_ITS_OWN}`, code);
+    assert.equal(answer.words, code === "connector_reported_failed" ? headline : `${headline} ${ON_ITS_OWN}`, code);
+    if (code === "connector_reported_failed") assert.equal(answer.action?.label, "Try again");
     assert.doesNotMatch(answer.words, /boom|upstream/, code);
   }
-  // A recognized sign-in code without a connector message keeps its actionable words.
-  const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired" } });
-  assert.match(signIn.words, /sign-in/);
+  for (const message of [undefined, "The session needs renewing."]) {
+    const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired", message } });
+    assert.match(signIn.words, /sign-in/);
+    assert.equal(signIn.action?.label, "Sign in again");
+  }
 });
 
 test("a run with no recorded trigger promises no retry, and keeps Sync again", () => {

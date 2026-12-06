@@ -31,6 +31,10 @@ export interface StopFacts {
 export interface WordedStop {
   /** The first sentence. */
   head: (name: string, retryByItself: boolean) => string;
+  /** Supporting copy that does not quote the connector. */
+  detail?: (name: string) => string;
+  /** The connector-reported terminal reason is excluded by the scheduler classifier. */
+  connectorTerminal?: true;
   /** The one-line form for a list of syncs. */
   list: (retryByItself: boolean) => string;
   /** The short outcome label of a row that spells out the sentence below it. The row's own outcome word when absent. */
@@ -54,7 +58,7 @@ export function keptSentence(copied: number | null): string | null {
 
 /** The sentence for a stopped sync: head, then KEPT, then RETRY. */
 export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself }: StopFacts): string {
-  return [stop.head(name, retryByItself), stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
+  return [stop.head(name, retryByItself), stop.detail?.(name) ?? null, stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
 }
 
 /** The button after a stop, when it is offered: "Sync again to copy the rest." once something was kept. */
@@ -80,10 +84,12 @@ const STOPS = {
   /** The connector's own status carries the cause, which only the technical details show. */
   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
   connectorReported: {
-    head: (name) => `${name || "The source"} stopped and reported a problem. Your records are kept. What it said is under Technical details.`,
-    list: () => "Stopped: the source reported a problem.",
+    head: () => "The last sync couldn’t finish. Your records are kept.",
+    detail: (name) => `DataConnect ran into a problem while copying from ${name || "the source"}. What it recorded is under Technical details.`,
+    connectorTerminal: true,
+    list: () => "Stopped: couldn’t finish copying.",
     kept: false,
-    retry: true,
+    retry: false,
     button: true,
     failure: true,
   },
@@ -209,10 +215,6 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
-  const connectorMessage = recordOf(evidence.connector_error)?.message;
-  if (typedReason === "connector_reported_failed" && typeof connectorMessage === "string" && connectorMessage.trim()) {
-    return stopCause(STOPS.connectorReported, name);
-  }
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (REJECTED_SIGN_IN.test(text)) {
     return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
@@ -234,6 +236,10 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
+  const connectorMessage = recordOf(evidence.connector_error)?.message;
+  if (typedReason === "connector_reported_failed" && typeof connectorMessage === "string" && connectorMessage.trim()) {
+    return stopCause(STOPS.connectorReported, name);
+  }
   for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return stopCause(STOP_CODES[code]!, name);
   return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }
