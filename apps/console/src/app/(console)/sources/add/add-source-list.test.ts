@@ -128,3 +128,31 @@ test("one service row opens separate labeled setup paths", () => {
   assert.match(html, /href="\/data-sources\/add\/anthropic-export"[^>]*>Request a full export/u);
   assert.doesNotMatch(html, /add-source-row-anthropic/u);
 });
+
+test("grouped search finds the displayed service name and connection way title", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const service = {
+    serviceId: "urn:test:source:archive",
+    serviceName: "Example Archive",
+    publicTier: "supported" as const,
+    block: null,
+    accountCount: 0,
+  };
+  const choices = {
+    ...model,
+    blocked: [],
+    rows: [
+      { ...first, ...service, connectorKey: "archive-browser", displayName: "Browser connector", method: "Sign in", way: { title: "Signed-in session", summary: "Copy from the browser" }, action: { href: "/data-sources/add/archive-browser", label: "Open" } },
+      { ...first, ...service, connectorKey: "archive-package", displayName: "Archive package", method: "Sign in", way: { title: "Request a full export", summary: "Copy the prepared export" }, action: { href: "/data-sources/add/archive-package", label: "Open" } },
+    ],
+  };
+  const render = (query: string) => renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query }));
+  const serviceSearch = render("Example Archive");
+  assert.match(serviceSearch, /<summary>Example Archive<\/summary>/u);
+  assert.match(serviceSearch, /href="\/data-sources\/add\/archive-browser"/u);
+  assert.match(serviceSearch, /href="\/data-sources\/add\/archive-package"/u);
+  const waySearch = render("full export");
+  assert.match(waySearch, /href="\/data-sources\/add\/archive-package"/u);
+  assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No services match/u);
+});

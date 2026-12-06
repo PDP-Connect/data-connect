@@ -325,14 +325,24 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
+  const rank = (row: AddSourceRow) => {
+    const labels = [row.displayName, row.serviceName, row.way?.title]
+      .filter((label): label is string => typeof label === "string")
+      .map((label) => label.toLowerCase());
+    if (labels.includes(needle)) return 2;
+    return labels.some((label) => label.includes(needle)) ? 1 : 0;
+  };
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
-  const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
+  const visibleServiceIds = new Set(rows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
+  const shownBlocked = matchingRows(model.blocked);
+  const blocked = needle || developerMode || rows.length === 0
+    ? shownBlocked
+    : shownBlocked.filter((row) => row.serviceId && visibleServiceIds.has(row.serviceId));
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
   return { blocked, kind: "rows", rows };
 }

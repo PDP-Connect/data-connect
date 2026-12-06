@@ -62,22 +62,31 @@ function ServiceWays({ name, ways }: { name: string; ways: readonly AddSourceRow
   const first = ways[0];
   if (!first) return null;
   if (ways.length === 1) return <ServiceRow row={first} />;
-  const supported = ways.filter((way) => way.publicTier === "supported");
+  const supported = ways.filter((way) => way.publicTier === "supported" && way.action && !way.block);
+  const accountCount = Math.max(...ways.map((way) => way.accountCount));
   const pick = supported.length === 1 ? supported[0] : undefined;
   const ordered = pick ? [pick, ...ways.filter((way) => way !== pick)] : ways;
   return (
     <li className="break-inside-avoid">
       <details>
-        <summary>{name}</summary>
+        <summary>{name}{accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}</summary>
         <p>How do you want to copy your {name} data?</p>
         <ul>
-          {ordered.map((way) => way.action && way.way ? (
-            <li key={way.connectorKey}>
-              <Link href={way.action.href} prefetch={false}>{way.way.title}</Link>
-              {way === pick ? <span> Recommended</span> : null}
-              <p className="rr-g-second">{way.way.summary}</p>
-            </li>
-          ) : null)}
+          {ordered.map((way) => {
+            const title = way.way?.title ?? way.displayName;
+            return (
+              <li key={way.connectorKey}>
+                {way.action && !way.block ? <SourceSetupLink link={{ ...way.action, label: title }} tone="plain" /> : <span>{title}</span>}
+                {way === pick ? <span> Recommended</span> : null}
+                {way.block ? <p className="rr-g-second">{way.block.message}</p>
+                  : !way.action ? <p className="rr-g-second">{ADD_SOURCE_COPY.unavailable}</p>
+                  : way.way ? <p className="rr-g-second">{way.way.summary}</p> : null}
+                {way.block?.links.filter((link) => link.href !== "/data-sources/add")
+                  .map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
+                {way.block?.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
+              </li>
+            );
+          })}
         </ul>
       </details>
     </li>
@@ -132,9 +141,12 @@ export function AddSourceList({
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
   const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
-  const groups = groupAddSourceWays(result.kind === "rows" ? result.rows.map((row) =>
-    row.way && row.action && !row.block ? row : { ...row, serviceId: null }
-  ) : []);
+  const shownRows = result.kind === "rows" ? result.rows : [];
+  const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
+  const shownBlocked = result.kind === "rows" ? result.blocked : [];
+  const joinsService = (row: AddSourceRow) => row.serviceId && shownServiceIds.has(row.serviceId);
+  const groups = groupAddSourceWays([...shownRows, ...shownBlocked.filter(joinsService)]);
+  const separateBlocked = shownBlocked.filter((row) => !joinsService(row));
   const computerRows = groups.filter((group) => group.ways.every((row) => row.group === "computer"));
   const mainRows = groups.filter((group) => group.ways.some((row) => row.group !== "computer"));
   const allServicesBlocked =
@@ -206,14 +218,14 @@ export function AddSourceList({
               <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
             </div>
           ) : null}
-          {result.blocked.length && !model.catalogLoading ? (
+          {separateBlocked.length && !model.catalogLoading ? (
             <RowGroup
               action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
               label={ADD_SOURCE_COPY.unavailable}
               note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
             >
               <ul className={LIST_COLUMNS}>
-                {result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {separateBlocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
               </ul>
             </RowGroup>
           ) : null}

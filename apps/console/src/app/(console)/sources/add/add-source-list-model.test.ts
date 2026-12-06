@@ -498,3 +498,19 @@ test("catalog package suffixes are hidden on Add", () => {
   const names = build({}, entries).rows.map(row => row.displayName);
   assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
 });
+
+test("search uses the service and way labels shown in the grouped list", () => {
+  const original = build();
+  const [first] = original.rows;
+  assert.ok(first);
+  const row = { ...first, displayName: "Browser setup", serviceName: "Acme", way: { title: "Full export", summary: "Copy an archive" } };
+  const model = { ...original, rows: [row], blocked: [] };
+  for (const query of ["Acme", "full export", "Browser setup"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.deepEqual(result.rows, [row]);
+  }
+  const development = { ...model, rows: [{ ...row, accountCount: 0, publicTier: "development" as const }] };
+  assert.equal(searchAddSourceList(development, "Acme").kind, "no-match");
+  assert.equal(searchAddSourceList(development, "Acme", true).kind, "rows");
+});
