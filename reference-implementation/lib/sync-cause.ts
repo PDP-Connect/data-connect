@@ -177,7 +177,6 @@ export function unknownSyncStop(_name: string): string {
   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 }
 
-/** Store the connector's retry advice alongside, never instead of, the gated action. */
 function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Readonly<Record<string, unknown>> : undefined;
@@ -232,7 +231,8 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
-  const connectorMessage = recordOf(evidence.connector_error)?.message;
+  // A connector error arrives as an object from the run summary, or as its bare message when the run carried no code.
+  const connectorMessage = typeof evidence.connector_error === "string" ? evidence.connector_error : recordOf(evidence.connector_error)?.message;
   if (typedReason === "connector_reported_failed" && typeof connectorMessage === "string" && connectorMessage.trim()) {
     return stopCause(STOPS.connectorReported, name);
   }
