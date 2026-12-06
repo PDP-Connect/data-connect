@@ -23,7 +23,8 @@ const banned = /\b(run|trace|grant|stream|checkpoint|gap|rejected|surface|skippe
 export function assertPlain(node: React.ReactElement) {
   const document = new JSDOM(renderToStaticMarkup(node)).window.document;
   for (const link of document.querySelectorAll("a")) if (link.textContent === "Technical details") link.remove();
-  assert.doesNotMatch(document.body.textContent ?? "",banned);
+  // "Technical details" is the name of the page section, allowed as a link above and when a sentence points to it.
+  assert.doesNotMatch((document.body.textContent ?? "").replaceAll("Technical details", ""),banned);
   return document;
 }
 for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async () => {

@@ -88,6 +88,7 @@ import {
   parseConnectorEnvironmentPolicy,
 } from "../runtime/connector-child-environment.ts";
 import {
+  configuredWebBaseUrl,
   type ConnectorManifest,
   type Controller,
   createController,
@@ -5496,6 +5497,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§5.2). Behaviour-preserving
   // extraction: same mount points, same handler chain, same envelopes.
   const refWebPushContext = {
+    configuredWebBaseUrl,
     fanoutTestWebPush,
     getOwnerSubjectId,
     handleError,
