@@ -16,7 +16,6 @@
 
 import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import type { Pool, PoolClient } from "pg";
 
@@ -33,12 +32,14 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 interface FakeClient {
   readonly statements: string[];
   readonly released: unknown[];
+  readonly releaseObserved: Promise<void>;
   asClient: () => PoolClient;
 }
 
 function fakeClient(): FakeClient {
   const statements: string[] = [];
   const released: unknown[] = [];
+  const releaseObserved = Promise.withResolvers<void>();
   const client = {
     query: (sql: string) => {
       statements.push(sql);
@@ -46,9 +47,10 @@ function fakeClient(): FakeClient {
     },
     release: (reason?: unknown) => {
       released.push(reason ?? "returned");
+      releaseObserved.resolve();
     },
   };
-  return { asClient: () => client as unknown as PoolClient, released, statements };
+  return { asClient: () => client as unknown as PoolClient, released, statements, releaseObserved: releaseObserved.promise };
 }
 
 let client: FakeClient;
@@ -191,7 +193,7 @@ test("a transaction that starts in a write that is already cancelled never takes
   });
 });
 
-test("a work phase limit that is reached first ends the connection, but the call still waits for the work and never commits", async () => {
+test("a work phase limit that is reached first ends the connection, but the call still waits for the work and never commits", { timeout: 1_000 }, async () => {
   process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "5000"; // the write's own limit is far away: only the phase limit fires
   let finish = () => {};
   const stuck = new Promise<void>((resolve) => {
@@ -210,7 +212,7 @@ test("a work phase limit that is reached first ends the connection, but the call
     settled = true;
     return outcome;
   });
-  await delay(200); // well past the 40 ms phase limit
+  await client.releaseObserved;
   assert.equal(client.released.length, 1, "the connection is ended at the phase limit, once");
   assert.ok(client.released[0] instanceof Error, "it is destroyed, not returned to the pool");
   assert.equal(settled, false, "the call has not returned: its work is still running");
@@ -250,6 +252,7 @@ test("a COMMIT that does not answer within its phase limit inside a write is a c
 function scriptedTransaction(answer: (sql: string, cancel: AbortController) => Promise<unknown>) {
   const cancel = new AbortController();
   const released: unknown[] = [];
+  const releaseObserved = Promise.withResolvers<void>();
   const statements: string[] = [];
   const pool = {
     connect: () =>
@@ -260,6 +263,7 @@ function scriptedTransaction(answer: (sql: string, cancel: AbortController) => P
         },
         release: (reason?: unknown) => {
           released.push(reason ?? "returned");
+          releaseObserved.resolve();
         },
       }),
   };
@@ -268,13 +272,14 @@ function scriptedTransaction(answer: (sql: string, cancel: AbortController) => P
     commitInDoubt: (cause: unknown) => new ConnectorInstanceStalledError({ cause, outcome: "unknown" }),
     signal: cancel.signal,
   };
-  return { cancel, liveness, pool, released, statements };
+  return { cancel, liveness, pool, released, statements, releaseObserved: releaseObserved.promise };
 }
 
 test("a failed COMMIT is classified by its error alone: only an explicit rollback guarantee is definite, everything else is a commit in doubt on a destroyed connection", async () => {
   for (const abort of [false, true]) {
     for (const [code, inDoubt] of [
       ["40001", false], // serialization_failure: PostgreSQL guarantees a rollback
+      ["40002", false], // transaction_integrity_constraint_violation
       ["23505", false], // class 23, a deferred constraint failing at COMMIT
       ["40P01", false], // deadlock_detected
       ["57014", true], // query_canceled: a cancel while COMMIT waits on synchronous replication leaves it committed locally
@@ -340,7 +345,7 @@ test("a cancel that lands before COMMIT is dispatched never sends COMMIT, wherev
   assert.ok(neverSent > 0, "some depths land before COMMIT is dispatched");
 });
 
-test("a lock acquisition that outlives its phase limit ends the connection, but the call waits for it, never runs the work and never commits", async () => {
+test("a lock acquisition that outlives its phase limit ends the connection, but the call waits for it, never runs the work and never commits", { timeout: 1_000 }, async () => {
   let finish = () => {};
   const hanging = new Promise<void>((resolve) => {
     finish = resolve;
@@ -362,7 +367,7 @@ test("a lock acquisition that outlives its phase limit ends the connection, but 
     settled = true;
     return outcome;
   });
-  await delay(200);
+  await t.releaseObserved;
   assert.equal(t.released.length, 1, "the connection is ended at the phase limit, once");
   assert.ok(t.released[0] instanceof Error, "it is destroyed, not returned to the pool");
   assert.equal(settled, false, "the call has not returned: the lock acquisition is still running");
