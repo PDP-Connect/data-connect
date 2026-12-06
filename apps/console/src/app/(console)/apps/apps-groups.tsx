@@ -124,7 +124,7 @@ export function AppsGroups({
               {foldShown ? (
                 <RowGroup note="Don't recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
                   {choosing ? <div className="rr-g-buttons">
-                    <Button tone="outlined" onClick={() => setSelected(unused.map(app=>app.hrefId))}>Tick all</Button>
+                    <Button tone="outlined" onClick={() => setSelected(sortedUnused.filter(matches).map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
                     <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {chosen.length} apps</Button>
                   </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
