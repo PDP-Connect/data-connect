@@ -484,14 +484,23 @@ export function buildRecordPreview(
 }
 
 const NAMED_MAILBOX = /^([^<>@]+)\s*<[^<>@\s]+@[^<>@\s]+>$/u;
-const NOT_A_DISPLAY_NAME = /[@<>\u0000-\u001f\u007f]/u;
+const ADDRESS_MARK = /[@<>]/u;
+
+function isNotADisplayName(name: string): boolean {
+  if (ADDRESS_MARK.test(name)) return true;
+  for (const char of name) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function actorDisplayName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const input = value.trim();
   const mailbox = NAMED_MAILBOX.exec(input);
   const name = (mailbox?.[1] ?? input).trim().replace(/^"|"$/gu, "").trim();
-  if (!name || NOT_A_DISPLAY_NAME.test(name)) return undefined;
+  if (!name || isNotADisplayName(name)) return undefined;
   return str(name, 80);
 }
 

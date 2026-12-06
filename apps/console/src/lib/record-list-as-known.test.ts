@@ -35,17 +35,17 @@ test("mixed-kind feeds can still group repetitive date fallback rows", () => {
 
 test("a declared sender names a missing declared title without exposing an address", () => {
   const preview = buildRecordPreview("message", { label: "Ada Example <ada@example.invalid>", line: "A draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
-  assert.equal(exploreRecordTitle({ ...row("sender"), preview }), "From Ada Example");
+  assert.equal(exploreRecordTitle({ ...row("sender"), preview: preview ?? undefined }), "From Ada Example");
   const addressOnly = buildRecordPreview("message", { label: "ada@example.invalid" }, undefined, { headline: "primary-title", label: "actor" });
-  assert.doesNotMatch(exploreRecordTitle({ ...row("address"), preview: addressOnly }), /@/u);
+  assert.doesNotMatch(exploreRecordTitle({ ...row("address"), preview: addressOnly ?? undefined }), /@/u);
 });
 
 test("a role-authored body’s first line wins when there is no declared title", () => {
   const preview = buildRecordPreview("message", { label: "Ada Example", line: "Planning lunch\nThe second line" }, undefined, { label: "actor", line: "secondary" });
-  assert.equal(exploreRecordTitle({ ...row("chat"), preview }), "Planning lunch");
+  assert.equal(exploreRecordTitle({ ...row("chat"), preview: preview ?? undefined }), "Planning lunch");
 });
 
 test("an empty first line does not promote a later body line", () => {
   const preview = buildRecordPreview("message", { line: "\nLater line" }, undefined, { line: "secondary" });
-  assert.equal(exploreRecordTitle({ ...row("blank"), preview }), "Message from Dec 4, 2026");
+  assert.equal(exploreRecordTitle({ ...row("blank"), preview: preview ?? undefined }), "Message from Dec 4, 2026");
 });
