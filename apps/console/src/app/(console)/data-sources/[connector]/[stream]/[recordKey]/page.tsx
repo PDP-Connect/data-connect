@@ -36,6 +36,7 @@ import {
   getStreamMetadata,
   listConnectorManifests,
   OwnerRecordConnectionEndedError,
+  OwnerRecordHandleUnavailableError,
   type StreamMetadata,
   type StreamRecord,
 } from "../../../../lib/rs-client.ts";
@@ -171,6 +172,10 @@ export default async function RecordDetailPage({
     // typed `ResourceServerHttpError.status` — authoritative and 410-aware —
     // rather than substring-matching the wrapped message.
     notFoundIfRecordGone(err);
+    // Any other failure goes to the segment's error boundary; only a missing address gets the plain retry page.
+    if (!(err instanceof OwnerRecordHandleUnavailableError)) {
+      throw err;
+    }
     const retryPath = `/data-sources/${encodeURIComponent(routeId)}/${encodeURIComponent(streamName)}/${encodeURIComponent(recordId)}`;
     return (
       <RecordroomShellWithPalette>
