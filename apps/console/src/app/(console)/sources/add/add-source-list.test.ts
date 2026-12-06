@@ -90,6 +90,35 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
 });
 
+test("browsing keeps a blocked-only service beside an available one", () => {
+  const mixed = buildAddSourceList({
+    catalog: [
+      {
+        ...amazon,
+        deploymentReadiness: { blockers: [], guidance: null, state: "needs_config" },
+        disposition: "provider_auth_deployment_blocked",
+        setupModality: "provider_authorization",
+      },
+      chase,
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: { chase: ["first"] },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      React.createElement(AddSourceList, { model: mixed, query: "" }),
+    ),
+  );
+  assert.match(html, /data-testid="add-source-row-chase"/);
+  assert.match(html, /data-testid="add-source-row-amazon"/);
+  assert.match(html, /Sign-in for Amazon needs to be set up on this server/);
+  assert.match(html, SIGN_IN_SETTINGS_LINK);
+});
+
 test("a server with only computer services still draws the list, with no heading over nothing", () => {
   const onlyComputerSetup = buildAddSourceList({
     catalog: [claudeCode],
@@ -157,6 +186,7 @@ test("grouped search finds the displayed service name and connection way title",
   assert.match(serviceSearch, /href="\/data-sources\/add\/archive-browser"/u);
   assert.match(serviceSearch, /href="\/data-sources\/add\/archive-package"/u);
   const waySearch = render("full export");
+  assert.match(waySearch, />Request a full export</u);
   assert.match(waySearch, /href="\/data-sources\/add\/archive-package"/u);
   assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No services match/u);
 });

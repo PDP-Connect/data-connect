@@ -23,7 +23,7 @@ import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
 import { groupAddSourceWays } from "./add-source-service-rows.ts";
 
-function ServiceRow({ row }: { row: AddSourceRow }) {
+function ServiceRow({ row, wayTitle }: { row: AddSourceRow; wayTitle?: string }) {
   const { action, block } = row;
   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
@@ -35,9 +35,10 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         name={row.displayName}
         prefetch={false}
-        second={row.method || row.accountCount > 0 ? (
+        second={row.method || wayTitle || row.accountCount > 0 ? (
           <>
             {row.method ? <span className="block">{row.method}</span> : null}
+            {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
             {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
           </>
         ) : undefined}
@@ -58,10 +59,13 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
   );
 }
 
-function ServiceWays({ name, ways }: { name: string; ways: readonly AddSourceRow[] }) {
+function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddSourceRow[]; search: string }) {
   const first = ways[0];
   if (!first) return null;
-  if (ways.length === 1) return <ServiceRow row={first} />;
+  if (ways.length === 1) {
+    const title = first.way?.title;
+    return <ServiceRow row={first} wayTitle={search && title?.toLowerCase().includes(search) ? title : undefined} />;
+  }
   const supported = ways.filter((way) => way.publicTier === "supported" && way.action && !way.block);
   const accountCount = Math.max(...ways.map((way) => way.accountCount));
   const pick = supported.length === 1 ? supported[0] : undefined;
@@ -154,6 +158,7 @@ export function AddSourceList({
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
+  const searchNeedle = searchText.trim().toLowerCase();
   const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
   const shownRows = result.kind === "rows" ? result.rows : [];
   const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
@@ -208,21 +213,21 @@ export function AddSourceList({
         <>
           {mainRows.length ? (
             <ul className={LIST_COLUMNS} data-testid="add-source-list">
-              {mainRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} />)}
+              {mainRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
             </ul>
           ) : null}
           {computerRows.length && !mainRows.length ? (
             <>
               <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
               <ul className={LIST_COLUMNS} data-testid="add-source-list">
-                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} />)}
+                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
               </ul>
             </>
           ) : null}
           {computerRows.length && mainRows.length ? (
             <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
               <ul className={LIST_COLUMNS} data-testid="add-source-computer">
-                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} />)}
+                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
               </ul>
             </RowGroup>
           ) : null}

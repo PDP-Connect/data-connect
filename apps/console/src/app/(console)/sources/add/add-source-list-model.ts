@@ -341,11 +341,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
-  const visibleServiceIds = new Set(rows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
-  const shownBlocked = matchingRows(model.blocked);
-  const blocked = needle || developerMode || rows.length === 0
-    ? shownBlocked
-    : shownBlocked.filter((row) => row.serviceId && visibleServiceIds.has(row.serviceId));
+  const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
   return { blocked, kind: "rows", rows };
 }
