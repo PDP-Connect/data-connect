@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -28,6 +29,9 @@ export const { ingestRecord } = await import("../../server/records.ts");
 const { createRequestConnectorInstanceStore } = await import(
 	"../../server/request-store-factories.ts"
 );
+const { getConnectorManifest } = await import("../../server/auth.ts");
+const { createConnectorInstallService, createConnectorInstallStore, inspectActiveConnector } =
+	await import("../../server/connector-install/index.ts");
 const { closePostgresStorage } = await import("../../server/postgres-storage.ts");
 
 export const INTERNAL_A = "cin_pairwise_detail_a";
@@ -66,7 +70,10 @@ export type Fixture = {
 
 export async function makeFixture(
 	t: TestContext,
-	options: { connectorKey?: string } = {},
+	options: {
+		connectorKey?: string;
+		installedDeclaration?: "active" | "retained" | "missing";
+	} = {},
 ): Promise<Fixture> {
 	const connectorId = options.connectorKey ?? CONNECTOR_ID;
 	const declaration = JSON.parse(
@@ -220,15 +227,62 @@ export async function makeFixture(
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;
 	rsUrl = `http://localhost:${startedServer.rsPort}`;
+	const { source_declaration: _sourceDeclaration, source: _source, ...legacyManifest } = manifest;
 	const registration = await fetch(
 		`http://localhost:${startedServer.asPort}/connectors`,
 		{
-			body: JSON.stringify(manifest),
+			body: JSON.stringify(options.installedDeclaration && options.installedDeclaration !== "retained" ? legacyManifest : manifest),
 			headers: { "Content-Type": "application/json" },
 			method: "POST",
 		},
 	);
 	assert.equal(registration.status, 201, await registration.text());
+
+	if (options.installedDeclaration) {
+		const dataDir = process.env.PDPP_DATA_DIR;
+		assert.ok(dataDir, "install fixture must use a test-owned data directory");
+		const digest = `sha256:${"1".repeat(64)}`;
+		const installStore = createConnectorInstallStore();
+		const service = createConnectorInstallService({
+			catalogLoader: async () => [{
+				bindings: {},
+				config_digest: `sha256:${"2".repeat(64)}`,
+				connector_id: connectorId,
+				connector_key: connectorId,
+				digest,
+				latest: true,
+				tier: "supported",
+				version: manifest.version,
+			}],
+			dataDir,
+			installArtifact: (root) => {
+				mkdirSync(join(root, "profile"), { recursive: true });
+				mkdirSync(join(root, "dist"), { recursive: true });
+				writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify(legacyManifest));
+				writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+				writeFileSync(join(root, "provenance.json"), "{}\n");
+				if (options.installedDeclaration === "active") {
+					const sidecar = JSON.stringify(declaration);
+					writeFileSync(join(root, "source-declaration.json"), sidecar);
+					return { sourceDeclarationSha256: `sha256:${createHash("sha256").update(sidecar).digest("hex")}` };
+				}
+			},
+			// The registry row was seeded separately to represent a previously admitted source.
+			registerManifest: async () => {},
+			store: installStore,
+		});
+		await service.install(connectorId, digest);
+		const inspected = await inspectActiveConnector(installStore, connectorId);
+		assert.equal(inspected.status, "active", JSON.stringify(inspected));
+		assert.equal(
+			Object.hasOwn(inspected.record.manifest, "source_declaration"),
+			options.installedDeclaration === "active",
+		);
+		assert.equal(
+			(await getConnectorManifest(connectorId))?.source_declaration?.source?.id,
+			options.installedDeclaration === "retained" ? SOURCE_ID : undefined,
+		);
+	}
 
 	const store = createRequestConnectorInstanceStore();
 	for (const id of [INTERNAL_A, INTERNAL_B]) {
