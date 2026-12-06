@@ -18,10 +18,12 @@ const row = (recordId: string) => ({
 
 test("an explicit record kind leaves each row accessible without a grouping click", () => {
   const entries = [row("a"), row("b")];
-  assert.deepEqual(
-    dayItems(entries.map((entry) => ({ entry, kind: "single", latestAt: when })), false),
-    entries.map((entry) => ({ item: { entry }, kind: "row" }))
-  );
+  const units = entries.map((entry) => ({ entry, kind: "single", latestAt: when }) as const);
+  assert.deepEqual(dayItems(units, false), entries.map((entry) => ({ item: { entry }, kind: "row" })));
+  // The same untitled records still fold into one row when no kind is chosen.
+  const grouped = dayItems(units);
+  assert.equal(grouped.length, 1);
+  assert.ok(grouped[0]?.kind === "row" && "run" in grouped[0].item);
 });
 
 test("mixed-kind feeds can still group repetitive date fallback rows", () => {
