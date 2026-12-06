@@ -72,7 +72,7 @@ after(() => dom.window.close());
 
 test("one search filters unused, stopped and waiting apps", () => {
   const { apps } = buildAppPractice("forty-eight");
-  const stopped = { ...apps[0]!, name: "Stopped practice", hrefId: "stopped", state: "stopped" as const };
+  const stopped = { ...apps[0]!, name: "Stopped practice", hrefId: "stopped", presentationIdentity: "fixture.stopped", state: "stopped" as const };
   const view = render(
     React.createElement(AppsGroups, {
       now: Date.now(),
@@ -174,14 +174,14 @@ test("the list never carries one warning over every app: only rows with nothing 
 
 test("the Apps count is the number of apps, not their approvals", () => {
   const { apps } = buildAppPractice("one");
-  const six = Array.from({ length: 6 }, (_, index) => ({ ...apps[0]!, hrefId: `app-${index}`, name: `App ${index}`, clientIds: [`a${index}`, `b${index}`, `c${index}`] }));
+  const six = Array.from({ length: 6 }, (_, index) => ({ ...apps[0]!, hrefId: `app-${index}`, presentationIdentity: `fixture.active.${index}`, name: `App ${index}`, clientIds: [`a${index}`, `b${index}`, `c${index}`] }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: six }));
   assert.ok(view.getByText("Can read your data · 6"));
 });
 
 test("No longer have access is folded by default and shows at most three when opened", () => {
   const { apps } = buildAppPractice("one");
-  const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
+  const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, presentationIdentity: `fixture.stopped.${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
   assert.equal(view.queryByText("Gone 4"), null);
   fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
