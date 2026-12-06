@@ -105,7 +105,7 @@ test("a server with only computer services still draws the list, with no heading
   assert.equal(html.includes("On another computer"), false);
 });
 
-test("one service row opens separate labeled setup paths", () => {
+test("one service shows its separate labeled setup paths as rows, with no fold", () => {
   const service = {
     ...chase,
     serviceId: "https://registry.pdpp.dev/sources/claude",
@@ -122,10 +122,13 @@ test("one service row opens separate labeled setup paths", () => {
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
-  assert.equal((html.match(/<summary>Claude<\/summary>/gu) ?? []).length, 1);
+  assert.doesNotMatch(html, /<details|<summary/u);
+  assert.equal((html.match(/>Claude</gu) ?? []).length, 1);
   assert.match(html, /How do you want to copy your Claude data\?/u);
-  assert.match(html, /From your signed-in browser<\/a><span> Recommended<\/span>/u);
-  assert.match(html, /href="\/data-sources\/add\/anthropic-export"[^>]*>Request a full export/u);
+  assert.match(html, /From your signed-in browser/u);
+  assert.match(html, /Recommended · Copy records/u);
+  assert.match(html, /href="\/data-sources\/add\/anthropic-export"/u);
+  assert.match(html, /Request a full export/u);
   assert.doesNotMatch(html, /add-source-row-anthropic/u);
 });
 
@@ -149,7 +152,8 @@ test("grouped search finds the displayed service name and connection way title",
   };
   const render = (query: string) => renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query }));
   const serviceSearch = render("Example Archive");
-  assert.match(serviceSearch, /<summary>Example Archive<\/summary>/u);
+  assert.doesNotMatch(serviceSearch, /<details|<summary/u);
+  assert.match(serviceSearch, />Example Archive</u);
   assert.match(serviceSearch, /href="\/data-sources\/add\/archive-browser"/u);
   assert.match(serviceSearch, /href="\/data-sources\/add\/archive-package"/u);
   const waySearch = render("full export");

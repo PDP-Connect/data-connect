@@ -66,29 +66,43 @@ function ServiceWays({ name, ways }: { name: string; ways: readonly AddSourceRow
   const accountCount = Math.max(...ways.map((way) => way.accountCount));
   const pick = supported.length === 1 ? supported[0] : undefined;
   const ordered = pick ? [pick, ...ways.filter((way) => way !== pick)] : ways;
+  // No fold: every way is a row directly under the service row, so search,
+  // the account count and an unavailable way's reason stay visible. A service
+  // has only a few ways, so showing them all needs no link row either.
   return (
     <li className="break-inside-avoid">
-      <details>
-        <summary>{name}{accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}</summary>
-        <p>How do you want to copy your {name} data?</p>
-        <ul>
-          {ordered.map((way) => {
-            const title = way.way?.title ?? way.displayName;
-            return (
-              <li key={way.connectorKey}>
-                {way.action && !way.block ? <SourceSetupLink link={{ ...way.action, label: title }} tone="plain" /> : <span>{title}</span>}
-                {way === pick ? <span> Recommended</span> : null}
-                {way.block ? <p className="rr-g-second">{way.block.message}</p>
-                  : !way.action ? <p className="rr-g-second">{ADD_SOURCE_COPY.unavailable}</p>
-                  : way.way ? <p className="rr-g-second">{way.way.summary}</p> : null}
-                {way.block?.links.filter((link) => link.href !== "/data-sources/add")
-                  .map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
-                {way.block?.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
-              </li>
-            );
-          })}
-        </ul>
-      </details>
+      <Row
+        name={name}
+        second={accountCount > 0 ? <span className="tabular-nums">{connectedAccountCountWords(accountCount)}</span> : undefined}
+      />
+      <p className="rr-g-second">How do you want to copy your {name} data?</p>
+      <ul>
+        {ordered.map((way) => {
+          const title = way.way?.title ?? way.displayName;
+          const blockLinks = way.block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
+          const second = [
+            way === pick ? "Recommended" : null,
+            way.block ? way.block.message : !way.action ? ADD_SOURCE_COPY.unavailable : way.way?.summary,
+          ].filter(Boolean).join(" · ") || undefined;
+          return (
+            <li key={way.connectorKey}>
+              <Row
+                href={way.action && !way.block ? way.action.href : undefined}
+                name={title}
+                prefetch={false}
+                second={second}
+              >
+                {blockLinks.length || way.block?.checkAgain ? (
+                  <div className="rr-g-stack">
+                    {blockLinks.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
+                    {way.block?.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
+                  </div>
+                ) : null}
+              </Row>
+            </li>
+          );
+        })}
+      </ul>
     </li>
   );
 }
