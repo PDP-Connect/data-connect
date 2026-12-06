@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
-import { personDate } from "../../history/day-cut.ts";
+import { historyRange, personDate } from "../../history/day-cut.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
-import { listAppAccess } from "../../lib/ref-client.ts";
+import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
 import { appOriginLine } from "../../apps/app-access-words.ts";
-import { sourceAppRecency } from "./source-app-recent.ts";
+import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
 const SOURCE_APPS_PREVIEW = 3;
 const COULD_NOT_CHECK = (
@@ -38,14 +38,28 @@ export function appsReadingSource(
 }
 
 export async function SourceApps({ connectionId }: { connectionId: string }) {
-  const [read, inventory] = await Promise.all([readServerData(listAppAccess()), readServerData(loadSourceNames())]);
+  const offset = await readPersonOffset();
+  const [read, inventory, lastReads] = await Promise.all([
+    readServerData(listAppAccess()),
+    readServerData(loadSourceNames()),
+    readServerData(listAppLastReads(historyRange(offset))),
+  ]);
   if (!(read.available && inventory.available)) return COULD_NOT_CHECK;
   const apps = appsReadingSource(read.data.data, inventory.data, connectionId);
   if (!apps) return COULD_NOT_CHECK;
-  return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
+  // Per-connection history ranks the apps; without it they rank by
+  // first_issued_at, never by a merged row's last_read_at.
+  return (
+    <SourceAppsList
+      apps={apps}
+      connectionId={connectionId}
+      lastReads={lastReads.available ? lastReads.data : undefined}
+      offset={offset}
+    />
+  );
 }
-export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAccess[]; connectionId: string;offset?:number }) {
-  const allowed = sourceAppRecency(apps, connectionId);
+export function SourceAppsList({ apps, connectionId, lastReads, offset = 0 }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number }) {
+  const allowed = sourceAppRecency(apps, connectionId, lastReads);
   const renderApp = ({ app, since }: (typeof allowed)[number]) => (
     <Row
       href={`/apps/${encodeURIComponent(app.hrefId)}`}
@@ -61,10 +75,12 @@ export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAcces
         <>
           {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
           {allowed.length > SOURCE_APPS_PREVIEW ? (
-            <details>
-              <summary>All {allowed.length.toLocaleString("en-US")} apps</summary>
-              {allowed.slice(SOURCE_APPS_PREVIEW).map(renderApp)}
-            </details>
+            <Row
+              href="/apps"
+              label="apps"
+              name={`All ${allowed.length.toLocaleString("en-US")} apps`}
+              second="Every app that can read your data"
+            />
           ) : null}
         </>
       ) : (
