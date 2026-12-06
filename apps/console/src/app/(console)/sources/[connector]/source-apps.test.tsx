@@ -83,31 +83,48 @@ test("a same-name registration returning elsewhere gets its own row and the warn
   assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
 });
 
-test("the data source page and the Apps page list the same rows from the same inventory", async () => {
+test("the data source page previews the three most recent apps and links to the Apps page, which lists all rows from the same inventory", async () => {
+  // Issued dates set the recency order: Claude Code, Claude, the unconfirmed
+  // registrations (2026-11-01, the fixture default), then the lookalike.
   const inventory = [
-    claude("claude-code-client-metadata", "Claude Code"),
-    claude("mcp-oauth-client-metadata", "Claude"),
+    claude("claude-code-client-metadata", "Claude Code", { sources: [grant("claude-code-grant", "2026-11-04T00:00:00Z")] }),
+    claude("mcp-oauth-client-metadata", "Claude", { sources: [grant("claude-grant", "2026-11-03T00:00:00Z")] }),
     ...unconfirmedClaude(14),
-    registration("cli_other", { return_host: "lookalike.example" }),
+    registration("cli_other", { return_host: "lookalike.example", sources: [grant("other-grant", "2026-10-31T00:00:00Z")] }),
   ];
   const apps = groupGrantAccessByApp(inventory).filter((app) => app.state === "reading");
   const { SourceAppsList } = await import("./source-apps.tsx");
   const source = new JSDOM(renderToStaticMarkup(React.createElement(SourceAppsList, { apps, connectionId: "mail" }))).window.document;
   const list = new JSDOM(renderToStaticMarkup(React.createElement(AppAccessList, { apps, now: Date.parse("2026-12-05T00:00:00Z") }))).window.document;
   const read = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.textContent);
-  assert.equal(read(source).length, 4);
+  const hrefs = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.getAttribute("href"));
+  // The source page previews only the first three apps; the Apps page lists all four.
+  assert.equal(read(source).length, 3);
   assert.equal(read(list).length, 4);
+  const allApps = [...source.querySelectorAll('a[href="/apps"]')];
+  assert.equal(allApps.length, 1);
+  assert.match(allApps[0]?.textContent ?? "", /^All 4 apps/);
+  // The preview rows are Apps rows from the same inventory, with exactly one
+  // Apps row (the oldest, the lookalike) left to the full list. The two pages
+  // order rows by different rules, so this is a set relation, not a prefix.
+  assert.ok(hrefs(source).every((href) => hrefs(list).includes(href)));
+  assert.equal(hrefs(list).filter((href) => !hrefs(source).includes(href)).length, 1);
   // Each line below is decided by the shared row rules: a page may add its own detail after them but not change them.
-  for (const [phrase, count] of [
-    [/Connected through claude\.ai/g, 2],
-    [/14 connections · Returns to claude\.ai · not confirmed/g, 1],
-    [/Returns to lookalike\.example · not confirmed/g, 1],
-    [/Another app also calls itself Claude\./g, 1],
+  // The lookalike's lines appear only on the Apps page, because its row is
+  // the one the preview leaves out.
+  for (const [phrase, sourceCount, listCount] of [
+    [/Connected through claude\.ai/g, 2, 2],
+    [/14 connections · Returns to claude\.ai · not confirmed/g, 1, 1],
+    [/Returns to lookalike\.example · not confirmed/g, 0, 1],
+    [/Another app also calls itself Claude\./g, 0, 1],
   ] as const) {
-    for (const document of [source, list]) assert.equal(document.body.textContent?.match(phrase)?.length, count, String(phrase));
+    assert.equal(source.body.textContent?.match(phrase)?.length ?? 0, sourceCount, String(phrase));
+    assert.equal(list.body.textContent?.match(phrase)?.length ?? 0, listCount, String(phrase));
   }
-  const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code")))).sort();
-  assert.deepEqual(names(read(source)), names(read(list)));
+  const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code"))));
+  // The preview is in recency order; the Apps page holds the same names plus the lookalike.
+  assert.deepEqual(names(read(source)), ["Claude Code", "Claude", "Claude"]);
+  assert.deepEqual([...names(read(list))].sort(), ["Claude", "Claude", "Claude", "Claude Code"]);
 });
 
 test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {
