@@ -15,7 +15,7 @@ import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
 import { enumLabel } from "../../lib/enum-labels.ts";
 import { gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, runFailureRetryability } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -1159,14 +1159,14 @@ function summarizeInteractions(events: SpineEvent[]): [string, string][] {
 }
 
 /** A stop reason as a person reads it: the sync-failure table's sentence, then the code, labelled. */
-function reasonWithCode(reason: unknown, sourceName: string): ReactNode {
+function reasonWithCode(reason: unknown, sourceName: string, connectorError?: unknown): ReactNode {
   const code = typeof reason === "string" && reason.length > 0 ? reason : null;
   if (!code) {
     return "—";
   }
   return (
     <>
-      {resolveSyncCause({ reason: code }, sourceName).sentence} Code: <code>{code}</code>
+      {resolveSyncCause({ reason: code, connector_error: connectorError }, sourceName).sentence} Code: <code>{code}</code>
     </>
   );
 }
@@ -1181,7 +1181,7 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
     }
     if (runStatus?.failure) {
       return [
-        ["reason", reasonWithCode(runStatus.failure.reason ?? runStatus.terminal_reason, sourceName)],
+        ["reason", reasonWithCode(runStatus.failure.reason ?? runStatus.terminal_reason, sourceName, { message: runStatus.failure.connector_error_message })],
         ["origin", runStatus.failure.origin ?? "—"],
         ...(runStatus.failure.message ? [["message", runStatus.failure.message] as [string, ReactNode]] : []),
         ...(runStatus.failure.connector_error_message
@@ -1198,8 +1198,8 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
   const connectorMessage =
     typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
-    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName)],
-    ["retryable", enumLabel(failure.data.connector_error_retryable) ?? "—"],
+    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, { code: failure.data.connector_error_code, message: connectorMessage })],
+    ["retryable", enumLabel(runFailureRetryability(failure.data.known_gaps, failure.data.connector_error_retryable)) ?? "—"],
     ...(failureOrigin ? [["origin", failureOrigin] as [string, ReactNode]] : []),
     ...(failureMessage ? [["message", failureMessage] as [string, ReactNode]] : []),
     ...(connectorMessage ? [["connector", connectorMessage] as [string, ReactNode]] : []),

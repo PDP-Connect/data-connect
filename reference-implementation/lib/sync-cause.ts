@@ -163,6 +163,39 @@ export function unknownSyncStop(_name: string): string {
   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 }
 
+/** Store the connector's retry advice alongside, never instead of, the gated action. */
+export function runFailureRecoveryHint(gatedAction: string, reported: unknown) {
+  return typeof reported === "boolean" ? { action: gatedAction, retryable: reported } : gatedAction;
+}
+
+function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Readonly<Record<string, unknown>> : undefined;
+}
+
+/** Explicit advice also wins on older runs whose derived gap used the default. */
+export function runFailureRetryability(gaps: unknown, reported: unknown): boolean | null {
+  if (typeof reported === "boolean") {
+    return reported;
+  }
+  if (!Array.isArray(gaps)) {
+    return null;
+  }
+  const gap = gaps.map(recordOf).find((entry) => entry?.kind === "run_failed");
+  const retryable = recordOf(gap?.recovery_hint)?.retryable;
+  return typeof retryable === "boolean" ? retryable : null;
+}
+
+const USAA_SESSION_CODE = /^usaa_session_failed\b/u;
+const FIELD_WAIT_TIMEOUT = /\bwaitForSelector: Timeout\b/u;
+
+function reportedFormTimeout(error: unknown): boolean {
+  const value = recordOf(error);
+  const message = value?.message;
+  return typeof message === "string" && FIELD_WAIT_TIMEOUT.test(message) &&
+    (value?.code === "usaa_session_failed" || USAA_SESSION_CODE.test(message));
+}
+
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
 export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseViewer = {}): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
@@ -178,6 +211,9 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
+  if (typedReason === "connector_reported_failed" && reportedFormTimeout(evidence.connector_error)) {
+    return { sentence: `${name}’s sign-in page didn’t show the sign-in form.`, action: "Try again", known: true, needsPerson: false };
+  }
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (REJECTED_SIGN_IN.test(text)) {
     return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };

@@ -90,6 +90,7 @@ import {
   normalizeGapScope,
   VIOLATION_LIST_MAX,
 } from "./connector-gap-bounding.ts";
+import { runFailureRecoveryHint } from "../lib/sync-cause.ts";
 import type { ConnectorDiagnosticLines } from "./connector-diagnostic-lines.ts";
 import { createConnectorDiagnosticLineCollector, redactConnectorDiagnosticLine } from "./connector-diagnostic-lines.ts";
 import { cursorAuditFact } from "./cursor-audit-fact.ts";
@@ -3929,7 +3930,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           kind: "run_failed",
           message: connectorError?.message || null,
           reason: reason || "run_failed",
-          recoveryHint: doneRecoveryHint,
+          recoveryHint: runFailureRecoveryHint(doneRecoveryHint, connectorError?.retryable),
         })
       );
     }
