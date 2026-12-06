@@ -87,6 +87,8 @@ export interface RecordPreview {
    */
   fields?: readonly GenericField[] | undefined;
   kind: PreviewKind;
+  /** Optional title fallback facts projected only from declared roles. */
+  titleFallback?: { readonly actor?: string; readonly bodyFirstLine?: string; readonly titleRoleDeclared: boolean };
   /**
    * Labelled stat chips for activity rows, e.g. `[{value:"5.2 km",label:"distance"}]`.
    * Already formatted for display; the renderer lays them out as a stat strip.
@@ -462,8 +464,35 @@ export function buildRecordPreview(
   // render the honest generic card rather than guessing stats/coordinates/body. If a
   // role-backed builder can form no meaningful slot, fall to the generic card (never
   // drop the record).
-  const typed = buildRoleBackedPreview(kind, data, fieldTypes, roles);
-  return typed ?? buildGenericPreview(data, roles);
+  const preview = buildRoleBackedPreview(kind, data, fieldTypes, roles) ?? buildGenericPreview(data, roles);
+  if (!preview || humanRecordTitle(preview.title)) return preview;
+
+  const actorField = fieldForRole(roles, "actor");
+  const bodyField = fieldForRole(roles, "secondary");
+  const actor = actorDisplayName(actorField ? data[actorField] : undefined);
+  const rawBody = bodyField ? data[bodyField] : undefined;
+  const firstLine = typeof rawBody === "string" ? str(rawBody.split(/\r?\n/u, 1)[0], 120) : undefined;
+  if (!actor && typeof rawBody !== "string") return preview;
+  return {
+    ...preview,
+    titleFallback: {
+      ...(actor ? { actor } : {}),
+      ...(firstLine ? { bodyFirstLine: firstLine } : {}),
+      titleRoleDeclared: Boolean(fieldForRole(roles, "primary-title")),
+    },
+  };
+}
+
+const NAMED_MAILBOX = /^([^<>@]+)\s*<[^<>@\s]+@[^<>@\s]+>$/u;
+const NOT_A_DISPLAY_NAME = /[@<>\u0000-\u001f\u007f]/u;
+
+function actorDisplayName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const input = value.trim();
+  const mailbox = NAMED_MAILBOX.exec(input);
+  const name = (mailbox?.[1] ?? input).trim().replace(/^"|"$/gu, "").trim();
+  if (!name || NOT_A_DISPLAY_NAME.test(name)) return undefined;
+  return str(name, 80);
 }
 
 function buildRoleBackedPreview(

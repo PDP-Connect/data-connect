@@ -85,7 +85,14 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> 
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
-  return humanTitleText(preview?.title) ?? firstHumanText(preview);
+  const named = humanTitleText(preview?.title);
+  const fallback = preview?.titleFallback;
+  const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
+  const fromActor = actor ? `From ${actor}` : undefined;
+  const firstText = firstHumanText(preview) ?? humanTitleText(fallback?.bodyFirstLine, true);
+  // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
+  // a kind without a title (chat) is named by its first line of text.
+  return named ?? (fallback?.titleRoleDeclared ? fromActor ?? firstText : firstText ?? fromActor);
 }
 
 function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, zone }: TitleInput): { fromKind: boolean; title: string } {
@@ -98,7 +105,8 @@ function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectio
 
 /**
  * A record is never titled by its kind. In order: the declared title; the first human
- * text it carries (title, subject, name or description, then its declared body); the date
+ * text it carries (title, subject, name or description, then its body), or "From <sender>" when its
+ * kind declares a title this record lacks; the date
  * it is from ("Thread from Dec 4, 2026"), else the source ("Thread from Gmail").
  */
 export function exploreRecordTitle(entry: TitleInput): string {

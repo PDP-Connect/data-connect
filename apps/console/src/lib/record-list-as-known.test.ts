@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildRecordPreview } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dayItems } from "../app/(console)/explore/explore-feed-grouping.ts";
-import { groupDateFallbackRuns } from "../app/(console)/explore/explore-presentation.ts";
+import { exploreRecordTitle, groupDateFallbackRuns } from "../app/(console)/explore/explore-presentation.ts";
 
 const when = "2026-12-04T10:00:00Z";
 const row = (recordId: string) => ({
@@ -28,4 +29,21 @@ test("mixed-kind feeds can still group repetitive date fallback rows", () => {
   const items = groupDateFallbackRuns([row("a"), row("b"), { ...row("c"), stream: "other" }]);
   assert.equal(items.length, 2);
   assert.ok("run" in (items[0] ?? {}));
+});
+
+test("a declared sender names a missing declared title without exposing an address", () => {
+  const preview = buildRecordPreview("message", { label: "Ada Example <ada@example.invalid>", line: "A draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
+  assert.equal(exploreRecordTitle({ ...row("sender"), preview }), "From Ada Example");
+  const addressOnly = buildRecordPreview("message", { label: "ada@example.invalid" }, undefined, { headline: "primary-title", label: "actor" });
+  assert.doesNotMatch(exploreRecordTitle({ ...row("address"), preview: addressOnly }), /@/u);
+});
+
+test("a role-authored body’s first line wins when there is no declared title", () => {
+  const preview = buildRecordPreview("message", { label: "Ada Example", line: "Planning lunch\nThe second line" }, undefined, { label: "actor", line: "secondary" });
+  assert.equal(exploreRecordTitle({ ...row("chat"), preview }), "Planning lunch");
+});
+
+test("an empty first line does not promote a later body line", () => {
+  const preview = buildRecordPreview("message", { line: "\nLater line" }, undefined, { line: "secondary" });
+  assert.equal(exploreRecordTitle({ ...row("blank"), preview }), "Message from Dec 4, 2026");
 });
