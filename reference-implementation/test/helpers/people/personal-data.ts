@@ -266,14 +266,11 @@ export const WRITTEN_THROUGH: Readonly<Record<string, string>> = {
  * them and says so: they are open work, reported by the test, never guessed at.
  */
 export const NO_MECHANICAL_OWNER_PATH: Readonly<Record<string, string>> = {
-	dataset_summary_projection: NEEDS_OWNER_PATH.dataset_summary_projection ?? "",
-	dataset_summary_stream_projection: NEEDS_OWNER_PATH.dataset_summary_stream_projection ?? "",
 	explore_cursor_store: BY_OTHER_KEY.explore_cursor_store ?? "",
 	lexical_search_index_config: "FTS5 storage: key and value of the index's own settings, not rows of anyone",
 	lexical_search_index_data: "FTS5 storage: binary blocks of the index; a block mixes rows of every connection",
 	lexical_search_index_idx: "FTS5 storage: terms and page numbers of the index; a term mixes rows of every connection",
 	lexical_search_snapshots: BY_OTHER_KEY.lexical_search_snapshots ?? "",
-	retained_size_global: NEEDS_OWNER_PATH.retained_size_global ?? "",
 	rs_opaque_cursors: BY_OTHER_KEY.rs_opaque_cursors ?? "",
 	semantic_search_snapshots: BY_OTHER_KEY.semantic_search_snapshots ?? "",
 };

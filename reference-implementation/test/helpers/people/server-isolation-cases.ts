@@ -112,6 +112,7 @@ const FAMILIES = [
   "/_ref/web-push",
   "/_ref/collection-profile",
   "/_ref/deployment",
+  "/_ref/server-address",
   "/_ref/fleet-health",
   "/_ref/dev",
   "/oauth",

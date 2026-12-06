@@ -363,7 +363,7 @@
 			"RS GET /v1/owner/reachability/state"
 		],
 		"console page /settings/remote-access": [
-			"AS GET /_ref/deployment",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
