@@ -403,7 +403,7 @@ export function dayItems(units: readonly DayRenderUnit[], allowFallbackGrouping 
   const items: DayItem[] = [];
   let singles: ExplorerFeedEntry[] = [];
   const flush = () => {
-    // With one kind chosen, every record keeps its own row: grouping them would hide the list behind one click.
+    // With a kind chosen, every record keeps its own row: grouping them would hide the list behind one click.
     const rows = allowFallbackGrouping ? groupDateFallbackRuns(singles) : singles.map((entry) => ({ entry }));
     items.push(...rows.map((item): DayItem => ({ item, kind: "row" })));
     singles = [];
