@@ -163,6 +163,33 @@ self.addEventListener("push", (event) => {
         });
     })());
 });
+// This worker trusts the address declared by its own server, not the notification.
+async function pdppCurrentWebOrigin(origin) {
+    try {
+        const response = await fetch(new URL("/_ref/web-push/config", origin).href, {
+            cache: "no-store",
+            credentials: "same-origin",
+            redirect: "error",
+            signal: AbortSignal.timeout(1500),
+        });
+        if (!response.ok) {
+            return origin;
+        }
+        const config = await response.json();
+        if (typeof config !== "object" || config === null || !("current_web_origin" in config)) {
+            return origin;
+        }
+        const candidate = config.current_web_origin;
+        if (typeof candidate !== "string") {
+            return origin;
+        }
+        const url = new URL(candidate);
+        return url.protocol === "https:" && candidate === url.origin ? candidate : origin;
+    }
+    catch {
+        return origin;
+    }
+}
 self.addEventListener("notificationclick", (event) => {
     if (!isDashboardNotificationClickEvent(event)) {
         return;
@@ -173,7 +200,14 @@ self.addEventListener("notificationclick", (event) => {
         const targetUrl = pdppAllowedDashboardUrl(typeof notificationData === "object" && notificationData !== null && "url" in notificationData
             ? notificationData.url
             : null);
-        const url = (targetUrl ?? new URL(PDPP_RUNS_URL, dashboardWindow.location.origin)).href;
+        const workerOrigin = dashboardWindow.location.origin;
+        const path = targetUrl ? `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}` : PDPP_RUNS_URL;
+        const currentOrigin = await pdppCurrentWebOrigin(workerOrigin);
+        const url = new URL(path, currentOrigin).href;
+        if (currentOrigin !== workerOrigin) {
+            await self.clients.openWindow(url);
+            return;
+        }
         const clientList = await self.clients.matchAll({ includeUncontrolled: true, type: "window" });
         for (const client of clientList) {
             if ("focus" in client && new URL(client.url).origin === dashboardWindow.location.origin) {
