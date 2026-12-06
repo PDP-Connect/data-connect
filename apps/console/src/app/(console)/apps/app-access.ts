@@ -556,7 +556,11 @@ export function groupGrantAccessByApp(
       !isSharedReturnHost(app.place) &&
       sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
     app.returnsToVerifiedOrigin = !app.verified && vouchedFor;
-    app.sharesName = !app.verified && !app.returnsToThisComputer && named.has(key) && sameName.length > 0 && !vouchedFor;
+    // Returning to this computer is no exemption on its own: any program here can be at that address, so it
+    // vouches for nothing (see `vouchedFor` above). A localhost-returning app is left unwarned only when no
+    // verified app of its name exists to pass for, which `sameName` already decides; with one present, the
+    // warning stays.
+    app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !vouchedFor;
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));
