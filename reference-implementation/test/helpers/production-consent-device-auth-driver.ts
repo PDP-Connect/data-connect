@@ -23,6 +23,8 @@
  *       reference-implementation-architecture/spec.md
  */
 
+import type { PersonScope } from "../../server/person-scope.ts";
+import { scopeFor } from "./scope-for.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,12 +88,15 @@ interface ApprovalResult {
   [key: string]: unknown;
 }
 interface OwnerStore {
-  approve: (userCode: string) => Promise<unknown>;
-  deny: (userCode: string) => Promise<unknown>;
+  approve: (userCode: string, scope: PersonScope) => Promise<unknown>;
+  deny: (userCode: string, scope: PersonScope) => Promise<unknown>;
   exchangeDeviceCode: (input: { clientId?: string | undefined; deviceCode?: string | undefined }) => Promise<unknown>;
   getByApprovalId: (approvalId: string) => Promise<OwnerApprovalRow | null>;
-  getByUserCode: (userCode: string) => Promise<OwnerView | null>;
-  initiate: (clientId: string, options: { interval: number; expiresIn: number }) => Promise<OwnerStartResult>;
+  getByUserCode: (userCode: string, scope: PersonScope) => Promise<OwnerView | null>;
+  initiate: (
+    clientId: string,
+    options: { interval: number; expiresIn: number; subjectId: string }
+  ) => Promise<OwnerStartResult>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -140,7 +145,7 @@ export function createProductionConsentDeviceAuthDriver() {
 
   return {
     async approveOwnerDeviceAuth(userCode: string) {
-      return normalizeApprovalResult(await ownerDeviceAuthStore?.approve(userCode));
+      return normalizeApprovalResult(await ownerDeviceAuthStore?.approve(userCode, scopeFor("owner_local")));
     },
 
     async approvePendingConsent(requestUri: string) {
@@ -166,7 +171,7 @@ export function createProductionConsentDeviceAuthDriver() {
     },
 
     async denyOwnerDeviceAuth(userCode: string) {
-      await ownerDeviceAuthStore?.deny(userCode);
+      await ownerDeviceAuthStore?.deny(userCode, scopeFor("owner_local"));
     },
 
     denyPendingConsent(requestUri: string) {
@@ -178,7 +183,7 @@ export function createProductionConsentDeviceAuthDriver() {
       if (!deviceCode) {
         throw new Error(`invalid pending-consent request URI: ${requestUri}`);
       }
-      return store.denyGrant(deviceCode);
+      return store.denyGrant(deviceCode, { scope: scopeFor("owner_local") });
     },
 
     async exchangeOwnerDeviceCode(input: ExchangeInput = {}) {
@@ -236,7 +241,7 @@ export function createProductionConsentDeviceAuthDriver() {
     },
 
     async lookupOwnerDeviceAuthByUserCode(userCode: string) {
-      const view = await ownerDeviceAuthStore?.getByUserCode(userCode);
+      const view = await ownerDeviceAuthStore?.getByUserCode(userCode, scopeFor("owner_local"));
       if (!view) {
         return null;
       }
@@ -338,6 +343,7 @@ export function createProductionConsentDeviceAuthDriver() {
       const result = await ownerStore.initiate(clientId, {
         expiresIn,
         interval,
+        subjectId: "owner_local",
       });
       const row = getDb()
         .prepare("SELECT approval_id FROM owner_device_auth WHERE device_code = ?")

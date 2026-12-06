@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mountRefAppAccess, type AppAccessRouteContext } from "../server/routes/ref-app-access.ts";
 import { type AppAccess, projectAppAccess } from "../lib/app-access.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 function mount(apps: AppAccess[] = []) {
   const routes = new Map<string, unknown[]>();
@@ -13,11 +14,11 @@ function mount(apps: AppAccess[] = []) {
   const ctx: AppAccessRouteContext = {
     requireOwnerSession: gate,
     ownerSubjectId: () => "owner",
+    ownerScope: () => scopeFor("owner"),
     list: async () => apps,
     listRegisteredConnectorManifests: async () => ({ data: [] }),
     warn: () => undefined,
-    revokeGrant: async () => undefined,
-    revokePackage: async () => undefined,
+    endAccess: async () => ({ ended_grant_ids: [] }),
     getPackage: async () => null,
     applyRevokeSideEffects: async () => undefined,
     pdppError: (_res, status, code) => {
@@ -62,11 +63,9 @@ test("both app access routes use the existing owner session gate and complete li
 test("app removal rejects forged owner scope and malformed inputs before a write", async () => {
   const { routes, errors, ctx } = mount();
   let writes = 0;
-  ctx.revokeGrant = async () => {
+  ctx.endAccess = async () => {
     writes += 1;
-  };
-  ctx.revokePackage = async () => {
-    writes += 1;
+    return { ended_grant_ids: [] };
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
   for (const body of [
@@ -115,9 +114,9 @@ test("removing a web-address app ends all selected ids and no neighbouring produ
     make("https://chatgpt.com/codex", "codex"),
   ]);
   const ended: string[] = [];
-  ctx.revokeGrant = (id) => {
-    ended.push(id);
-    return Promise.resolve();
+  ctx.endAccess = (_scope, ids) => {
+    ended.push(...ids.grantIds);
+    return Promise.resolve({ ended_grant_ids: ids.grantIds });
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
   await handler({ body: { client_ids: ids }, headers: {} }, { json: () => undefined });
@@ -170,4 +169,154 @@ test("the access list returns permissions when the manifest catalog read fails",
     has_more: false,
   });
   assert.deepEqual(warnings, [failure]);
+});
+
+test("removing an app that holds a package looks the package up as the signed-in person", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [{ grant_id: "g", package_id: "gpkg_1" }] as never, [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  const lookedUpAs: string[] = [];
+  const revoked: string[] = [];
+  ctx.getPackage = async (id, scope) => {
+    lookedUpAs.push(scope.personId);
+    return { children: [{ grant_id: "g" }], client_id: "app", package_id: id, subject_id: "owner" };
+  };
+  ctx.endAccess = async (_scope, ids) => {
+    revoked.push(...ids.packageIds);
+    return { ended_grant_ids: ids.grantIds };
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined });
+  assert.deepEqual(lookedUpAs, ["owner"]);
+  assert.deepEqual(revoked, ["gpkg_1"]);
+});
+
+test("a package that cannot be looked up stops app removal before any write", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [{ grant_id: "g", package_id: "gpkg_1" }] as never, [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  let writes = 0;
+  ctx.getPackage = async () => {
+    throw new Error("package lookup failed");
+  };
+  ctx.endAccess = async () => {
+    writes += 1;
+    return { ended_grant_ids: [] };
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  await assert.rejects(handler({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined }), /package lookup failed/);
+  assert.equal(writes, 0);
+});
+
+test("a failed removal reports the failure and an audit-write failure after the commit does not", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const handler = (routes: Map<string, unknown[]>) => routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  const failing = mount([app]);
+  failing.ctx.endAccess = async () => {
+    throw new Error("transaction rolled back");
+  };
+  await assert.rejects(
+    handler(failing.routes)({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined }),
+    /transaction rolled back/,
+  );
+  const ended = mount([app]);
+  const warned: string[] = [];
+  ended.ctx.warn = (_error, message) => warned.push(message);
+  ended.ctx.endAccess = async () => ({ ended_grant_ids: ["g"], event_failures: [new Error("spine down")] });
+  let answer: unknown;
+  await handler(ended.routes)({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  assert.equal((answer as { failed_count: number }).failed_count, 0);
+  assert.equal((answer as { ended_count: number }).ended_count, 1);
+  assert.equal(warned.length, 1);
+});
+
+test("the removal receipt lists what the store ended, including a grant that joined the app's package after the request was read", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "early",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  const hooked: string[] = [];
+  ctx.endAccess = async (_scope, ids) => {
+    assert.deepEqual(ids.grantIds, ["early"], "the request was read before the late grant joined");
+    return { ended_grant_ids: ["early", "late"] };
+  };
+  ctx.applyRevokeSideEffects = async (id) => {
+    hooked.push(id);
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  let answer: unknown;
+  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  assert.deepEqual((answer as { ended_grant_ids: string[] }).ended_grant_ids, ["early", "late"]);
+  assert.equal((answer as { ended_count: number }).ended_count, 2);
+  assert.deepEqual(hooked, ["early", "late"], "the revoke hook runs for the late grant too");
+});
+
+test("a failing revoke hook is logged by grant id and error class and does not change the receipt", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  const warned: { error: unknown; message: string }[] = [];
+  ctx.warn = (error, message) => warned.push({ error, message });
+  ctx.endAccess = async () => ({ ended_grant_ids: ["g"] });
+  ctx.applyRevokeSideEffects = async () => {
+    throw new TypeError("secret-token-abc leaked in a message");
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  let answer: unknown;
+  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  assert.equal((answer as { ended_count: number }).ended_count, 1);
+  assert.deepEqual((answer as { ended_grant_ids: string[] }).ended_grant_ids, ["g"]);
+  assert.equal(warned.length, 1);
+  assert.deepEqual(warned[0]?.error, { error_class: "TypeError", grant_id: "g" });
+  assert.ok(!JSON.stringify(warned).includes("secret-token-abc"), "the error's message is not logged");
 });

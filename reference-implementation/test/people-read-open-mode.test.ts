@@ -36,6 +36,7 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { gmailManifest } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const postgresUrl = dedicatedPostgresTestUrl(
 	configuredPostgresTestUrl,
@@ -322,11 +323,11 @@ peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
 		if (picker.hostedHtml !== null && picker.hostedHtml !== undefined) {
 			assert.ok(picker.hostedHtml.includes("cin_open_custom") && !picker.hostedHtml.includes("cin_open_wrong_owner"));
 		}
-		const ownPackages = await countGrantPackagesForOwner("owner_custom");
-		const defaultPackages = await countGrantPackagesForOwner(FIRST);
+		const ownPackages = await countGrantPackagesForOwner(scopeFor("owner_custom"));
+		const defaultPackages = await countGrantPackagesForOwner(scopeFor(FIRST));
 		assert.equal(await acceptHostedPicker(server, picker, "cin_open_custom"), 200, "the sole person's approval must succeed");
-		assert.equal(await countGrantPackagesForOwner("owner_custom"), ownPackages + 1);
-		assert.equal(await countGrantPackagesForOwner(FIRST), defaultPackages);
+		assert.equal(await countGrantPackagesForOwner(scopeFor("owner_custom")), ownPackages + 1);
+		assert.equal(await countGrantPackagesForOwner(scopeFor(FIRST)), defaultPackages);
 	} finally {
 		await closeTestServer(server);
 		if (first.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [first[0]!.removed_at ?? null, FIRST]);

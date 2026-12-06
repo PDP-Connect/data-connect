@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1137,7 +1138,7 @@ test("owner-auth placeholder: authenticated /consent/approve issues a grant and 
       redirect: "manual",
     });
     assert.equal(approveDeviceResp.status, 200);
-    const pending = await getOwnerDeviceAuthorizationByUserCode(userCode);
+    const pending = await getOwnerDeviceAuthorizationByUserCode(userCode, scopeFor("owner_local"));
     assert.equal(pending, null, "pending row cleared after approval");
   });
 });

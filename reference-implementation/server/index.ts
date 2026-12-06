@@ -144,6 +144,7 @@ import {
   adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
   canReadPendingConsent,
+  readPendingConsentForRegistration,
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
@@ -180,6 +181,7 @@ import {
   requireResolvedPersistedGrantState,
   getRegisteredClient,
   resolveOAuthClient,
+  endAppAccess,
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
@@ -226,9 +228,6 @@ import {
   setConnectorSummaryReconcileObservationSink,
 } from "./connector-summary-read-model.ts";
 import { createConnectorSummaryReconcileObservationSink } from "./connector-summary-reconcile-observability.ts";
-import {
-  applyDatasetSummaryBlobDelta,
-} from "./dataset-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "./db.ts";
 import {
   collectDeploymentDiagnostics,
@@ -304,6 +303,7 @@ import {
   type PersonScope,
   personScopeFromBearer,
   personScopeFromCheckedSubject,
+  personScopeFromOwnerToken,
   personScopeFromReadAuthority,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -415,6 +415,7 @@ import {
 } from "./trusted-resource.ts";
 import {
   applyRetainedSizeBlobDelta,
+  markRetainedSizeTopRowsStale,
   listRetainedSizeStreams,
 } from "./retained-size-read-model.ts";
 import {
@@ -1180,20 +1181,20 @@ function configuredNativeSourceId(opts: ServerOpts): string | null {
 interface OwnerDeviceAuthStore {
   approve: (
     userCode: string,
-    subjectId?: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
     approvalId?: string
   ) => Promise<unknown>;
-  deny: (userCode: string, subjectId?: string) => Promise<void>;
+  deny: (userCode: string, scope: PersonScope) => Promise<void>;
   exchangeDeviceCode: (input: { clientId: string; deviceCode: string }) => Promise<unknown>;
   recordWrongCode: (approvalId: string) => Promise<{ closed: boolean } | null>;
   reserveCodeGuess: (ownerSubjectId: string) => Promise<{ admitted: boolean; refund: () => Promise<void> }>;
   getByApprovalId: (approvalId: string) => Promise<unknown>;
-  getByUserCode: (userCode: string) => Promise<unknown>;
+  getByUserCode: (userCode: string, scope: PersonScope) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
   issueFirstPartyBearer: (
     clientId: string,
-    subjectId?: string,
+    scope: PersonScope,
     authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown>;
 }
@@ -2578,6 +2579,17 @@ function getOwnerTokenSubjectId(req: ReqLike) {
     throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
   }
   return subjectId;
+}
+
+/**
+ * Whether this person may receive the install-wide live topics (desktop settings, remote access). An
+ * admin may; a member may not; an install with no People rows yet has only its one owner.
+ */
+async function personSeesInstallTopics(scope: PersonScope): Promise<boolean> {
+  const people = createPeopleStore();
+  const person = await people.findBySubject(scope.personId);
+  if (person) return person.isAdmin === true && person.removedAt === null;
+  return (await people.count()) === 0;
 }
 
 function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger {
@@ -4364,16 +4376,13 @@ async function persistContentAddressedBlobWithinFence({
       // call here is an external write that must be refused if the
       // connection was deleted concurrently.
       requireConnectionAdmission: true,
+      // The blob's size is added inside the write's own transaction, so it is never counted twice or lost.
+      applyRetainedSize: true,
       stream,
     });
-    if (stored.binding_inserted) {
-      await applyRetainedSizeBlobDelta({
-        blobBytesDelta: Number(stored.size_bytes || 0),
-        blobCountDelta: 1,
-        connectorId,
-        connectorInstanceId,
-        stream,
-      });
+    // The blob's size, or the mark that says it is missing, committed with the blob.
+    if (stored.retained_size_applied) {
+      await markRetainedSizeTopRowsStale("blob delta changed retained-size ordering");
     }
     return stored;
   }
@@ -4389,7 +4398,7 @@ async function persistContentAddressedBlobWithinFence({
     // transaction as the insert below, mirroring the Postgres arm's
     // in-transaction call.
     assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
-    const insertResult = exec(referenceQueries.blobsInsertBlob, [
+    const blobResult = exec(referenceQueries.blobsInsertBlob, [
       blobId,
       connectorId,
       connectorInstanceId,
@@ -4416,13 +4425,11 @@ async function persistContentAddressedBlobWithinFence({
       stream,
       recordKey,
     ]);
-    if (insertResult.changes > 0) {
-      applyDatasetSummaryBlobDelta({ blobBytesDelta: sizeBytes });
-    }
     if (bindingResult.changes > 0) {
       applyRetainedSizeBlobDelta({
         blobBytesDelta: sizeBytes,
         blobCountDelta: 1,
+        blobOwnedBytesDelta: blobResult.changes > 0 ? sizeBytes : 0,
         connectorId,
         connectorInstanceId,
         stream,
@@ -5048,16 +5055,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family`. Call sites below pass the
   // required context arguments explicitly.
 
-  // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
-  async function getPendingGrantFromRequestUri(requestUri: string, opts: Record<string, unknown> = {}) {
-    const deviceCode = consentStore.parseRequestUri(requestUri);
-    if (!deviceCode) {
-      return { deviceCode: null, pending: null };
-    }
-    const pending = await consentStore.getPendingConsentByDeviceCode(deviceCode, opts);
-    return { deviceCode, pending };
-  }
-
   // agent-connect attempt state — shared between the two agent-connect HTTP
   // routes and the consent approve/deny handlers. Extracted to
   // `server/routes/as-agent-connect.ts` per OpenSpec change
@@ -5089,16 +5086,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     buildTokenUrl: (baseUrl, id) => `${baseUrl}/agent-connect/${encodeURIComponent(id)}/token`,
     generateAttemptId: () => `agc_${randomBytes(16).toString("hex")}`,
     generatePollingCode: () => `agc_poll_${randomBytes(32).toString("hex")}`,
-    async getPendingGrantFromRequestUri(requestUri, opts2 = {}) {
-      const { pending } = await getPendingGrantFromRequestUri(requestUri, opts2);
-      if (!pending) {
-        return null;
-      }
-      const pendingRec = pending as Record<string, unknown>;
-      const pendingReq = (pendingRec.request || {}) as Record<string, unknown>;
-      const pendingClient = (pendingReq.client || {}) as Record<string, unknown>;
-      const pendingClientId = (pendingClient.client_id as string | null | undefined) || null;
-      return { pendingClientId };
+    async getPendingGrantFromRequestUri(requestUri) {
+      // Registration has no signed-in person: the request URI is the whole key. A request that already names a
+      // person is theirs alone, so it is answered as unknown, not handed to a holder. The row is read once, and the
+      // attempt store asks again under the row lock when it stores the registration.
+      const deviceCode = consentStore.parseRequestUri(requestUri);
+      const pending = deviceCode ? await readPendingConsentForRegistration(deviceCode) : null;
+      return pending ? { pendingClientId: pending.clientId } : null;
     },
     handleError: (res, err) => handleError(res as ResLike, err as ApiError),
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
@@ -5450,8 +5444,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
-  async function withPersonalDeviceCode(userCode: string, subjectId: string, decide: () => Promise<unknown>) {
-    if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, subjectId))) {
+  async function withPersonalDeviceCode(userCode: string, scope: PersonScope, decide: () => Promise<unknown>) {
+    if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, scope))) {
       throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
     }
     return decide();
@@ -5462,30 +5456,25 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deviceDecision: {
       approve: (
         userCode: string,
-        subjectId: string,
+        scope: PersonScope,
         authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
         approvalId?: string
       ) =>
-        withPersonalDeviceCode(userCode, subjectId, () =>
-          ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence, approvalId)
+        withPersonalDeviceCode(userCode, scope, () =>
+          ownerDeviceAuthStore.approve(userCode, scope, authorizationFence, approvalId)
         ),
       codeGuessBudget: { reserve: (ownerSubjectId: string) => ownerDeviceAuthStore.reserveCodeGuess(ownerSubjectId) },
-      deny: (userCode: string, subjectId: string) => withPersonalDeviceCode(userCode, subjectId, () => ownerDeviceAuthStore.deny(userCode, subjectId)),
-      getByApprovalId: (approvalId: string, subjectId: string) => getPersonalOwnerDeviceAuthorization({ approvalId }, subjectId),
+      deny: (userCode: string, scope: PersonScope) => withPersonalDeviceCode(userCode, scope, () => ownerDeviceAuthStore.deny(userCode, scope)),
+      getByApprovalId: (approvalId: string, scope: PersonScope) => getPersonalOwnerDeviceAuthorization({ approvalId }, scope),
       recordWrongCode: (approvalId: string) => ownerDeviceAuthStore.recordWrongCode(approvalId),
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
-    getByUserCode: async (userCode: string, subjectId: string) => {
-      if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, subjectId))) {
-        return null;
-      }
-      return ownerDeviceAuthStore.getByUserCode(userCode);
-    },
+    getByUserCode: (userCode: string, scope: PersonScope) => ownerDeviceAuthStore.getByUserCode(userCode, scope),
     issueFirstPartyBearer: (
       clientId: string,
-      subjectId: string,
+      scope: PersonScope,
       authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
-    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, subjectId, authorizationFence),
+    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence),
     oauthError,
     ownerAuthEnabled: ownerAuth.enabled,
     readOwnerAuthorizationFence: (req: unknown) =>
@@ -5559,11 +5548,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
     ownerSubjectId: getOwnerSubjectId,
+    ownerScope: ownerPersonScope,
     list: listAppAccess,
     listRegisteredConnectorManifests,
     warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
-    revokeGrant,
-    revokePackage: revokeGrantPackage,
+    endAccess: endAppAccess,
     getPackage: getGrantPackageForOwner,
     applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
       getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
@@ -5740,22 +5729,21 @@ export function buildAsApp(opts: ServerOpts = {}) {
       );
     },
     collectRecordsTimelineEntries,
-    createCimdDocument: (input: unknown) => (createCimdDocument as (i: unknown) => unknown)(input),
-    deleteCimdDocument: (documentId: string, options: unknown) =>
-      (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
+    createCimdDocument,
+    deleteCimdDocument,
     getCimdDocument,
     getOwnerSubjectId,
     ownerPersonScope,
-    getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
-      getPendingApprovalDetail(approvalId, subjectId, "single-person"),
-    getConsentRequestOutcome: (approvalId: string, subjectId: string) =>
-      getConsentRequestOutcome(approvalId, subjectId, "single-person"),
+    getPendingApprovalDetail: (approvalId: string, scope: PersonScope) =>
+      getPendingApprovalDetail(approvalId, scope, "single-person"),
+    getConsentRequestOutcome: (approvalId: string, scope: PersonScope) =>
+      getConsentRequestOutcome(approvalId, scope, "single-person"),
     handleError,
     listActiveTokensForOwnerClient: (clientId: string, subjectId: string) =>
       listActiveTokensForOwnerClient(clientId, subjectId),
     listCimdDocuments,
     listOwnerIssuedClients: (subjectId: string) => listOwnerIssuedClients(subjectId),
-    listPendingApprovals: (subjectId: string) => listPendingApprovals(subjectId, "single-person"),
+    listPendingApprovals: (scope: PersonScope) => listPendingApprovals(scope, "single-person"),
     listSchedules: async (subjectId: string) => {
       if (!controller) {
         return [];
@@ -6102,9 +6090,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
 
   mountOwnerLiveAs(app, {
-    readCurrentSubject: async (req: ReadAuthorityRequest) => {
+    readCurrentAuthority: async (req: ReadAuthorityRequest) => {
       const result = await resolveReadAuthority(readAuthorityDeps, { source: "request", purpose: "person_data", req });
-      return result.ok && result.authority.access === "own_data" ? result.authority.dataOwner : null;
+      const scope = result.ok && result.authority.access === "own_data" ? personScopeFromReadAuthority(result.authority) : null;
+      return { admin: scope ? await personSeesInstallTopics(scope) : false, subject: scope?.personId ?? null };
     },
     live: resolveOwnerLive(opts),
     onSessionLogout: ownerAuth.onSessionLogout,
@@ -6221,7 +6210,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // §2.3. Context wires the same substrate functions that previously lived
   // inline here; behaviour is identical.
   const refDatasetContext = {
-    forPerson: (subjectId: string) => personalDatasetReads(subjectId, {
+    forPerson: (scope: PersonScope) => personalDatasetReads(scope, {
       createRequestAbortSignal: (request, message) => createRequestAbortSignal(request as ReqLike, message),
       createRequestConnectorInstanceStore,
     }),
@@ -8644,6 +8633,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   } as unknown as Parameters<typeof mountOwnerAutostart>[1]);
 
   mountOwnerLiveRs(app, {
+    callerSeesAdminTopics: async (req: ReqLike) => {
+      const scope = personScopeFromOwnerToken(req);
+      return scope ? personSeesInstallTopics(scope) : false;
+    },
     live: resolveOwnerLive(opts),
     ownerSubjectId: getOwnerTokenSubjectId,
     requireOwner,
@@ -8964,7 +8957,7 @@ export async function startServer(
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
   const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
   if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
-  await adoptLegacyCimdDocuments(installOwnerSubjectId);
+  await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
 
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;

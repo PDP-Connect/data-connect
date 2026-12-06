@@ -326,7 +326,7 @@ const GENERIC_KEY_NAME_VOCABULARY_COLLISIONS = new Set([
   // an assertion about a connector's identity, and it long predates the
   // Signal connector's manifest. Verified by reading every flagged site:
   // server/index.ts, server/search.ts, server/search-semantic.ts,
-  // server/retrieval-startup-backfill.ts, server/dataset-summary-read-model.ts
+  // server/retrieval-startup-backfill.ts
   // -- all AbortSignal plumbing. A real `"signal"` identity assertion (a
   // comparison, a membership check, or a value in a proven dispatch table) is
   // still flagged unconditionally; this carve-out only covers key declarations.

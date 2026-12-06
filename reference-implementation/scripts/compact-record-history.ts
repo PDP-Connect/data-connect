@@ -1113,7 +1113,6 @@ export async function markScopeDirty({ pool, connectorInstanceId, stream }: Mark
         WHERE connector_instance_id = $1`,
       [connectorInstanceId]
     );
-    await pool.query("UPDATE retained_size_global SET dirty = 1");
   } catch {
     // Dirty marker failure is non-fatal — the projection will be marked
     // dirty by the next bulk write or the next rebuild will detect drift.

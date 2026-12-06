@@ -10,13 +10,15 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { removeAppAccess } from "../lib/remove-app-access.ts";
-import { revokeGrant, revokeGrantPackage, requirePersistedGrantState } from "../server/auth.ts";
+import { endAppAccess, requirePersistedGrantState } from "../server/auth.ts";
+import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
 import { readAppHistory, readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
@@ -104,6 +106,7 @@ test("hosted CIMD package children persist the resolved display without changing
     });
     const issuerBase = "https://issuer.example";
     const document = await createCimdDocument({
+      scope: scopeFor("owner_local"),
       clientName: "ChatGPT",
       redirectUris: ["https://issuer.example/callback"],
     });
@@ -469,29 +472,40 @@ async function checkRemoval(
     );
   }
   const deps = {
+    authorizePackage: async () => undefined,
     list: async () => spine.listAppAccess("owner_apps", NOW),
-    revokeGrant: (id: string) => revokeGrant(id, { request_id: "remove-request" }),
-    revokePackage: (id: string) => revokeGrantPackage(id, { request_id: "remove-request" }),
+    endAccess: (ids: { grantIds: string[]; packageIds: string[] }) => endAppAccess(scopeFor("owner_apps"), ids, { request_id: "remove-request" }),
   };
   await assert.rejects(removeAppAccess({ client_ids: ["app", "foreign_app"] }, deps), { status: 403 });
   assert.equal(
     (await deps.list()).find((app) => app.client_id === "app")?.sources.filter((s) => s.in_force).length,
     2,
   );
-  const failed = await removeAppAccess(
-    { client_ids: ["app"] },
-    {
-      ...deps,
-      revokeGrant: async () => {
-        throw new Error("injected revoke failure");
-      },
-      revokePackage: async () => {
-        throw new Error("injected package failure");
-      },
-    },
+  // A failure after the grants were revoked, before the package cascade, rolls back all of it: nothing ended, and the owner is told it failed.
+  let revoked = 0;
+  __setCrashPointHookForTest((name) => {
+    if (name === "app-removal:after-grants-revoked" && ++revoked === 1) {
+      throw new Error("injected failure after the grants were revoked");
+    }
+  });
+  try {
+    await assert.rejects(removeAppAccess({ client_ids: ["app"] }, deps), /injected failure after the grants were revoked/);
+  } finally {
+    __setCrashPointHookForTest(null);
+  }
+  assert.equal(revoked, 1);
+  assert.deepEqual(
+    (await read("SELECT grant_id, status FROM grants WHERE grant_id IN ('in_force','second','sibling') ORDER BY grant_id")).map(
+      (row) => row.status,
+    ),
+    ["active", "active", "active"],
   );
-  assert.equal(failed.ended_count, 0);
-  assert.equal(failed.failed_count, 3);
+  assert.ok((await read("SELECT revoked FROM tokens WHERE client_id='app'")).every((row) => row.revoked === false || row.revoked === 0));
+  assert.equal((await read("SELECT status FROM grant_packages WHERE package_id='package'"))[0]?.status, "active");
+  assert.equal((await read("SELECT event_id FROM spine_events WHERE request_id='remove-request'")).length, 0);
+  // Another person's scope cannot end this person's access, and nothing changes.
+  await assert.rejects(endAppAccess(scopeFor("someone_else"), { grantIds: ["in_force"], packageIds: ["package"] }), /not this owner/);
+  assert.equal((await read("SELECT status FROM grants WHERE grant_id='in_force'"))[0]?.status, "active");
   const source = (await deps.list())
     .find((app) => app.client_id === "app")
     ?.sources.find((s) => s.source.connection_id === "cin_mail")?.source;
@@ -598,6 +612,90 @@ test("SQLite app removal preserves sibling package access, audit fields, tokens 
   }
 });
 
+async function checkLateMember(write: Write, read: (sql: string) => Promise<Record<string, unknown>[]>) {
+  for (const id of ["early_1", "early_2", "late", "foreign"]) {
+    await write(
+      `INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, issued_at)
+       VALUES (?, ?, 'late_app', '{}', 'continuous', ?)`,
+      [id, id === "foreign" ? "someone_else" : "owner_late", ISSUED],
+    );
+  }
+  for (const id of ["late_package", "foreign_package"]) {
+    await write(
+      `INSERT INTO grant_packages(package_id, subject_id, client_id, package_json, created_at, approved_at)
+       VALUES (?, 'owner_late', 'late_app', '{}', ?, ?)`,
+      [id, ISSUED, ISSUED],
+    );
+  }
+  const member = (packageId: string, grantId: string) =>
+    write(
+      `INSERT INTO grant_package_members(package_id, grant_id, token_id, source_json, added_at)
+       VALUES (?, ?, ?, '{}', ?)`,
+      [packageId, grantId, `token_${grantId}`, ISSUED],
+    );
+  const status = async (table: "grants" | "grant_packages", key: string, id: string) =>
+    (await read(`SELECT status FROM ${table} WHERE ${key}='${id}'`))[0]?.status;
+  await member("late_package", "early_1");
+  await member("late_package", "early_2");
+  // The removal was requested while the package held two grants; a third joins before it runs.
+  await member("late_package", "late");
+  const ended = await endAppAccess(scopeFor("owner_late"), {
+    grantIds: ["early_1", "early_2"],
+    packageIds: ["late_package"],
+  });
+  assert.deepEqual([...ended.ended_grant_ids].sort(), ["early_1", "early_2", "late"]);
+  assert.equal(await status("grants", "grant_id", "late"), "revoked", "the grant that joined in between ended too");
+  assert.equal(await status("grant_packages", "package_id", "late_package"), "revoked");
+  assert.equal(
+    (await read("SELECT status FROM grant_package_members WHERE package_id='late_package'")).every(
+      (row) => row.status === "revoked",
+    ),
+    true,
+  );
+  // A package that holds another person's grant refuses the whole removal and changes nothing.
+  await member("foreign_package", "foreign");
+  await assert.rejects(
+    endAppAccess(scopeFor("owner_late"), { grantIds: [], packageIds: ["foreign_package"] }),
+    /not this owner/,
+  );
+  assert.equal(await status("grants", "grant_id", "foreign"), "active");
+  assert.equal(await status("grant_packages", "package_id", "foreign_package"), "active");
+}
+
+test("SQLite: a grant that joins a package before its removal runs is ended too, and another person's grant refuses it", async () => {
+  initDb();
+  try {
+    await checkLateMember(
+      async (sql, values) => getDb().prepare(sql).run(...values),
+      async (sql) => getDb().prepare(sql).all() as Record<string, unknown>[],
+    );
+  } finally {
+    closeDb();
+  }
+});
+
+test("Postgres: a grant that joins a package before its removal runs is ended too, and another person's grant refuses it", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  await withTemporaryPostgresDatabase(
+    {
+      connectionString: configuredPostgresTestUrl as string,
+      databaseName: `dc_late_${randomUUID().replaceAll("-", "")}`,
+      closeConnections: closePostgresStorage,
+    },
+    async (databaseUrl) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await checkLateMember(
+        async (sql, values) => {
+          let index = 0;
+          return postgresQuery(sql.replaceAll("?", () => `$${++index}`), values);
+        },
+        async (sql) => (await postgresQuery(sql)).rows,
+      );
+    },
+  );
+});
+
 test("a multi-connection permission attributes reads to the right connection and refuses a partial revoke", async () => {
   try {
     await sqliteFixture();
@@ -632,12 +730,11 @@ test("a multi-connection permission attributes reads to the right connection and
       removeAppAccess(
         { client_ids: ["app"], source: mail.source },
         {
+          authorizePackage: async () => undefined,
           list: async () => apps,
-          revokeGrant: async () => {
+          endAccess: async () => {
             writes += 1;
-          },
-          revokePackage: async () => {
-            writes += 1;
+            return { ended_grant_ids: [] };
           },
         },
       ),
@@ -699,7 +796,7 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
   assert.equal(all.all_accounts,true);
   assert.equal(all.connection_ids?.length,3);
   const revoked:string[]=[];
-  const deps={list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},revokeGrant:async(id:string)=>{revoked.push(id);},revokePackage:async()=>assert.fail('scoped removal must not cascade')};
+  const deps={authorizePackage:async()=>undefined,list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},endAccess:async(ids:{grantIds:string[];packageIds:string[]})=>{assert.deepEqual(ids.packageIds,[],'scoped removal must not cascade');revoked.push(...ids.grantIds);return {ended_grant_ids:ids.grantIds};}};
   assert.equal((await removeAppAccess({client_ids:['merge_app'],source:solo.source},deps)).ended_count,2);
   assert.deepEqual(revoked.sort(),['solo_service','solo_specific']);
   revoked.length=0;
@@ -777,4 +874,34 @@ test("a source is marked only when all its active access is single use", () => {
   assert.equal(project([shortLived, ongoing])?.short_lived, undefined);
   assert.equal(project([ongoing, shortLived])?.short_lived, undefined);
   assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
+});
+
+test("app removal stops before any write when a package cannot be looked up or is not the owner's", async () => {
+  const app = {
+    client_id: "app",
+    sources: [{ active_grant_ids: ["g1"], package_ids: ["gpkg_1"], source: { connector_id: "mail" } }],
+  } as unknown as AppAccess;
+  for (const failure of [
+    new Error("package lookup failed"),
+    Object.assign(new Error("Package contains permissions outside this owner"), { status: 403 }),
+  ]) {
+    const writes: string[] = [];
+    await assert.rejects(
+      removeAppAccess(
+        { client_ids: ["app"] },
+        {
+          authorizePackage: async () => {
+            throw failure;
+          },
+          list: async () => [app],
+          endAccess: async (ids) => {
+            writes.push(...ids.grantIds, ...ids.packageIds);
+            return { ended_grant_ids: [] };
+          },
+        },
+      ),
+      failure,
+    );
+    assert.deepEqual(writes, [], "no grant or package was touched");
+  }
 });

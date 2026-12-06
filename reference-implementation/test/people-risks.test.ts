@@ -24,6 +24,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush, type WebPushSender } from "../server/web-push-notifications.ts";
@@ -49,7 +50,7 @@ import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
-import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { B_PASSWORD, gmailManifest, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
@@ -128,6 +129,26 @@ test("foreign record reads never map another person's connection", async (t) => 
 	} finally {
 		await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", [row.source_binding_json, A().connectionId]);
 	}
+});
+
+test("live revisions give a member only their own counter, and an admin also the install-wide ones", async () => {
+	const revisionsOf = async (person: "A" | "B") => {
+		const reply = await actAs(world, credentialActor(person, world.people[person].subject, "owner_token")).rs("/v1/owner/live/revisions");
+		assert.equal(reply.status, 200, `control: ${person} reads the live revisions`);
+		return (reply.body as { data: { revisions: Record<string, string> } }).data.revisions;
+	};
+	const admin = await revisionsOf("A");
+	assert.ok(Object.keys(admin).some((topic) => topic !== "app-reads"), "control: the admin gets the install-wide topics");
+	const member = await revisionsOf("B");
+	assert.deepEqual(Object.keys(member), ["app-reads"], "B gets only the counter of B's own app reads");
+	assert.ok(member["app-reads"], "control: B's app has read once, so B's counter has a value");
+	const aRead = await fetch(
+		`${world.rsUrl}/v1/streams/messages/records?connection_id=${encodeURIComponent(world.people.A.connectionId)}&limit=1`,
+		{ headers: { Authorization: `Bearer ${world.people.A.app.accessToken}` } },
+	);
+	assert.equal(aRead.status, 200, "control: A's app reads A's own data");
+	assert.notEqual((await revisionsOf("A"))["app-reads"], admin["app-reads"], "control: A's read moves A's counter");
+	assert.equal((await revisionsOf("B"))["app-reads"], member["app-reads"], "B's counter has not moved: A's activity cannot move it");
 });
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
@@ -542,6 +563,57 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 		[foreignStatus, removedStatus].filter((status) => status === 200),
 		[],
 		"live attach token is usable by another person or after its owner was removed",
+	);
+});
+
+test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
+	const parBody = (instanceId: string, purpose: string) => ({
+		authorization_details: [{
+			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
+			source: { id: gmailManifest().source.id, kind: "connector" },
+			streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
+			type: "https://pdpp.dev/data-access",
+		}],
+		client_id: "longview",
+	});
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const seen = async (who: typeof a, purpose: string) => JSON.stringify((await who.as("/_ref/approvals")).body).includes(purpose);
+	const post = (body: Record<string, unknown>) => actAs(world, personActor(world, "B")).as("/oauth/par", { method: "POST", body });
+	const forA = await post(parBody(A().connectionId, "par-marker-for-a"));
+	await post(parBody(B().connectionId, "par-marker-for-b"));
+	const forNobody = await post(parBody("cin_nobody_has_this_connection", "par-marker-for-nobody"));
+	const shape = (reply: { status: number; body: unknown }) => JSON.stringify({
+		status: reply.status,
+		keys: Object.keys((reply.body ?? {}) as object).sort(),
+		error: ((reply.body ?? {}) as { error?: { code?: string } }).error?.code ?? null,
+	});
+	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
+	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
+	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
+	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
+	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
+	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
+});
+
+test("rebuilding the search index covers each person's own connection and invents no other", async () => {
+	const manifest = gmailManifest() as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0] extends infer O
+		? O extends { manifest?: infer M } ? NonNullable<M> : never
+		: never;
+	await lexicalIndexBackfillForManifest({ manifest: { ...manifest, connector_id: A().connectorId } });
+	const indexed = await sqlAll<{ connector_instance_id: string; owner_subject_id: string | null }>(
+		`SELECT DISTINCT m.connector_instance_id AS connector_instance_id, c.owner_subject_id AS owner_subject_id
+		 FROM lexical_search_meta m LEFT JOIN connector_instances c ON c.connector_instance_id = m.connector_instance_id
+		 WHERE m.connector_id = ?`,
+		[A().connectorId],
+	);
+	const ids = indexed.map((row) => row.connector_instance_id);
+	assert.ok(ids.includes(A().connectionId), "control: A's connection is indexed");
+	assert.ok(ids.includes(B().connectionId), "B's connection is indexed too, under B's own connection id");
+	assert.deepEqual(
+		indexed.filter((row) => row.owner_subject_id === null).map((row) => row.connector_instance_id),
+		[],
+		"every indexed connection belongs to a person: none was made up under the install owner",
 	);
 });
 

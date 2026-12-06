@@ -2522,6 +2522,14 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  -- Bytes of the blob rows this connection stored, each blob once (blob_bytes above counts a blob once per record
+  -- bound to it). A person's total storage sums this column.
+  blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
+  -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
+  generation                    INTEGER NOT NULL DEFAULT 0,
+  -- 1 once every stream the connection holds anything in has a stream row. A row a write creates starts at 0:
+  -- it knows only the stream that write touched, so the connection is not fresh until a refresh has seeded the rest.
+  initialised                   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id)
 );
 CREATE INDEX IF NOT EXISTS idx_retained_size_connection_connector
@@ -2541,6 +2549,16 @@ CREATE TABLE IF NOT EXISTS retained_size_stream (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  -- When the stream's records were taken in, and the time range of its manifest consent_time_field.
+  earliest_ingested_at          TEXT,
+  latest_ingested_at            TEXT,
+  earliest_record_time          TEXT,
+  latest_record_time            TEXT,
+  consent_time_field            TEXT,
+  -- 1 when a record write may have moved the bounds above since they were last computed.
+  bounds_dirty                  INTEGER NOT NULL DEFAULT 1,
+  -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
+  generation                    INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -3392,12 +3410,22 @@ function ensureConnectorSummaryEvidenceColumns(raw: SqliteDatabase): void {
   }
 }
 
+function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "retained_size_connection", "blob_owned_bytes", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "initialised", "INTEGER NOT NULL DEFAULT 0");
+  for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
+    addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
+  }
+  addColumnIfMissing(raw, "retained_size_stream", "bounds_dirty", "INTEGER NOT NULL DEFAULT 1");
+  addColumnIfMissing(raw, "retained_size_stream", "generation", "INTEGER NOT NULL DEFAULT 0");
+}
+
 function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
-  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_global)").all() as { name: string }[]).every(
+  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_connection)").all() as { name: string }[]).every(
     (column) => column.name !== "record_rejection_payload_bytes"
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -3420,9 +3448,6 @@ function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
       FROM record_rejections
      GROUP BY connector_instance_id
     ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections);
   `);
 }
 
@@ -6996,11 +7021,6 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "browser_surfaces", "browser_generation_hash", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "allocator_metadata_json", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "retained", "INTEGER CHECK (retained IS NULL OR retained IN (0, 1))");
-  // Dataset summary projection fencing: a `generation` column lets rebuild
-  // and reconcile writers guard their final summary write against
-  // concurrent record/blob delta writers. Pre-existing rows seed with 0;
-  // any subsequent write bumps the counter so old captures cannot win.
-  addColumnIfMissing(raw, "dataset_summary_projection", "generation", "INTEGER NOT NULL DEFAULT 0");
   migrateBrowserSurfaceLeaseEnumChecks(raw);
   ensureBrowserSurfaceLeaseIndexes(raw);
   ensureConnectorSummaryEvidenceColumns(raw);
@@ -7009,6 +7029,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // retained records or changing any evidence authority.
   addColumnIfMissing(raw, "connector_summary_evidence_repair_chunk", "page_size", "INTEGER");
   ensureRetainedSizeRejectionColumns(raw);
+  ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
   ensureConnectorMaintenanceCursorColumns(raw);

@@ -33,6 +33,7 @@ import {
   SIGN_IN_NAMES,
   signInAs,
 } from "./world.ts";
+import { scopeFor } from "../scope-for.ts";
 
 const DATASET_COUNT_PATHS = new Map<string, readonly string[]>([
   ["AS GET /_ref/dataset/summary", ["record_count"]],
@@ -287,7 +288,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
   if (template.includes("cimd-client-documents") || template.includes("client-metadata")) {
     ids.documentId = await createCimdDocument({
       clientName: `private document of ${personId}`,
-      subjectId: p.subject,
+      scope: scopeFor(p.subject),
       redirectUris: ["http://127.0.0.1/callback"],
     });
     ids.id = ids.documentId;
@@ -630,7 +631,7 @@ async function proveOwnDecision(
     }
   }
   if ((key === "AS POST /device/approve" || key === "AS POST /device/deny") && own.ids.userCode) {
-    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, person.subject);
+    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, scopeFor(person.subject));
     if (row?.status === "denied") {
       return "denied-own-request";
     }

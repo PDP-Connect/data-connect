@@ -29,6 +29,7 @@ import {
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const TEST_OWNER = "u1";
 const NATIVE_TEST_OWNER = "employee_1";
@@ -1882,6 +1883,7 @@ test("PDPP reference implementation integration", async (t) => {
       await seedSpotify(rsUrl, spotifyManifest, await issueOwnerToken(asUrl));
 
       const documentId = await createCimdDocument({
+        scope: scopeFor("owner_local"),
         clientName: "Codex",
         redirectUris: ["http://localhost:1455/callback"],
       });

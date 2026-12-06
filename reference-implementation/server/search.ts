@@ -1663,11 +1663,9 @@ async function resolveLexicalBackfillConnectorInstanceIds({
         [connectorId]
       )).rows
     : [...iterate<Binding>(referenceQueries.searchBackfillActiveInstances, [connectorId])];
-  if (bindings.length > 0) {
-    return bindings.map(({ connector_instance_id }) => connector_instance_id);
-  }
-
-  return [resolveLexicalConnectorInstanceId(connectorId, null)];
+  // A connector nobody has a connection to has nothing to index. Naming the install owner's default
+  // connection here would add an index scope for a connection that does not exist.
+  return bindings.map(({ connector_instance_id }) => connector_instance_id);
 }
 
 const CONTENT_CHECK_PAGE = 500;

@@ -27,6 +27,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { resetReviewedCompactionResidueCacheForTests } from "../server/version-disposition.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
 // Real reviewed-at timestamp used by the tests below, matching the operator
 // runtime-state fixture seeded via withReviewedCompactionResidueFixture. Not
@@ -145,7 +146,7 @@ async function buildEnvelopeWithGroundTruthForKeysDisabled(): Promise<VersionSta
     params: Record<string, unknown>,
     collaborators: Record<string, unknown>
   ) => Promise<VersionStatsEnvelope>;
-  return untyped({}, { listGroundTruthForKeys: null });
+  return untyped({}, { getProjection: retainedTotals, listGroundTruthForKeys: null });
 }
 
 // One row of the envelope's `data` array, as shaped by
@@ -265,12 +266,13 @@ async function seedConnection() {
 function seedRetainedSizeProjection() {
   getDb()
     .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key, current_record_json_bytes, record_history_json_bytes, blob_bytes,
-         record_count, record_history_count, blob_count, dirty, computed_at, metadata_json
-       ) VALUES ('global', 10, 20000, 0, 2, 20000, 0, 0, ?, ?)`
+      `INSERT INTO retained_size_connection(
+         connector_instance_id, connector_id,
+         current_record_json_bytes, record_history_json_bytes, blob_bytes,
+         record_count, record_history_count, blob_count, dirty, computed_at
+       ) VALUES (?, ?, 10, 20000, 0, 2, 20000, 0, 0, ?)`
     )
-    .run(NOW, JSON.stringify({ last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" }));
+    .run(CONNECTOR_INSTANCE_ID, CONNECTOR_ID, NOW);
   getDb()
     .prepare(
       `INSERT INTO retained_size_stream(
@@ -1166,7 +1168,7 @@ test("unfiltered envelope candidate path equals the full-scan envelope", async (
     await seedHotpathCorpus();
     // Candidate path (production default): listGroundTruthForKeys is the bounded
     // helper; the clean global projection enables narrowing.
-    const candidate = await buildRecordVersionStatsEnvelope({});
+    const candidate = await buildRecordVersionStatsEnvelope({}, { getProjection: retainedTotals });
     // Force the legacy full-scan seam by disabling the bounded helper. This is a
     // test-only comparison; production unfiltered reads keep the bounded path
     // even when the global projection is dirty.
@@ -1234,7 +1236,7 @@ test("a dirty projection row stays bounded and advisory on the unfiltered route"
       )
       .run(GT_INSTANCE);
 
-    const envelope = await buildRecordVersionStatsEnvelope({});
+    const envelope = await buildRecordVersionStatsEnvelope({}, { getProjection: retainedTotals });
     const hot = streamRow(envelope.data, "hot");
     assert.ok(hot, "dirty hot row is still surfaced");
     assert.equal(hot.record_history_count, 1, "unfiltered default uses the dirty projection facts");
@@ -1247,20 +1249,21 @@ test("a dirty projection row stays bounded and advisory on the unfiltered route"
   }
 });
 
-test("dirty global projection keeps the unfiltered request bounded", async () => {
+test("dirty connection totals keep the unfiltered request bounded", async () => {
   initDb();
   try {
     await seedHotpathCorpus();
-    // Mark the global row dirty: the candidate path still handles the default
-    // advisory. A dirty/rebuilding global projection is reported in metadata,
+    // Mark the connection row dirty: the candidate path still handles the default
+    // advisory. A dirty/rebuilding projection is reported in metadata,
     // not repaired synchronously by a whole-history aggregate.
-    getDb().prepare(`UPDATE retained_size_global SET dirty = 1 WHERE projection_key = 'global'`).run();
+    getDb().prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?").run(GT_INSTANCE);
 
     let forKeysCalled = false;
     let fullScanCalled = false;
     const envelope = await buildRecordVersionStatsEnvelope(
       {},
       {
+        getProjection: retainedTotals,
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         listGroundTruthForKeys: async ({ keys }: { keys?: StreamKey[] } = {}) => {
           forKeysCalled = true;
@@ -1273,7 +1276,7 @@ test("dirty global projection keeps the unfiltered request bounded", async () =>
         },
       }
     );
-    assert.equal(fullScanCalled, false, "dirty global must not force the unbounded full-scan helper");
+    assert.equal(fullScanCalled, false, "dirty totals must not force the unbounded full-scan helper");
     assert.equal(forKeysCalled, true, "clean hot candidates still use the bounded for-keys helper");
     const hot = streamRow(envelope.data, "hot");
     assert.ok(hot);
