@@ -18,5 +18,9 @@ test("newest records takes only event-time kinds before applying its row limit",
     { stream: "messages", id: "b" },
   ];
   assert.deepEqual(selectNewestRecords(items, streams, 1), [items[2]]);
-  assert.deepEqual(selectNewestRecords(items, [], 8), []);
+  // No kind declares event time, or the schema is unknown: the list is not emptied.
+  assert.deepEqual(selectNewestRecords(items, [], 2), items.slice(0, 2));
+  assert.deepEqual(selectNewestRecords(items, streams.slice(0, 1), 8), items);
+  // The shared role parser's trimming applies.
+  assert.deepEqual(selectNewestRecords(items, [{ name: "messages", schema: { properties: { sent: { x_pdpp_role: " event-time " } } } }], 8), items.slice(2));
 });
