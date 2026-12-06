@@ -4,6 +4,11 @@
 import { personDate, personDay, type PersonZone } from "../history/day-cut.ts";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
+/** A device's name with its dates, so two devices with the same name can be told apart where one is chosen. */
+export function deviceNameWithDates(name: string, dates: string): string {
+  return dates ? `${name}, ${dates}` : name;
+}
+
 export function webPushDeviceDates(
   device: Partial<Pick<WebPushSubscriptionSummary, "created_at" | "last_used_at">>,
   zone: PersonZone,

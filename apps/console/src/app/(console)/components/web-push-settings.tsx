@@ -16,7 +16,7 @@ import {
 } from "../lib/web-push-availability.ts";
 import { Button } from "./button.tsx";
 import type { PersonZone } from "../history/day-cut.ts";
-import { webPushDeviceDates } from "./web-push-device-dates.ts";
+import { deviceNameWithDates, webPushDeviceDates } from "./web-push-device-dates.ts";
 
 type SwState = "registered" | "absent" | "unknown" | "unsupported";
 
@@ -865,6 +865,10 @@ export function WebPushSettings({
         last_used_at: new Date(deviceNow - (days - 3) * 86_400_000).toISOString(),
       }),
     })) : receivingDevices.filter((row) => row.endpoint !== endpoint);
+    const confirmingRow = otherDevices.find((row) => row.endpoint === confirmingEndpoint);
+    const confirmingName = confirmingRow
+      ? deviceNameWithDates(receivingDeviceLabel(confirmingRow, endpoint), deviceNow === undefined ? "" : webPushDeviceDates(confirmingRow, deviceZone, deviceNow))
+      : "this device";
     return <section aria-label="Notification settings" className="grid gap-4">
       {unavailable === "permission_denied" ? <>
         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
@@ -879,7 +883,7 @@ export function WebPushSettings({
       </>}
       {cleanupNotice}
       {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><div><p>{receivingDeviceLabel(row, endpoint)}</p>{deviceNow === undefined ? null : <p className="rr-g-text-small text-muted-foreground">{webPushDeviceDates(row, deviceZone, deviceNow)}</p>}</div><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
-      {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
+      {confirmingEndpoint ? <div role="alertdialog" aria-label={`Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
@@ -918,7 +922,7 @@ export function WebPushSettings({
                   {dates ? <p className="rr-g-text-small text-muted-foreground">{dates}</p> : null}
                 </div>
                 {confirming ? (
-                  <div aria-label={`Turn off notifications for ${label}${dates ? `, ${dates}` : ""}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
+                  <div aria-label={`Turn off notifications for ${deviceNameWithDates(label, dates)}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
                     <p className="rr-g-text-small text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
                     <div className="flex flex-wrap gap-2">
                       <Button tone="danger" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">Turn off</Button>
