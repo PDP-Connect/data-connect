@@ -178,20 +178,16 @@ export function unknownSyncStop(_name: string): string {
 }
 
 /** Store the connector's retry advice alongside, never instead of, the gated action. */
-export function runFailureRecoveryHint(gatedAction: string, reported: unknown) {
-  return { action: gatedAction, retryable: typeof reported === "boolean" ? reported : undefined };
-}
-
 function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Readonly<Record<string, unknown>> : undefined;
 }
 
-/** Explicit advice also wins on older runs whose derived gap used the default. */
-export function runFailureRetryability(gaps: unknown, reported: unknown): boolean | null {
-  if (typeof reported === "boolean") {
-    return reported;
-  }
+/**
+ * Whether DataConnect will retry this run: the gated answer stored on the run's gap. A connector's own
+ * retryable claim never counts; the scheduler does not retry on it either.
+ */
+export function runFailureRetryability(gaps: unknown): boolean | null {
   if (!Array.isArray(gaps)) {
     return null;
   }

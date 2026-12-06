@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveSyncCause, runFailureRecoveryHint, runFailureRetryability } from "../lib/sync-cause.ts";
+import { resolveSyncCause, runFailureRetryability } from "../lib/sync-cause.ts";
 import { buildKnownGap } from "../runtime/connector-gap-bounding.ts";
 import { runRequiresOwnerAuthRepair, shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
 import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
@@ -11,49 +11,27 @@ import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
 const stopped = "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Northwind. What it recorded is under Technical details.";
 const unknown = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 
-test("gated advice uses one object at the run gap boundary", () => {
-  assert.deepEqual(runFailureRecoveryHint("unknown", true), { action: "unknown", retryable: true });
-  assert.deepEqual(runFailureRecoveryHint("refresh_credentials", false), {
-    action: "refresh_credentials",
-    retryable: false,
-  });
-  assert.deepEqual(runFailureRecoveryHint("unknown", undefined), { action: "unknown", retryable: undefined });
-});
-
-test("persisted connector advice is read once without granting a retry", () => {
-  const makeGap = (action: string, advice: unknown) => buildKnownGap({
-    kind: "run_failed",
-    reason: "connector_reported_failed",
-    recoveryHint: runFailureRecoveryHint(action, advice),
-  });
-  const cases = [
-    { advice: true, action: "unknown", expected: true },
-    { advice: false, action: "retry_by_runtime", expected: false },
-    { advice: undefined, action: "unknown", expected: false },
-    { advice: undefined, action: "retry_by_runtime", expected: true },
-  ] as const;
-  for (const { advice, action, expected } of cases) {
-    const gap = makeGap(action, advice);
-    assert.deepEqual(gap.recovery_hint, { action, retryable: expected });
+test("a connector's retryable claim never becomes the run's retry answer", () => {
+  const makeGap = (action: string) => buildKnownGap({ kind: "run_failed", reason: "connector_reported_failed", recoveryHint: action });
+  for (const { action, expected } of [{ action: "unknown", expected: false }, { action: "retry_by_runtime", expected: true }] as const) {
+    const gap = makeGap(action);
     assert.equal(gapRecoveryAction(gap), action);
-    assert.equal(runFailureRetryability([gap], undefined), expected);
-    assert.equal(shouldRetryRunFailure({
-      response_status: 503,
-      connector_error: advice === undefined ? {} : { retryable: advice },
-      known_gaps: [gap],
-    }), false);
+    assert.equal(runFailureRetryability([gap]), expected);
+    for (const claim of [true, false]) {
+      assert.equal(shouldRetryRunFailure({ response_status: 503, connector_error: { retryable: claim }, known_gaps: [gap] }), false);
+    }
   }
   assert.equal(shouldRetryRunFailure({ response_status: 503 }), true);
-  const authGap = makeGap("refresh_credentials", false);
-  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [authGap] }), true);
-  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [makeGap("unknown", true)] }), false);
+  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [makeGap("refresh_credentials")] }), true);
+  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [makeGap("unknown")] }), false);
 });
 
-test("the technical retry summary preserves an explicit false over legacy defaults", () => {
+test("the technical retry answer comes from the stored gap only", () => {
   const old = [{ kind: "run_failed", recovery_hint: { action: "retry_by_runtime", retryable: true } }];
-  assert.equal(runFailureRetryability(old, false), false);
-  assert.equal(runFailureRetryability(old, undefined), true);
-  assert.equal(runFailureRetryability([], undefined), null);
+  assert.equal(runFailureRetryability(old), true);
+  assert.equal(runFailureRetryability([{ kind: "run_failed", recovery_hint: { action: "unknown", retryable: false } }]), false);
+  assert.equal(runFailureRetryability([]), null);
+  assert.equal(runFailureRetryability(undefined), null);
 });
 
 test("typed connector failures name the report without repeating connector-specific text", () => {

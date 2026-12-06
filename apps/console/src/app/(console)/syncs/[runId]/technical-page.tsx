@@ -1199,7 +1199,7 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
     typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
     ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, { code: failure.data.connector_error_code, message: connectorMessage })],
-    ["retryable", enumLabel(runFailureRetryability(failure.data.known_gaps, failure.data.connector_error_retryable)) ?? "—"],
+    ["retryable", enumLabel(runFailureRetryability(failure.data.known_gaps)) ?? "—"],
     ...(failureOrigin ? [["origin", failureOrigin] as [string, ReactNode]] : []),
     ...(failureMessage ? [["message", failureMessage] as [string, ReactNode]] : []),
     ...(connectorMessage ? [["connector", connectorMessage] as [string, ReactNode]] : []),
