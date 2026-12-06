@@ -399,11 +399,13 @@ export type DayItem =
   | { item: FeedRowItem<ExplorerFeedEntry>; kind: "row" };
 
 /** The day's units with every stretch of consecutive single records grouped by `groupDateFallbackRuns`. */
-export function dayItems(units: readonly DayRenderUnit[]): DayItem[] {
+export function dayItems(units: readonly DayRenderUnit[], allowFallbackGrouping = true): DayItem[] {
   const items: DayItem[] = [];
   let singles: ExplorerFeedEntry[] = [];
   const flush = () => {
-    items.push(...groupDateFallbackRuns(singles).map((item): DayItem => ({ item, kind: "row" })));
+    // With one kind chosen, every record keeps its own row: grouping them would hide the list behind one click.
+    const rows = allowFallbackGrouping ? groupDateFallbackRuns(singles) : singles.map((entry) => ({ entry }));
+    items.push(...rows.map((item): DayItem => ({ item, kind: "row" })));
     singles = [];
   };
   for (const unit of units) {
