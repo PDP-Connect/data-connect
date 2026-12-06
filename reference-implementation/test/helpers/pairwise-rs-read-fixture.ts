@@ -136,15 +136,16 @@ export async function makeFixture(
 			semantics: "mutable_state",
 		},
 	);
-	const manifest = {
-		...declaration,
+	const { source, ...legacyDeclaration } = declaration;
+	const legacyManifest = {
+		...legacyDeclaration,
 		connector_id: connectorId,
 		connector_key: connectorId,
 		display_name: "Pairwise detail fixture",
 		manifest_uri: `https://implementations.example/connectors/${connectorId}`,
-		source_declaration: declaration,
 		version: "1.0.0",
 	};
+	const manifest = { ...legacyManifest, source, source_declaration: declaration };
 
 	let rsUrl = "";
 	const introspection = new Map<string, Record<string, unknown>>();
@@ -227,7 +228,6 @@ export async function makeFixture(
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;
 	rsUrl = `http://localhost:${startedServer.rsPort}`;
-	const { source_declaration: _sourceDeclaration, source: _source, ...legacyManifest } = manifest;
 	const registration = await fetch(
 		`http://localhost:${startedServer.asPort}/connectors`,
 		{
@@ -242,11 +242,12 @@ export async function makeFixture(
 		const dataDir = process.env.PDPP_DATA_DIR;
 		assert.ok(dataDir, "install fixture must use a test-owned data directory");
 		const digest = `sha256:${"1".repeat(64)}`;
+		const configDigest = `sha256:${"2".repeat(64)}`;
 		const installStore = createConnectorInstallStore();
 		const service = createConnectorInstallService({
 			catalogLoader: async () => [{
 				bindings: {},
-				config_digest: `sha256:${"2".repeat(64)}`,
+				config_digest: configDigest,
 				connector_id: connectorId,
 				connector_key: connectorId,
 				digest,
@@ -264,8 +265,12 @@ export async function makeFixture(
 				if (options.installedDeclaration === "active") {
 					const sidecar = JSON.stringify(declaration);
 					writeFileSync(join(root, "source-declaration.json"), sidecar);
-					return { sourceDeclarationSha256: `sha256:${createHash("sha256").update(sidecar).digest("hex")}` };
+					return {
+						configDigest,
+						sourceDeclarationSha256: `sha256:${createHash("sha256").update(sidecar).digest("hex")}`,
+					};
 				}
+				return configDigest;
 			},
 			// The registry row was seeded separately to represent a previously admitted source.
 			registerManifest: async () => {},
@@ -278,10 +283,12 @@ export async function makeFixture(
 			Object.hasOwn(inspected.record.manifest, "source_declaration"),
 			options.installedDeclaration === "active",
 		);
-		assert.equal(
-			(await getConnectorManifest(connectorId))?.source_declaration?.source?.id,
-			options.installedDeclaration === "retained" ? SOURCE_ID : undefined,
-		);
+		const registeredDeclaration = (await getConnectorManifest(connectorId))?.source_declaration;
+		if (options.installedDeclaration === "retained") {
+			assert.partialDeepStrictEqual(registeredDeclaration, { source: { id: SOURCE_ID } });
+		} else {
+			assert.equal(registeredDeclaration, undefined);
+		}
 	}
 
 	const store = createRequestConnectorInstanceStore();
