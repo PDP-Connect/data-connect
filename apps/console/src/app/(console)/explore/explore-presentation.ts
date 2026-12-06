@@ -61,14 +61,14 @@ function humanTitleText(value: string | undefined, strict = false): string | und
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** The first human text the record carries: a title, subject, name or description field, else the body's first line, and no later line. */
-function firstHumanText(preview: ExplorerFeedEntry["preview"]): string | undefined {
+/** The first human title, subject, name or description field the record carries. */
+function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
     const text = humanTitleText(field?.value, true);
     if (text) return text;
   }
-  return humanTitleText(preview?.body?.split(/\r?\n/, 1)[0], true);
+  return undefined;
 }
 
 /** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
@@ -89,10 +89,11 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   const fallback = preview?.titleFallback;
   const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
   const fromActor = actor ? `From ${actor}` : undefined;
-  const firstText = firstHumanText(preview) ?? humanTitleText(fallback?.bodyFirstLine, true);
+  const fieldText = firstHumanField(preview);
+  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
-  return named ?? (fallback?.titleRoleDeclared ? fromActor ?? firstText : firstText ?? fromActor);
+  return named ?? fieldText ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
 }
 
 function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, zone }: TitleInput): { fromKind: boolean; title: string } {

@@ -465,7 +465,8 @@ export function buildRecordPreview(
   // role-backed builder can form no meaningful slot, fall to the generic card (never
   // drop the record).
   const preview = buildRoleBackedPreview(kind, data, fieldTypes, roles) ?? buildGenericPreview(data, roles);
-  if (!preview || humanRecordTitle(preview.title)) return preview;
+  // Leave the title decision to the display surface; preserve a safe fallback from declared roles.
+  if (!preview) return preview;
 
   const actorField = fieldForRole(roles, "actor");
   const bodyField = fieldForRole(roles, "secondary");
@@ -477,7 +478,7 @@ export function buildRecordPreview(
     ...preview,
     titleFallback: {
       ...(actor ? { actor } : {}),
-      ...(firstLine ? { bodyFirstLine: firstLine } : {}),
+      ...(typeof rawBody === "string" ? { bodyFirstLine: firstLine ?? "" } : {}),
       titleRoleDeclared: Boolean(fieldForRole(roles, "primary-title")),
     },
   };
@@ -490,7 +491,8 @@ function isNotADisplayName(name: string): boolean {
   if (ADDRESS_MARK.test(name)) return true;
   for (const char of name) {
     const code = char.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) return true;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) ||
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
   }
   return false;
 }

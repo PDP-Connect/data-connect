@@ -49,3 +49,18 @@ test("an empty first line does not promote a later body line", () => {
   const preview = buildRecordPreview("message", { line: "\nLater line" }, undefined, { line: "secondary" });
   assert.equal(exploreRecordTitle({ ...row("blank"), preview: preview ?? undefined }), "Message from Dec 4, 2026");
 });
+
+test("a human subject wins over the declared actor on a generic card", () => {
+  const preview = buildRecordPreview("reader", { headline: "", subject: "Quarterly report", label: "Ada Example", line: "Body" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
+  assert.equal(exploreRecordTitle({ ...row("real-subject"), preview: preview ?? undefined }), "Quarterly report");
+});
+
+test("Explore can use a safe fallback when a declared title is a bare address", () => {
+  const preview = buildRecordPreview("message", { headline: "mailbox@example.invalid", label: "Ada Example" }, undefined, { headline: "primary-title", label: "actor" });
+  assert.equal(exploreRecordTitle({ ...row("opaque-title"), preview: preview ?? undefined }), "From Ada Example");
+});
+
+test("actor names with directional controls cannot become a record title", () => {
+  const preview = buildRecordPreview("message", { label: "Ada\u202eExample Smith", line: "Draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
+  assert.equal(exploreRecordTitle({ ...row("bidi-actor"), preview: preview ?? undefined }), "Draft note");
+});
