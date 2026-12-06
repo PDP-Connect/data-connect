@@ -968,14 +968,16 @@ async function markDeltaRowsDirtyWithin(client: PoolClient, delta: RetainedSizeD
   const computedAt = nowIso();
   await client.query(
     `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
-     VALUES($1, $2, $3, 1, 1, $4)
+     SELECT $1, $2, $3, 1, 1, $4
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
        dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
     [id, connectorId, stream, computedAt]
   );
   await client.query(
     `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at)
-     VALUES($1, $2, 1, $3)
+     SELECT $1, $2, 1, $3
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
      ON CONFLICT (connector_instance_id) DO UPDATE SET
        dirty = 1, generation = retained_size_connection.generation + 1`,
     [id, connectorId, computedAt]
@@ -2802,8 +2804,10 @@ async function seedColdConnections(
       const have = new Set(
         (
           await db.all<{ stream: string }>(
-            "SELECT stream FROM retained_size_stream WHERE connector_instance_id = ?",
-            [id],
+            `SELECT stream FROM retained_size_stream
+              WHERE connector_instance_id = ?
+                AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)`,
+            [id, personId],
             left()
           )
         ).map((row) => row.stream)
