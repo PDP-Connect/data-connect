@@ -21,6 +21,7 @@ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
+import { groupAddSourceWays } from "./add-source-service-rows.ts";
 
 function ServiceRow({ row }: { row: AddSourceRow }) {
   const { action, block } = row;
@@ -53,6 +54,32 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
           </div>
         ) : null}
       </Row>
+    </li>
+  );
+}
+
+function ServiceWays({ name, ways }: { name: string; ways: readonly AddSourceRow[] }) {
+  const first = ways[0];
+  if (!first) return null;
+  if (ways.length === 1) return <ServiceRow row={first} />;
+  const supported = ways.filter((way) => way.publicTier === "supported");
+  const pick = supported.length === 1 ? supported[0] : undefined;
+  const ordered = pick ? [pick, ...ways.filter((way) => way !== pick)] : ways;
+  return (
+    <li className="break-inside-avoid">
+      <details>
+        <summary>{name}</summary>
+        <p>How do you want to copy your {name} data?</p>
+        <ul>
+          {ordered.map((way) => way.action && way.way ? (
+            <li key={way.connectorKey}>
+              <Link href={way.action.href} prefetch={false}>{way.way.title}</Link>
+              {way === pick ? <span> Recommended</span> : null}
+              <p className="rr-g-second">{way.way.summary}</p>
+            </li>
+          ) : null)}
+        </ul>
+      </details>
     </li>
   );
 }
@@ -105,8 +132,11 @@ export function AddSourceList({
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
   const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
-  const computerRows = result.kind === "rows" ? result.rows.filter((row) => row.group === "computer") : [];
-  const mainRows = result.kind === "rows" ? result.rows.filter((row) => row.group !== "computer") : [];
+  const groups = groupAddSourceWays(result.kind === "rows" ? result.rows.map((row) =>
+    row.way && row.action && !row.block ? row : { ...row, serviceId: null }
+  ) : []);
+  const computerRows = groups.filter((group) => group.ways.every((row) => row.group === "computer"));
+  const mainRows = groups.filter((group) => group.ways.some((row) => row.group !== "computer"));
   const allServicesBlocked =
     !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
@@ -152,21 +182,21 @@ export function AddSourceList({
         <>
           {mainRows.length ? (
             <ul className={LIST_COLUMNS} data-testid="add-source-list">
-              {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              {mainRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} />)}
             </ul>
           ) : null}
           {computerRows.length && !mainRows.length ? (
             <>
               <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
               <ul className={LIST_COLUMNS} data-testid="add-source-list">
-                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} />)}
               </ul>
             </>
           ) : null}
           {computerRows.length && mainRows.length ? (
             <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
               <ul className={LIST_COLUMNS} data-testid="add-source-computer">
-                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} />)}
               </ul>
             </RowGroup>
           ) : null}

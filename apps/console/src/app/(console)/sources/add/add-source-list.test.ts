@@ -104,3 +104,27 @@ test("a server with only computer services still draws the list, with no heading
   assert.match(html, /run a short command on the computer that has the data/);
   assert.equal(html.includes("On another computer"), false);
 });
+
+test("one service row opens separate labeled setup paths", () => {
+  const service = {
+    ...chase,
+    serviceId: "https://registry.pdpp.dev/sources/claude",
+    serviceName: "Claude",
+  };
+  const choices = buildAddSourceList({
+    catalog: [
+      { ...service, connectorKey: "anthropic-export", displayName: "Claude (export)", browserExport: true, publicTier: "preview" },
+      { ...service, connectorKey: "anthropic-live", displayName: "Claude (live)", publicTier: "supported" },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
+  assert.equal((html.match(/<summary>Claude<\/summary>/gu) ?? []).length, 1);
+  assert.match(html, /How do you want to copy your Claude data\?/u);
+  assert.match(html, /From your signed-in browser<\/a><span> Recommended<\/span>/u);
+  assert.match(html, /href="\/data-sources\/add\/anthropic-export"[^>]*>Request a full export/u);
+  assert.doesNotMatch(html, /add-source-row-anthropic/u);
+});

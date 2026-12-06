@@ -27,6 +27,9 @@ export interface AddSourceRow {
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
   readonly publicTier: ConnectorCatalogEntry["publicTier"];
+  readonly serviceId?: string | null;
+  readonly serviceName?: string | null;
+  readonly way?: { readonly title: string; readonly summary: string };
 }
 
 export interface AddSourceListModel {
@@ -195,6 +198,21 @@ function setupMethod(entry: ConnectorCatalogEntry): string | null {
   return SETUP_METHOD[group];
 }
 
+function describeWay(entry: ConnectorCatalogEntry, group: SetupGroup): AddSourceRow["way"] {
+  if (entry.modality === "browser_bound") {
+    return entry.browserExport
+      ? { title: "Request a full export", summary: "Sign in in your browser and wait for the service to prepare its export." }
+      : { title: "From your signed-in browser", summary: "Copy records the service makes available in your browser session." };
+  }
+  if (group === "file") {
+    return { title: "From an export file", summary: "Choose a file you already exported from the service." };
+  }
+  if (group === "key" && entry.singlePastedKey) {
+    return { title: "With an access token", summary: "Copy the records your token allows." };
+  }
+  return undefined;
+}
+
 function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
   return SETUP_GROUP_ORDER[a.group] - SETUP_GROUP_ORDER[b.group] || compareByName(a, b);
 }
@@ -263,6 +281,9 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       icon: entry.icon,
       method,
       publicTier: entry.publicTier,
+      serviceId: entry.serviceId,
+      serviceName: entry.serviceName,
+      way: describeWay(entry, setupGroup(entry)),
     };
     // Keep known services visible when the catalog couldn't confirm a package.
     if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
