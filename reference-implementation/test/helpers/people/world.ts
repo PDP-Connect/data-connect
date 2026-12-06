@@ -349,7 +349,7 @@ async function seedPerson(
 		"cin_people_upload",
 		join(process.env.PDPP_DATA_DIR ?? tmpdir(), "imports", label),
 	);
-	const recordKey = `msg_${label}_1`;
+	const recordKey = `message_${label}_1`;
 	await ingest(world.rsUrl, ownerToken, connectorId, connectionId, "messages", [
 		{
 			data: {

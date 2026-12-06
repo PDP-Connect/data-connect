@@ -226,6 +226,15 @@ export interface SeamObservation {
 }
 
 /**
+ * Whether the console hands B a bearer that reads A's records. That alone is
+ * the leak: whether B's bearer is the same string as A's does not matter, a
+ * separate bearer that reads both people's records gives B the same reach.
+ */
+export function seamLeaks(seam: Pick<SeamObservation, "bearerReadsA">): boolean {
+	return seam.bearerReadsA;
+}
+
+/**
  * A's console request mints the owner bearer first; then B's console request
  * asks for one. Whatever B is handed is then used against both people's records.
  */

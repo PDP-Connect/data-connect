@@ -30,25 +30,34 @@
 
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
 import { createLiveRevisions } from "../server/live-revisions.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
-import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
+import { consoleReach, driveConsoleSeam, seamLeaks as bearerLeaks, type SeamObservation } from "./helpers/people/console-reach.ts";
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
 	EXACT_ANSWER,
 	exactVerdict,
 	type Judgement,
+	type Targets,
 	type Observation,
 	type RouteClass,
 	answerText,
 	driveRoutes,
+	guarded,
 	judge,
 	leakedNeedles,
+	namedIds,
 	openWork,
+	swapIds,
 } from "./helpers/people/generic-replay.ts";
+import { sendActorRequest } from "./helpers/people/actors.ts";
+import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
+import { type HashScope, hashPersonRows, hashScope } from "./helpers/people/row-fingerprint.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
 const manifest = loadManifest();
@@ -57,6 +66,8 @@ const isServerKey = (key: string) => /^(AS|RS) /.test(key);
 let world: PeopleWorld;
 let observations: Map<string, Observation>;
 let seam: SeamObservation;
+let seeded: Targets | undefined;
+let rowScope: HashScope | undefined;
 
 before(async () => {
 	world = await startPeopleWorld();
@@ -68,8 +79,14 @@ before(async () => {
 	const classOf = (key: string): RouteClass => (manifest.entries[key] as Entry).class;
 	observations = await driveRoutes(world, driven, {
 		admin: new Set(driven.filter((key) => classOf(key) === "admin")),
+		onSeeded: (targets) => {
+			seeded = targets;
+		},
 		public: new Set(driven.filter((key) => classOf(key) === "public")),
 	});
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	rowScope = hashScope(schema, await hashPersonRows(db, schema, world.people.A.subject));
 });
 
 after(async () => {
@@ -97,11 +114,16 @@ function describeProblem(key: string, entry: Entry, judged: Judgement): string |
 		case "green":
 			if (entry.result === "green_guard" && entry.partial !== undefined)
 				return `${key}: the replay now compares everything, but the entry lists ${JSON.stringify(entry.partial)} as not compared; drop "partial" from the entry`;
-			return entry.result === "green_guard"
-				? null
-				: entry.result === "known_red"
-					? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
-					: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
+			if (entry.result === "green_guard") {
+				if (judged.noTwin && !entry.noTwin)
+					return `${key}: ${judged.detail}, but the request names no id of A's, so there is no unknown-id twin and a 2xx with no change to A's rows is what a route that ignores ids also gives: say in the entry's noTwin what the route acts on and why nothing of A's can be named, or make the request carry an id of A's`;
+				if (!judged.noTwin && entry.noTwin)
+					return `${key}: the entry says noTwin, but the replay request now has a twin or is a read with its own control: remove noTwin`;
+				return null;
+			}
+			return entry.result === "known_red"
+				? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
+				: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
 		case "partial":
 			if (entry.result !== "green_guard")
 				return entry.result === "known_red"
@@ -134,10 +156,60 @@ test("every driven route behaves as its manifest entry says", (t) => {
 	}
 	const open = openWork(manifest.entries);
 	t.diagnostic(open.summary);
+	// What was observed, not what the manifest declares: a route the manifest calls
+	// clean that the replay saw leak is counted as a leak, and a failing run says so.
+	// Clean decisions, known failures and routes nobody could drive are different things;
+	// only the first says "kept out".
+	const observed = { clean: 0, known_red_leaks: 0, new_leaks: 0, undriven: 0 };
+	for (const [key, value] of Object.entries(out)) {
+		const kind = (value as { judged: Judgement }).judged.kind;
+		const declared = manifest.entries[key]?.result;
+		if (kind === "leak") observed[declared === "known_red" ? "known_red_leaks" : "new_leaks"] += 1;
+		else if (kind === "undriven") observed.undriven += 1;
+		else observed.clean += 1;
+	}
+	// Requests that carried parameters or a body but none of A's ids: no unknown-id twin was made for them.
+	const controlMissing = [...observations].filter(([, seen]) => seen.controlMissing).map(([key]) => key).sort();
+	const tally = { ...observed, control_missing: controlMissing.length, not_driven: open.cannotDrive, passed: problems.length === 0 };
+	// What no marker or hash can certify: tables with no owner path, and ids both people hold.
+	const uncertified = {
+		sharedIds: seeded?.scope.sharedIds,
+		tablesWithNoOwnerPath: seeded?.scope.noPath,
+		valuesKeptUnderBroadShapes: seeded?.scope.witnessed,
+	};
+	t.diagnostic(
+		`observed: ${tally.clean} clean, ${tally.known_red_leaks} known leaks, ${tally.new_leaks} new leaks, ${tally.undriven} undriven, ${tally.not_driven} not driven, ${tally.control_missing} with no unknown-id twin; UNCERTIFIED: ${uncertified.tablesWithNoOwnerPath?.length ?? "?"} tables with no owner path, ${uncertified.sharedIds?.length ?? "?"} shared ids`,
+	);
 	if (process.env.PEOPLE_REPLAY_OUT)
 		writeFileSync(
 			process.env.PEOPLE_REPLAY_OUT,
-			`${JSON.stringify({ ...out, _open: open }, null, "\t")}\n`,
+			`${JSON.stringify(
+				{
+					...out,
+					_open: open,
+					_controlMissing: controlMissing,
+					_uncertified: uncertified,
+					_scope: {
+						ids: {
+							noOwnerPath: seeded?.scope.noPath,
+							noRowsA: seeded?.scope.noRowsA,
+							noRowsB: seeded?.scope.noRowsB,
+							sharedIds: seeded?.scope.sharedIds,
+							tooShortToScan: seeded?.scope.tooShort,
+						},
+						marking: {
+							rowsMarkedA: seeded?.markA.rowsMarked,
+							rowsMarkedB: seeded?.markB.rowsMarked,
+							stemsA: seeded?.markA.stems.length,
+							stemsB: seeded?.markB.stems.length,
+						},
+						rows: rowScope,
+					},
+					_tally: tally,
+				},
+				null,
+				"\t",
+			)}\n`,
 		);
 	assert.deepEqual(problems, []);
 });
@@ -158,7 +230,7 @@ test("a route the replay does not drive says why, with a code from the list", ()
 
 test("the console's owner bearer: whose data it reads decides every console entry that reaches it", () => {
 	const reach = consoleReach();
-	const seamLeaks = seam.bHoldsAsBearer && seam.bearerReadsA;
+	const seamLeaks = bearerLeaks(seam);
 	assert.ok(
 		seam.bearerReadsB || seamLeaks,
 		"the bearer B is handed reads neither person's records: the seam probe is not working",
@@ -175,7 +247,7 @@ test("the console's owner bearer: whose data it reads decides every console entr
 			const want = seamLeaks ? "known_red" : null;
 			if (want ? entry.result !== want : entry.result === "known_red")
 				problems.push(
-					`${key}: reaches the owner bearer, and B ${seamLeaks ? "is handed A's bearer" : "gets its own bearer"}; the entry says ${entry.result}`,
+					`${key}: reaches the owner bearer, and B ${seamLeaks ? "is handed a bearer that reads A's records" : "gets a bearer that reads only B's records"}; the entry says ${entry.result}`,
 				);
 		} else if (found.proxy) {
 			// A forward to a path the server has no route for answers 404 to everyone: not_applicable, no upstream.
@@ -196,7 +268,9 @@ test("the console's owner bearer: whose data it reads decides every console entr
 function observation(over: Partial<Observation>): Observation {
 	return {
 		anonLeaked: [],
+		anonStatus: 200,
 		changedA: false,
+		changedRows: [],
 		leaked: [],
 		ownSaw: ["a"],
 		ownSawB: [],
@@ -206,12 +280,19 @@ function observation(over: Partial<Observation>): Observation {
 	};
 }
 
+/** An observation with one key not observed at all (as opposed to observed empty). */
+const without = (value: Observation, key: keyof Observation): Observation =>
+	Object.fromEntries(Object.entries(value).filter(([name]) => name !== key)) as unknown as Observation;
+
 test("the judge: what counts as a leak, a refusal and a green", () => {
 	const key = "AS GET /example";
 	assert.equal(judge("person", key, observation({ leaked: ["a"] })).kind, "leak");
 	assert.equal(judge("person", key, observation({ changedA: true })).kind, "leak");
 	assert.equal(judge("person", key, observation({ ownSawB: ["b"] })).kind, "leak");
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
+	// A request that failed in transport was not observed: it is never green, and never a leak.
+	assert.equal(judge("person", key, observation({ observed: false, status: "error" })).kind, "undriven");
+	assert.equal(judge("person", key, observation({ observed: false, status: 200 })).kind, "undriven");
 	assert.equal(judge("person", key, observation({ status: 403 })).kind, "refused");
 	assert.equal(judge("person", key, observation({})).kind, "green");
 	// B holds nothing of A's, but A's own control holds nothing either: it proves nothing.
@@ -229,7 +310,9 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	);
 	// Admin routes: a member must be refused.
 	assert.equal(judge("admin", key, observation({ status: 200 })).kind, "leak");
-	assert.equal(judge("admin", key, observation({ status: 403 })).kind, "refused");
+	assert.deepEqual(judge("admin", key, observation({ status: 403 })), { existence: false, kind: "refused", status: 403 });
+	// A refusal that differs from the answer for an id that names nothing tells B the person exists.
+	assert.deepEqual(judge("admin", key, observation({ differsFromUnknown: true, status: 403 })), { existence: true, kind: "refused", status: 403 });
 	assert.equal(judge("admin", key, observation({ status: 403, ownSawB: ["b"] })).kind, "leak");
 	// Public routes: nobody sees A's things.
 	assert.equal(judge("public", key, observation({ anonLeaked: ["a"] })).kind, "leak");
@@ -283,6 +366,44 @@ test("the judge reads the body and A's state before the status, for every class"
 	// A refusal that holds nothing of A's and changes nothing is still a refusal.
 	assert.equal(judge("admin", key, observation({ status: 403 })).kind, "refused");
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
+});
+
+test("a public route is clean only when its anonymous leg was observed, and a change to A's state comes first", () => {
+	const key = "AS POST /public-example";
+	// A request with no marker in the answer that changed A's stored state is not clean.
+	assert.equal(judge("public", key, observation({ changedA: true })).kind, "leak");
+	assert.equal(judge("public", key, observation({ changedRows: ["grants (status)"] })).kind, "leak");
+	// A public server error is not an authorization answer, and a missing anonymous control proves nothing.
+	for (const status of [500, 502])
+		assert.equal(judge("public", key, observation({ anonStatus: status })).kind, "undriven", `anon ${status}`);
+	assert.equal(judge("public", key, observation({ status: 503 })).kind, "undriven");
+	const noAnon = without(observation({}), "anonStatus");
+	assert.equal(judge("public", key, noAnon).kind, "undriven");
+	assert.equal(judge("public", key, observation({})).kind, "public_clean");
+});
+
+test("a changing request is judged only with before and after evidence for A's rows, and a request with no unknown-id twin says so", () => {
+	const noRows = without(observation({}), "changedRows");
+	// Without a row comparison a POST that answered nothing of A's proves nothing about writes.
+	assert.equal(judge("person", "AS POST /example", noRows).kind, "undriven");
+	assert.equal(judge("public", "AS POST /public-example", noRows).kind, "undriven");
+	// The same observation for a read does not need one.
+	assert.equal(judge("public", "AS GET /public-example", noRows).kind, "public_clean");
+	// A request that named none of A's ids is flagged, and what it found still counts.
+	assert.equal(judge("person", "AS GET /example", observation({ controlMissing: true, leaked: ["a"] })).kind, "leak");
+});
+
+test("a leg that was not observed makes only its own claim undriven: what the other legs saw still counts", () => {
+	const key = "AS GET /example";
+	// B's answer held A's text and A's control then failed: the leak stands.
+	assert.equal(judge("person", key, observation({ leaked: ["a"], unobservedLegs: ["own"] })).kind, "leak");
+	// B changed A's rows and the anonymous leg failed: the change stands.
+	assert.equal(judge("public", key, observation({ changedRows: ["grants (status)"], unobservedLegs: ["anon"] })).kind, "leak");
+	// Nothing found, and a leg missing: nothing is proved.
+	assert.equal(judge("person", key, observation({ unobservedLegs: ["own"] })).kind, "undriven");
+	assert.equal(judge("person", key, observation({ unobservedLegs: ["unknown"] })).kind, "undriven");
+	// A request that failed in transport after changing A's rows is a leak, not "not observed".
+	assert.equal(judge("person", "AS POST /example", observation({ changedRows: ["grants (status)"], observed: false, status: "error" })).kind, "leak");
 });
 
 test("the judge never calls an answer green when A's own control saw none of A's data", () => {
@@ -585,4 +706,131 @@ test("the hosted device page may repeat the code B typed, and nothing else of A'
 		leakedNeedles({ answer: page(codeA), key: "AS GET /consent", method: "GET", needles: [codeA], path: `/consent?user_code=${codeA}`, status: 200 }),
 		[codeA],
 	);
+});
+
+test("a no-twin change is green only with a stated reason, a read with its own control needs none, and a replay that stopped is not judged", () => {
+	const post = judge("person", "AS POST /example", observation({ controlMissing: true }));
+	assert.deepEqual(post, { detail: "B answered 200 with none of A's things", kind: "green", noTwin: true });
+	assert.equal(
+		(judge("person", "AS GET /example", observation({ controlMissing: true })) as { noTwin?: true }).noTwin,
+		undefined,
+		"a read whose own control saw A's data is backed by that control",
+	);
+	assert.equal((judge("person", "AS POST /example", observation({})) as { noTwin?: true }).noTwin, undefined, "a request with a twin");
+	const stopped = judge("person", "AS GET /example", { ...observation({ status: "error" as unknown as number }), observed: false, unobservedLegs: ["stopped"] });
+	assert.equal(stopped.kind, "undriven");
+	assert.match((stopped as { detail: string }).detail, /earlier request timed out/);
+	const timedOut = judge("person", "AS POST /example", { ...observation({ status: "error" as unknown as number }), observed: false, unobservedLegs: ["timeout"] });
+	assert.equal(timedOut.kind, "undriven");
+	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
+});
+
+test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", async () => {
+	let landed = 0;
+	const server = createServer((_request, response) => {
+		// A write the server takes only after a delay: it lands after the client has given up.
+		setTimeout(() => {
+			landed += 1;
+			response.end("ok");
+		}, 250);
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	try {
+		const slow = await guarded((signal) => sendActorRequest(base, "/write", {}, { method: "POST", signal }), 40);
+		assert.equal(slow.kind, "timeout");
+		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
+		assert.equal(landed, 0, "at the abort the write has not landed yet");
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
+		// A request that ignores the abort is reported as not settled, never awaited for ever.
+		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
+		assert.deepEqual(stuck, { kind: "timeout", settled: false });
+		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
+		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("after a timeout the replay sends nothing more and judges neither the route that timed out nor any later one", async () => {
+	// The limit is shorter than any real answer, so the first request times out.
+	const keys = ["AS GET /_ref/connections", "RS GET /v1/streams", "AS GET /_ref/clients"];
+	const seen = await driveRoutes(world, keys, { admin: new Set(), public: new Set(), requestGuardMs: 1, ...(seeded ? { targets: seeded } : {}) });
+	const first = seen.get(keys[0] as string);
+	assert.deepEqual(first?.unobservedLegs, ["timeout"]);
+	assert.equal(first?.observed, false);
+	for (const key of keys.slice(1)) {
+		const later = seen.get(key);
+		assert.deepEqual(later?.unobservedLegs, ["stopped"], key);
+		assert.equal(later?.status, "error", key);
+		assert.equal(later?.changedRows, undefined, `${key}: no row comparison was made against a dirty baseline`);
+	}
+	for (const key of keys) assert.equal(judge("person", key, seen.get(key) as Observation).kind, "undriven", key);
+});
+
+test("the console seam is a leak whenever the bearer B is handed reads A's records, whether or not it equals A's bearer", () => {
+	// A separate bearer that reads both people's records is the same reach as A's own.
+	assert.equal(bearerLeaks({ bearerReadsA: true }), true);
+	assert.equal(bearerLeaks({ bearerReadsA: false }), false);
+});
+
+test("an id of A's is found, to be swapped for an unknown one, in the path, the query and the body, in any form it travels", () => {
+	const targets = {
+		bearerId: "bearer-id-zzzz",
+		ids: {
+			connectorId: "gmail",
+			personId: "person_abcdef123456",
+			requestUri: "urn:ietf:params:oauth:request_uri:abcdef123456",
+			userCode: "ABCD-EFGH",
+		},
+		rsSubscriptionId: "no-rs-subscription-a",
+		sessionId: "session-id-yyyy",
+	};
+	// The person id of an admin route, in the path.
+	assert.ok(namedIds(targets, "/owner/people/person_abcdef123456/remove").includes("person_abcdef123456"));
+	// A request URI in a query string is URL-encoded; a user code travels in the body.
+	const carried = `/consent?request_uri=${encodeURIComponent(targets.ids.requestUri)}${JSON.stringify({ user_code: "ABCD-EFGH" })}`;
+	const found = namedIds(targets, carried);
+	assert.ok(found.includes(targets.ids.requestUri), "the encoded request URI");
+	assert.ok(found.includes("ABCD-EFGH"), "the user code in the body");
+	assert.ok(!found.includes("gmail"), "a catalog entry both people share is not A's");
+	// The swap changes both spellings.
+	const swapped = swapIds(carried, found);
+	assert.ok(!swapped.includes(encodeURIComponent(targets.ids.requestUri)) && !swapped.includes("ABCD-EFGH"));
+	assert.ok(swapped.includes(encodeURIComponent("urn:ietf:params:oauth:request_uri:abcdef123450")), "the unknown request URI keeps its shape, the last character changed");
+});
+
+test("a leak in B's completed answer is kept when its unknown-id control then times out", async () => {
+	assert.ok(seeded, "the replay seeded the world");
+	const A = world.people.A;
+	const needle = seeded.needlesA[0] as string;
+	// B's answer carries A's text at once; the same request naming an id that names nothing never answers.
+	const stub = createServer((request, response) => {
+		if (request.url?.includes(A.connectionId)) {
+			response.setHeader("content-type", "application/json");
+			response.end(JSON.stringify({ data: [{ subject: needle }] }));
+		}
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const keys = ["RS GET /v1/streams", "AS GET /_ref/clients"];
+	try {
+		const seen = await driveRoutes({ ...world, asUrl: url, rsUrl: url }, keys, {
+			admin: new Set(),
+			public: new Set(),
+			requestGuardMs: 300,
+			targets: seeded,
+		});
+		const first = seen.get(keys[0] as string) as Observation;
+		assert.ok(first.leaked.includes(needle), "the completed answer was classified before the control ran");
+		assert.deepEqual(first.unobservedLegs, ["timeout"], "the control that did not answer is marked on the same observation");
+		assert.equal(first.status, 200);
+		assert.equal(judge("person", keys[0] as string, first).kind, "leak");
+		// The replay still stops: the route after it is not sent.
+		assert.deepEqual(seen.get(keys[1] as string)?.unobservedLegs, ["stopped"]);
+	} finally {
+		stub.closeAllConnections();
+		await new Promise((resolve) => stub.close(resolve));
+	}
 });

@@ -43,14 +43,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS DELETE /_ref/web-push/subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -896,7 +898,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "creates a client document from a URL the caller supplies; it names no object of A's, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
 			"class": "person",
@@ -1068,14 +1071,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
 			"class": "person",
@@ -1086,7 +1091,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/size/reconcile": {
 			"class": "person",
@@ -1097,7 +1103,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/summary/rebuild": {
 			"class": "person",
@@ -1108,7 +1115,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/summary/reconcile": {
 			"class": "person",
@@ -1119,7 +1127,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dev/playground/session": {
 			"class": "person",
@@ -1259,7 +1268,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /_ref/provider-app-config": {
 			"class": "admin",
@@ -1328,14 +1338,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /_ref/web-push/test": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -1534,20 +1546,25 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /oauth/owner_bearer": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /oauth/par": {
-			"class": "public",
-			"evidence": "test",
-			"result": "not_applicable",
-			"reason": "A client's pushed authorization request is anonymous by protocol. It is accepted whatever connection it names and answered alike for a connection nobody has, so no one can probe for one; the person whose connection it names (or, on a one-person install, the only person) sees it in their approvals and no one else does (people-risks.test.ts, a pushed authorization request names a person's connection)."
+			"class": "person",
+			"evidence": "replayed",
+			"result": "known_red",
+			"note": "Observed: B's call changed A's things. The route is anonymous by protocol and is accepted whatever connection it names, and the person whose connection it names sees the request in their own pending list; the replay compares A's pages and stored rows after B's call, and A's pending list grew. A decision is needed on whether a request naming another person's connection should reach that person's list.",
+			"slice": "S2",
+			"reads": "pending grant requests (pending consents)",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/register": {
 			"class": "public",
@@ -1595,7 +1612,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/desktop-pairings/identity": {
 			"class": "public",
@@ -1646,7 +1664,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/password/change": {
 			"class": "person",
@@ -1696,7 +1715,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S3"
+			"readAuthority": "pending:S3",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/recover": {
 			"class": "public",
@@ -1724,14 +1744,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /setup": {
 			"class": "public",
@@ -1752,7 +1774,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
 			"class": "person",
@@ -1828,7 +1851,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId/schedule": {
 			"class": "person",
@@ -2251,7 +2275,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "a JSON-RPC call under the caller's own credential; the stacked MCP proof calls every tool and resource naming A's ids and hashes A's rows"
 		},
 		"RS POST /v1/blobs": {
 			"class": "person",
@@ -2266,7 +2291,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "creates a subscription for a URL the caller supplies; it names no object of A's, and A's subscriptions hash the same after it"
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
 			"class": "person",
@@ -2391,7 +2417,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "creates a connection intent for the caller; it names no object of A's, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connector-install/install": {
 			"class": "person",
@@ -2462,7 +2489,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
 			"class": "person",
@@ -2476,14 +2504,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/revoke": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/run": {
 			"class": "person",
