@@ -1,3 +1,4 @@
+import { selectNewestRecords } from "./newest-records.ts";
 import { listKindForDisplayName } from "../sources-view-model.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
@@ -514,7 +515,7 @@ export default async function ConnectorPage({
         import("../../lib/data-source.ts"),
       ]);
       const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
-      model.newestRecords = records.feed.filter(entry => isMixedFeedRow(entry)).slice(0, NEWEST_RECORDS_SAMPLE);
+      model.newestRecords = selectNewestRecords(records.feed.filter(entry => isMixedFeedRow(entry)), model.manifest.streams ?? [], NEWEST_RECORDS_SAMPLE);
     } catch (error) {
       unstable_rethrow(error);
       model.newestRecordsFailed = true;

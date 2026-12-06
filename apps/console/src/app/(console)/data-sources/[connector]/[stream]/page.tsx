@@ -33,8 +33,7 @@ import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
 import { readPersonZone } from "../../../history/server-day.ts";
-import { exploreRecordRow, exploreRecordSecond, groupDateFallbackRuns } from "../../../explore/explore-presentation.ts";
-import { RecordRunRow } from "../../../components/record-row.tsx";
+import { exploreRecordRow, exploreRecordSecond } from "../../../explore/explore-presentation.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -402,10 +401,9 @@ export default async function StreamPage({
             const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
             return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
           });
-          // The whole list is one source: no icon on its rows. A run of records that would all read the
-          // same date fallback is one row that opens to them (the table view lists every record as is).
-          const items = tableView ? listed.map((entry) => ({ entry })) : groupDateFallbackRuns(listed);
-          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number], Item: "div" | "li" = "li") => {
+          // This page already chooses one source and kind. Keep every record
+          // directly visible in both views, even when their titles repeat.
+          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number]) => {
             const row = exploreRecordRow({
               connectionDisplayName: sourceLabel,
               displayAt: timestamp.value,
@@ -413,7 +411,7 @@ export default async function StreamPage({
               stream: streamName,
             }, Date.now(), zone);
             return (
-              <Item className="py-2" key={r.id}>
+              <li className="py-2" key={r.id}>
                 <Link
                   aria-label={`Open ${row.title} · ${row.kind} · ${row.source}`}
                   className="rr-x-row"
@@ -481,22 +479,12 @@ export default async function StreamPage({
                     </div>
                   </div>
                 ) : null}
-              </Item>
+              </li>
             );
           };
           return (
             <ul className="divide-y divide-border/70 border-border/70 border-y">
-              {items.map((item) =>
-                "run" in item ? (
-                  <li key={item.run[0]?.record.id}>
-                    <RecordRunRow at={item.run[0]?.displayAt ?? ""} connectorId={connectorId} hideMark label={item.label} now={Date.now()} source={sourceLabel} zone={zone}>
-                      {item.run.map((member) => renderRecord(member, "div"))}
-                    </RecordRunRow>
-                  </li>
-                ) : (
-                  renderRecord(item.entry)
-                )
-              )}
+              {listed.map(renderRecord)}
             </ul>
           );
         })()

@@ -88,6 +88,7 @@ import {
   parseConnectorEnvironmentPolicy,
 } from "../runtime/connector-child-environment.ts";
 import {
+  configuredWebBaseUrl,
   type ConnectorManifest,
   type Controller,
   createController,
@@ -3848,11 +3849,13 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
 export async function declaredSourceForConnector(
   connectorId: string,
   nativeManifest: Record<string, unknown> | null | undefined,
-  resolveManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = resolveRegisteredConnectorManifest
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = resolveRegisteredConnectorManifest,
+  resolveRetainedManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = getConnectorManifest
 ): Promise<{ declarationVersion: string; sourceId: string } | null> {
   const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
-  const manifest =
-    native?.storage_binding?.connector_id === connectorId
+  const isNativeConnector = native?.storage_binding?.connector_id === connectorId;
+  let manifest =
+    isNativeConnector
       ? nativeManifest
       : await resolveManifest(connectorId).catch((err: unknown) => {
           if ((err as { code?: unknown } | null)?.code === "not_found") {
@@ -3860,6 +3863,11 @@ export async function declaredSourceForConnector(
           }
           throw err;
         });
+  // An active install is still the runtime manifest, but its absent declaration must not
+  // mask the already-admitted registry identity. This lookup never registers or moves a source.
+  if (!isNativeConnector && manifest && manifest.source_declaration == null) {
+    manifest = await resolveRetainedManifest(connectorId);
+  }
   const declaration = (manifest?.source_declaration ?? null) as {
     declaration_version?: unknown;
     source?: { id?: unknown };
@@ -5496,6 +5504,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§5.2). Behaviour-preserving
   // extraction: same mount points, same handler chain, same envelopes.
   const refWebPushContext = {
+    configuredWebBaseUrl,
     fanoutTestWebPush,
     getOwnerSubjectId,
     handleError,
@@ -7782,6 +7791,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolveOwnerReadScope,
     resolveReadRequestBindings,
     resolveRegisteredConnectorManifest,
+    resolveDeclaredConnectorSourceId: async (connectorId: string) =>
+      (await declaredSourceForConnector(connectorId, opts.nativeManifest))?.sourceId ?? null,
     validatePairwiseReadBindingOwnership: async ({
       person,
       bindings,
