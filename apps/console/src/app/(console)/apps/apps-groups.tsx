@@ -44,7 +44,6 @@ export function AppsGroups({
   const [removed, setRemoved] = useState<string[]>([]);
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
   const unused = unusedApps(reading, now);
-  const chosen = unused.filter(app => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
   const view = presentAppRegistrations(reading);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
   const unusedIds = new Set(unused.map((app) => app.hrefId));
@@ -57,7 +56,15 @@ export function AppsGroups({
   const sortedUnused = sortAppsByRecentReading(unused);
   const filtering = query.trim() !== "";
   const foldShown = foldOpen || filtering || recent.length === 0;
-  const matches = (app: AppAccess) => `${app.name} ${app.place}`.toLowerCase().includes(query.trim().toLowerCase());
+  const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
+  const visibleUnused = sortedUnused.filter((app) => matches(app, query));
+  const chosen = visibleUnused.filter((app) => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
+  function filterApps(next: string) {
+    const visibleIds = new Set(unused.filter((app) => matches(app, next)).map((app) => app.hrefId));
+    setQuery(next);
+    setSelected((previous) => previous.filter((id) => visibleIds.has(id)));
+    setConfirm(false);
+  }
   const activeIdentities = new Set(reading.flatMap((app) => app.presentationIdentity ? [app.presentationIdentity] : []));
   const stoppedCandidates = apps.filter((app) =>
     (app.state === "stopped" || removed.includes(app.hrefId)) &&
@@ -89,7 +96,7 @@ export function AppsGroups({
   return (
     <>
       {apps.length > 10 ? (
-        <FilterBox id="apps-filter" label="Find an app" onChange={setQuery} placeholder="Find an app" value={query} />
+        <FilterBox id="apps-filter" label="Find an app" onChange={filterApps} placeholder="Find an app" value={query} />
       ) : null}
       {fullAccess ? <RowGroups groups={[{ ...fullAccess, rows: fullAccess.rows.filter(row => `${row.title} ${row.second ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())) }]} /> : null}
       {waiting?.length ? (
@@ -110,13 +117,13 @@ export function AppsGroups({
               <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />
             </RowGroup>
           ) : null}
-          {displayedUnused.length ? (
+          {unused.length ? (
             <>
               {recent.length ? (
                 <RowGroup>
                   <Row
                     expanded={foldShown}
-                    name={`${displayedUnused.length} app${displayedUnused.length === 1 ? "" : "s"} that ${displayedUnused.length === 1 ? "has" : "have"} not read lately`}
+                    name={`${unused.length} app${unused.length === 1 ? "" : "s"} that ${unused.length === 1 ? "has" : "have"} not read lately`}
                     onClick={() => setFoldOpen(!foldOpen)}
                   />
                 </RowGroup>
@@ -124,7 +131,7 @@ export function AppsGroups({
               {foldShown ? (
                 <RowGroup note="Don't recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
                   {choosing ? <div className="rr-g-buttons">
-                    <Button tone="outlined" onClick={() => setSelected(sortedUnused.filter(matches).map(app=>app.hrefId))}>Tick all</Button>
+                    <Button tone="outlined" onClick={() => setSelected(visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
                     <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {chosen.length} apps</Button>
                   </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
@@ -153,7 +160,7 @@ export function AppsGroups({
                       </Button>
                     </div>
                   ) : null}
-                  {choosing ? sortedUnused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>
