@@ -124,6 +124,8 @@ export interface PairwiseBindingProducerOptions {
   onBackfillError?: (scope: PairwiseBackfillScope, error: unknown) => void;
   /** Told when `attach` could not build the bindings, or one owner instance's binding, and went on without it. */
   onAttachError?: (info: IntrospectionInfo, error: unknown, failure?: PairwiseAttachFailure) => void;
+  /** Reports a source absence without owner or instance identifiers. */
+  onOwnerSourceMissing?: (connectorId: string) => void;
 }
 
 export function createPairwiseBindingProducer(
@@ -281,6 +283,7 @@ export function createPairwiseBindingProducer(
     const subjectId = info.subject_id as string;
     const clientSector = context.resolveClientSector(OWNER_CLIENT_ID);
     const bindings: PairwiseInstanceBinding[] = [];
+    const missingSources = new Set<string>();
     for (const instance of await sources.listOwnerInstances(info)) {
       if (instance.status !== "active" || instance.revokedAt !== null) {
         continue;
@@ -289,6 +292,14 @@ export function createPairwiseBindingProducer(
       try {
         const declared = await declaredFor(instance.connectorId);
         if (!declared) {
+          if (!missingSources.has(instance.connectorId)) {
+            missingSources.add(instance.connectorId);
+            try {
+              options.onOwnerSourceMissing?.(instance.connectorId);
+            } catch {
+              // Diagnostics never affect the answer.
+            }
+          }
           continue;
         }
         stage = "owner_handle";
