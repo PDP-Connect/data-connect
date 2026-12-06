@@ -65,6 +65,7 @@ interface RouteRequest {
 
 interface RouteResponse {
   json: (body: unknown) => unknown;
+  set: (name: string, value: string) => RouteResponse;
   status: (code: number) => RouteResponse;
 }
 
@@ -107,6 +108,10 @@ export interface MountRefAdminContext {
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
   /** The signed-in owner as a storage scope (server/person-scope.ts). */
   readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
+  /** The MCP address this server publishes (the deployment report's `mcp_resource`), or null when it has none. */
+  readonly getMcpResource: () => string | null;
+  /** Whether this person is an admin of the server (an admin, not a member, sets up the server's address). */
+  readonly isServerAdmin: (scope: PersonScope) => Promise<boolean>;
   readonly getPendingApprovalDetail: (approvalId: string, scope: PersonScope) => Promise<RefApprovalDetail | null>;
   readonly getConsentRequestOutcome: (approvalId: string, scope: PersonScope) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
@@ -448,6 +453,25 @@ export function mountRefDeployment(app: AppLike, ctx: MountRefAdminContext): voi
         collectDeploymentReport: () => ctx.collectDeploymentReport(req),
       });
       res.json(report);
+    } catch (err) {
+      ctx.handleError(res, err);
+    }
+  });
+}
+
+// GET /_ref/server-address
+//
+// The address an assistant uses to reach this server: the deployment report's `mcp_resource`, alone. The
+// report is an admin's page (it measures everyone's data), but connecting an assistant is every person's
+// job, so this answers any signed-in person with the same address. `you_run_this_server` says whether the
+// caller is an admin, so a member is never asked to set up an address that only an admin can. It holds no
+// person's data.
+export function mountRefServerAddress(app: AppLike, ctx: MountRefAdminContext): void {
+  app.get("/_ref/server-address", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+    try {
+      const youRunThisServer = await ctx.isServerAdmin(ctx.ownerPersonScope(req));
+      res.set("Cache-Control", "no-store");
+      res.json({ object: "server_address", mcp_resource: ctx.getMcpResource(), you_run_this_server: youRunThisServer });
     } catch (err) {
       ctx.handleError(res, err);
     }

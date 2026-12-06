@@ -67,12 +67,12 @@ const RED_BUDGET = { conflict: 0, known_red: 1, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	cannot_drive: 131,
 	green_guard: 180,
-	not_applicable: 102,
+	not_applicable: 103,
 	refused: 186,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 83, person: 443, public: 74 };
+const CLASS_BUDGET = { admin: 83, person: 443, public: 75 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
