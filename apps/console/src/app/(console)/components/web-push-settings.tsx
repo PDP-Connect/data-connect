@@ -621,7 +621,7 @@ export function WebPushSettings({
   plain = false,
   practice,
   deviceZone = 0,
-  deviceNow = Date.now(),
+  deviceNow,
 }: {
   plain?: boolean;
   practice?: string;
@@ -860,8 +860,10 @@ export function WebPushSettings({
       endpoint: `practice-browser-${days}`,
       device_label: "DataConnect browser",
       user_agent: null,
-      created_at: new Date(deviceNow - days * 86_400_000).toISOString(),
-      last_used_at: new Date(deviceNow - (days - 3) * 86_400_000).toISOString(),
+      ...(deviceNow === undefined ? {} : {
+        created_at: new Date(deviceNow - days * 86_400_000).toISOString(),
+        last_used_at: new Date(deviceNow - (days - 3) * 86_400_000).toISOString(),
+      }),
     })) : receivingDevices.filter((row) => row.endpoint !== endpoint);
     return <section aria-label="Notification settings" className="grid gap-4">
       {unavailable === "permission_denied" ? <>
@@ -876,7 +878,7 @@ export function WebPushSettings({
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
       </>}
       {cleanupNotice}
-      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><div><p>{receivingDeviceLabel(row, endpoint)}</p><p className="rr-g-text-small text-muted-foreground">{webPushDeviceDates(row, deviceZone, deviceNow)}</p></div><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
+      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><div><p>{receivingDeviceLabel(row, endpoint)}</p>{deviceNow === undefined ? null : <p className="rr-g-text-small text-muted-foreground">{webPushDeviceDates(row, deviceZone, deviceNow)}</p>}</div><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
@@ -907,7 +909,7 @@ export function WebPushSettings({
         <ul aria-label="Devices receiving notifications" className="divide-y divide-border/70 border-y border-border/70">
           {receivingDevices.map((subscription) => {
             const label = receivingDeviceLabel(subscription, endpoint);
-            const dates = webPushDeviceDates(subscription, deviceZone, deviceNow);
+            const dates = deviceNow === undefined ? "" : webPushDeviceDates(subscription, deviceZone, deviceNow);
             const confirming = confirmingEndpoint === subscription.endpoint;
             return (
               <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" key={subscription.endpoint}>
