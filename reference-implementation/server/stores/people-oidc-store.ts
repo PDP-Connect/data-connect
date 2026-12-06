@@ -6,7 +6,7 @@ import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type FenceTransaction, canSignInWithPassword, type PeopleStore, sqlAll } from "./people-store.ts";
+import { type FenceTransaction, canSignInWithPassword, type PeopleStore, sqlAll, withSqlitePeopleFence } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
@@ -33,20 +33,32 @@ const activeAdmin = "is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL";
  */
 type Query = <T extends QueryResultRow>(sql: string, params: readonly unknown[]) => Promise<T[]>;
 
+type ProviderDependentRow = { person_id: string; name: string; has_verifier: number | boolean; sign_in_name: string | null };
+const dependentProviderSql = `SELECT DISTINCT p.person_id, p.name, p.sign_in_name, (p.verifier_json IS NOT NULL) AS has_verifier
+			FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
+			WHERE i.issuer = ? AND p.removed_at IS NULL AND p.subject_id <> ?`;
+
+function providerOnly(linked: ProviderDependentRow[], peopleCount: number) {
+	return linked
+		.filter((person) => !canSignInWithPassword({ hasVerifier: Boolean(person.has_verifier), signInName: person.sign_in_name }, peopleCount))
+		.sort((a, b) => a.name.localeCompare(b.name) || a.person_id.localeCompare(b.person_id));
+}
+
+function* peopleDependingOnProviderSteps(issuer: string, passwordBackedInstallOwner: string | null) {
+	const linked = yield* providerQuery<ProviderDependentRow>(dependentProviderSql, [issuer, passwordBackedInstallOwner ?? ""]);
+	const [count] = yield* providerQuery<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []);
+	return providerOnly(linked, Number(count?.n ?? 0));
+}
+
 async function peopleDependingOnProvider(query: Query, issuer: string, passwordBackedInstallOwner: string | null) {
 	const [linked, [count]] = await Promise.all([
-		query<{ person_id: string; name: string; has_verifier: number | boolean; sign_in_name: string | null }>(
-			`SELECT DISTINCT p.person_id, p.name, p.sign_in_name, (p.verifier_json IS NOT NULL) AS has_verifier
-			FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
-			WHERE i.issuer = ? AND p.removed_at IS NULL AND p.subject_id <> ?`,
+		query<ProviderDependentRow>(
+			dependentProviderSql,
 			[issuer, passwordBackedInstallOwner ?? ""],
 		),
 		query<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []),
 	]);
-	const peopleCount = Number(count?.n ?? 0);
-	return linked
-		.filter((person) => !canSignInWithPassword({ hasVerifier: Boolean(person.has_verifier), signInName: person.sign_in_name }, peopleCount))
-		.sort((a, b) => a.name.localeCompare(b.name) || a.person_id.localeCompare(b.person_id));
+	return providerOnly(linked, Number(count?.n ?? 0));
 }
 
 export async function listProviderOnlyNames(issuer: string, passwordBackedInstallOwner: string | null): Promise<string[]> {
@@ -165,53 +177,53 @@ export async function enableOidc(people: PeopleStore, input: {
 	passwordBackedInstallOwner: string | null;
 }): Promise<"enabled" | "stale" | "identity_taken" | "provider_only_people"> {
 	// Lock the config first, the same order used by provider invitation redemption.
-	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
-		const [draft] = await tx.query<ProviderConfig>(
+	return runProviderWriteFence(people, function* () {
+		const [draft] = yield* providerQuery<ProviderConfig>(
 			`SELECT c.* FROM people_oidc_config c JOIN people p ON p.person_id = c.tested_person_id
 			WHERE c.slot = 'draft' AND c.revision = ? AND c.tested_person_id = ? AND c.tested_session_id_hash = ?
 				AND ${activeAdmin}`, [input.revision, input.personId, input.sessionHash],
 		);
-		if (!draft?.tested_oidc_subject) return "stale";
+		if (!draft?.tested_oidc_subject) return "stale" as const;
 		// Lock the exact session after config and People. Check both lifetimes
 		// after acquiring the lock so a wait cannot extend either one.
 		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
-		const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+		const [session] = yield* providerQuery<{ expires_at: number | string; revoked_at: number | string | null }>(
 			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s JOIN people p ON p.subject_id = s.subject_id
 			 WHERE s.id_hash = ? AND p.person_id = ? ${sessionLock}`,
 			[input.sessionHash, input.personId],
 		);
 		const now = Date.now();
 		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(now / 1000) ||
-			Number(draft.tested_until) <= now) return "stale";
-		const [linked] = await tx.query<{ person_id: string }>(
+			Number(draft.tested_until) <= now) return "stale" as const;
+		const [linked] = yield* providerQuery<{ person_id: string }>(
 			"SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?",
 			[draft.issuer, draft.tested_oidc_subject],
 		);
-		if (linked && linked.person_id !== input.personId) return "identity_taken";
-		const [active] = await tx.query<{ issuer: string; client_id: string }>(
+		if (linked && linked.person_id !== input.personId) return "identity_taken" as const;
+		const [active] = yield* providerQuery<{ issuer: string; client_id: string }>(
 			"SELECT issuer, client_id FROM people_oidc_config WHERE slot = 'active'",
 		);
 		// A new client registration can use a different OIDC pairwise subject sector.
 		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
-			if ((await peopleDependingOnProvider(tx.query, active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people";
+			if ((yield* peopleDependingOnProviderSteps(active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
 		}
 		if (active && active.issuer !== draft.issuer) {
-			await tx.exec("DELETE FROM people_oidc_identities WHERE issuer = ?", [active.issuer]);
+			yield* providerExec("DELETE FROM people_oidc_identities WHERE issuer = ?", [active.issuer]);
 		}
-		await tx.exec(
+		yield* providerExec(
 			"DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ? AND oidc_subject <> ?",
 			[draft.issuer, input.personId, draft.tested_oidc_subject],
 		);
-		await tx.exec(
+		yield* providerExec(
 			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
 			ON CONFLICT(issuer, oidc_subject) DO NOTHING`, [draft.issuer, draft.tested_oidc_subject, input.personId],
 		);
-		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active'");
-		await tx.exec(
+		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active'");
+		yield* providerExec(
 			`UPDATE people_oidc_config SET slot = 'active', tested_person_id = NULL, tested_oidc_subject = NULL,
 				tested_session_id_hash = NULL, tested_until = NULL WHERE slot = 'draft'`,
 		);
-		return "enabled";
+		return "enabled" as const;
 	});
 }
 
@@ -228,28 +240,28 @@ export async function disableOidc(people: PeopleStore, input: {
 	sessionHash: string;
 	passwordBackedInstallOwner: string | null;
 }): Promise<"disabled" | "stale" | "admin_required" | "provider_only_people"> {
-	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+	return runProviderWriteFence(people, function* () {
 		// Same order as enable: config, People, then the exact session. An admin demoted, paused, removed or signed
 		// out while the request waited cannot turn sign-in off for everyone.
-		const [admin] = await tx.query<{ person_id: string }>(
+		const [admin] = yield* providerQuery<{ person_id: string }>(
 			`SELECT person_id FROM people WHERE subject_id = ? AND ${activeAdmin}`, [input.subjectId],
 		);
-		if (!admin) return "admin_required";
+		if (!admin) return "admin_required" as const;
 		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
-		const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+		const [session] = yield* providerQuery<{ expires_at: number | string; revoked_at: number | string | null }>(
 			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
 			[input.sessionHash, input.subjectId],
 		);
 		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
-			return "admin_required";
+			return "admin_required" as const;
 		}
-		const [active] = await tx.query<{ issuer: string }>(
+		const [active] = yield* providerQuery<{ issuer: string }>(
 			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
 		);
-		if (!active) return "stale";
-		if ((await peopleDependingOnProvider(tx.query, active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people";
-		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision]);
-		return "disabled";
+		if (!active) return "stale" as const;
+		if ((yield* peopleDependingOnProviderSteps(active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
+		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision]);
+		return "disabled" as const;
 	});
 }
 
@@ -258,29 +270,70 @@ export async function disableOidc(people: PeopleStore, input: {
  * also has a password can: anyone else would be left with no way in. The check
  * is made inside the fence with the removal.
  */
+type ProviderStep = { readonly kind: "query" | "exec"; readonly sql: string; readonly params: readonly unknown[] };
+type ProviderSteps<T> = Generator<ProviderStep, T, unknown>;
+
+function* providerQuery<T extends QueryResultRow>(sql: string, params: readonly unknown[]): ProviderSteps<T[]> {
+	return (yield { kind: "query", sql, params }) as T[];
+}
+
+function* providerExec(sql: string, params: readonly unknown[]): ProviderSteps<void> {
+	yield { kind: "exec", sql, params };
+}
+
+async function runAsyncProviderSteps<T>(tx: FenceTransaction, steps: ProviderSteps<T>): Promise<T> {
+	let step = steps.next();
+	while (!step.done) {
+		const { kind, sql, params } = step.value;
+		// biome-ignore lint/performance/noAwaitInLoops: Later checks depend on previous reads inside the transaction.
+		const result = kind === "query" ? await tx.query(sql, params) : await tx.exec(sql, params);
+		step = steps.next(result);
+	}
+	return step.value;
+}
+
+function runProviderWriteFence<T>(people: PeopleStore, makeSteps: () => ProviderSteps<T>): Promise<T> {
+	if (isPostgresStorageBackend()) {
+		return people.withPeopleWriteFence(
+			["people_oidc_config", "people", "people_oidc_identities"],
+			(tx) => runAsyncProviderSteps(tx, makeSteps()),
+		);
+	}
+	// The synchronous driver never returns to the event loop between a read and its write.
+	return withSqlitePeopleFence((tx) => {
+		const steps = makeSteps();
+		let step = steps.next();
+		while (!step.done) {
+			const { kind, sql, params } = step.value;
+			step = steps.next(kind === "query" ? tx.query(sql, params) : tx.exec(sql, params));
+		}
+		return step.value;
+	});
+}
+
 export async function unlinkOidcIdentity(people: PeopleStore, input: {
 	revision: string;
 	subjectId: string;
 	/** The install owner's password lives outside the people table; their subject counts as having one. */
 	passwordBackedInstallOwner: string | null;
 }): Promise<"unlinked" | "stale" | "not_linked" | "no_other_way_in"> {
-	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
-		const [active] = await tx.query<{ issuer: string }>(
+	return runProviderWriteFence(people, function* () {
+		const [active] = yield* providerQuery<{ issuer: string }>(
 			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
 		);
-		if (!active) return "stale";
-		const [person] = await tx.query<{ person_id: string; has_password: number | boolean }>(
+		if (!active) return "stale" as const;
+		const [person] = yield* providerQuery<{ person_id: string; has_password: number | boolean }>(
 			`SELECT person_id, (verifier_json IS NOT NULL) AS has_password FROM people
 			 WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL`, [input.subjectId],
 		);
-		if (!person) return "stale";
-		const [linked] = await tx.query(
+		if (!person) return "stale" as const;
+		const [linked] = yield* providerQuery(
 			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id],
 		);
-		if (!linked) return "not_linked";
-		if (!(person.has_password || input.subjectId === input.passwordBackedInstallOwner)) return "no_other_way_in";
-		await tx.exec("DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id]);
-		return "unlinked";
+		if (!linked) return "not_linked" as const;
+		if (!(person.has_password || input.subjectId === input.passwordBackedInstallOwner)) return "no_other_way_in" as const;
+		yield* providerExec("DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id]);
+		return "unlinked" as const;
 	});
 }
 
@@ -298,24 +351,23 @@ interface ProviderProof {
  * not run out, the provider is still the one configured, the person is active, and the session that asked is live.
  * The session row stays locked (PostgreSQL) so a sign-out cannot land between these reads and the write.
  */
-async function checkLiveProviderProof(
-	tx: FenceTransaction,
+function* checkLiveProviderProofSteps(
 	input: ProviderProof,
-): Promise<"expired" | "stale" | "person_unavailable" | { personId: string; sessionEndsAt: number }> {
+): ProviderSteps<"expired" | "stale" | "person_unavailable" | { personId: string; sessionEndsAt: number }> {
 	// Checked inside the fence, after any wait for it, so waiting cannot extend the proof.
 	if (Date.now() >= input.deadline) return "expired";
-	const [active] = await tx.query<{ issuer: string }>(
+	const [active] = yield* providerQuery<{ issuer: string }>(
 		"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?",
 		[input.revision, input.identity.issuer],
 	);
 	if (!active) return "stale";
-	const [person] = await tx.query<{ person_id: string }>(
+	const [person] = yield* providerQuery<{ person_id: string }>(
 		"SELECT person_id FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL",
 		[input.subjectId],
 	);
 	if (!person) return "person_unavailable";
 	const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
-	const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+	const [session] = yield* providerQuery<{ expires_at: number | string; revoked_at: number | string | null }>(
 		`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
 		[input.sessionHash, input.subjectId],
 	);
@@ -323,6 +375,10 @@ async function checkLiveProviderProof(
 		return "person_unavailable";
 	}
 	return { personId: person.person_id, sessionEndsAt: Number(session.expires_at) * 1000 };
+}
+
+async function checkLiveProviderProof(tx: FenceTransaction, input: ProviderProof) {
+	return runAsyncProviderSteps(tx, checkLiveProviderProofSteps(input));
 }
 
 /**
@@ -343,25 +399,25 @@ function proofRunsOut(deadline: number, sessionEndsAt: number): boolean {
  * pause, removal or sign-out that lands first wins.
  */
 export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
-	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
-		const proof = await checkLiveProviderProof(tx, input);
+	return runProviderWriteFence(people, function* () {
+		const proof = yield* checkLiveProviderProofSteps(input);
 		if (typeof proof === "string") return proof;
-		const [taken] = await tx.query<{ person_id: string }>(
+		const [taken] = yield* providerQuery<{ person_id: string }>(
 			"SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?",
 			[input.identity.issuer, input.identity.subject],
 		);
-		if (taken) return taken.person_id === proof.personId ? "linked" : "identity_taken";
-		const [own] = await tx.query(
+		if (taken) return taken.person_id === proof.personId ? ("linked" as const) : ("identity_taken" as const);
+		const [own] = yield* providerQuery(
 			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?",
 			[input.identity.issuer, proof.personId],
 		);
-		if (own) return "already_linked";
-		if (proofRunsOut(input.deadline, proof.sessionEndsAt)) return "expired";
-		await tx.exec(
+		if (own) return "already_linked" as const;
+		if (proofRunsOut(input.deadline, proof.sessionEndsAt)) return "expired" as const;
+		yield* providerExec(
 			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
 			[input.identity.issuer, input.identity.subject, proof.personId],
 		);
-		return "linked";
+		return "linked" as const;
 	});
 }
 
