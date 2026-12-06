@@ -35,6 +35,7 @@ import {
   getRecord,
   getStreamMetadata,
   listConnectorManifests,
+  OwnerRecordConnectionEndedError,
   type StreamMetadata,
   type StreamRecord,
 } from "../../../../lib/rs-client.ts";
@@ -418,7 +419,10 @@ async function resolveRecordsConnection(routeId: string) {
 }
 
 function notFoundIfRecordGone(err: unknown): void {
-  if (err instanceof ResourceServerHttpError && (err.status === 404 || err.status === 410)) {
+  if (
+    err instanceof OwnerRecordConnectionEndedError ||
+    (err instanceof ResourceServerHttpError && (err.status === 404 || err.status === 410))
+  ) {
     notFound();
   }
 }

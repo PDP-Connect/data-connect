@@ -491,10 +491,17 @@ export async function listExploreRecordBuckets(opts: {
   };
 }
 
-/** The statuses of the owner listing that say nothing about the owner's access: only these fall back. */
+/** The owner listing gave no handle for a live connection, so its records cannot be addressed right now. */
 export class OwnerRecordHandleUnavailableError extends Error {
   constructor() {
     super("The record address is currently unavailable.");
+  }
+}
+
+/** The owner listing shows the connection was revoked or is no longer active: its records are gone, not unavailable. */
+export class OwnerRecordConnectionEndedError extends Error {
+  constructor() {
+    super("The record's connection has ended.");
   }
 }
 
@@ -516,6 +523,11 @@ async function lookupOwnerInstanceHandle(connectorId: string, connectionId: stri
   }
   for (const row of rows) {
     if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
+      const { status, revoked_at: revokedAt } = row as { status?: unknown; revoked_at?: unknown };
+      // Only active instances get handles, so an ended connection would otherwise look like a missing address.
+      if ((typeof status === "string" && status !== "active") || (revokedAt !== null && revokedAt !== undefined)) {
+        throw new OwnerRecordConnectionEndedError();
+      }
       const handle = (row as { instance_id?: unknown }).instance_id;
       // A handle is an opaque id the server issued; one with surrounding whitespace is malformed, not something to trim.
       if (typeof handle === "string" && handle !== "" && handle === handle.trim()) {

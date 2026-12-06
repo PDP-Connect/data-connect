@@ -263,3 +263,18 @@ for (const call of ["searchRecordsLexical", "searchRecordsSemantic", "searchReco
     assert.equal("redirect" in (init ?? {}), false);
   });
 }
+
+for (const [label, row] of [
+  ["revoked", { connection_id: "cin_stored", status: "revoked", revoked_at: "2026-12-01T00:00:00Z" }],
+  ["inactive", { connection_id: "cin_stored", status: "paused", revoked_at: null }],
+] as const) {
+  test(`getRecord reports an ended connection (${label}) as gone, without a record request`, async (t) => {
+    const { getRecord, OwnerRecordConnectionEndedError } = await client;
+    const recordUrls = stubFetch(t, () => Response.json({ data: [row] }));
+    await assert.rejects(
+      getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" }),
+      OwnerRecordConnectionEndedError
+    );
+    assert.equal(recordUrls.length, 0);
+  });
+}
