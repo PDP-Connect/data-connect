@@ -491,27 +491,29 @@ export async function listExploreRecordBuckets(opts: {
   };
 }
 
-/** The statuses of the owner listing that say nothing about the owner's access: only these fall back. */
-const LISTING_FALLBACK_STATUSES: ReadonlySet<number> = new Set([404, 500, 502, 503]);
+/** The owner listing gave no handle for a live connection, so its records cannot be addressed right now. */
+export class OwnerRecordHandleUnavailableError extends Error {
+  constructor() {
+    super("The record address is currently unavailable.");
+  }
+}
 
-/**
- * The per-app instance handle the owner listing gives a stored connection id, or undefined when it has none or the
- * listing is down: a 404, 500, 502 or 503, or an unreachable server, or a body that is JSON but not a list of rows
- * with a usable handle (a non-blank string; a row with a blank one is skipped and the scan goes on). The caller then sends the stored id as `connection_id`, as it did before handles. Every
- * other outcome is thrown, so opening a record never falls back on behalf of a caller the server refused: a 401 or
- * 403, any other status (400, 409, 429), a failed session check, a redirect (the listing is fetched without
- * following them, so a login redirect arrives as a 3xx and is not read as a page), and a body that is not JSON.
- */
-async function lookupOwnerInstanceHandle(connectorId: string, connectionId: string): Promise<string | undefined> {
+/** The owner listing shows the connection was revoked or is no longer active: its records are gone, not unavailable. */
+export class OwnerRecordConnectionEndedError extends Error {
+  constructor() {
+    super("The record's connection has ended.");
+  }
+}
+
+/** A single-record request must use the opaque handle the owner listing actually supplied. */
+async function lookupOwnerInstanceHandle(connectorId: string, connectionId: string, signal?: AbortSignal): Promise<string | undefined> {
   let listing: unknown;
   try {
-    listing = await authedFetch("/v1/owner/connections", { connector_id: connectorId }, { redirect: "manual" });
+    listing = await authedFetch("/v1/owner/connections", { connector_id: connectorId }, { redirect: "manual", signal });
   } catch (err) {
-    const down =
-      (err instanceof ResourceServerHttpError && LISTING_FALLBACK_STATUSES.has(err.status)) ||
-      err instanceof ReferenceServerUnreachableError;
-    if (down) {
-      return undefined;
+    // The lookup itself going away is not evidence that this particular record is missing.
+    if (err instanceof ResourceServerHttpError && (err.status === 404 || err.status === 410)) {
+      throw new OwnerRecordHandleUnavailableError();
     }
     throw err;
   }
@@ -521,6 +523,11 @@ async function lookupOwnerInstanceHandle(connectorId: string, connectionId: stri
   }
   for (const row of rows) {
     if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
+      const { status, revoked_at: revokedAt } = row as { status?: unknown; revoked_at?: unknown };
+      // Only active instances get handles, so an ended connection would otherwise look like a missing address.
+      if ((typeof status === "string" && status !== "active") || (revokedAt !== null && revokedAt !== undefined)) {
+        throw new OwnerRecordConnectionEndedError();
+      }
       const handle = (row as { instance_id?: unknown }).instance_id;
       // A handle is an opaque id the server issued; one with surrounding whitespace is malformed, not something to trim.
       if (typeof handle === "string" && handle !== "" && handle === handle.trim()) {
@@ -547,14 +554,15 @@ export async function getRecord(
   opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
   const connectionId = opts.connectionId ?? opts.connectorInstanceId;
-  const handle = connectionId ? await lookupOwnerInstanceHandle(connectorId, connectionId) : undefined;
+  const handle = connectionId ? await lookupOwnerInstanceHandle(connectorId, connectionId, opts.signal) : undefined;
+  if (connectionId && !handle) {
+    throw new OwnerRecordHandleUnavailableError();
+  }
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
     "expand[]": opts.expand,
     connector_id: connectorId,
-    ...(handle
-      ? { instance_id: handle }
-      : { connection_id: connectionId }),
-  })) as StreamRecord;
+    ...(handle ? { instance_id: handle } : {}),
+  }, { signal: opts.signal })) as StreamRecord;
   return {
     ...body,
     warnings: extractReadWarnings(body),
