@@ -20,9 +20,13 @@ import {
 import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
+import { verifiedPresentationIdentity } from "./app-presentation.ts";
+
 export interface AppAccess {
   offset?: number;
   clientIds: string[];
+  presentationIdentity?: string;
+  returnsToThisComputer?: boolean;
   expiresAt: string | null;
   grantIds: string[];
   hrefId: string;
@@ -358,6 +362,7 @@ export function groupGrantAccessByApp(
     const origin = verifiedAppOrigin(registration);
     const verifiedHost = origin ? canonicalHost(new URL(origin).host) : null;
     const key = appRowKey(registration, origin !== null, name);
+    const presentationIdentity = verifiedPresentationIdentity(origin, name, registration.returns_to_this_computer === true);
     let app = groups.get(key);
     if (!app) {
       app = {
@@ -369,6 +374,8 @@ export function groupGrantAccessByApp(
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
+        ...(presentationIdentity ? { presentationIdentity } : {}),
+        returnsToThisComputer: registration.returns_to_this_computer === true,
         sources: [],
         sourceAccess: [],
         since: null,
@@ -549,7 +556,7 @@ export function groupGrantAccessByApp(
       !isSharedReturnHost(app.place) &&
       sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
     app.returnsToVerifiedOrigin = !app.verified && vouchedFor;
-    app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !vouchedFor;
+    app.sharesName = !app.verified && !app.returnsToThisComputer && named.has(key) && sameName.length > 0 && !vouchedFor;
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));

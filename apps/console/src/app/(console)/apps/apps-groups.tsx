@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
+import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
@@ -44,13 +45,27 @@ export function AppsGroups({
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
   const unused = unusedApps(reading, now);
   const chosen = unused.filter(app => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
-  const recent = sortAppsByRecentReading(reading.filter((app) => !unused.includes(app)));
+  const view = presentAppRegistrations(reading);
+  const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
+  const unusedIds = new Set(unused.map((app) => app.hrefId));
+  const activeView = reading.filter((app) => displayById.has(app.hrefId));
+  const recent = sortAppsByRecentReading(activeView.filter((app) => {
+    const item = displayById.get(app.hrefId);
+    return !unusedIds.has(app.hrefId) || item?.earlier.some(({ hrefId }) => !unusedIds.has(hrefId));
+  }));
+  const displayedUnused = sortAppsByRecentReading(activeView.filter((app) => !recent.includes(app)));
   const sortedUnused = sortAppsByRecentReading(unused);
   const filtering = query.trim() !== "";
   const foldShown = foldOpen || filtering || recent.length === 0;
   const matches = (app: AppAccess) => `${app.name} ${app.place}`.toLowerCase().includes(query.trim().toLowerCase());
-  const stopped = apps
-    .filter((app) => app.state === "stopped" || removed.includes(app.hrefId))
+  const activeIdentities = new Set(reading.flatMap((app) => app.presentationIdentity ? [app.presentationIdentity] : []));
+  const stoppedCandidates = apps.filter((app) =>
+    (app.state === "stopped" || removed.includes(app.hrefId)) &&
+    (!app.presentationIdentity || !activeIdentities.has(app.presentationIdentity))
+  );
+  const stoppedIds = new Set(presentAppRegistrations(stoppedCandidates).map(({ hrefId }) => hrefId));
+  const stopped = stoppedCandidates
+    .filter(({ hrefId }) => stoppedIds.has(hrefId))
     .sort((a, b) => (b.stoppedAt || "").localeCompare(a.stoppedAt || ""));
   async function remove() {
     setBusy(true);
@@ -90,18 +105,18 @@ export function AppsGroups({
         <>
           {recent.length || !unused.length ? (
             <RowGroup
-              label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}
+              label={`Can read your data${activeView.length > 5 ? ` · ${activeView.length}` : ""}`}
             >
-              <AppAccessList apps={recent} clock={clock} demo={demo} now={now} query={query} />
+              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />
             </RowGroup>
           ) : null}
-          {unused.length ? (
+          {displayedUnused.length ? (
             <>
               {recent.length ? (
                 <RowGroup>
                   <Row
                     expanded={foldShown}
-                    name={`${unused.length} app${unused.length === 1 ? "" : "s"} that ${unused.length === 1 ? "has" : "have"} not read lately`}
+                    name={`${displayedUnused.length} app${displayedUnused.length === 1 ? "" : "s"} that ${displayedUnused.length === 1 ? "has" : "have"} not read lately`}
                     onClick={() => setFoldOpen(!foldOpen)}
                   />
                 </RowGroup>
@@ -138,7 +153,7 @@ export function AppsGroups({
                       </Button>
                     </div>
                   ) : null}
-                  {choosing ? sortedUnused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={sortedUnused} clock={clock} demo={demo} now={now} query={query} />}
+                  {choosing ? sortedUnused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>
