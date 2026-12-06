@@ -11,6 +11,9 @@ import { listAppAccess } from "../../lib/ref-client.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
 import { appOriginLine } from "../../apps/app-access-words.ts";
+import { sourceAppRecency } from "./source-app-recent.ts";
+
+const SOURCE_APPS_PREVIEW = 3;
 const COULD_NOT_CHECK = (
   <RowGroup label="Apps that can read this">
     <p role="alert">
@@ -42,24 +45,28 @@ export async function SourceApps({ connectionId }: { connectionId: string }) {
   return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
 }
 export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAccess[]; connectionId: string;offset?:number }) {
-  const allowed = apps.flatMap((app) => {
-    const sources = app.sourceAccess.filter(
-      (row) => row.in_force && (row.source.connection_id === connectionId || row.connection_ids?.includes(connectionId))
-    );
-    return sources.length ? [{ app, since: sources.map((row) => row.first_issued_at).sort()[0] }] : [];
-  });
+  const allowed = sourceAppRecency(apps, connectionId);
+  const renderApp = ({ app, since }: (typeof allowed)[number]) => (
+    <Row
+      href={`/apps/${encodeURIComponent(app.hrefId)}`}
+      key={app.hrefId}
+      label="app"
+      name={app.name}
+      second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset)}` : ""].filter(Boolean).join(" · "))}
+    />
+  );
   return (
     <RowGroup label="Apps that can read this">
       {allowed.length ? (
-        allowed.map(({ app, since }) => (
-          <Row
-            href={`/apps/${encodeURIComponent(app.hrefId)}`}
-            key={app.hrefId}
-            label="app"
-            name={app.name}
-            second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset)}` : ""].filter(Boolean).join(" · "))}
-          />
-        ))
+        <>
+          {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
+          {allowed.length > SOURCE_APPS_PREVIEW ? (
+            <details>
+              <summary>All {allowed.length.toLocaleString("en-US")} apps</summary>
+              {allowed.slice(SOURCE_APPS_PREVIEW).map(renderApp)}
+            </details>
+          ) : null}
+        </>
       ) : (
         <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note="No app can read this yet." />
       )}
