@@ -2132,6 +2132,7 @@ function FeedDays({
     };
   };
 }) {
+  const { kindChosen } = useContext(ExploreRowContext);
   if (dayGroups.length === 0) {
     const state = zeroResultsProps?.exploreState;
     const hasFilters = Boolean(
@@ -2194,7 +2195,7 @@ function FeedDays({
                 grouping layer; rendering separate bursts-then-singles arrays here is
                 what produced the live across-burst misorder (23m→19m→31m), so the
                 JSX never re-derives the order — it switches on the unit kind. */}
-            {dayItems(g.units).map((dayItem) => {
+            {dayItems(g.units, !kindChosen).map((dayItem) => {
               if (dayItem.kind === "burst") {
                 const { burst } = dayItem;
                 return (
