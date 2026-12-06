@@ -24,7 +24,7 @@ import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-uti
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
-import { notFound, redirect } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../../../components/server-unreachable.tsx";
@@ -152,11 +152,12 @@ export default async function RecordDetailPage({
     );
     parentRelations = parentRelationsForChild(parentMetadata, streamName);
   } catch (err) {
+    unstable_rethrow(err);
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
           <ThingPage title="Data sources">
-          <ServerUnreachable />
+            <ServerUnreachable />
           </ThingPage>
         </RecordroomShellWithPalette>
       );
@@ -169,7 +170,14 @@ export default async function RecordDetailPage({
     // typed `ResourceServerHttpError.status` — authoritative and 410-aware —
     // rather than substring-matching the wrapped message.
     notFoundIfRecordGone(err);
-    throw err;
+    const retryPath = `/data-sources/${encodeURIComponent(routeId)}/${encodeURIComponent(streamName)}/${encodeURIComponent(recordId)}`;
+    return (
+      <RecordroomShellWithPalette>
+        <ThingPage title="Can’t open this right now.">
+          <a href={technical ? `${retryPath}?technical=1` : retryPath}>Try again</a>
+        </ThingPage>
+      </RecordroomShellWithPalette>
+    );
   }
 
   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
@@ -202,7 +210,7 @@ export default async function RecordDetailPage({
   const streamHref = `${connectorHref}/${encodeURIComponent(streamName)}`;
   const recordReadUrl = `/v1/streams/${encodeURIComponent(streamName)}/records/${encodeURIComponent(record.id)}?${new URLSearchParams(
     {
-      ...(record.instance_id ? { instance_id: record.instance_id } : { connection_id: connectionId }),
+      ...(record.instance_id ? { instance_id: record.instance_id } : {}),
       connector_id: connectorId,
     }
   ).toString()}`;
