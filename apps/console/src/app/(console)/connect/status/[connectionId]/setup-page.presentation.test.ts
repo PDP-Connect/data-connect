@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { shouldPollConnectionSetup } from "./connect-status-poll.ts";
 
 const PAGE_FILE = fileURLToPath(new URL("./page.tsx", import.meta.url));
 const BODY_FILE = fileURLToPath(new URL("./first-sync-body.tsx", import.meta.url));
@@ -38,9 +39,10 @@ test("the status page separates failed result reads from unknown counts and keep
   assert.match(body, /<a className=\{className\} href=\{link\.href\}>\{link\.label\}<\/a>/);
 });
 
-test("a failed result read still polls when the sync is running or pending", async () => {
-  const page = await readFile(PAGE_FILE, "utf8");
-  assert.match(page, /<LivePoller enabled=\{[\s\S]*?outcome\.kind === "unavailable" && \(status\.running \|\| status\.pending\)/);
+test("a failed result read still polls when the sync is running or pending", () => {
+  assert.equal(shouldPollConnectionSetup(false, "unavailable", { running: true, pending: false }), true);
+  assert.equal(shouldPollConnectionSetup(false, "unavailable", { running: false, pending: true }), true);
+  assert.equal(shouldPollConnectionSetup(false, "unavailable", { running: false, pending: false }), false);
 });
 
 test("a retry exception uses the failure redirect and preserves framework redirects", async () => {

@@ -25,10 +25,12 @@ import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts"
 import { type RunNowResult, runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
+import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal-status.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { shouldPollConnectionSetup } from "./connect-status-poll.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { noAppConnected } from "./no-app-connected.ts";
@@ -68,7 +70,7 @@ async function readRegistrations() {
 
 async function readFacts(
   status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
-): Promise<FirstSyncFacts & { scheduleUnavailable: boolean }> {
+): Promise<FirstSyncFacts & { scheduleUnavailable: boolean; terminalRun: boolean }> {
   const runId = status.run?.run_id;
   // The schedule endpoint only accepts active connections. A draft can already be syncing.
   const scheduleReadPromise = scheduleReadApplies(status)
@@ -125,6 +127,10 @@ async function readFacts(
       ? terminal.data.records_emitted
       : null,
     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
+    terminalRun: Boolean(
+      terminal || timeline?.terminal_status || runStatus?.completed_at ||
+      mapRunHandleStatusToDisplay(runStatus?.status ?? null)
+    ),
     timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
@@ -198,6 +204,9 @@ export default async function ConnectionSetupStatusPage({
     noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
+  // Do not stop watching a new run based on a previous run's result.
+  const selectedRunEnded =
+    Boolean(runId && runId === status.run?.run_id && (facts.terminalRun || status.run?.finished_at));
   const { connection_id: accountId, connector_id: connectorId } = status;
   async function retryAction() {
     "use server";
@@ -218,10 +227,7 @@ export default async function ConnectionSetupStatusPage({
       {facts.scheduleUnavailable && !facts.resultUnavailable ? (
         <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
       ) : null}
-      <LivePoller enabled={
-        outcome.kind === "running" || outcome.kind === "needs-you" ||
-        (outcome.kind === "unavailable" && (status.running || status.pending))
-      } />
+      <LivePoller enabled={shouldPollConnectionSetup(selectedRunEnded, outcome.kind, status)} />
       <FirstSyncBody
         connectionId={accountId}
         connectorId={connectorId}
