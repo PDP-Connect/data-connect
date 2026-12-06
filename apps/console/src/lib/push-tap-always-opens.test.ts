@@ -55,7 +55,10 @@ function windowAt(url: string, log: string[]): WindowFixture {
   return {
     url,
     async focus() { log.push("focus"); },
-    async navigate(next: string) { log.push(next); },
+    async navigate(next: string) {
+      log.push(next);
+      return windowAt(next, log);
+    },
   };
 }
 
@@ -83,6 +86,22 @@ test("an existing window on the configured origin is focused and navigated inste
   assert.deepEqual(f.opened, []);
   assert.deepEqual(log, ["focus", current + target]);
 });
+
+for (const outcome of ["reject", "null", "wrong path"] as const) {
+  test(`a moved-origin window whose navigation returns ${outcome} falls back to the exact target`, async () => {
+    const log: string[] = [];
+    const client = windowAt(current + "/sources", log);
+    client.navigate = (next) => {
+      log.push(next);
+      if (outcome === "reject") return Promise.reject(new Error("navigation unavailable"));
+      return Promise.resolve(outcome === "null" ? null : windowAt(current + "/apps", log));
+    };
+    const f = fixture({ clients: [client] });
+    await f.click();
+    assert.deepEqual(f.opened, [current + target]);
+    assert.deepEqual(log, ["focus", current + target]);
+  });
+}
 
 test("a rejected open falls back to an existing app window without an unhandled rejection", async () => {
   const log: string[] = [];

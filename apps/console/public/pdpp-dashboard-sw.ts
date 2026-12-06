@@ -262,11 +262,16 @@ async function pdppFocusWindow(url: URL): Promise<boolean> {
       }
       // biome-ignore lint/performance/noAwaitInLoops: Try the next tab only if focusing this one fails.
       await client.focus();
-      if (client.url !== url.href && "navigate" in client) {
-        // biome-ignore lint/performance/noAwaitInLoops: This tab already has focus; navigation is best-effort.
-        await client.navigate(url.href).catch(() => null);
+      if (client.url === url.href) {
+        return true;
       }
-      return true;
+      if ("navigate" in client) {
+        // biome-ignore lint/performance/noAwaitInLoops: Only reuse a tab if it reaches this exact URL.
+        const navigated = await client.navigate(url.href);
+        if (navigated?.url === url.href) {
+          return true;
+        }
+      }
     } catch {
       // The tab can disappear between enumeration and focus.
     }
