@@ -39,7 +39,7 @@ test("persisted connector advice is read once without granting a retry", () => {
     assert.equal(runFailureRetryability([gap], undefined), expected);
     assert.equal(shouldRetryRunFailure({
       response_status: 503,
-      connector_error: { retryable: advice },
+      connector_error: advice === undefined ? {} : { retryable: advice },
       known_gaps: [gap],
     }), false);
   }
