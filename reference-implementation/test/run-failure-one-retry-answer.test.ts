@@ -2,45 +2,76 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { test } from "node:test";
-import * as words from "../lib/sync-cause.ts";
+import test from "node:test";
+import { resolveSyncCause, runFailureRecoveryHint, runFailureRetryability } from "../lib/sync-cause.ts";
+import { buildKnownGap } from "../runtime/connector-gap-bounding.ts";
+import { runRequiresOwnerAuthRepair, shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
+import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
 
-const runtime = readFileSync(new URL("../runtime/index.ts", import.meta.url), "utf8");
-const syncPage = readFileSync(
-  new URL("../../apps/console/src/app/(console)/syncs/[runId]/technical-page.tsx", import.meta.url),
-  "utf8"
-);
+const stopped = "Northwind stopped and reported a problem. Your records are kept. What it said is under Technical details.";
+const unknown = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 
-type Projection = {
-  runFailureRecoveryHint?: (action: string, reported: unknown) => string | { action: string; retryable: boolean };
-  runFailureRetryability?: (gaps: unknown, reported: unknown) => boolean | null;
-};
-const projection: Projection = words;
-
-test("the terminal gap retains explicit connector retry advice without changing the gated action", () => {
-  assert.deepEqual(projection.runFailureRecoveryHint?.("unknown", true), { action: "unknown", retryable: true });
-  assert.deepEqual(projection.runFailureRecoveryHint?.("refresh_credentials", false), {
+test("gated advice uses one object at the run gap boundary", () => {
+  assert.deepEqual(runFailureRecoveryHint("unknown", true), { action: "unknown", retryable: true });
+  assert.deepEqual(runFailureRecoveryHint("refresh_credentials", false), {
     action: "refresh_credentials",
     retryable: false,
   });
-  assert.equal(projection.runFailureRecoveryHint?.("unknown", undefined), "unknown");
-  assert.ok(runtime.includes("recoveryHint: runFailureRecoveryHint(doneRecoveryHint, connectorError?.retryable)"));
+  assert.deepEqual(runFailureRecoveryHint("unknown", undefined), { action: "unknown", retryable: undefined });
 });
 
-test("historical contradictory gaps resolve to the connector's explicit claim", () => {
-  const historical = [{ kind: "run_failed", recovery_hint: { action: "unknown", retryable: false } }];
-  assert.equal(projection.runFailureRetryability?.(historical, true), true);
-  assert.equal(projection.runFailureRetryability?.(historical, undefined), false);
-  assert.equal(projection.runFailureRetryability?.([], null), null);
-  assert.ok(syncPage.includes("runFailureRetryability(failure.data.known_gaps, failure.data.connector_error_retryable)"));
+test("persisted connector advice is read once without granting a retry", () => {
+  const makeGap = (action: string, advice: unknown) => buildKnownGap({
+    kind: "run_failed",
+    reason: "connector_reported_failed",
+    recoveryHint: runFailureRecoveryHint(action, advice),
+  });
+  const cases = [
+    { advice: true, action: "unknown", expected: true },
+    { advice: false, action: "retry_by_runtime", expected: false },
+    { advice: undefined, action: "unknown", expected: false },
+    { advice: undefined, action: "retry_by_runtime", expected: true },
+  ] as const;
+  for (const { advice, action, expected } of cases) {
+    const gap = makeGap(action, advice);
+    assert.deepEqual(gap.recovery_hint, { action, retryable: expected });
+    assert.equal(gapRecoveryAction(gap), action);
+    assert.equal(runFailureRetryability([gap], undefined), expected);
+    assert.equal(shouldRetryRunFailure({
+      response_status: 503,
+      connector_error: { retryable: advice },
+      known_gaps: [gap],
+    }), false);
+  }
+  assert.equal(shouldRetryRunFailure({ response_status: 503 }), true);
+  const authGap = makeGap("refresh_credentials", false);
+  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [authGap] }), true);
+  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [makeGap("unknown", true)] }), false);
 });
 
-test("the sign-in form reason is authored and does not repeat the connector's technical prose", () => {
-  const message = "usaa_session_failed: page.waitForSelector: Timeout 20000ms exceeded";
-  const cause = words.resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message } }, "USAA");
-  assert.equal(cause.sentence, "USAA’s sign-in page didn’t show the sign-in form.");
-  assert.equal(cause.sentence.includes("waitForSelector"), false);
-  const noReason = words.resolveSyncCause({ reason: "connector_reported_failed" }, "USAA");
-  assert.ok(noReason.sentence.includes("doesn’t know why") || noReason.sentence.includes("doesn't know why"));
+test("the technical retry summary preserves an explicit false over legacy defaults", () => {
+  const old = [{ kind: "run_failed", recovery_hint: { action: "retry_by_runtime", retryable: true } }];
+  assert.equal(runFailureRetryability(old, false), false);
+  assert.equal(runFailureRetryability(old, undefined), true);
+  assert.equal(runFailureRetryability([], undefined), null);
+});
+
+test("typed connector failures name the report without repeating connector-specific text", () => {
+  for (const code of ["upstream_unavailable", "example_connector_timeout", "session_expired"]) {
+    const result = resolveSyncCause({
+      reason: "connector_reported_failed",
+      connector_error: { code, message: "The example service did not return a result." },
+    }, "Northwind");
+    assert.equal(result.sentence, stopped);
+    assert.equal(result.needsPerson, false);
+  }
+  assert.equal(resolveSyncCause({ reason: "connector_reported_failed" }, "Northwind").sentence, unknown);
+  assert.equal(resolveSyncCause({
+    reason: "connector_reported_failed",
+    connector_error: { message: "  " },
+  }, "Northwind").sentence, unknown);
+  assert.match(resolveSyncCause({
+    reason: "authentication_error",
+    connector_error: { message: "The connector reported a problem." },
+  }, "Northwind").sentence, /fault in DataConnect/);
 });

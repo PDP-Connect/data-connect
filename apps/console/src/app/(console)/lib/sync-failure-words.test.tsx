@@ -117,14 +117,17 @@ test("an interruption and the person's Stop are not drawn as problems", () => {
   assert.equal(page({ code: "owner_cancel_forced", status: "cancelled", trigger: "manual" }).problem, false);
 });
 
-test("the connector's own error text stays out of the sentence for a failure it reports without a reason", () => {
+test("the connector's own error stays in Technical details, not the headline", () => {
   const secret = "the upstream said: boom-7731";
   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
-    assert.equal(answer.words, `${DOESNT_KNOW_WHY} ${ON_ITS_OWN}`, code);
+    const headline = code === "connector_reported_failed"
+      ? "Northwind stopped and reported a problem. Your records are kept. What it said is under Technical details."
+      : DOESNT_KNOW_WHY;
+    assert.equal(answer.words, `${headline} ${ON_ITS_OWN}`, code);
     assert.doesNotMatch(answer.words, /boom|upstream/, code);
   }
-  // A cause the connector does name still gets its own authored words.
+  // A recognized sign-in code without a connector message keeps its actionable words.
   const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired" } });
   assert.match(signIn.words, /sign-in/);
 });

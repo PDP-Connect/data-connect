@@ -79,6 +79,14 @@ const STOPS = {
   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
   /** The connector's own status carries the cause, which only the technical details show. */
   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
+  connectorReported: {
+    head: (name) => `${name || "The source"} stopped and reported a problem. Your records are kept. What it said is under Technical details.`,
+    list: () => "Stopped: the source reported a problem.",
+    kept: false,
+    retry: true,
+    button: true,
+    failure: true,
+  },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
   stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
   /** Anyone else reading the history, or a stop no person asked for. */
@@ -165,7 +173,7 @@ export function unknownSyncStop(_name: string): string {
 
 /** Store the connector's retry advice alongside, never instead of, the gated action. */
 export function runFailureRecoveryHint(gatedAction: string, reported: unknown) {
-  return typeof reported === "boolean" ? { action: gatedAction, retryable: reported } : gatedAction;
+  return { action: gatedAction, retryable: typeof reported === "boolean" ? reported : undefined };
 }
 
 function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -186,16 +194,6 @@ export function runFailureRetryability(gaps: unknown, reported: unknown): boolea
   return typeof retryable === "boolean" ? retryable : null;
 }
 
-const USAA_SESSION_CODE = /^usaa_session_failed\b/u;
-const FIELD_WAIT_TIMEOUT = /\bwaitForSelector: Timeout\b/u;
-
-function reportedFormTimeout(error: unknown): boolean {
-  const value = recordOf(error);
-  const message = value?.message;
-  return typeof message === "string" && FIELD_WAIT_TIMEOUT.test(message) &&
-    (value?.code === "usaa_session_failed" || USAA_SESSION_CODE.test(message));
-}
-
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
 export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseViewer = {}): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
@@ -211,8 +209,9 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
-  if (typedReason === "connector_reported_failed" && reportedFormTimeout(evidence.connector_error)) {
-    return { sentence: `${name}’s sign-in page didn’t show the sign-in form.`, action: "Try again", known: true, needsPerson: false };
+  const connectorMessage = recordOf(evidence.connector_error)?.message;
+  if (typedReason === "connector_reported_failed" && typeof connectorMessage === "string" && connectorMessage.trim()) {
+    return stopCause(STOPS.connectorReported, name);
   }
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (REJECTED_SIGN_IN.test(text)) {
