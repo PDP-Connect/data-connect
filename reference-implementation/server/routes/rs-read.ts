@@ -506,6 +506,7 @@ export interface MountRsReadContext {
     bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
   }) => Promise<void>;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ManifestLike>;
+  resolveDeclaredConnectorSourceId: (connectorId: string) => Promise<string | null>;
   runHybridSearch: (args: Record<string, unknown>) => Promise<{ envelope: unknown; disclosureData: unknown }>;
   // search surfaces
   runLexicalSearch: (args: Record<string, unknown>) => Promise<{ envelope: unknown; disclosureData: unknown }>;
@@ -617,19 +618,14 @@ async function ownerDetailSourceId(
   }
   const connectorId =
     ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
-  const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
-  const source = (
-    manifest.source_declaration as
-      | { source?: { id?: unknown } }
-      | null
-      | undefined
-  )?.source;
-  if (typeof source?.id !== "string" || !source.id) {
+  // Use the same already-admitted source identity as owner handle issuance and verification.
+  const sourceId = await ctx.resolveDeclaredConnectorSourceId(connectorId);
+  if (!sourceId) {
     throw Object.assign(new Error("Registered owner source is unavailable"), {
       code: "not_found",
     });
   }
-  return source.id;
+  return sourceId;
 }
 
 /** Replace every public selector alias with the one selected internal binding. */
