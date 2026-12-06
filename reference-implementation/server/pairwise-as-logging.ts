@@ -92,8 +92,11 @@ const STATIC_CONNECTOR_ID = /^(?:https:\/\/registry\.pdpp\.dev\/connectors\/)?[a
 export function pairwiseBindingLogHooks(
   logger: ErrorLogger
 ): Pick<PairwiseBindingProducerOptions, "onAttachError" | "onBackfillError" | "onOwnerSourceMissing"> {
+  const loggedMissingSource = new Set<string>();
   return {
     onOwnerSourceMissing: (connectorId) => {
+      if (loggedMissingSource.has(connectorId)) return;
+      loggedMissingSource.add(connectorId);
       logger.error?.(
         STATIC_CONNECTOR_ID.test(connectorId) ? { connectorId } : {},
         "pairwise bindings: active owner connector declares no source"
