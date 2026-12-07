@@ -67,19 +67,14 @@ function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddS
     return <ServiceRow row={first} wayTitle={search && title?.toLowerCase().includes(search) ? title : undefined} />;
   }
   const supported = ways.filter((way) => way.publicTier === "supported" && way.action && !way.block);
-  const accountCount = Math.max(...ways.map((way) => way.accountCount));
   const pick = supported.length === 1 ? supported[0] : undefined;
   const ordered = pick ? [pick, ...ways.filter((way) => way !== pick)] : ways;
-  // No fold: every way is a row directly under the service row, so search,
-  // the account count and an unavailable way's reason stay visible. A service
-  // has only a few ways, so showing them all needs no link row either.
+  // The connector counts cannot determine the number of distinct service
+  // accounts. Keep counts on single-way rows; don't guess a grouped total.
   return (
     <li className="break-inside-avoid">
-      <Row
-        name={name}
-        second={accountCount > 0 ? <span className="tabular-nums">{connectedAccountCountWords(accountCount)}</span> : undefined}
-      />
-      <p className="rr-g-second">How do you want to copy your {name} data?</p>
+      <Row name={name} />
+      {ways.some((way) => way.action && !way.block) ? <p className="rr-g-second">How do you want to copy your {name} data?</p> : null}
       <ul>
         {ordered.map((way) => {
           const title = way.way?.title ?? way.displayName;
@@ -91,6 +86,7 @@ function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddS
           return (
             <li key={way.connectorKey}>
               <Row
+                action={way.block && way.action ? <SourceSetupLink link={way.action} tone="plain" /> : undefined}
                 href={way.action && !way.block ? way.action.href : undefined}
                 name={title}
                 prefetch={false}
@@ -165,7 +161,7 @@ export function AddSourceList({
   const shownBlocked = result.kind === "rows" ? result.blocked : [];
   const joinsService = (row: AddSourceRow) => row.serviceId && shownServiceIds.has(row.serviceId);
   const groups = groupAddSourceWays([...shownRows, ...shownBlocked.filter(joinsService)]);
-  const separateBlocked = shownBlocked.filter((row) => !joinsService(row));
+  const separateBlocked = groupAddSourceWays(shownBlocked.filter((row) => !joinsService(row)));
   const computerRows = groups.filter((group) => group.ways.every((row) => row.group === "computer"));
   const mainRows = groups.filter((group) => group.ways.some((row) => row.group !== "computer"));
   const allServicesBlocked =
@@ -244,7 +240,7 @@ export function AddSourceList({
               note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
             >
               <ul className={LIST_COLUMNS}>
-                {separateBlocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {separateBlocked.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
               </ul>
             </RowGroup>
           ) : null}

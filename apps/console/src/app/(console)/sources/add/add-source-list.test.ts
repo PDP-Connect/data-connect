@@ -147,10 +147,11 @@ test("one service shows its separate labeled setup paths as rows, with no fold",
     ],
     catalogTransientlyUnavailable: false,
     existingAccountsUnavailable: false,
-    existingConnectionIds: {},
+    existingConnectionIds: { "anthropic-live": ["live-account"], "anthropic-export": ["export-account"] },
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
+  assert.doesNotMatch(html, /[12] connected/u);
   assert.doesNotMatch(html, /<details|<summary/u);
   assert.equal((html.match(/>Claude</gu) ?? []).length, 1);
   assert.match(html, /How do you want to copy your Claude data\?/u);
@@ -189,4 +190,30 @@ test("grouped search finds the displayed service name and connection way title",
   assert.match(waySearch, />Request a full export</u);
   assert.match(waySearch, /href="\/data-sources\/add\/archive-package"/u);
   assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No services match/u);
+});
+
+test("a service with two unavailable ways stays grouped under Unavailable here", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const way = {
+    ...first,
+    serviceId: "urn:test:source:archive",
+    serviceName: "Example Archive",
+    action: null,
+    accountCount: 0,
+  };
+  const unavailable = {
+    ...model,
+    rows: [],
+    blocked: [
+      { ...way, connectorKey: "archive-browser", way: { title: "Browser", summary: "" }, block: { checkAgain: false, links: [], message: "Browser not available" } },
+      { ...way, connectorKey: "archive-export", way: { title: "Export", summary: "" }, block: { checkAgain: false, links: [], message: "Export not available" } },
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: unavailable, query: "" }));
+  assert.equal((html.match(/>Example Archive</gu) ?? []).length, 1);
+  assert.match(html, /Unavailable here/);
+  assert.match(html, /Browser not available/);
+  assert.match(html, /Export not available/);
+  assert.doesNotMatch(html, /How do you want to copy|add-source-row-archive/);
 });
