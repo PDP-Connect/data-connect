@@ -917,7 +917,7 @@ export function ConnectorPageView({
   const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   const headerActions = interruptedExportHref ? (
-    <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>{uploadLabel}</Link>
+    <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
             <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
