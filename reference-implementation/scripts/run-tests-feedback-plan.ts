@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { medianOf, readShardTimings, type ShardTimings } from "./run-tests-shard.ts";
 
@@ -41,6 +41,6 @@ export function planFeedbackFiles(
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const profile = process.argv[2] ?? "";
   if (profile !== "memory-default" && profile !== "postgres") throw new Error("unknown feedback profile");
-  const input = JSON.parse(readFileSync(0, "utf8"));
+  const input = JSON.parse(await text(process.stdin));
   process.stdout.write(JSON.stringify(planFeedbackFiles(input, profile, readShardTimings(profile))) + "\n");
 }

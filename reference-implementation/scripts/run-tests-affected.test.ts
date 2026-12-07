@@ -115,7 +115,7 @@ test("mixed Console change adds build references and transitive hosted-UI import
     "server/hosted-ui.ts": "export const ui = 1;",
     "server/hosted-forward.ts": 'export { ui } from "./hosted-ui.ts";',
     "test/hosted.test.ts": 'import { ui } from "../server/hosted-forward.ts";',
-    "test/build.test.ts": 'const path = "apps/console/.next/standalone";',
+    "test/build.test.ts": "const dir = process.env.PDPP_TEST_NEXT_DIST_DIR;",
     "test/composed-origin.test.ts": "",
     "test/dashboard-proxy-redirect.test.ts": "",
     "test/source.test.ts": "",
