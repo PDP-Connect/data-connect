@@ -71,3 +71,17 @@ test("actor names with any invisible format or control mark cannot become a reco
     assert.equal(exploreRecordTitle({ ...row(`mark-${mark.codePointAt(0)}`), preview: preview ?? undefined }), "Draft note", `U+${mark.codePointAt(0)?.toString(16)}`);
   }
 });
+
+test("an id split by spaces cannot become a sender title", () => {
+  for (const label of ["550e8400 e29b 41d4 a716", "1234 5678 90ab", "550e8400 e29b 41d4 a716 acdefabcdefa"]) {
+    const preview = buildRecordPreview("message", { label, line: "Draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
+    assert.equal(exploreRecordTitle({ ...row(`spaced-id-${label.length}`), preview: preview ?? undefined }), "Draft note", label);
+  }
+});
+
+test("ordinary spaced sender names still become a record title", () => {
+  for (const name of ["Ada Example", "Zoë O'Brien-Smith", "李 小龙", "R2 D2 Fan Club", "Team 42", "B2B B2C", "Ed Bad"]) {
+    const preview = buildRecordPreview("message", { label: name, line: "Draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
+    assert.equal(exploreRecordTitle({ ...row(`name-${name.length}`), preview: preview ?? undefined }), `From ${name}`, name);
+  }
+});
