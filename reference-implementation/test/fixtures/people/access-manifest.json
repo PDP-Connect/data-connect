@@ -1551,7 +1551,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "The owner-pairing replay leaves A unchanged. The focused pending-isolation test also verifies that ordinary and batched grant-scoped app requests cannot enter another person's inbox before review.",
 			"readAuthority": "pending:S2",
 			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},

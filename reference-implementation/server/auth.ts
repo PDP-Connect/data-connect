@@ -154,8 +154,8 @@ interface InitiateGrantOptions {
   /** Required when nativeManifest supplies storage only for an accepted provider-native revision. */
   nativeManifestMode?: "fulfillment_only" | "local_operator_provisioning";
   onCimdTransportFailure?: (event: CimdTransportFailureEvent) => void;
-  /** Server-only route provenance; PAR cannot authenticate a person when it stages a request. */
-  publicPar?: boolean;
+  /** Server-only provenance for a public app route staging consent without a signed-in person. */
+  publicAppStaging?: boolean;
   scenarioId?: string;
 }
 
@@ -210,7 +210,7 @@ interface PendingRequestClient {
 
 interface PendingRequest {
   device_authorization?: "issued" | "consumed";
-  public_par?: true;
+  public_app_staging?: true;
   client: PendingRequestClient;
   manifest_version?: string | undefined;
   request_kind: string;
@@ -232,7 +232,7 @@ interface BatchEntry {
 
 interface StagedBatchRequest {
   device_authorization?: "issued" | "consumed";
-  public_par?: true;
+  public_app_staging?: true;
   client: PendingRequestClient;
   entries: BatchEntry[];
   entry_count: number;
@@ -1017,7 +1017,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "device_authorization",
   "client",
   "manifest_version",
-  "public_par",
+  "public_app_staging",
   "request_kind",
   "request_version",
   "selection",
@@ -4246,7 +4246,8 @@ async function createPendingConsent(
   deviceCode: string,
   userCode: string,
   params: PendingRequest | StagedBatchRequest,
-  expiresAt: string
+  expiresAt: string,
+  publicAppStaging: boolean | undefined
 ): Promise<void> {
   const createdAt = nowIso();
   const traceContext = getRequestTraceContext(params);
@@ -4254,7 +4255,7 @@ async function createPendingConsent(
   // projections. Generated alongside the row so every public read surface
   // has a stable id without exposing the live device_code.
   const approvalId = generateId("appr");
-  const paramsJson = serializePendingConsentParams(params);
+  const paramsJson = serializePendingConsentParams(publicAppStaging ? { ...params, public_app_staging: true } : params);
   await getPendingConsentStore().insert({
     approvalId,
     createdAt,
@@ -4295,13 +4296,14 @@ export async function getPersonalPendingConsent(
     ? "pending.approval_review_json #>> '{subject,id}'"
     : "json_extract(pending.approval_review_json, '$.subject.id')";
   const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
-  // A public PAR can carry an untrusted instance id. That may constrain which signed-in
-  // person can open the private request URI, but cannot enroll it in anyone's shared dashboard.
-  const publicPar = postgres
-    ? "pending.params_json @> '{\"public_par\":true}'::jsonb"
-    : `json_type(${sqliteReadableParams}, '$.public_par') = 'true'`;
+  // A public app request can carry an untrusted instance id. That may constrain who can
+  // open the private request URI, but cannot enroll it in anyone's shared dashboard.
+  const publicAppStaging = postgres
+    ? "pending.params_json @> '{\"public_app_staging\":true}'::jsonb"
+    : `json_type(${sqliteReadableParams}, '$.public_app_staging') = 'true'`;
+  // Pre-upgrade rows need no migration: People has not shipped, so no install has several people yet.
   const listGuard = forApprovalList
-    ? `AND (NOT COALESCE(${publicPar}, FALSE) OR (SELECT COUNT(*) FROM people) = 1)`
+    ? `AND (NOT COALESCE(${publicAppStaging}, FALSE) OR (SELECT COUNT(*) FROM people) = 1)`
     : "";
   const explicitConnections = postgres
     // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
@@ -7349,10 +7351,7 @@ export async function initiateGrant(
     if (preparedOpts.deviceAuthorization === true) {
       normalized.device_authorization = "issued";
     }
-    if (preparedOpts.publicPar) {
-      normalized.public_par = true;
-    }
-    await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
+    await createPendingConsent(deviceCode, userCode, normalized, expiresAt, preparedOpts.publicAppStaging);
     const requestEventData = {
       access_mode: normalized.selection.access_mode || null,
       purpose_code: normalized.selection.purpose_code || null,
@@ -7487,10 +7486,7 @@ async function initiateStagedGrantBatch(
     if (opts.deviceAuthorization === true) {
       batch.device_authorization = "issued";
     }
-    if (opts.publicPar) {
-      batch.public_par = true;
-    }
-    await createPendingConsent(deviceCode, userCode, batch, expiresAt);
+    await createPendingConsent(deviceCode, userCode, batch, expiresAt, opts.publicAppStaging);
     await emitSpineEvent({
       actor_id: batch.client.client_id,
       actor_type: "client",
