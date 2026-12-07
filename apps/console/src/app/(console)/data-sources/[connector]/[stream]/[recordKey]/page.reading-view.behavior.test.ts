@@ -182,8 +182,9 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(html.includes("Whey isolate deals"));
   assert.ok(html.includes("message-number-0<") && html.includes("message-number-37<"));
   assert.ok(!html.includes("message-number-60<"));
-  // The person is You and the service is the source's name; the words User and Assistant are never printed.
-  assert.ok(html.includes(">You<") && html.includes(">ChatGPT<"));
+  // The person is You and the service is the source's name, each with the time the shipped manifest declares
+  // (create_time is its event time); the words User and Assistant are never printed.
+  assert.ok(html.includes(">You · <time") && html.includes(">ChatGPT · <time"));
   assert.ok(!html.includes("User") && !html.includes("Assistant") && !html.includes("System"));
   // Two tool rows between messages are one quiet line that holds them; a run with one empty row is "1 step".
   assert.ok(html.includes("2 steps not shown") && html.includes("1 step not shown"));
@@ -206,7 +207,9 @@ test("a manifest that declares no actor values names no author and hides no step
   try {
     const html = await render("conversations", "conv-big");
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
-    assert.ok(!html.includes(">You<") && !html.includes("rr-g-reading__who") && !html.includes("steps not shown"));
+    // The declared event time still shows above each message, with no author beside it.
+    assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
+    assert.ok(html.includes('<p class="rr-g-reading__who"><time'));
     assert.ok(!html.includes("User") && !html.includes("Assistant"));
   } finally {
     manifestStreams = manifest.streams;
