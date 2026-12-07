@@ -55,7 +55,7 @@ test("a live status keeps the mounted page polling even when every timeline read
     ...rs, listConnectorManifests: async () => [{ connector_id: "fixture", display_name: "Fixture" }],
   } });
 
-  let requestedRefresh = false;
+  let requestedRefresh: boolean | undefined;
   const router = { refresh() { requestedRefresh = true; } };
   t.mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => router } });
   t.mock.module(new URL("../app/(console)/components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
