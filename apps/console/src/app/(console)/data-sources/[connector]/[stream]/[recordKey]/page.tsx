@@ -66,6 +66,7 @@ import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAut
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
+import { recordRetryHref } from "./record-retry-link.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -181,7 +182,7 @@ export default async function RecordDetailPage({
     return (
       <RecordroomShellWithPalette>
         <ThingPage title="Can’t open this right now.">
-          <a href={technical ? `${retryPath}?technical=1` : retryPath}>Try again</a>
+          <a href={recordRetryHref(retryPath, query)}>Try again</a>
         </ThingPage>
       </RecordroomShellWithPalette>
     );
