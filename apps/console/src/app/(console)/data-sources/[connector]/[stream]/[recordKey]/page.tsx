@@ -325,7 +325,7 @@ export default async function RecordDetailPage({
     const by = classes ? readingAuthorOf(classes, value) : null;
     return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
   };
-  const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.role === "actor").map(field => ({ label: authorOf([field.name, record.data[field.name]]), name: field.name })) : [];
+  const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
   const chosen = authors.find(candidate => candidate.label);
   const ownBody = !reading && textPartCount === 0 ? detail.body : undefined;
   const senderValue = ownBody && detail.senderField ? authorOf([detail.senderField, detail.visible[detail.senderField]]) : undefined;
