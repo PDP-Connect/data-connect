@@ -71,6 +71,8 @@ for (let n = 0; n < 3; n++) {
   messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
 }
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
+class OwnerRecordHandleUnavailableError extends Error {}
+class OwnerRecordConnectionEndedError extends Error {}
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -81,10 +83,13 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
+      if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
       const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
+    OwnerRecordConnectionEndedError,
+    OwnerRecordHandleUnavailableError,
     getStreamMetadata: async (_c: string, stream: string) => ({
       expand_capabilities: [],
       field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : {},
@@ -117,11 +122,40 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   },
 });
 
-async function render(stream: string, recordKey: string, searchParams: Record<string, string> = {}) {
+async function render(stream: string, recordKey: string, searchParams: Record<string, string | string[]> = {}) {
   const { default: Page } = await import("./page.tsx");
   const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
   return renderToStaticMarkup(element as React.ReactElement);
 }
+
+test("the rendered missing-handle retry keeps only scalar reading keys on the record route", async () => {
+  const html = await render("conversations", "retry%20record", {
+    around: "m/1?x=2",
+    cursor: ["cursor-one", "cursor-two"],
+    from: "range+1",
+    own: "1",
+    technical: "1",
+    redirect: "https://elsewhere.invalid/",
+  });
+  const href = html.match(/<a href="([^"]+)">Try again<\/a>/)?.[1];
+  assert.ok(href);
+  assert.ok(href.startsWith("/data-sources/"));
+  const retry = new URL(href.replaceAll("&amp;", "&"), "https://console.invalid");
+  assert.equal(retry.origin, "https://console.invalid");
+  assert.equal(retry.pathname, "/data-sources/cin_1/conversations/retry%20record");
+  assert.deepEqual([...retry.searchParams], [
+    ["technical", "1"], ["around", "m/1?x=2"], ["from", "range+1"], ["own", "1"],
+  ]);
+});
+
+test("a repeated around value does not prevent a message redirecting to its reader", async () => {
+  const id = "conv-big:node-4322";
+  await assert.rejects(render("messages", id, { around: ["stale", "other"] }), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Anode-4322"));
+    return true;
+  });
+});
 
 test("a message opens inside its conversation, at that message", async () => {
   queries.length = 0;
