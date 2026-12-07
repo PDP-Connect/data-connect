@@ -45,7 +45,7 @@ function roughly(count: number): string {
 export function countNoun(name: string, count: number, words: Words): string {
   const service = words.serviceName ? { displayName: words.serviceName } : undefined;
   const entry = words.streams?.find(stream => stream.name === name);
-  if (count === 1 && entry?.display?.label) {
+  if (count === 1 && entry) {
     const singular = midSentenceKind(streamSingularLabel(entry) ?? null, service)?.replace(/^the\s+/i, "");
     if (singular) return singular;
   }
@@ -69,9 +69,10 @@ export function mainLineKinds(source: RefConnectorSummary): MainKinds {
   const share: { stream: string; missing: number; total: number }[] = [];
   for (const entry of source.collection_report ?? []) {
     if (!GAP_CONDITIONS.includes(entry.coverage_condition)) continue;
-    const { count: held } = sourceKindLine(source, entry.stream);
+    const { held, copied } = sourceKindLine(source, entry.stream);
+    // Only a measured held count can be a denominator; a receipt's tally of one attempt contradicting a measured zero makes no claim.
     if (held === null) continue;
-    if (held === 0) { whole.push(entry.stream); continue; }
+    if (held === 0) { if (copied === 0) whole.push(entry.stream); continue; }
     const { waiting, permanent } = missingItems(entry);
     const missing = waiting + permanent;
     if (isFloor(entry)) continue;
@@ -107,70 +108,105 @@ function permanentReasonWords(reason: string | null, service: string, count: num
   }
 }
 
+/** The kinds whose "About N of your M ..." sentence is in the text the page actually shows as its main line. */
+export function shareKindsSaid(source: RefConnectorSummary, words: Words, mainLineTexts: readonly string[]): ReadonlySet<string> {
+  const shown = mainLineTexts.join(" ");
+  return new Set(mainLineKinds(source).share.filter(item => shown.includes(shareSentence(item, words))).map(item => item.stream));
+}
+
+/** One sentence about a kind, and whether it says something the main line did not: a reason, a date or a try. */
+type Said = { readonly text: string; readonly adds: boolean };
+
+const isTime = (at: string | null | undefined): at is string => typeof at === "string" && Number.isFinite(Date.parse(at));
+
 /**
- * Everything about what did not copy that is not a main-line fact: one sentence per cause, with counts.
- * Permanent first (one sentence per recorded reason), then waiting with no recorded try (one sentence per kind),
- * then still being tried, then tried for over 30 days. Dates are the owner's days (`zone`). A count that came from a
- * bounded read with no exact count behind it is not said.
+ * Everything about what did not copy that the main line did not say: one sentence per cause, with counts.
+ * Each kind is worded once, here. When its "About N of M" sentence is on the main line (`said`), Details adds only
+ * what that sentence left out (a reason, a date, a try, or the split between waiting and lost); a sentence that would
+ * only repeat the count is dropped. When the main line did not say the kind, Details carries its count too.
+ * Waiting items are grouped by what is known of them before any word is chosen: a try is promised only for a valid
+ * last attempt within 30 days; unknown evidence gets the neutral sentence, with dates only when they are known.
+ * Dates are the owner's days (`zone`). A count with no exact count behind it is not said.
  */
-export function gapDetailSentences(source: RefConnectorSummary, words: Words & { readonly now: Date; readonly zone: PersonZone }): string[] {
+export function gapDetailSentences(
+  source: RefConnectorSummary,
+  words: Words & { readonly now: Date; readonly zone: PersonZone; readonly said?: ReadonlySet<string> }
+): string[] {
   const service = words.serviceName ?? "The service";
-  const onMainLine = new Set(mainLineKinds(source).share.map(item => item.stream));
+  const said = words.said ?? new Set(mainLineKinds(source).share.map(item => item.stream));
   const entries = [...(source.collection_report ?? [])].sort((a, b) => a.stream.localeCompare(b.stream));
   const permanent: string[] = [];
-  const untried: { at: string; text: string }[] = [];
+  const neutral: { at: string; text: string }[] = [];
   const tried: { count: number; noun: (count: number) => string }[] = [];
   const stale: string[] = [];
   const thisYear = personDay(words.now.getTime(), words.zone).slice(0, 4);
   const date = (at: string) => personDate(at, words.zone, personDay(at, words.zone).slice(0, 4) !== thisYear);
   const now = words.now.getTime();
+  const recent = (at: string | null | undefined) => isTime(at) && now - Date.parse(at) <= STALE_DAYS * DAY_MS;
   for (const entry of entries) {
     const noun = (count: number) => countNoun(entry.stream, count, words);
+    const lines: Said[] = [];
     const lost = missingItems(entry).permanent;
+    const waiting = entry.pending_detail_gaps ?? 0;
     if (lost > 0 && entry.permanent_items_is_floor !== true) {
       const buckets = entry.permanent_reasons ?? [{ reason: null, count: lost }];
       const worded = buckets.filter(({ reason }) => permanentReasonWords(reason, service, 2) !== null);
       const unknown = buckets.filter(bucket => !worded.includes(bucket)).reduce((sum, { count }) => sum + count, 0);
-      for (const { reason, count } of worded) permanent.push(`${n(count)} ${noun(count)} could not be copied. ${permanentReasonWords(reason, service, count)}`);
-      if (unknown > 0) permanent.push(`${n(unknown)} ${noun(unknown)} could not be copied.`);
+      for (const { reason, count } of worded) lines.push({ adds: true, text: `${n(count)} ${noun(count)} could not be copied. ${permanentReasonWords(reason, service, count)}` });
+      if (unknown > 0) lines.push({ adds: false, text: `${n(unknown)} ${noun(unknown)} could not be copied.` });
     }
-    const waiting = entry.pending_detail_gaps ?? 0;
-    if (waiting === 0 || entry.pending_detail_gaps_is_floor === true || onMainLine.has(entry.stream)) continue;
-    const rows = entry.waiting_items ?? [];
-    const first = rows[0]?.first_failed_at;
-    if (rows.length < waiting) {
-      // The rows read do not cover every waiting item, so they cannot say how many were tried or on which days.
-      untried.push({ at: first ?? "", text: `${n(waiting)} ${noun(waiting)} ${waiting === 1 ? "was" : "were"} not copied.` });
-      continue;
-    }
-    const never: string[] = [];
-    const staleRows: { first: string; recentTry: boolean }[] = [];
-    let triedCount = 0;
-    for (const row of rows) {
-      const age = now - Date.parse(row.first_failed_at);
-      if (row.tried === true && age > STALE_DAYS * DAY_MS) {
-        staleRows.push({ first: row.first_failed_at, recentTry: row.last_attempt_at !== null && now - Date.parse(row.last_attempt_at) <= STALE_DAYS * DAY_MS });
-      } else if (row.tried === true) {
-        triedCount += 1;
+    const neutralLines: { at: string; line: Said }[] = [];
+    const triedNow: number[] = [];
+    const staleLines: Said[] = [];
+    if (waiting > 0 && entry.pending_detail_gaps_is_floor !== true) {
+      const rows = entry.waiting_items ?? [];
+      if (rows.length < waiting) {
+        // The rows read do not cover every waiting item, so they cannot say how many were tried or on which days.
+        neutralLines.push({ at: "", line: { adds: false, text: `${n(waiting)} ${noun(waiting)} ${waiting === 1 ? "was" : "were"} not copied.` } });
       } else {
-        never.push(row.first_failed_at);
+        const unknownEvidence: string[] = [];
+        let unknownCount = 0;
+        const staleGroups = { quiet: [] as string[], retried: [] as string[] };
+        let beingTried = 0;
+        for (const row of rows) {
+          if (row.tried === true && recent(row.last_attempt_at)) {
+            if (isTime(row.first_failed_at) && now - Date.parse(row.first_failed_at) > STALE_DAYS * DAY_MS) staleGroups.retried.push(row.first_failed_at);
+            else beingTried += 1;
+          } else if (row.tried === true && isTime(row.last_attempt_at)) {
+            // A try is on record, but not lately: the item has not copied since it first failed.
+            if (isTime(row.first_failed_at)) staleGroups.quiet.push(row.first_failed_at);
+            else { unknownCount += 1; }
+          } else {
+            unknownCount += 1;
+            if (isTime(row.first_failed_at)) unknownEvidence.push(row.first_failed_at);
+          }
+        }
+        if (unknownCount > 0) {
+          const sorted = [...unknownEvidence].sort();
+          const dated = sorted.length === unknownCount && sorted.length > 0;
+          const when = !dated ? "" : personDay(sorted[0]!, words.zone) === personDay(sorted[sorted.length - 1]!, words.zone)
+            ? ` on ${date(sorted[0]!)}`
+            : ` between ${date(sorted[0]!)} and ${date(sorted[sorted.length - 1]!)}`;
+          neutralLines.push({ at: sorted[0] ?? "", line: { adds: when !== "", text: `${n(unknownCount)} ${noun(unknownCount)} ${unknownCount === 1 ? "was" : "were"} not copied${when}.` } });
+        }
+        if (beingTried > 0) triedNow.push(beingTried);
+        for (const [group, promise] of [[staleGroups.quiet, ""], [staleGroups.retried, " DataConnect still tries now and then."]] as const) {
+          if (group.length === 0) continue;
+          const since = [...group].sort()[0]!;
+          staleLines.push({ adds: true, text: `${n(group.length)} ${noun(group.length)} ${group.length === 1 ? "has" : "have"} not copied since ${date(since)}.${promise}` });
+        }
       }
     }
-    if (never.length > 0) {
-      const sorted = [...never].sort();
-      const [from, to] = [sorted[0]!, sorted[sorted.length - 1]!];
-      const when = personDay(from, words.zone) === personDay(to, words.zone) ? `on ${date(from)}` : `between ${date(from)} and ${date(to)}`;
-      untried.push({ at: from, text: `${n(never.length)} ${noun(never.length)} ${never.length === 1 ? "was" : "were"} not copied ${when}.` });
-    }
-    if (triedCount > 0) tried.push({ count: triedCount, noun });
-    if (staleRows.length > 0) {
-      const since = staleRows.reduce((oldest, row) => (row.first < oldest ? row.first : oldest), staleRows[0]!.first);
-      const promise = staleRows.some(row => row.recentTry) ? " DataConnect still tries now and then." : "";
-      stale.push(`${n(staleRows.length)} ${noun(staleRows.length)} ${staleRows.length === 1 ? "has" : "have"} not copied since ${date(since)}.${promise}`);
-    }
+    const all = [...lines, ...neutralLines.map(({ line }) => line), ...(triedNow.length > 0 ? [{ adds: true, text: "" }] : []), ...staleLines];
+    // On the main line already, and nothing here but the same count again: say nothing twice.
+    if (said.has(entry.stream) && all.length === 1 && !all[0]!.adds) continue;
+    permanent.push(...lines.map(({ text }) => text));
+    for (const { at, line } of neutralLines) neutral.push({ at, text: line.text });
+    if (triedNow.length > 0) tried.push({ count: triedNow[0]!, noun });
+    stale.push(...staleLines.map(({ text }) => text));
   }
   const beingTried = tried.length > 0
     ? [`${joinHuman(tried.map(({ count, noun }) => `${n(count)} ${noun(count)}`))} ${tried.reduce((sum, { count }) => sum + count, 0) === 1 ? "is" : "are"} still being tried.`]
     : [];
-  return [...permanent, ...untried.sort((a, b) => a.at.localeCompare(b.at)).map(({ text }) => text), ...beingTried, ...stale];
+  return [...permanent, ...neutral.sort((a, b) => a.at.localeCompare(b.at)).map(({ text }) => text), ...beingTried, ...stale];
 }

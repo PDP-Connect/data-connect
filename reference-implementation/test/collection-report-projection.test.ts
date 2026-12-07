@@ -2768,3 +2768,29 @@ test("an exact open-gap count replaces the bounded read: 1,243 waiting is 1,243,
   assert.equal(bounded.pending_detail_gaps, 100);
   assert.equal(bounded.pending_detail_gaps_is_floor, true);
 });
+
+test("the exact current count is the only authority: a stale run's 200 never outvotes an exact 0, and no count means no total", () => {
+  const stale = makeRun({
+    collection_facts: { streams: [fact({ collected: 5, considered: 12_643, covered: 12_643, pending_detail_gaps: 200, stream: "attachments" })] },
+    finished_at: "2026-05-19T12:00:00.000Z",
+    last_at: "2026-05-19T12:00:00.000Z",
+    run_id: "run_stale",
+    status: "succeeded",
+  });
+  const base = {
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: stale,
+    manifestStreams: [{ coverage_strategy: "checkpoint_window", freshness_strategy: "scheduled_window", name: "attachments" } as const],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  };
+  const zero = entryFor(projectCollectionReport({ ...base, openGapCounts: new Map() }), "attachments");
+  assert.equal(zero.pending_detail_gaps, 0, "an exact zero, whatever the old run said");
+  assert.equal(zero.pending_detail_gaps_is_floor, false);
+  const exact = entryFor(projectCollectionReport({ ...base, openGapCounts: new Map([["attachments", { pending: 7, permanentItems: 0, permanentReasons: [], setAside: 0 }]]) }), "attachments");
+  assert.equal(exact.pending_detail_gaps, 7, "the current count, not the larger old one");
+  // The count could not be read: the old run's number is history, kept only as a floor the page never says.
+  const unavailable = entryFor(projectCollectionReport({ ...base, openGapCounts: null }), "attachments");
+  assert.equal(unavailable.pending_detail_gaps_is_floor, true);
+  assert.equal(unavailable.set_aside_items, undefined);
+});

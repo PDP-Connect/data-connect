@@ -106,7 +106,7 @@ import {
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { gapDetailSentences } from "../../lib/not-copied-words.ts";
+import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
@@ -891,7 +891,9 @@ export function ConnectorPageView({
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
-  const gapDetails = gapDetailSentences(source, { now: renderedAt, serviceName, streams: statusOptions.streams, zone });
+  // Each kind is worded once: Details leaves out a count the main line above already said.
+  const gapWords = { serviceName, streams: statusOptions.streams };
+  const gapDetails = gapDetailSentences(source, { ...gapWords, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;

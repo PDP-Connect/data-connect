@@ -4006,6 +4006,8 @@ export function buildCollectionReport(input: {
   readonly pendingDetailGapsReadLimit?: number | null;
   /** Exact pending (retryable) counts per stream from one count query; replaces the bounded-row count and clears the floor. */
   readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
+  /** The exact count was asked for and could not be read: row and run counts are floors, never totals. */
+  readonly pendingGapCountUnavailable?: boolean;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   /**
    * Per-stream unfillable-accounted verdict (§10-A / `unfillableAccounted`),
@@ -4136,7 +4138,9 @@ interface IndexedCollectionReportInputs {
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
   readonly pendingGapCountByStream: ReadonlyMap<string, number>;
   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
-  readonly pendingGapReadHitLimit: boolean;
+  readonly pendingGapCountIsFloor: boolean;
+  /** The pending counts are the exact current counts: they alone decide the number, zero included. */
+  readonly pendingGapCountsExact: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
@@ -4157,6 +4161,7 @@ function indexCollectionReportInputs(input: {
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
   readonly pendingDetailGapsReadLimit?: number | null;
   readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
+  readonly pendingGapCountUnavailable?: boolean;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
 }): IndexedCollectionReportInputs {
@@ -4188,7 +4193,10 @@ function indexCollectionReportInputs(input: {
     manifestByStream,
     pendingGapCountByStream,
     permanentGapCountByStream,
-    pendingGapReadHitLimit: exactPending === null && pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit,
+    pendingGapCountIsFloor:
+      exactPending === null &&
+      (input.pendingGapCountUnavailable === true || (pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit)),
+    pendingGapCountsExact: exactPending !== null,
     requiredCoverageEvidenceAuthoritative: input.requiredCoverageEvidenceAuthoritative !== false,
     terminalGapCountByStream,
     unfillableAccountedByStream: input.unfillableAccountedByStream ?? new Map<string, boolean>(),
@@ -4212,7 +4220,8 @@ function buildCollectionReportEntry(input: {
   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
-  readonly pendingGapReadHitLimit: boolean;
+  readonly pendingGapCountIsFloor: boolean;
+  readonly pendingGapCountsExact: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
   readonly freshness: FreshnessAxis;
@@ -4263,7 +4272,7 @@ function buildCollectionReportEntry(input: {
     forward_disposition: forwardDisposition,
     freshness_strategy: readFreshnessEvidenceStrategy(manifestStream),
     pending_detail_gaps: effectiveFact.pending_detail_gaps,
-    pending_detail_gaps_is_floor: effectiveFact.pending_detail_gaps > 0 && input.pendingGapReadHitLimit,
+    pending_detail_gaps_is_floor: effectiveFact.pending_detail_gaps > 0 && input.pendingGapCountIsFloor,
     required: isRequiredStream(manifestStream),
     skipped: effectiveFact.skipped,
     stream: input.stream,
@@ -4286,6 +4295,7 @@ function deriveCollectionReportEntryCoverage(input: {
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
+  readonly pendingGapCountsExact: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
 }): CollectionReportEntryCoverage {
   const effective = input.factByStream.get(input.stream);
@@ -4305,7 +4315,11 @@ function deriveCollectionReportEntryCoverage(input: {
   );
   const fact: RuntimeCollectionFact = {
     ...baseFact,
-    pending_detail_gaps: Math.max(baseFact.pending_detail_gaps, input.pendingGapCountByStream.get(input.stream) ?? 0),
+    // The exact current count alone decides the number, zero included: a stale run that said
+    // 200 never outvotes a current 0. Without it, run and row counts stay floors (see the entry).
+    pending_detail_gaps: input.pendingGapCountsExact
+      ? input.pendingGapCountByStream.get(input.stream) ?? 0
+      : Math.max(baseFact.pending_detail_gaps, input.pendingGapCountByStream.get(input.stream) ?? 0),
     ...(permanentGaps > 0 ? { permanent_detail_gaps: permanentGaps } : {}),
   };
   const manifestStream = input.manifestByStream.get(input.stream);
@@ -4470,9 +4484,11 @@ export function projectCollectionReport(input: {
     manifestStreams: input.manifestStreams,
     pendingDetailGaps: input.pendingDetailGaps ?? [],
     pendingDetailGapsReadLimit: input.pendingDetailGapsReadLimit ?? null,
+    // Only a positive count enters the map (a present key means "pending"); absence is an exact zero.
     exactPendingGapCountByStream: input.openGapCounts
-      ? new Map([...input.openGapCounts].map(([stream, counts]) => [stream, counts.pending]))
+      ? new Map([...input.openGapCounts].filter(([, counts]) => counts.pending > 0).map(([stream, counts]) => [stream, counts.pending]))
       : null,
+    pendingGapCountUnavailable: input.openGapCounts === null,
     refresh: buildRefreshEvidence(input.refreshPolicy),
     requiredCoverageEvidenceAuthoritative:
       input.requiredCoverageEvidenceAuthoritative ??
@@ -4491,7 +4507,8 @@ export function projectCollectionReport(input: {
     const evidence = input.terminalGapEvidence?.get(entry.stream);
     // One exact count when the count query ran; otherwise the bounded rows, flagged as a floor where they stopped.
     const exact = input.openGapCounts ? input.openGapCounts.get(entry.stream) ?? null : undefined;
-    const setAside = exact !== undefined ? exact?.setAside ?? 0 : evidence?.setAside ?? 0;
+    const countUnavailable = input.openGapCounts === null;
+    const setAside = exact !== undefined ? exact?.setAside ?? 0 : countUnavailable ? 0 : evidence?.setAside ?? 0;
     const withRetry =
       entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
         ? { ...entry, detail_gap_retry: "exhausted" as const }
@@ -4503,7 +4520,7 @@ export function projectCollectionReport(input: {
     const permanentReasons = exact !== undefined
       ? exact?.permanentReasons ?? []
       : mergeReasonBuckets(evidence?.permanentReasons ?? [], permanentReasonBuckets(pending?.permanent ?? []));
-    const permanentIsFloor = exact === undefined && ((terminalPermanent > 0 && evidence?.capped === true) || (pendingPermanent > 0 && pendingReadHitLimit));
+    const permanentIsFloor = exact === undefined && (countUnavailable || (terminalPermanent > 0 && evidence?.capped === true) || (pendingPermanent > 0 && pendingReadHitLimit));
     return {
       ...withRetry,
       ...(setAside > 0 ? { set_aside_items: setAside } : {}),

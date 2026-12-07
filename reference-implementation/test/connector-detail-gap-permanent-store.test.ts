@@ -142,6 +142,9 @@ const BACKENDS: readonly Backend[] = POSTGRES_URL ? [sqliteBackend, postgresBack
 
 interface SeedInput {
   readonly connectorInstanceId?: string;
+  readonly grantId?: string;
+  readonly locatorKind?: string;
+  readonly stream?: string;
   readonly now?: string;
   readonly reason: string;
   readonly recordKey: string;
@@ -152,13 +155,13 @@ function seed(ctx: BackendContext, input: SeedInput) {
   return ctx.store.upsertPendingGap({
     connectorId: ctx.connectorId,
     connectorInstanceId: input.connectorInstanceId ?? "cin_perm_store_main",
-    detailLocator: { item: input.recordKey, kind: "test.item" },
-    grantId: "grant_1",
+    detailLocator: { item: input.recordKey, kind: input.locatorKind ?? "test.item" },
+    grantId: input.grantId ?? "grant_1",
     now: input.now ?? NOW,
     reason: input.reason,
     recordKey: input.recordKey,
     ...(input.retryable === undefined ? {} : { retryable: input.retryable }),
-    stream: "messages",
+    stream: input.stream ?? "messages",
   });
 }
 
@@ -179,6 +182,22 @@ function ids(gaps: readonly { gap_id: string }[]): string[] {
 }
 
 for (const backend of BACKENDS) {
+  test(`[${backend.name}] the count counts logical items once across grants, and leaves out collector-runner gaps`, async () => {
+    await backend.run(async (ctx) => {
+      // The same item under two grants is one item; a different item is another.
+      await seed(ctx, { grantId: "grant_1", reason: "temporary_unavailable", recordKey: "same", retryable: true });
+      await seed(ctx, { grantId: "grant_2", reason: "temporary_unavailable", recordKey: "same", retryable: true });
+      await seed(ctx, { grantId: "grant_2", reason: "temporary_unavailable", recordKey: "other", retryable: true });
+      // Collector-runner conditions are not a data kind: by stream prefix, or by the locator's discriminator.
+      await seed(ctx, { reason: "temporary_unavailable", recordKey: "r1", retryable: true, stream: "local-collector/outbox" });
+      await seed(ctx, { reason: "temporary_unavailable", recordKey: "r2", retryable: true, stream: "local_collector/outbox" });
+      await seed(ctx, { locatorKind: "local_collector_gap", reason: "temporary_unavailable", recordKey: "r3", retryable: true, stream: "demo" });
+      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(["cin_perm_store_main"]);
+      const rows = read.get("cin_perm_store_main") ?? [];
+      assert.deepEqual(rows.map((row) => `${row.stream}:${row.count}`), ["messages:2"]);
+    });
+  });
+
   test(`[${backend.name}] one GROUP BY counts a connection's open gaps exactly, by status, reason and retryable flag`, async () => {
     await backend.run(async (ctx) => {
       for (const key of ["a", "b", "c"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key, retryable: true });

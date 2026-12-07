@@ -16,7 +16,8 @@ export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|
   const missing=Boolean(report && ["retryable_gap","terminal_gap","gaps","partial"].includes(report.coverage_condition)) || Boolean(source.last_run?.known_gaps?.some(gap=>typeof gap === "object" && gap !== null && "stream" in gap && gap.stream===kind));
   // A row says what is held, never what is missing: a gap is worded once, on the page's main line or in its Details.
   const line=knownCount === null ? "Nothing yet" : knownCount>0 ? recordCountLabel(knownCount) : "None";
-  return {count:knownCount,line,missing};
+  // `held` is the measured held count alone: a receipt's tally of what one attempt copied is never a share's denominator.
+  return {count:knownCount,held:count,copied,line,missing};
 }
 
 /** One closing line for the kinds that hold nothing, so they do not each take a row. Null when none are empty. */

@@ -646,6 +646,27 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
   return null;
 }
 
+/**
+ * A newest sync that finished, with some items still missing but too few for the main line, and nothing the person
+ * can do about them: no run failed, no sign-in or wait is asked for, no older-items retry is offered. Its line says
+ * only when it last synced; the items are in Details once.
+ */
+function smallUnattendedBacklog(source: RefConnectorSummary, name: string): boolean {
+  if (!newestSyncFinished(source) || allGapKinds(source).length === 0) return false;
+  const { whole, share } = mainLineKinds(source);
+  if (whole.length > 0 || share.length > 0) return false;
+  if ((source.collection_report ?? []).some(entry => entry.detail_gap_retry === "exhausted")) return false;
+  if (source.rendered_verdict?.required_actions.some(item => item.audience === "owner")) return false;
+  const cause = partialCause(source, name);
+  return !(cause?.needsPerson || cause?.slowDown || cause?.unavailable);
+}
+
+function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
+  const synced = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const text = synced ? `Last synced ${synced}.` : "Synced.";
+  return { row: 20, words: text, tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
+}
+
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
   const projection = projectSourceActionability(source);
@@ -706,6 +727,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (automaticRetry(source)) {
     // The partial sync's recognized cause, when it has one, is the answer; a gap-less retry is the generic one.
+    if (!gap && smallUnattendedBacklog(source, name)) return lastSyncedStatus(source, options);
     return gap ?? retryingStatus(source, options, name);
   }
   if (resolver === "system_degraded" && source.rendered_verdict?.pill.label === "Needs refresh") {
@@ -724,6 +746,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     // A recognized partial cause (for example a slow-down) outranks the generic degraded words and their filled retry.
     if (gap && partialCause(source, name)) {
       return gap;
+    }
+    const degradedLabel = source.rendered_verdict?.pill.label;
+    if ((degradedLabel === "Missing optional data" || degradedLabel === "Some records stuck") && !gap && smallUnattendedBacklog(source, name)) {
+      return lastSyncedStatus(source, options);
     }
     let base = unknownSyncStop(name);
     const unexplained = label !== "Missing optional data" && label !== "Some records stuck";

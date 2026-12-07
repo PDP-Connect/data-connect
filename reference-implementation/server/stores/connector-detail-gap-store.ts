@@ -1674,7 +1674,9 @@ export function createSqliteConnectorDetailGapStore() {
     },
 
     // Exact count of a connection's open gaps (pending and terminal) by stream, status, reason and
-    // retryable flag. One GROUP BY per bind chunk, led by connector_instance_id (the identity index).
+    // retryable flag. Counts logical items: one row per (connection, stream, record key or locator) across grants
+    // and parent streams, and never the collector-runner gaps (local-collector streams or locator kind
+    // local_collector_gap) that ref-control keeps out of the data streams.
     countOpenGapsByStreamForConnectorInstanceIds(
       connectorInstanceIds: readonly (string | null | undefined)[]
     ): Promise<Map<string, OpenGapCountRow[]>> {
@@ -1683,8 +1685,18 @@ export function createSqliteConnectorDetailGapStore() {
       for (const chunk of chunked(ids, SQLITE_BATCH_INSTANCE_ID_CHUNK_SIZE)) {
         const placeholders = chunk.map(() => "?").join(", ");
         for (const row of iterateDynamicSqlAcknowledged<OpenGapCountSqlRow>(
-          `SELECT connector_instance_id, stream, status, reason, retryable, COUNT(*) AS gap_count FROM connector_detail_gaps
-           WHERE connector_instance_id IN (${placeholders}) AND status IN ('pending', 'terminal')
+          `SELECT connector_instance_id, stream, status, reason, retryable, COUNT(*) AS gap_count FROM (
+             SELECT connector_instance_id, stream, status, reason, retryable,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY connector_instance_id, stream,
+                        CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END
+                      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, gap_id
+                    ) AS item_rank
+             FROM connector_detail_gaps
+             WHERE connector_instance_id IN (${placeholders}) AND status IN ('pending', 'terminal')
+               AND substr(stream, 1, 16) NOT IN ('local-collector/', 'local_collector/')
+               AND ifnull(CASE WHEN json_valid(detail_locator_json) THEN json_extract(detail_locator_json, '$.kind') END, '') <> 'local_collector_gap'
+           ) WHERE item_rank = 1
            GROUP BY connector_instance_id, stream, status, reason, retryable`,
           chunk
         )) {
@@ -2470,8 +2482,18 @@ export function createPostgresConnectorDetailGapStore() {
         return result;
       }
       const query = await postgresQuery<OpenGapCountSqlRow>(
-        `SELECT connector_instance_id, stream, status, reason, retryable, COUNT(*) AS gap_count FROM connector_detail_gaps
-         WHERE connector_instance_id = ANY($1::text[]) AND status IN ('pending', 'terminal')
+        `SELECT connector_instance_id, stream, status, reason, retryable, COUNT(*) AS gap_count FROM (
+           SELECT connector_instance_id, stream, status, reason, retryable,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY connector_instance_id, stream,
+                      CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END
+                    ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, gap_id
+                  ) AS item_rank
+           FROM connector_detail_gaps
+           WHERE connector_instance_id = ANY($1::text[]) AND status IN ('pending', 'terminal')
+             AND left(stream, 16) NOT IN ('local-collector/', 'local_collector/')
+             AND COALESCE(detail_locator_json->>'kind', '') <> 'local_collector_gap'
+         ) AS open_items WHERE item_rank = 1
          GROUP BY connector_instance_id, stream, status, reason, retryable`,
         [ids]
       );

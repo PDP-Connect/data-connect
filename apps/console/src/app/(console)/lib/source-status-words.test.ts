@@ -1334,7 +1334,7 @@ function gmailCase(tried: boolean, bodiesSince = "2026-09-05T08:00:00.000Z"): Re
     gapEntry("message_bodies", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(bodiesSince, tried)] }),
   ], GMAIL_COUNTS);
 }
-const detailAt = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail", zone: number | string = 0, now = NOW) => gapDetailSentences(value, { now, serviceName: name, streams: shippedStreams(manifest), zone });
+const detailAt = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail", zone: number | string = 0, now = NOW, said?: ReadonlySet<string>) => gapDetailSentences(value, { now, serviceName: name, streams: shippedStreams(manifest), zone, ...(said ? { said } : {}) });
 const detailWords = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail") => detailAt(value, name, manifest);
 
 test("Gmail with 3 attachments lost and 2 items waiting says only when it last synced, and the rest sits in Details", () => {
@@ -1372,7 +1372,7 @@ test("the 30-day line is crossed only after 30 days, and 'still tries' needs a t
   assert.deepEqual(detailWords(stale("2026-10-25T12:00:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message is still being tried."], "exactly 30 days is not more than 30");
   assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25 Oct. DataConnect still tries now and then."]);
   assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z")), ["1 message has not copied since 1 Sept."], "no try in 30 days: no promise");
-  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message has not copied since 1 Sept."], "a try with no time: no promise");
+  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message was not copied on 1 Sept."], "a try with no time is unknown evidence: the neutral sentence, no promise");
 });
 
 test("a row with no try evidence is not called never tried or tried", () => {
@@ -1494,4 +1494,63 @@ test("a count noun is the declared singular label, else the display helper's sin
   const { stream } = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8"));
   assert.equal(countNoun("photos", 1, { serviceName: "Apple Photos", streams: [stream] }), "exported photo or video");
   assert.equal(countNoun("photos", 2, { serviceName: "Apple Photos", streams: [stream] }), "exported photos and videos");
+});
+
+test("waiting items are grouped by what is known of each before any word is chosen", () => {
+  const entry = (rows: ReturnType<typeof wait>[]) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: rows.length, waiting_items: rows })], { ...GMAIL_COUNTS, messages: 500_000 });
+  // One of two old items was tried lately: only that one carries "still tries"; the other says since when, without the promise.
+  assert.deepEqual(
+    detailWords(entry([wait("2026-09-01T00:00:00.000Z", true, "2026-11-20T00:00:00.000Z"), wait("2026-09-02T00:00:00.000Z", true, "2026-10-01T00:00:00.000Z")])),
+    ["1 message has not copied since 2 Sept.", "1 message has not copied since 1 Sept. DataConnect still tries now and then."]
+  );
+  // A try with no time, and a row with no evidence at all, are unknown: the neutral sentence, never "still being tried".
+  assert.deepEqual(detailWords(entry([wait("2026-11-17T09:12:00.000Z", true, null), wait("2026-11-17T10:00:00.000Z", null)])), ["2 messages were not copied on 17 Nov."]);
+  // An unreadable first-failure time is no day: no date is invented.
+  assert.deepEqual(detailWords(entry([wait("not a time", null), wait("2026-11-17T10:00:00.000Z", false)])), ["2 messages were not copied."]);
+  assert.ok(!detailWords(entry([wait("2026-11-10T00:00:00.000Z", true, null)])).some(sentence => /still being tried/.test(sentence)));
+});
+
+test("a kind said once on the main line is not repeated in Details, and is worded in Details when another status wins", () => {
+  // Gmail: 30 attachments held, 1 waiting. The main line says "1 of your 31 attachments is not copied yet."
+  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
+  const main = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
+  assert.match(main.words, /^1 of your 31 attachments is not copied yet\./);
+  assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17 Nov."], "the date is new; the count is not said again as a count alone");
+  const undated = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("not a time", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
+  assert.match(sourceAnswer(undated, { now: NOW, streams: shippedStreams("gmail") }).words, /^1 of your 31 attachments is not copied yet\./);
+  assert.deepEqual(detailWords(undated), [], "no reason, no date, no split: nothing new, so nothing repeated");
+  // Another status won the main line, so it never said the count: Details carries it, with its date.
+  assert.deepEqual(detailAt(value, "Gmail", "gmail", 0, NOW, new Set()), ["1 attachment was not copied on 17 Nov."]);
+  // Said on the main line, one item lost for a reason: the reason is new, so Details keeps it.
+  const lost = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: 1, permanent_reasons: [{ reason: "not_found", count: 1 }] })], { ...GMAIL_COUNTS, attachments: 30 });
+  assert.deepEqual(detailWords(lost), ["1 attachment could not be copied. Gmail no longer has it."]);
+  // The split between waiting and lost is new too.
+  const split = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, permanent_items: 1, permanent_reasons: [{ reason: null, count: 1 }], waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
+  assert.equal(detailWords(split).length, 2);
+});
+
+test("a small backlog the person cannot act on never says more than when it last synced, whichever status path it takes", () => {
+  const entries = [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 2, detail_gap_retry: "pending", waiting_items: [wait("2026-11-17T09:12:00.000Z", null), wait("2026-11-17T09:13:00.000Z", null)] })];
+  const retrying = { ...healthyState, resolver: "system_degraded" as const };
+  const arming = { schedule: { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-25T12:00:00.000Z" } as RefConnectorSummary["schedule"] };
+  for (const label of ["Missing optional data", "Some records stuck", "Missing data"] as const) {
+    const value = finishedSource("Gmail", entries, GMAIL_COUNTS, { rendered_verdict: verdict(label), owner_state: retrying, ...arming });
+    const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
+    assert.match(answer.words, /^Last synced /, label);
+    assert.equal(answer.needsYou, false, label);
+    assert.equal(answer.action, null, label);
+  }
+});
+
+test("a receipt's tally of one attempt is never a share's denominator", () => {
+  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, collected: 30 })], null, {
+    last_run: { ...succeededRun(), collection_facts: { streams: [{ stream: "attachments", collected: 30 }] } } as RefConnectorSummary["last_run"],
+  });
+  assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).words.includes("not copied yet"), false);
+  assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).words.startsWith("Not copied"), false);
+});
+
+test("an authored singular label is used even when the stream declares no display label", () => {
+  const stream = { name: "photos", singular_label: "exported photo" } as unknown as Parameters<typeof countNoun>[2]["streams"] extends readonly (infer T)[] | undefined ? T : never;
+  assert.equal(countNoun("photos", 1, { serviceName: "Apple Photos", streams: [stream] }), "exported photo");
 });
