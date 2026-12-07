@@ -88,3 +88,21 @@ test("blocked practice markup does not depend on the rendering browser", () => {
     else Reflect.deleteProperty(globalThis, "navigator")
   }
 })
+
+test("the Notifications devices scene distinguishes identical labels", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(WebPushSettings, {
+      plain: true,
+      practice: "devices",
+      deviceZone: "America/Chicago",
+      deviceNow: Date.parse("2026-12-06T16:00:00Z"),
+      config: { object: "web_push_config", enabled: true, public_key: "practice", unavailable_reason: null },
+      subscriptions: [],
+    })
+  )
+  const { document } = new JSDOM(html).window
+  const rows = [...document.querySelectorAll("li")].map((row) => row.textContent)
+  assert.equal(rows.length, 2)
+  assert.match(rows[0] ?? "", /DataConnect browser.*Added 3 Dec · last used today/u)
+  assert.match(rows[1] ?? "", /DataConnect browser.*Added 2 Dec · last used 5 Dec/u)
+})
