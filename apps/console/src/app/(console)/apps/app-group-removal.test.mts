@@ -210,3 +210,41 @@ test("a Codex registration that mixes a loopback and a public callback keeps the
   }
   assert.deepEqual(grouped.find((one) => one.verified)?.clientIds, [verifiedId]);
 });
+
+test("mixed or ambiguous registrations are each their own row: no first-host collisions, no joining pure-public or local groups, no group Remove all", () => {
+  const now = "2026-11-15T00:00:00Z";
+  const grant = (clientId: string, redirectUris: string[]) => ({
+    grant_id: `grant-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "codex" }, streams: [{ name: "sessions" }] },
+    storage_binding_json: { connector_id: "codex" },
+    trust_signal_json: null,
+    metadata_json: { client_name: "Codex", redirect_uris: redirectUris },
+  });
+  const local = (port: number, path: string) => `http://127.0.0.1:${port}${path}`;
+  const projected = projectAppAccess([
+    // Local-first mixed pair: same first host (127.0.0.1), distinct local paths and public hosts.
+    grant("cli_lf_a", [local(40001, "/cb/a"), "https://a.example/cb/a"]),
+    grant("cli_lf_b", [local(40002, "/cb/b"), "https://b.example/cb/b"]),
+    // Public-first mixed pair, one of them at the same public host as a pure-public registration.
+    grant("cli_pf_a", ["https://a.example/cb/a", local(40003, "/cb/a")]),
+    grant("cli_pf_b", ["https://b.example/cb/b", local(40004, "/cb/b")]),
+    grant("cli_pure_public_a1", ["https://a.example/cb/a"]),
+    grant("cli_pure_public_a2", ["https://a.example/cb/other"]),
+    // A pure qualified local group.
+    grant("cli_local_1", [local(40005, "/cb/a")]),
+    grant("cli_local_2", [local(40006, "/cb/a")]),
+  ], [], [], [], now);
+  const grouped = groupGrantAccessByApp(projected, Date.parse(now));
+  const groupOf = (id: string) => grouped.find((one) => one.clientIds.includes(id));
+  for (const id of ["cli_lf_a", "cli_lf_b", "cli_pf_a", "cli_pf_b"]) {
+    assert.deepEqual(groupOf(id)?.clientIds, [id], `${id}: its own row, so no group Remove all and no collision`);
+    assert.equal(groupOf(id)?.localSignIns, false, id);
+  }
+  assert.deepEqual(new Set(groupOf("cli_pure_public_a1")?.clientIds), new Set(["cli_pure_public_a1", "cli_pure_public_a2"]));
+  assert.deepEqual(new Set(groupOf("cli_local_1")?.clientIds), new Set(["cli_local_1", "cli_local_2"]));
+  assert.equal(groupOf("cli_local_1")?.localSignIns, true);
+});

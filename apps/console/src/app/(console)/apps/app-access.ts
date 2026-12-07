@@ -304,20 +304,22 @@ export function pendingApprovalAppName(clientName: string | null | undefined, fa
 /**
  * The key of the row a registration belongs to. One function decides it for every list of apps.
  * - Verified: the identity document, its https client id. Two documents at one address are two apps.
- * - Unverified with a name and a return host elsewhere: the name together with that host, so a number of
- *   registrations of one app are one row. The same name with another host is a different row, never merged.
+ * - Unverified with a name whose every redirect is a web address on one host elsewhere: the name together with that
+ *   host, so a number of registrations of one app are one row. The same name with another host is a different row, never merged.
  * - Unverified named loopback web returns: name plus registered callback path, ignoring the ephemeral port.
  * - Anything else: the registration's own client id.
  */
 function appRowKey(
-  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "returns_to_this_computer" | "return_host" | "loopback_return_path">,
+  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "returns_to_this_computer" | "return_host" | "return_host_from" | "loopback_return_path">,
   verified: boolean,
   name: string
 ): string {
   if (!verified && name && registration.returns_to_this_computer && registration.loopback_return_path) {
     return JSON.stringify(["local-sign-ins", name, registration.loopback_return_path]);
   }
-  if (!verified && name && !registration.returns_to_this_computer && registration.return_host) {
+  // Only redirects that all name one web host are evidence of where the sign-in goes. Mixed or ambiguous registrations
+  // (loopback beside public, several hosts, a custom scheme) are never merged: each is its own row.
+  if (!verified && name && !registration.returns_to_this_computer && registration.return_host && registration.return_host_from === "web_redirect") {
     return JSON.stringify(["unverified", name, canonicalHost(registration.return_host)]);
   }
   return JSON.stringify(["registration", registration.client_id]);
