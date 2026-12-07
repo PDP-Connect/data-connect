@@ -172,3 +172,48 @@ test("run tables: settled runs per source from a time, minus refusals before lau
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test("released pair: restore skips the bad latest Amazon digest and restores the signed fallback", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-restore-"));
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const older = released("amazon-0.2.17");
+    const latest = released("amazon-0.2.18");
+    const id = String(older.connector_key);
+    const target = (digit: string, version: string, isLatest: boolean): ConnectorCatalogEntry => ({
+      connector_id: id, connector_key: id, digest: `sha256:${digit.repeat(64)}`,
+      latest: isLatest, version,
+    });
+    const safe = target("1", String(older.version), false);
+    const skipped = target("2", String(latest.version), true);
+    const manifests = new Map([[safe.digest, older], [skipped.digest, latest]]);
+    const attempted: string[] = [];
+    const service = createConnectorInstallService({
+      ...installedConnectorManifestRegistration,
+      catalogLoader: async () => [skipped, safe],
+      dataDir: dir,
+      installArtifact: (root, selected) => {
+        attempted.push(selected.digest);
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify(manifests.get(selected.digest)));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      store: createFileConnectorInstallStore(dir),
+    });
+    await createDbAutoUpdateStateStore().mutate(id, (state) => ({
+      ...state, skipped: [{ at: "2026-12-07T00:00:00.000Z", cause: "stopped_sync", digest: skipped.digest, version: skipped.version ?? null }],
+    }));
+    const reported: string[] = [];
+    await service.reconcileMissingInstalls!([id], (result) => {
+      if (result.status === "installed") reported.push(result.digest);
+    });
+    assert.deepEqual(attempted, [safe.digest], "never stage the rolled-back digest");
+    assert.deepEqual(reported, [safe.digest], "report the actual fallback digest");
+    assert.equal((await getConnectorManifest(id))?.version, older.version);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

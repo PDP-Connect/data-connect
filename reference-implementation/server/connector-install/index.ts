@@ -1509,7 +1509,7 @@ export function createConnectorInstallService(options: {
       // The install itself is done. Without a history row an automatic update cannot be rolled back, so it is not offered.
     }
   };
-  /** Before any swap that replaces or adds a digest: a skipped digest is never installed again (restores of a missing install excepted). */
+  /** Before any swap that replaces or adds a digest: a skipped digest is never installed again. */
   const refuseSkippedDigest = async (connectorId: string, digest: string): Promise<void> => {
     let state: ConnectorAutoUpdateState;
     try {
@@ -1729,15 +1729,47 @@ export function createConnectorInstallService(options: {
       });
     }
   };
+  type RestoreTarget = { readonly restoreEntries: readonly ConnectorCatalogEntry[] };
+  const restoreEntry = async (connectorId: string, entries: readonly ConnectorCatalogEntry[]): Promise<ConnectorCatalogEntry> => {
+    // This runs inside the lifecycle lock. Unlike a manual install, an automatic
+    // restore cannot proceed without readable rollback history.
+    const state = await autoUpdateState.connector(connectorId);
+    const latest = connectorCatalogInstallTarget(entries, connectorId);
+    if (latest && !isSkippedDigest(state, latest.digest)) {
+      assertCatalogEntry(latest, connectorId, latest.digest);
+      return latest;
+    }
+    const candidates = entries.filter((entry) => entry.connector_id === connectorId && !isSkippedDigest(state, entry.digest));
+    const ranked = candidates.map((entry) => {
+      const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.exec(entry.version ?? "");
+      return { entry, version: match?.slice(1).map(Number) };
+    });
+    if (ranked.length === 0) throw new SkippedReleaseError();
+    if (ranked.some(({ version }) => !version || !version.every(Number.isSafeInteger))) {
+      throw new Error("Cannot order the verified connector release history for restore.");
+    }
+    const compare = (left: readonly number[], right: readonly number[]) =>
+      (right[0] ?? 0) - (left[0] ?? 0) ||
+      (right[1] ?? 0) - (left[1] ?? 0) ||
+      (right[2] ?? 0) - (left[2] ?? 0);
+    const ordered = ranked.flatMap(({ entry, version }) => version ? [{ entry, version }] : [])
+      .sort((a, b) => compare(a.version, b.version));
+    const [best] = ordered;
+    if (!best || ordered.some((other) => compare(best.version, other.version) === 0 && best.entry.digest !== other.entry.digest)) {
+      throw new Error("Verified connector restore target is ambiguous.");
+    }
+    assertCatalogEntry(best.entry, connectorId, best.entry.digest);
+    return best.entry;
+  };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
     stopSignal?: AbortSignal, plan?: UnattendedSwap
   ): Promise<ConnectorInstallRecord>;
   function installEntry(
-    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
+    connectorId: string, entry: RestoreTarget, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
-    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string } | RestoreTarget, onlyIfMissing = false,
     stopSignal?: AbortSignal, plan?: UnattendedSwap
   ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
@@ -1760,7 +1792,9 @@ export function createConnectorInstallService(options: {
             }
             const entry = "addDigest" in target
               ? await addInstallEntry(connectorId, target.addDigest, signal)
-              : target;
+              : "restoreEntries" in target
+                ? await restoreEntry(connectorId, target.restoreEntries)
+                : target;
             if (
               "addDigest" in target &&
               existing?.digest === entry.digest &&
@@ -1780,8 +1814,8 @@ export function createConnectorInstallService(options: {
               }
             }
             signal.throwIfAborted();
-            // A skipped digest is not installed again, by any path. A restore of a missing install is the one exception.
-            if (!(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
+            // Restore already checked the current rollback history while holding the lock.
+            if (!("restoreEntries" in target) && existing?.digest !== entry.digest) {
               await refuseSkippedDigest(connectorId, entry.digest);
             }
             const intent = plan && "digest" in target ? await startUnattendedSwap(connectorId, existing, target, plan) : null;
@@ -1868,8 +1902,8 @@ export function createConnectorInstallService(options: {
         const { digest } = entry;
         try {
           // biome-ignore lint/performance/noAwaitInLoops: Install under the shared one-install-at-a-time fence.
-          const record = await installEntry(connectorId, entry, true, signal);
-          if (record) report({ connectorId, digest, status: "installed" });
+          const record = await installEntry(connectorId, { restoreEntries: view.entries }, true, signal);
+          if (record) report({ connectorId, digest: record.digest, status: "installed" });
         } catch (error) {
           report({ connectorId, digest, error, status: "failed" });
         } finally {
