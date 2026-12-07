@@ -1223,7 +1223,8 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   last_used_at        TEXT,
   user_agent          TEXT,
   platform            TEXT,
-  device_label        TEXT
+  device_label        TEXT,
+  web_origin          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -6895,6 +6896,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
       .prepare(`UPDATE browser_surface_leases SET schedule_generation = ? WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`)
       .run(PRE_UPGRADE_SCHEDULE_GENERATION);
   }
+  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_mode", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_subject_id", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_source", "TEXT");
