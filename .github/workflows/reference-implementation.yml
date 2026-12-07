@@ -125,7 +125,7 @@ jobs:
           # which files the merge happened to touch. Path-filtering pushes would let
           # main go unjudged after any unrelated merge, which is the blind spot this
           # trigger exists to close.
-          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "merge_group" || "${FULL_CI}" == "true" ]]; then
+          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "merge_group" || "${FULL_CI:-}" == "true" ]]; then
             echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
             echo "Running full reference suite unconditionally."
             exit 0

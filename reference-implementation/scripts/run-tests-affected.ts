@@ -736,7 +736,7 @@ export function collectPrChangeSet(repoRoot: string, base: string): ChangeSet {
   if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("PR base is not a full SHA");
   const paths = (...filter: string[]) => execFileSync("git",
     ["diff", "--no-renames", "--name-only", "-z", ...filter, base, "HEAD", "--"],
-    { cwd: repoRoot, encoding: "utf8" }).split("\0").filter(isRiImpactPath);
+    { cwd: repoRoot, encoding: "utf8" }).split("\0").filter((path) => isRiImpactPath(path) || isConsoleRiInput(path));
   const deleted = paths("--diff-filter=D");
   const removed = new Set(deleted);
   return { added: paths("--diff-filter=A"), addedOrModified: paths().filter((path) => !removed.has(path)), deleted };

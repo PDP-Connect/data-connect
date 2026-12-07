@@ -20,8 +20,15 @@ export function isConsoleRiInput(path: string): boolean {
   return path.startsWith("apps/console/");
 }
 
+// Console sources that generate hosted-UI tokens. Other Console changes start no
+// reference run; in a PR that already runs it, they still select Console tests.
+const CONSOLE_TOKEN_INPUTS = new Set([
+  "apps/console/src/styles/ink-carbon.css",
+  "apps/console/src/styles/grammar-tokens.css",
+]);
+
 export function isRiImpactPath(path: string): boolean {
-  return path.startsWith("reference-implementation/") || forcesFullRi(path) || isConsoleRiInput(path);
+  return path.startsWith("reference-implementation/") || forcesFullRi(path) || CONSOLE_TOKEN_INPUTS.has(path);
 }
 
 export const CONSOLE_DEPENDENT_TESTS = [

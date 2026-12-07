@@ -17,7 +17,7 @@ const classify = workflow.jobs.classify.steps.find((step) => step.id === "change
 function selectedFor(path: string): string {
   const dir = mkdtempSync(join(tmpdir(), "reference-classify-"))
   try {
-    writeFileSync(join(dir, "changed"), `${path}\n`)
+    writeFileSync(join(dir, "changed"), `${path}\0`)
     writeFileSync(join(dir, "git"), `#!/bin/sh\ncat "${join(dir, "changed")}"\n`)
     chmodSync(join(dir, "git"), 0o755)
     const output = join(dir, "output")

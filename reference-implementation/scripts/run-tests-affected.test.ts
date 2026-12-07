@@ -81,7 +81,9 @@ test("CI classification and selection share exact outside impact paths", async (
   for (const path of ["docs/a.md", "apps/other/index.ts", "scripts/test-sandbox-old/file", "public/other.css"]) {
     assert.equal(isRiImpactPath(path), false, path);
   }
-  assert.equal(isRiImpactPath("apps/console/src/route.ts"), true);
+  assert.equal(isRiImpactPath("apps/console/src/route.ts"), false);
+  assert.equal(isRiImpactPath("apps/console/src/styles/ink-carbon.css"), true);
+  assert.equal(isRiImpactPath("apps/console/src/styles/grammar-tokens.css"), true);
   assert.equal(forcesFullRi("apps/console/src/route.ts"), false);
   assert.equal(isRiImpactPath("reference-implementation/server/index.ts"), true);
   const [root, ri] = await gitTree({
