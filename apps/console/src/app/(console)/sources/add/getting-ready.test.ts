@@ -7,6 +7,9 @@ import * as navigation from "next/navigation";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createRoot } from "react-dom/client";
+import { JSDOM } from "jsdom";
+import { amazon, notInstalled } from "./add-flow-fixtures.ts";
 import { bannedCopyProblems, visibleText } from "./banned-copy.ts";
 import { type GettingReadyDeps, getServiceReady, type ReadinessCheck } from "./getting-ready.ts";
 
@@ -16,7 +19,112 @@ mock.module("next/navigation", {
   namedExports: { ...navigation, useRouter: () => ({ refresh() {}, replace() {}, push() {} }) },
 });
 
+const installCalls: [string, string][] = [];
+const readinessCalls: string[] = [];
+let installOk = true;
+mock.module("./connector-install-actions.ts", {
+  namedExports: { installConnectorAction: async (id: string, digest: string) => {
+    installCalls.push([id, digest]);
+    return { ok: installOk };
+  } },
+});
+mock.module("./service-ready-actions.ts", {
+  namedExports: { serviceReadinessAction: async (key: string) => {
+    readinessCalls.push(key);
+    return { href: "/connect/browser-session/amazon", state: "ready" };
+  } },
+});
+
 const bodyModule = import("./getting-ready.tsx");
+
+async function mount(element: React.ReactNode, check: (container: HTMLElement) => Promise<void>) {
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = { self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await React.act(async () => root.render(createElement(React.StrictMode, null, element)));
+    await check(container);
+  } finally {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+}
+
+test("an uninstalled service does not install on mount, then installs once on Add", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  installOk = false;
+  try {
+    await mount(createElement(GettingReady, {
+      connectorKey: "amazon", install: { connectorId: "amazon", digest: "sha256:aaaa" }, name: "Amazon",
+    }), async (container) => {
+      assert.deepEqual(installCalls, [], "opening the page is not permission to install");
+      assert.deepEqual(readinessCalls, []);
+      const buttons = Array.from(container.querySelectorAll("button"));
+      assert.deepEqual(buttons.map((button) => button.textContent), ["Add Amazon"]);
+      await React.act(async () => buttons[0]?.click());
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
+      assert.match(container.textContent ?? "", /Couldn't install support for Amazon\./);
+      assert.equal(container.querySelector("button")?.textContent, "Try again");
+      installOk = true;
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.equal(installCalls.length, 1, "retry finds the service ready without another install");
+      assert.deepEqual(readinessCalls, ["amazon"]);
+    });
+  } finally {
+    installOk = true;
+  }
+});
+
+test("an already installed service checks readiness on mount without installing", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  await mount(createElement(GettingReady, { connectorKey: "amazon", install: null, name: "Amazon" }), async (container) => {
+    assert.deepEqual(installCalls, []);
+    assert.deepEqual(readinessCalls, ["amazon"]);
+    assert.doesNotMatch(container.textContent ?? "", /Add Amazon/);
+  });
+});
+
+test("opening the actual add route for an uninstalled service does not install, even after mount", async (t) => {
+  const entry = { ...amazon, registrationStatus: undefined };
+  t.mock.module("../../components/recordroom-shell-with-palette.tsx", {
+    namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },
+  });
+  t.mock.module("./add-source-list.tsx", { namedExports: { AddSourceLoadFailed: () => null } });
+  t.mock.module("./program-connect.tsx", { namedExports: { ProgramConnect: () => null } });
+  t.mock.module("./add-source-catalog-read.ts", {
+    namedExports: {
+      findCatalogEntry: () => entry,
+      readAddSourceCatalog: async () => ({
+        catalog: [entry], catalogTransientlyUnavailable: false, lifecycleFor: () => notInstalled("amazon"),
+      }),
+    },
+  });
+  const { default: ConnectServicePage } = await import("../../data-sources/add/[connector]/page.tsx");
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  const page = await ConnectServicePage({ params: Promise.resolve({ connector: "amazon" }) });
+  const html = renderToStaticMarkup(page);
+  assert.deepEqual(installCalls, []);
+  await mount(page, async (container) => {
+    assert.deepEqual(installCalls, [], "the page + mounted control must not install");
+    assert.deepEqual(readinessCalls, []);
+    assert.equal(container.querySelector("button")?.textContent, "Add Amazon");
+    assert.match(html, />Add Amazon<\/button>/);
+  });
+});
 
 /** A clock the test moves by hand, so no test waits in real time. */
 function fakeClock() {
@@ -40,7 +148,7 @@ function deps(overrides: Partial<GettingReadyDeps> & Pick<GettingReadyDeps, "che
   };
 }
 
-// Design "Getting ready": "When ready, the form appears on the same page without a click."
+// Once the person starts installation, continue to the form when the service is ready.
 test("getting ready: installs once, then opens the form when the server reports ready", async () => {
   let installs = 0;
   let checks = 0;
