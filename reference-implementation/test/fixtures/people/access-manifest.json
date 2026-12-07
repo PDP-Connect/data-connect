@@ -2702,6 +2702,14 @@
 			"readAuthority": "function",
 			"adminGate": "session"
 		},
+		"RS POST /v1/owner/reachability/setups/abandon": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
 		"RS POST /v1/owner/reachability/setups/adopt": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -4104,6 +4112,13 @@
 			"reason": "Reconciles connector manifests for the install; no person's data.",
 			"kind": "install_maintenance"
 		},
+		"job handle postgresRelationKeyIndexMaintenanceDone": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Reconciles relationship-key indexes declared by installed manifests; no actor or person scope is selected.",
+			"kind": "install_maintenance"
+		},
 		"job handle postgresRunHistoryIndexMaintenanceDone": {
 			"class": "public",
 			"evidence": "read",
@@ -4294,6 +4309,13 @@
 			"reason": "Delivery is keyed by subscription and goes to the callback its maker chose; listing and disabling are the server entries (P8 test).",
 			"kind": "webhook"
 		},
+		"job timer server/index.ts#relationKeyIndexManifestTimer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Checks whether the declared relationship-key index set changed; no person is selected.",
+			"kind": "install_maintenance"
+		},
 		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
 			"class": "person",
 			"evidence": "test",
@@ -4306,6 +4328,13 @@
 			"evidence": "read",
 			"result": "not_applicable",
 			"reason": "Database maintenance window; no person's data.",
+			"kind": "install_maintenance"
+		},
+		"job interval server/postgres-relation-key-indexes.ts#retry": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Retries a cancellation signal for an outstanding maintenance statement, not a person's request.",
 			"kind": "install_maintenance"
 		},
 		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {

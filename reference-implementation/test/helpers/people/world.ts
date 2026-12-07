@@ -553,6 +553,7 @@ async function seedPerson(
 			Accept: "application/json",
 			"Content-Type": "application/json",
 			Cookie: sessionCookie,
+			Origin: "http://console.people.invalid",
 		},
 		method: "POST",
 	});
