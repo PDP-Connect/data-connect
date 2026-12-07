@@ -30,12 +30,17 @@ export interface PermanentReasonBucket {
 
 interface GapRowLike {
   readonly attempt_count?: unknown;
+  readonly connector_instance_id?: unknown;
   readonly created_at?: unknown;
+  readonly detail_locator?: unknown;
+  readonly gap_id?: unknown;
   readonly last_attempt_at?: unknown;
   readonly reason?: unknown;
+  readonly record_key?: unknown;
   readonly retryable?: unknown;
   readonly status?: unknown;
   readonly stream?: unknown;
+  readonly updated_at?: unknown;
 }
 
 export interface StreamGapDetails {
@@ -57,6 +62,39 @@ function isoOf(value: unknown): string | null {
 /** A terminal row that is set aside (`quarantined`) or lost at the source (`retryable = false`). */
 export function isPermanentTerminalRow(row: GapRowLike): boolean {
   return row.status === "terminal" && (row.reason === QUARANTINED_GAP_REASON || row.retryable === false);
+}
+
+/** The collector-runner conditions the store count keeps out of the data streams: a local-collector pseudo-stream, or a `local_collector_gap` locator. */
+function isRunnerGapRow(row: GapRowLike): boolean {
+  const stream = typeof row.stream === "string" ? row.stream : "";
+  if (stream.startsWith("local-collector/") || stream.startsWith("local_collector/")) return true;
+  const locator = row.detail_locator;
+  return Boolean(locator && typeof locator === "object" && !Array.isArray(locator) && (locator as { kind?: unknown }).kind === "local_collector_gap");
+}
+
+/**
+ * The store's identity for one open item, mirroring `countOpenGapsByStreamForConnectorInstanceIds`: the record
+ * key when the row holds one, else its locator. Rows with neither share one identity, as the SQL `loc:` group does.
+ */
+function gapItemIdentity(row: GapRowLike): string {
+  const recordKey = typeof row.record_key === "string" ? row.record_key : "";
+  if (recordKey !== "") return `key:${recordKey}`;
+  const locator = row.detail_locator;
+  return `loc:${locator === null || locator === undefined ? "" : JSON.stringify(locator)}`;
+}
+
+/** The store's ranking for one item's rows (`item_rank`): pending first, `updated_at` descending, `gap_id` ascending. True when `candidate` outranks `held`. */
+function outranksGapRow(candidate: GapRowLike, held: GapRowLike): boolean {
+  const rank = (row: GapRowLike) => ({
+    status: row.status === "pending" ? 0 : 1,
+    updated: typeof row.updated_at === "string" ? row.updated_at : "",
+    gapId: typeof row.gap_id === "string" ? row.gap_id : "",
+  });
+  const a = rank(candidate);
+  const b = rank(held);
+  if (a.status !== b.status) return a.status < b.status;
+  if (a.updated !== b.updated) return a.updated > b.updated;
+  return a.gapId < b.gapId;
 }
 
 /** One bucket per recorded reason, plus one (`reason: null`) for rows with none worded. Nothing is dropped when reasons mix. */
@@ -83,15 +121,31 @@ function tryEvidence(row: GapRowLike): boolean | null {
   return row.attempt_count === 0 ? false : null;
 }
 
-/** Permanent rows and still-waiting items per stream from the pending rows already read, oldest first. */
+/**
+ * Permanent rows and still-waiting items per stream from the pending rows already read, oldest first. The rows
+ * carry the exact count's de-duplication and exclusions: one row per (connection, stream, record key or locator),
+ * the store's ranking keeping the best, and the collector-runner conditions left out. One item seen through two
+ * grants is one waiting item, so the page's dates never count it twice.
+ */
 export function pendingGapDetailsByStream(pending: readonly GapRowLike[]): Map<string, StreamGapDetails> {
   const result = new Map<string, StreamGapDetails>();
+  const kept = new Map<string, GapRowLike>();
   for (const row of pending) {
     if (!row || typeof row !== "object" || row.status !== "pending" || typeof row.stream !== "string" || !row.stream) {
       continue;
     }
-    const details = result.get(row.stream) ?? { permanent: [], waiting: [] };
-    result.set(row.stream, details);
+    if (isRunnerGapRow(row)) {
+      continue;
+    }
+    const partition = `${typeof row.connector_instance_id === "string" ? row.connector_instance_id : ""}\u0000${row.stream}\u0000${gapItemIdentity(row)}`;
+    const held = kept.get(partition);
+    if (!held || outranksGapRow(row, held)) {
+      kept.set(partition, row);
+    }
+  }
+  for (const row of kept.values()) {
+    const details = result.get(row.stream as string) ?? { permanent: [], waiting: [] };
+    result.set(row.stream as string, details);
     if (row.retryable === false) {
       details.permanent.push(row);
       continue;

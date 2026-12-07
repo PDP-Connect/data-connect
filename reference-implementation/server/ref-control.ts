@@ -705,6 +705,8 @@ export interface PendingDetailGapSummary {
    * runner condition (`kind: "local_collector_gap"`) from a real stream gap.
    */
   readonly detail_locator?: unknown;
+  /** `connector_detail_gaps.gap_id`. Read by the waiting-items ranking, which keeps one row per item. */
+  readonly gap_id?: unknown;
   readonly last_attempt_at?: unknown;
   /**
    * Durable `connector_detail_gaps.last_error_json`, as parsed by `rowToGap`.
@@ -715,6 +717,8 @@ export interface PendingDetailGapSummary {
   readonly last_error?: unknown;
   readonly next_attempt_after?: unknown;
   readonly reason?: unknown;
+  /** `connector_detail_gaps.record_key`. With `connector_instance_id` and `detail_locator`, the waiting-items de-duplication identity the store's exact count ranks by. */
+  readonly record_key?: unknown;
   /** `false` = permanent source loss; excluded from every recovery-derived field. */
   readonly retryable?: unknown;
   readonly source?: unknown;
@@ -3768,8 +3772,9 @@ export interface CollectionReportEntry {
   /** True when a bounded read produced `permanent_items`, so it is a floor, not a count. */
   readonly permanent_items_is_floor?: boolean;
   /**
-   * Open retryable items, one per gap row read, oldest first, with when each first failed and the try
-   * evidence its row holds. The owner's day is cut by the reader. Rows read are bounded, so this can understate.
+   * Open retryable items, one per open item read (the exact count's de-duplication and exclusions), oldest
+   * first, with when each first failed and the try evidence its row holds. The owner's day is cut by the
+   * reader. Rows read are bounded, so this can understate.
    */
   readonly waiting_items?: readonly WaitingItem[];
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */

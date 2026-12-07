@@ -18,7 +18,20 @@ test("a kind without records always has a line, with and without a last-sync gap
 test("the latest sync's receipt prevents a false empty kind even without a current report",()=>{
  const model=agreementPractice("zero-summary-positive-tally");assert.ok(model);
  const source={...model.source,collection_report:[],stream_records:[{stream:"profile",record_count:0,retained_record_count:0,count_state:"known_zero" as const,last_updated:null}],last_run:{...model.source.last_run,run_id:"practice-sync",status:"succeeded",event_count:0,failure_reason:null,first_at:"2026-11-25T12:00:00Z",last_at:"2026-11-25T12:00:00Z",started_at:"2026-11-25T12:00:00Z",finished_at:"2026-11-25T12:00:00Z",collection_facts:{streams:[{stream:"profile",collected:1}]}}};
- assert.equal(sourceKindLine(source,"profile").line,"1 record");
+ const kind=sourceKindLine(source,"profile");
+ assert.equal(kind.line,"None","the line says the measured held count, never one sync's tally");
+ assert.equal(kindPlacement(kind),"row","the receipt still keeps the kind off the empty line");
+});
+
+test("the What-is-here line says the held count alone: a receipt's tally is never shown as a number",()=>{
+ const model=agreementPractice("maintainer-failure");assert.ok(model);
+ const base={...model.source,collection_report:[],last_run:{...model.source.last_run,collection_facts:{streams:[{stream:"profile",collected:5}]}}} as unknown as Parameters<typeof sourceKindLine>[0];
+ const unknown=sourceKindLine({...base,stream_records:[]},"profile");
+ assert.equal(unknown.held,null);
+ assert.equal(unknown.line,"Nothing yet","with no held count the line says no number");
+ const zero=sourceKindLine({...base,stream_records:[{stream:"profile",record_count:0,retained_record_count:0,count_state:"known_zero" as const,last_updated:null}]},"profile");
+ assert.equal(zero.held,0);
+ assert.equal(zero.line,"None","a measured zero is the held count");
 });
 
 test("a kind that did not come still says only what is held; the cause is on the main line",()=>{

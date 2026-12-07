@@ -1380,6 +1380,13 @@ test("a row with no try evidence is not called never tried or tried", () => {
   assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17 Nov."]);
 });
 
+test("an attempt time in the future is not a recent try, with at most five minutes of clock skew", () => {
+  // NOW is 2026-11-24T12:00Z.
+  const triedAt = (at: string) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", true, at)] })], GMAIL_COUNTS);
+  assert.deepEqual(detailWords(triedAt("2026-11-24T12:03:00.000Z")), ["1 message is still being tried."], "three minutes ahead is clock skew, and the try still counts as recent");
+  assert.deepEqual(detailWords(triedAt("2026-11-24T13:00:00.000Z")), ["1 message has not copied since 17 Nov."], "an hour ahead is not a recent try");
+});
+
 test("never-tried items are one sentence per kind: one day, several days, or no dates when the rows read do not cover the count", () => {
   const kind = (rows: ReturnType<typeof wait>[], pending = rows.length, extra: Entry = {}) =>
     finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
@@ -1389,6 +1396,11 @@ test("never-tried items are one sentence per kind: one day, several days, or no 
   assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10 Nov and 16 Nov."], "no list of days, only the range");
   assert.deepEqual(detailWords(kind(week, 51)), ["51 messages were not copied."], "the rows read cannot see the whole range, so no dates are given");
   assert.deepEqual(detailWords(kind(week, 51, { pending_detail_gaps_is_floor: true })), [], "a count that is only a floor is not said");
+});
+
+test("rows that do not match the exact count say the count and give no dates", () => {
+  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-10-31T09:00:00.000Z", false), wait("2026-11-01T09:00:00.000Z", false)] })], GMAIL_COUNTS);
+  assert.deepEqual(detailWords(value), ["1 attachment was not copied."], "one attachment seen through two grants is one item: the exact count, and no dates that would double it");
 });
 
 test("waiting days are the owner's days, not UTC days", () => {

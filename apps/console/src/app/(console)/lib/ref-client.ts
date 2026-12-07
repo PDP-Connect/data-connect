@@ -622,7 +622,7 @@ export interface RefCollectionReportEntry {
   /** True when `permanent_items` came from a bounded read: it is a floor, not a count. */
   permanent_items_is_floor?: boolean;
   /**
-   * Open retryable items, one per gap row read, oldest first: when each first failed and the try evidence its
+   * Open retryable items, one per open item read, oldest first: when each first failed and the try evidence its
    * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
    */
   waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];

@@ -15,6 +15,8 @@ export const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial
 const REAL_SHARE = 0.01;
 /** A try that still has not worked after this long is "not copied since", not "being tried". */
 const STALE_DAYS = 30;
+/** A clock that runs at most five minutes fast is skew, not a future try. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 
 type Words = { readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
 const DAY_MS = 86_400_000;
@@ -142,7 +144,7 @@ export function gapDetailSentences(
   const thisYear = personDay(words.now.getTime(), words.zone).slice(0, 4);
   const date = (at: string) => personDate(at, words.zone, personDay(at, words.zone).slice(0, 4) !== thisYear);
   const now = words.now.getTime();
-  const recent = (at: string | null | undefined) => isTime(at) && now - Date.parse(at) <= STALE_DAYS * DAY_MS;
+  const recent = (at: string | null | undefined) => isTime(at) && now - Date.parse(at) >= -CLOCK_SKEW_MS && now - Date.parse(at) <= STALE_DAYS * DAY_MS;
   for (const entry of entries) {
     const noun = (count: number) => countNoun(entry.stream, count, words);
     const lines: Said[] = [];
@@ -160,8 +162,8 @@ export function gapDetailSentences(
     const staleLines: Said[] = [];
     if (waiting > 0 && entry.pending_detail_gaps_is_floor !== true) {
       const rows = entry.waiting_items ?? [];
-      if (rows.length < waiting) {
-        // The rows read do not cover every waiting item, so they cannot say how many were tried or on which days.
+      if (rows.length !== waiting) {
+        // The rows read do not match the exact count, so they cannot say how many were tried or on which days.
         neutralLines.push({ at: "", line: { adds: false, text: `${n(waiting)} ${noun(waiting)} ${waiting === 1 ? "was" : "were"} not copied.` } });
       } else {
         const unknownEvidence: string[] = [];

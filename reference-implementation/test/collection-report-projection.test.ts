@@ -2658,9 +2658,9 @@ test("a Gmail source reports permanent items by reason and each waiting item wit
     manifestStreams: (gmail.manifest as { streams: never[] }).streams,
     pendingDetailGaps: [
       { stream: "message_bodies", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-09-05 08:00:00" },
-      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 2, last_attempt_at: "2026-11-20T00:00:00.000Z", created_at: "2026-11-17T21:00:00.000Z" },
-      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T09:12:00.000Z" },
-      { stream: "messages", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-18T09:12:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 2, last_attempt_at: "2026-11-20T00:00:00.000Z", created_at: "2026-11-17T21:00:00.000Z", record_key: "msg-b" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T09:12:00.000Z", record_key: "msg-a" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-18T09:12:00.000Z", record_key: "msg-c" },
       { stream: "labels", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
     ],
     refreshPolicy: SCHEDULABLE_REFRESH,
@@ -2680,6 +2680,34 @@ test("a Gmail source reports permanent items by reason and each waiting item wit
   assert.equal(entryFor(entries, "labels").permanent_items, 1, "a pending row that can never be retried is a permanent item");
   assert.deepEqual(entryFor(entries, "labels").permanent_reasons, [{ reason: "not_found", count: 1 }]);
   assert.equal(entryFor(entries, "labels").waiting_items, undefined);
+});
+
+// The exact count ranks one row per (connection, stream, record key or locator) across grants; the waiting rows
+// the report attaches must carry the same de-duplication and exclusions, or one item seen through two grants
+// reads as two on the page's dates sentence.
+test("waiting items keep one row per item across grants, and leave out runner conditions", () => {
+  const gmail = readShippedManifests().find((entry) => entry.file === "gmail.json");
+  assert.ok(gmail, "gmail is a shipped manifest");
+  const entries = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: (gmail.manifest as { streams: never[] }).streams,
+    openGapCounts: new Map([["attachments", { pending: 1, permanentItems: 0, permanentReasons: [], setAside: 0 }]]),
+    pendingDetailGaps: [
+      { stream: "attachments", status: "pending", reason: "temporary_unavailable", retryable: true, attempt_count: 0, connector_instance_id: "cin_shared", record_key: "att-1", created_at: "2026-10-31T09:00:00.000Z", updated_at: "2026-11-01T09:00:00.000Z", gap_id: "gap_a" },
+      { stream: "attachments", status: "pending", reason: "temporary_unavailable", retryable: true, attempt_count: 0, connector_instance_id: "cin_shared", record_key: "att-1", created_at: "2026-11-01T09:00:00.000Z", updated_at: "2026-11-02T09:00:00.000Z", gap_id: "gap_b" },
+      { stream: "attachments", status: "pending", detail_locator: { kind: "local_collector_gap", reason: "connector_child_failure" }, connector_instance_id: "cin_shared", record_key: "runner-1", created_at: "2026-11-01T10:00:00.000Z", updated_at: "2026-11-01T10:00:00.000Z", gap_id: "gap_c" },
+    ],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  });
+  const attachments = entryFor(entries, "attachments");
+  assert.equal(attachments.pending_detail_gaps, 1, "the exact count already keeps one row per item");
+  assert.deepEqual(
+    attachments.waiting_items,
+    [{ first_failed_at: "2026-11-01T09:00:00.000Z", last_attempt_at: null, tried: false }],
+    "one attachment seen through two grants is one waiting item: the most recently updated row, and the runner condition is left out"
+  );
 });
 
 test("permanent items keep every recorded reason, and a capped read says its count is a floor", async () => {
@@ -2743,6 +2771,7 @@ test("an exact open-gap count replaces the bounded read: 1,243 waiting is 1,243,
     reason: "temporary_unavailable",
     attempt_count: 0,
     created_at: `2026-11-${String(1 + (index % 20)).padStart(2, "0")}T12:00:00.000Z`,
+    record_key: `att-${index}`,
   }));
   const base = {
     connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
