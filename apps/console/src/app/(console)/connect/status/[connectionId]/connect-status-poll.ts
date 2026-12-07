@@ -39,7 +39,8 @@ export function resolveConnectionSetupPolling(
   const matches = Boolean(run.setupRunId && (!run.requestedRunId || run.requestedRunId === run.setupRunId));
   const unfinishedAttempt = isRetryableAttempt(run.snapshotStatus) || isRetryableAttempt(run.timelineTerminalStatus);
   const confirmedRunning = matches && run.runningStatusConfirmed === true;
-  const ended = matches && !confirmedRunning && !unfinishedAttempt && (
+  // Terminal proof for the requested run wins over a status read that may lag behind it.
+  const ended = matches && !unfinishedAttempt && (
     run.snapshotFinished || run.hasTerminalEvent || (!run.truncated && Boolean(run.timelineTerminalStatus))
   );
   const outstanding = status.pending || status.running;

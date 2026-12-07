@@ -66,3 +66,13 @@ test("a final result for the selected run stops polling despite stale running fl
     ...input, snapshotStatus: "completed", snapshotFinished: true,
   }, "running", { pending: true, running: true }), { ended: true, enabled: false, unavailable: false });
 });
+
+test("terminal proof for the selected run wins over a status read that still says running", () => {
+  const running = { pending: false, running: true };
+  for (const proof of [{ snapshotFinished: true, snapshotStatus: "completed" }, { hasTerminalEvent: true }, { timelineTerminalStatus: "succeeded" }]) {
+    assert.deepEqual(resolveConnectionSetupPolling({
+      ...input, ...proof, runningStatusConfirmed: true,
+    }, "running", running), { ended: true, enabled: false, unavailable: false }, JSON.stringify(proof));
+  }
+  assert.equal(resolveConnectionSetupPolling({ ...input, runningStatusConfirmed: true }, "running", running).enabled, true);
+});
