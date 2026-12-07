@@ -8,8 +8,11 @@ import { fileURLToPath } from "node:url";
 // Shared by CI classification and the affected selector.
 const PACKAGE_INPUT = /^(?:package\.json|npm-shrinkwrap\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|deno\.lock|Cargo\.toml|go\.mod|go\.sum|pyproject\.toml|[^/]+\.lock)$/;
 
+// Repo-root inputs the reference suite runs or generates; no import graph reaches them.
+const ROOT_RI_INPUT = /^(?:scripts\/test-sandbox\/|scripts\/test-scratch\/|scripts\/ci-test-resource-sampler\.(?:test\.)?mjs$|public\/desktop-ui-tokens\.generated\.css$)/u;
+
 export function forcesFullRi(path: string): boolean {
-  return path.startsWith(".github/") || path.startsWith("packages/")
+  return path.startsWith(".github/") || path.startsWith("packages/") || ROOT_RI_INPUT.test(path)
     || PACKAGE_INPUT.test(path.split("/").at(-1) ?? "");
 }
 

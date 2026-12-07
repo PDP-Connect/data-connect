@@ -72,8 +72,13 @@ test("CI classification and selection share exact outside impact paths", async (
   for (const path of [
     "package.json", "package-lock.json", ".github/anything.yml", "packages/other/index.ts",
     "another/app/package.json", "docs/nested/Cargo.lock", "apps/console/pnpm-lock.yaml",
-  ]) assert.ok(forcesFullRi(path), path);
-  for (const path of ["docs/a.md", "apps/other/index.ts", "scripts/test-sandbox-old/file"]) {
+    // The pre-selector workflow classifier ran the suite for each of these.
+    "scripts/test-sandbox/run.sh", "scripts/test-scratch/lib.mjs", "scripts/ci-test-resource-sampler.mjs",
+    "scripts/ci-test-resource-sampler.test.mjs", "public/desktop-ui-tokens.generated.css",
+  ]) {
+    assert.ok(forcesFullRi(path) && isRiImpactPath(path), path);
+  }
+  for (const path of ["docs/a.md", "apps/other/index.ts", "scripts/test-sandbox-old/file", "public/other.css"]) {
     assert.equal(isRiImpactPath(path), false, path);
   }
   assert.equal(isRiImpactPath("apps/console/src/route.ts"), true);
