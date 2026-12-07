@@ -9,7 +9,7 @@
 	},
 	"connector_key": "gmail",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/gmail",
-	"version": "0.2.31",
+	"version": "0.2.38",
 	"display_name": "Gmail",
 	"brand": {
 		"icon": "icon.svg",
@@ -126,8 +126,7 @@
 					"date": {
 						"type": ["string", "null"],
 						"format": "date-time",
-						"x_pdpp_type": "timestamp",
-						"x_pdpp_role": "event-time"
+						"x_pdpp_type": "timestamp"
 					},
 					"received_at": {
 						"type": "string",
@@ -442,7 +441,8 @@
 					},
 					"message_received_at": {
 						"type": ["string", "null"],
-						"format": "date-time"
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
 					},
 					"body_text": {
 						"type": ["string", "null"],
@@ -546,7 +546,8 @@
 					},
 					"message_received_at": {
 						"type": "string",
-						"format": "date-time"
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
 					},
 					"blob_ref": {
 						"type": ["object", "null"],
