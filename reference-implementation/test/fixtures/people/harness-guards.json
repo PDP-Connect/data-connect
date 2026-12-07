@@ -27,14 +27,18 @@
 			"file": "test/helpers/people/generic-replay.ts",
 			"mustContain": [
 				"const before = mutating ? await snapshotA() : \"\"",
-				"changedA: mutating ? (await snapshotA()) !== before : false",
-				"response.text.includes(needle)",
+				"changedA = (await snapshotA()) !== before",
+				"answer: answerText(response)",
+				"holds(args.answer, needle)",
+				"collectIds(db, schema, roles, world.people.A.subject, scanned)",
+				"markPerson(db, schema, roles, knownIds, world.people.A.subject",
+				"changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows())",
 				"differsFromUnknown",
 				"ownSawB",
 				"adminStatus",
 				"anonLeaked"
 			],
-			"why": "The replay compares A's state before and after B acts, searches B's answers for A's identifiers, searches A's own answer for B's, asks for an id that names nothing to find routes that disclose existence, refuses a member on admin routes, and checks a caller with no credential on public routes."
+			"why": "The replay compares A's state before and after B acts (through A's pages and through a hash of A's stored rows), searches B's answers (body and headers, through answerText, in leakedNeedles) for A's identifiers collected from the schema, for the markers put into A's text and for the values the seed fixes, judges the routes that hold a person's own settings, inventory, revision or counts on the whole answer (EXACT_ANSWER), searches A's own answer for B's, asks for an id that names nothing to find routes that disclose existence, refuses a member on admin routes, and checks a caller with no credential on public routes."
 		},
 		{
 			"file": "test/people-access-replay.test.ts",
@@ -81,6 +85,22 @@
 				"no file outside read-authority.ts casts a value to a read authority"
 			],
 			"why": "New code must not use the resolvers that fall back to the install's owner, and an authority cannot be made by a cast. Added with the read authority function (S2a). The bare-timer inventory that an earlier commit added here is lane 4's and is not in this PR."
+		},
+		{
+			"file": "test/people-mcp-isolation.test.ts",
+			"mustContain": [
+				"a tool or resource template with no case in mcp-calls.ts",
+				"needlesHeldBeyondRequest(answer, mcpCase, needlesOf(victim))",
+				"changed: changedTables(before, after)",
+				"for (const attacker of [\"B\", \"A\"] as const)",
+				"the check fires: A's own credential presented as the caller is a leak on every data tool",
+				"no marker of the person's own in the answer",
+				"a case for a tool or resource template the surface no longer offers",
+				"is offered a different surface",
+				"not observed (",
+				"verdict.outcome === \"inconclusive\""
+			],
+			"why": "Every tool and resource template the hosted MCP surface offers, on every page, to both people under both credentials, needs cases, and no case may name something no longer offered; each call is scanned for the other person's markers and ids (outside the fields where a server repeats the request) and followed by a hash of that person's rows; both people act as the attacker; every case also promises what the owner's own call must show, so an empty answer would not pass as clean; a reply that cannot be read, or answers another call, or has the wrong shape, is inconclusive and fails the gate."
 		}
 	],
 	"manifestNeverWeaker": {

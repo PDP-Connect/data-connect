@@ -43,7 +43,7 @@ async function fetchJson(url: string, opts: RequestInit = {}): Promise<{ body: J
   return { body: (text ? JSON.parse(text) : {}) as JsonObject, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "longview";
   const { body: device } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -51,7 +51,7 @@ async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string
     method: "POST",
   });
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: String(device.user_code) }).toString(),
+    body: new URLSearchParams({ user_code: String(device.user_code) }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -161,7 +161,7 @@ test("client-token query and changes responses omit emitted_at; owner-token resp
     });
     assert.equal(regResp.status, 201, "register github connector");
 
-    const ownerToken = await issueOwnerToken(asUrl, OWNER_SUBJECT);
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedDefaultGrantInstance(CONNECTOR_ID, OWNER_SUBJECT);
     await ingestNdjson(rsUrl, ownerToken, [
       { data: { id: "repo-1", name: "one" }, emitted_at: "2026-01-01T00:00:00Z", key: "repo-1" },

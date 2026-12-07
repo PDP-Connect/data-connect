@@ -176,7 +176,7 @@ function fakeFlow(flowId: string, startedAt: Date, token: string | null) {
 }
 
 mock.module("server-only", { exports: {} });
-let ownerSessionCookie = "pdpp_owner_session=token-page-test";
+const ownerSessionCookie = "pdpp_owner_session=token-page-test";
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
     getAsInternalUrl: () => "http://localhost",

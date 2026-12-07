@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReachabilityService } from "../reachability/service.ts";
-import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
+import { assertRouteGuards, type MiddlewareHandler, type RouteArg } from "./_route-contract.ts";
 
 interface Response {
   json(value: unknown): unknown;
@@ -25,6 +25,7 @@ export interface MountOwnerRemoteAccessContext {
 // This facade never reads the mixed legacy credential file. An unknown/new
 // provider is not representable in the old schema and must never look healthy.
 export function mountOwnerRemoteAccess(app: App, ctx: MountOwnerRemoteAccessContext): void {
+  assertRouteGuards("Owner remote access", ctx, ["requireToken", "requireOwner", "requireAdminBearer", "requireCsrf"]);
   const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireAdminBearer];
   const conflict: Handler = (_request, response) =>
     response.status(409).json({

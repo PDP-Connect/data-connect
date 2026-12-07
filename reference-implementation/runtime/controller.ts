@@ -573,6 +573,12 @@ export interface RunTargetNonceHooks {
 export type RunBlobUploadCredentialHooks = import("../server/run-blob-upload-credentials.ts").RunBlobUploadCredentialHooks;
 
 export interface ControllerOptions {
+  /** Observe a controller-confirmed pending interaction after it enters run-scoped state. */
+  onInteractionPending?: (pending: PendingInteractionProjection) => void;
+  /** Test-visible signal after a run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: Parameters<RunConnectorFn>[0]["onAssistanceRequestRecordedForTest"];
+  /** Timer seam for runtime interaction deadlines; production uses global timers. */
+  interactionTimeoutTimers?: Parameters<RunConnectorFn>[0]["interactionTimeoutTimers"];
   /**
    * Resolves an exact configured connection before runtime can emit a new
    * run fact. Production installs this against the connector-instance store.
@@ -1930,7 +1936,7 @@ function getRuntimeProjection(
  * polyfill connectors use). The brief explicitly accepted a small
  * duplication here over a workspace dependency.
  */
-function resolveWebBaseUrl(): string {
+export function configuredWebBaseUrl(): string | null {
   const explicit = process.env.PDPP_WEB_BASE_URL?.trim();
   if (explicit) {
     return explicit;
@@ -1939,7 +1945,11 @@ function resolveWebBaseUrl(): string {
   if (referenceOrigin) {
     return referenceOrigin;
   }
-  return "http://localhost:3000";
+  return null;
+}
+
+function resolveWebBaseUrl(): string {
+  return configuredWebBaseUrl() ?? "http://localhost:3000";
 }
 
 /**
@@ -2101,7 +2111,8 @@ function brokerInteraction(
   runId: string,
   connectorId: string,
   interaction: RuntimeInteraction,
-  notifyArgs?: { connectorDisplayName: string; log: ControllerLogger; ownerSubjectId: string }
+  notifyArgs?: { connectorDisplayName: string; log: ControllerLogger; ownerSubjectId: string },
+  onInteractionPending?: ControllerOptions["onInteractionPending"]
 ): Promise<InteractionResponse> {
   return new Promise((resolve) => {
     const entry = activeRunInteractions.get(runId) ?? { connector_id: connectorId, pending: null };
@@ -2122,6 +2133,17 @@ function brokerInteraction(
       stream: interaction.stream || null,
     };
     activeRunInteractions.set(runId, entry);
+    try {
+      onInteractionPending?.({
+        connector_id: connectorId,
+        interaction_id: interaction.request_id,
+        kind: interaction.kind,
+        run_id: runId,
+        stream: interaction.stream || null,
+      });
+    } catch {
+      // An observer cannot change the connector's interaction result.
+    }
 
     // Fire-and-forget ntfy push. Keyed off NEW pending interactions only —
     // the early-return above handles the "already pending" case before this
@@ -4758,7 +4780,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         connectorDisplayName,
         log,
         ownerSubjectId: runOwnerSubjectId,
-      });
+      }, opts.onInteractionPending);
     const interactionHandler = browserSurface.wrapInteractionHandlerWithSurfaceLossDetection(
       runId,
       connectorId,
@@ -4826,6 +4848,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
             };
           },
           connectorId: admittedConnectorId,
+          ...(opts.interactionTimeoutTimers
+            ? { interactionTimeoutTimers: opts.interactionTimeoutTimers }
+            : {}),
           ...(opts.approvedEnvironmentBindings
             ? { approvedEnvironmentBindings: opts.approvedEnvironmentBindings }
             : {}),
@@ -4853,6 +4878,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ...(options.manualImport ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
+          ...(opts.onAssistanceRequestRecordedForTest
+            ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
+            : {}),
           onProgress: handleAssistanceProgress,
           recoveryOnly: effectiveRecoveryOnly,
           referenceBaseUrl: currentReferenceBaseUrl(),

@@ -255,17 +255,17 @@ function dayBucket(key: string, count = 1): Bucket {
   return { count, endMs: startMs + MS_PER_DAY, key, startMs };
 }
 
-test("barsToRange yields whole-day-inclusive (since, until) for a contiguous day run", () => {
+test("barsToRange yields the instants that start the first bar and end the last bar", () => {
   const buckets = ["2026-05-03", "2026-05-04", "2026-05-05"].map((k) => dayBucket(k));
   const { since, until } = barsToRange(buckets);
-  assert.equal(since, "2026-05-03"); // 00:00:00.000 of B3
-  assert.equal(until, "2026-05-05"); // inclusive of the whole last day
+  assert.equal(since, "2026-05-03T00:00:00.000Z"); // start of B3
+  assert.equal(until, "2026-05-06T00:00:00.000Z"); // start of the day after B5, exclusive
 });
 
 test("barsToRange single-bar click → that one bucket's inclusive span", () => {
   const { since, until } = barsToRange([dayBucket("2026-05-03")]);
-  assert.equal(since, "2026-05-03");
-  assert.equal(until, "2026-05-03");
+  assert.equal(since, "2026-05-03T00:00:00.000Z");
+  assert.equal(until, "2026-05-04T00:00:00.000Z");
 });
 
 test("barsToRange empty selection clears the filter", () => {
@@ -276,8 +276,8 @@ test("barsToRange on a week bucket spans the whole week (last day inclusive)", (
   const startMs = Date.parse("2026-04-27T00:00:00Z");
   const weekBucket: Bucket = { count: 3, endMs: startMs + 7 * MS_PER_DAY, key: "2026-04-27", startMs };
   const { since, until } = barsToRange([weekBucket]);
-  assert.equal(since, "2026-04-27");
-  assert.equal(until, "2026-05-03"); // Sunday of the week, inclusive
+  assert.equal(since, "2026-04-27T00:00:00.000Z");
+  assert.equal(until, "2026-05-04T00:00:00.000Z"); // the Monday after the week, exclusive
 });
 
 // ── round-trip exactness (design §9: no drift) ──────────────────────────────
@@ -320,8 +320,41 @@ test("barsToRange over an all-empty span yields a window that filters the feed (
   // an honest zero-results routing — the bar never implies data you can't open.
   const empty = ["2026-05-10", "2026-05-11"].map((k) => dayBucket(k, 0));
   const { since, until } = barsToRange(empty);
-  assert.equal(since, "2026-05-10");
-  assert.equal(until, "2026-05-11");
+  assert.equal(since, "2026-05-10T00:00:00.000Z");
+  assert.equal(until, "2026-05-12T00:00:00.000Z");
+});
+
+// ── the person's day, not UTC (record at 23:30 on 4 Dec in Los Angeles) ─────
+
+const LA = "America/Los_Angeles";
+// 2026-12-04T23:30 in Los Angeles is 2026-12-05T07:30Z. The server buckets it
+// in the day that starts at 2026-12-04T08:00Z.
+const LA_DEC4_START = Date.parse("2026-12-04T08:00:00Z");
+const LA_DEC4_BUCKET: Bucket = {
+  count: 1,
+  endMs: Date.parse("2026-12-05T08:00:00Z"),
+  key: "2026-12-04",
+  startMs: LA_DEC4_START,
+};
+
+test("a 4 Dec Los Angeles bar covers the person's day, not the UTC day", () => {
+  const { since, until } = barsToRange([LA_DEC4_BUCKET]);
+  assert.equal(since, "2026-12-04T08:00:00.000Z");
+  assert.equal(until, "2026-12-05T08:00:00.000Z");
+  // the 23:30 record is inside that window
+  const record = Date.parse("2026-12-05T07:30:00Z");
+  assert.ok(record >= Date.parse(since) && record < Date.parse(until));
+});
+
+test("the 4 Dec Los Angeles bar is labelled 4 Dec and is the selected bar for its own window", () => {
+  assert.match(bucketLabel(LA_DEC4_BUCKET, "day", LA), /4/);
+  assert.doesNotMatch(bucketLabel(LA_DEC4_BUCKET, "day", LA), /5/);
+  const { since, until } = barsToRange([LA_DEC4_BUCKET]);
+  assert.deepEqual([...rangeToSelectedBars(since, until, [LA_DEC4_BUCKET], LA)], [0]);
+});
+
+test("a bare-date window in Los Angeles selects the bar of that Los Angeles day", () => {
+  assert.deepEqual([...rangeToSelectedBars("2026-12-04", "2026-12-04", [LA_DEC4_BUCKET], LA)], [0]);
 });
 
 // ── kind gating (design §4.1 / §5) ──────────────────────────────────────────

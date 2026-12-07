@@ -9,7 +9,7 @@
 	},
 	"connector_key": "apple-contacts",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-contacts",
-	"version": "0.1.26",
+	"version": "0.1.31",
 	"display_name": "Apple Contacts",
 	"brand": {
 		"icon": "icon.svg",

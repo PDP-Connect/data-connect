@@ -50,10 +50,17 @@ test("a lost browser's card keeps no sign-in instruction, and the round buttons 
   assert.match(src, /pdpp-stream-control-label">Stop</);
 });
 
-test("the helper keeps a one-line DataConnect bar with the way back to the source", async () => {
+test("the bar above the stream is one line, \"Signing in to <service>\", with the way back as an arrow", async () => {
   const src = await readFile(VIEWER, "utf8");
-  assert.match(src, /data-testid="stream-way-back"/);
-  assert.match(src, /← DataConnect/);
+  const bar = src.slice(src.indexOf('data-testid="stream-way-back"') - 200, src.indexOf('data-testid="stream-way-back"') + 700);
+  assert.match(bar, /aria-label="Back to DataConnect"[^>]*>←<\/Link>/);
+  // A 44 px touch area for the arrow, and the name is the one thing that shrinks: nothing wraps.
+  assert.match(bar, /aria-label="Back to DataConnect" className="[^"]*min-h-11 min-w-11[^"]*shrink-0/);
+  assert.match(bar, /data-testid="stream-way-back"/);
+  assert.doesNotMatch(bar.slice(0, bar.indexOf("Signing in to")), /flex-wrap/);
+  assert.match(bar, /<span className="[^"]*truncate[^"]*">Signing in to \{connectorName\}<\/span>/);
+  assert.doesNotMatch(bar, /· signing in/);
+  assert.doesNotMatch(bar, /← DataConnect/);
 });
 
 // Review B6.

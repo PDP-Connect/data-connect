@@ -21,6 +21,7 @@
 // strict-mode `.ts` file.
 
 import {
+  bearerChallengeHeader,
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   type ResolvePublicUrlRequest,
@@ -125,6 +126,8 @@ export interface MountRsHostedMcpContext {
    * answers 503 instead of guessing from Host.
    */
   readonly resolveTrustedResourceBase: () => string | null;
+  /** The fetch the hosted MCP's self-calls use for record reads, so stored selectors from older replays are translated. */
+  fetchHostedRecords: (resource: string, fetchImpl: typeof globalThis.fetch) => typeof globalThis.fetch;
   /** From auth.js: resolve active grant-package members for a package token. */
   getGrantPackageAccess: (packageId: string) => Promise<GrantPackageAccess | null>;
   /**
@@ -312,17 +315,15 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     const access = await ctx.getGrantPackageAccess(req.tokenInfo?.grant_package_id as string);
     if (!access || access.members.length === 0) {
       const metadataUrl = res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL];
-      if (typeof metadataUrl === "string" && metadataUrl) {
-        res.setHeader(
-          "WWW-Authenticate",
-          `Bearer resource_metadata="${metadataUrl.replace(/["\\]/g, "\\$&")}", error="invalid_token"`
-        );
-      }
+      res.setHeader(
+        "WWW-Authenticate",
+        bearerChallengeHeader(typeof metadataUrl === "string" ? metadataUrl : null, { tokenRejected: true })
+      );
       ctx.pdppError(res, 401, "authentication_error", "Grant package is revoked or has no active members");
       return null;
     }
     const rsClient = ctx.createPackageRsClient({
-      fetch: inProcessFetch,
+      fetch: ctx.fetchHostedRecords(resource, inProcessFetch),
       members: access.members,
       providerUrl: resource,
     });
@@ -340,7 +341,11 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   }
 
   function buildStandaloneMcpServerOptions(resource: string, accessToken: string): McpServerOptions {
-    const rsClient = ctx.createRsClient({ accessToken, fetch: inProcessFetch, providerUrl: resource });
+    const rsClient = ctx.createRsClient({
+      accessToken,
+      fetch: ctx.fetchHostedRecords(resource, inProcessFetch),
+      providerUrl: resource,
+    });
     return {
       fetch: inProcessFetch,
       providerUrl: resource,

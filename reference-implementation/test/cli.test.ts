@@ -684,7 +684,7 @@ test("seed succeeds and rejects unsupported connectors through the CLI process",
         assert.match(result.stdout, /Seeding 1 connector\(s\)/);
         assert.match(result.stdout, /spotify … ok/);
         assert.match(result.stdout, /records:/);
-      }, "owner_local", dbPath);
+      }, dbPath, "owner_local");
     } finally {
       cleanup();
     }

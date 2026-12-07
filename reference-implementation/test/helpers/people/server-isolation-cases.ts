@@ -112,6 +112,7 @@ const FAMILIES = [
   "/_ref/web-push",
   "/_ref/collection-profile",
   "/_ref/deployment",
+  "/_ref/server-address",
   "/_ref/fleet-health",
   "/_ref/dev",
   "/oauth",
@@ -538,7 +539,7 @@ function request(
       body.approval_review_revision = ids.approvalReviewRevision;
     }
   }
-  if (template === "/device/approve" || template === "/device/deny") {
+  if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup") {
     body = { user_code: value("userCode") };
   }
   if (template === "/device") {
@@ -758,7 +759,8 @@ function findLeak(
     }
     return value;
   }
-  const text = foreign.status < 400
+  // A hosted page repeats the code the caller typed; normalizeReply masks that echo, which is the caller's own input.
+  const text = foreign.status < 400 && typeof foreign.body !== "string"
     ? JSON.stringify(responseWithoutRequestEchoes(foreign.body))
     : JSON.stringify(normalizeReply(foreign, selectors).body);
   const matchedMarker = foreignMarkers.find((needle) => containsTarget(text, needle));

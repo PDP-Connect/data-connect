@@ -799,8 +799,8 @@ test("_ref dataset summary", async (t) => {
       assert.equal(body.earliest_ingested_at, null);
       assert.equal(body.latest_ingested_at, null);
       assert.deepEqual(body.top_connectors, []);
-      // A never-converged projection auto-heals on the owner's own read
-      // (ensureDatasetSummaryProjectionHealthy in dataset-summary-read-model.ts):
+      // A never-computed projection is rebuilt on the owner's own read
+      // (the summary route's retained-size auto-reconcile):
       // an empty instance has nothing to scan, so the synchronous rebuild
       // this GET triggers completes within the same request and commits
       // state "fresh", not a placeholder "rebuilding" that a caller would

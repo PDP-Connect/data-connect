@@ -120,7 +120,7 @@ async function fetchJson(url: string, opts: RequestInit = {}): Promise<{ status:
   return { body, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: deviceBody } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -129,7 +129,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   });
   const device = deviceBody as { user_code: string; device_code: string };
   const approveResp = await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
+    body: new URLSearchParams({ user_code: device.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -598,7 +598,7 @@ test("scheduled runs inject store credentials env-absent for every static-secret
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
-    const ownerToken = await issueOwnerToken(asUrl, "scheduler_static_secret_user");
+    const ownerToken = await issueOwnerToken(asUrl);
 
     for (const [connectorId, fixture] of Object.entries(STORE_FIXTURES)) {
       const connectorInstanceId = `cin_${connectorId}_test`;
@@ -1282,7 +1282,7 @@ test("a store row suppresses credentials_required on the scheduled path (and its
   const githubAliases = ["GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN"];
 
   try {
-    const ownerToken = await issueOwnerToken(asUrl, "scheduler_creds_required_user");
+    const ownerToken = await issueOwnerToken(asUrl);
     const { connectorPath } = writeCredentialsRequiredConnector(tmpDir, "github", githubAliases);
 
     const runCase = async ({

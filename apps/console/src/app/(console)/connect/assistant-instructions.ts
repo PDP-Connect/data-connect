@@ -33,7 +33,7 @@ export const assistantInstructions = [
     name: "Another app",
     checkedAt: "2026-11-25",
     help: null,
-    steps: ["Give the app the address above. Follow its help page to add a remote server."],
+    steps: ["Give your app the address above. Follow its help page to add a remote server."],
   },
 ] as const;
 

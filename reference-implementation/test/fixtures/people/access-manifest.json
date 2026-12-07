@@ -43,14 +43,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS DELETE /_ref/web-push/subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -123,25 +125,22 @@
 		"AS GET /_ref/app-history": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/app-history/last-read": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_read_audit_events",
-			"reason": "the answer is built from the read audit trail, which the world's seed reads do not write before the replay",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/app-history/records": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_read_audit_events",
-			"reason": "the answer is built from the read audit trail, which the world's seed reads do not write before the replay",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/approvals": {
@@ -274,12 +273,10 @@
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId/manual-upload-setup": {
-			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Returns the connector's manual-upload setup (the file kinds it accepts and how to export them), no stored record and no person's data (probed: the answer for A and B is the same)."
 		},
 		"AS GET /_ref/connectors/:connectorId/schedule": {
 			"class": "person",
@@ -298,7 +295,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -309,7 +306,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -320,14 +317,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
@@ -398,7 +395,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the chart B's own seeded rows give: every hourly bucket with its count, and the extent. A foreign bucket, count, time or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -441,7 +438,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the count of B's own packages in the store, and A's differs.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants": {
@@ -505,8 +502,19 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the provider state token (pas_…), stored with the signed-in person's subject when authorization was initiated; the redirect carries no session. Proof: test/people-provider-auth-callback.test.ts \"a provider callback attaches the connection to the person its state token was issued to, whoever is signed in\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the provider state token (pas_…), stored with the signed-in person's subject when authorization was initiated; the redirect carries no session",
+			"proof": [
+				{
+					"file": "test/people-provider-auth-callback.test.ts",
+					"name": "a provider callback attaches the connection to the person its state token was issued to, whoever is signed in",
+					"asserts": [
+						"aOwn[0]?.includes(\"acct_of_A\")",
+						"bOwn.length, 0"
+					]
+				}
+			]
 		},
 		"AS GET /_ref/records/timeline": {
 			"class": "person",
@@ -628,6 +636,12 @@
 			},
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/server-address": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Needs a signed-in session but holds no person's data: it answers every signed-in person, admin or member, with the server's own address (the deployment report's mcp_resource) and one flag saying whether the caller runs the server; it holds no person's data. Proven by people-server-address.test.ts: a member and an admin get the same address, and only the flag differs.",
+			"result": "not_applicable"
+		},
 		"AS GET /_ref/sync-history": {
 			"class": "person",
 			"evidence": "replayed",
@@ -719,8 +733,19 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Authorize adapter falls back to the default owner (P3 test)); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
+				}
+			]
 		},
 		"AS GET /oauth/authorize/consent-challenges/:challenge": {
 			"class": "person",
@@ -734,8 +759,19 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
+				}
+			]
 		},
 		"AS GET /oauth/client-metadata/:id": {
 			"class": "person",
@@ -759,9 +795,8 @@
 		"AS GET /owner/password": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
+			"result": "green_guard",
+			"reason": "Replayed: the whole body is exactly what the fixture gives each person (the environment password of an admin for A; B's own app password of a member for B; the minimum length and the people-count flag from the server's own constants), with no other field.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /owner/people": {
@@ -792,12 +827,10 @@
 			"reason": "Public form: the recovery page holds nothing of anyone's."
 		},
 		"AS GET /owner/session": {
-			"class": "person",
+			"class": "public",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Answers 204 with no body to any signed-in person: it only says whether the caller's own session is live (probed: A and B get the same empty answer)."
 		},
 		"AS GET /owner/sessions": {
 			"class": "person",
@@ -871,7 +904,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "creates a client document from a URL the caller supplies; it names no object of A's, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
 			"class": "person",
@@ -996,35 +1030,31 @@
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-set": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
 			"class": "person",
@@ -1047,14 +1077,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
 			"class": "person",
@@ -1065,7 +1097,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/size/reconcile": {
 			"class": "person",
@@ -1076,7 +1109,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/summary/rebuild": {
 			"class": "person",
@@ -1087,7 +1121,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dataset/summary/reconcile": {
 			"class": "person",
@@ -1098,7 +1133,8 @@
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
 			},
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "takes no object id: it recomputes the installation's dataset figures, and A's rows hash the same after it"
 		},
 		"AS POST /_ref/dev/playground/session": {
 			"class": "person",
@@ -1182,8 +1218,19 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused. Proof: test/people-risks.test.ts \"an enrollment code made by one member cannot be redeemed under another member's sign-in\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused",
+			"proof": [
+				{
+					"file": "test/people-risks.test.ts",
+					"name": "an enrollment code made by one member cannot be redeemed under another member's sign-in",
+					"asserts": [
+						"asB.status, 403",
+						"!bDevices.includes(\"laptop-enroll-guard\")"
+					]
+				}
+			]
 		},
 		"AS POST /_ref/device-exporters/enrollment-codes": {
 			"class": "person",
@@ -1227,7 +1274,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /_ref/provider-app-config": {
 			"class": "admin",
@@ -1296,14 +1344,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /_ref/web-push/test": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -1377,6 +1427,13 @@
 			"status": 400,
 			"readAuthority": "function"
 		},
+		"AS POST /device/lookup": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /grants/:grantId/revoke": {
 			"class": "person",
 			"evidence": "replayed",
@@ -1389,8 +1446,19 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's). Proof: test/people-protocol-credentials.test.ts \"introspection answers about the token it is given and names no other person's grant\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's)",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "introspection answers about the token it is given and names no other person's grant",
+					"asserts": [
+						"seenB.body.subject_id, B.subject",
+						"!text.includes(marker)"
+					]
+				}
+			]
 		},
 		"AS POST /neko": {
 			"class": "person",
@@ -1427,44 +1495,82 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
+				}
+			]
 		},
 		"AS POST /oauth/authorize/mcp-package/cancel": {
 			"class": "person",
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
+				}
+			]
 		},
 		"AS POST /oauth/authorize/mcp-package/confirm": {
 			"class": "person",
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
+				}
+			]
 		},
 		"AS POST /oauth/device_authorization": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /oauth/owner_bearer": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /oauth/par": {
-			"class": "public",
-			"evidence": "test",
-			"result": "not_applicable",
-			"reason": "A client's pushed authorization request is anonymous by protocol. It is accepted whatever connection it names and answered alike for a connection nobody has, so no one can probe for one; the person whose connection it names (or, on a one-person install, the only person) sees it in their approvals and no one else does (people-risks.test.ts, a pushed authorization request names a person's connection)."
+			"class": "person",
+			"evidence": "replayed",
+			"result": "known_red",
+			"note": "Observed: B's call changed A's things. The route is anonymous by protocol and is accepted whatever connection it names, and the person whose connection it names sees the request in their own pending list; the replay compares A's pages and stored rows after B's call, and A's pending list grew. A decision is needed on whether a request naming another person's connection should reach that person's list.",
+			"slice": "S2",
+			"reads": "pending grant requests (pending consents)",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/register": {
 			"class": "public",
@@ -1477,8 +1583,28 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval. Proof: test/people-protocol-credentials.test.ts \"an authorization code, its access token and its refresh token reach only the person who approved it\" and test/people-protocol-credentials.test.ts \"a device code polled for one person is answered with that person's token and no other's\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "an authorization code, its access token and its refresh token reach only the person who approved it",
+					"asserts": [
+						"seenA.body.subject_id, A.subject",
+						"seenB.body.subject_id, B.subject",
+						"seenViaB.body.subject_id, A.subject"
+					]
+				},
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a device code polled for one person is answered with that person's token and no other's",
+					"asserts": [
+						"(await introspectToken(forB.body.access_token)).body.subject_id, B.subject",
+						"(await introspectToken(forA.body.access_token)).body.subject_id, A.subject"
+					]
+				}
+			]
 		},
 		"AS POST /owner/bearers/:publicId/revoke": {
 			"class": "person",
@@ -1492,23 +1618,34 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/desktop-pairings/identity": {
-			"class": "person",
+			"class": "public",
 			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Signs the caller's own nonce with the install's key and returns the public key; it reads no person's row (server/owner-auth.ts handleDesktopPairingIdentity)."
 		},
 		"AS POST /owner/desktop-pairings/redeem": {
 			"class": "person",
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the pairing code, stored with the person who made it; redeeming it opens a session for that person only. Proof: test/people-name-rule.test.ts \"a pairing code belongs to the person who made it\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the pairing code, stored with the person who made it; redeeming it opens a session for that person only",
+			"proof": [
+				{
+					"file": "test/people-name-rule.test.ts",
+					"name": "a pairing code belongs to the person who made it",
+					"asserts": [
+						"redeemed.status, 200",
+						"!idsOfB.some((id) => idsNew.has(id))",
+						"!bOwn.some((row) => idsViaB.has(row.id))"
+					]
+				}
+			]
 		},
 		"AS POST /owner/invite/accept": {
 			"class": "public",
@@ -1533,7 +1670,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/password/change": {
 			"class": "person",
@@ -1583,7 +1721,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S3"
+			"readAuthority": "pending:S3",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/recover": {
 			"class": "public",
@@ -1611,14 +1750,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 204 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "acts on the caller's own sessions or membership and takes no id; A's rows hash the same after it"
 		},
 		"AS POST /setup": {
 			"class": "public",
@@ -1639,7 +1780,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
 			"class": "person",
@@ -1715,7 +1857,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId/schedule": {
 			"class": "person",
@@ -1794,9 +1937,9 @@
 		"RS GET /v1/connectors": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
+			"result": "green_guard",
+			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. The connector key and each stream's capabilities are compared with the shipped manifest and the connector id, so a foreign value or an extra field inside capabilities is wrong. Not compared: each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
+			"partial": ["data.streams.freshness"],
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
@@ -1884,20 +2027,16 @@
 			"adminGate": "session"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
-			"class": "person",
+			"class": "public",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Install-wide verdicts on whether a connector can be set up on this host. The diagnostic detail, which can name host paths, is shown only to an admin (owner-connector-install.ts readiness).",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Install-wide: Install-wide verdicts on whether a connector can be set up on this host. The diagnostic detail, which can name host paths, is shown only to an admin (owner-connector-install.ts readiness)."
 		},
 		"RS GET /v1/owner/connector-install/status": {
-			"class": "person",
+			"class": "public",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Install-wide: which connector packages are installed and what is selected. It shows nothing tied to a person.",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Install-wide: Install-wide: which connector packages are installed and what is selected. It shows nothing tied to a person."
 		},
 		"RS GET /v1/owner/connector-templates": {
 			"class": "person",
@@ -1930,9 +2069,8 @@
 		"RS GET /v1/owner/live/revisions": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Each person gets only the counter of their own app reads; the install-wide topics (desktop settings, remote access) go to an admin alone (people-risks.test.ts, live revisions give a member only their own counter).",
+			"result": "green_guard",
+			"reason": "Replayed: the whole body is exactly what the server's own revision registry holds for each person: A (admin) its app-reads revision and the install-wide topics, B only B's own app-reads revision; a swapped pair is wrong.",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/reachability/catalog": {
@@ -2143,7 +2281,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "a JSON-RPC call under the caller's own credential; the stacked MCP proof calls every tool and resource naming A's ids and hashes A's rows"
 		},
 		"RS POST /v1/blobs": {
 			"class": "person",
@@ -2158,7 +2297,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "creates a subscription for a URL the caller supplies; it names no object of A's, and A's subscriptions hash the same after it"
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
 			"class": "person",
@@ -2283,7 +2423,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "creates a connection intent for the caller; it names no object of A's, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connector-install/install": {
 			"class": "person",
@@ -2354,7 +2495,8 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
 			"class": "person",
@@ -2368,14 +2510,16 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/revoke": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"noTwin": "the connector id in the path is the registry id both people hold, so there is no id of A's to swap; the route acts on the caller's own connections of that connector, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/run": {
 			"class": "person",
@@ -2652,14 +2796,14 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
 			"class": "person",
@@ -2684,42 +2828,42 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"class": "person",
@@ -2744,7 +2888,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/explore/actions.ts#loadExploreBuckets": {
 			"class": "person",
@@ -2763,14 +2907,14 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/page.tsx#denyPracticeAction": {
 			"class": "person",
@@ -2783,63 +2927,63 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
 			"class": "person",
@@ -2870,7 +3014,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
 			"class": "person",
@@ -2907,84 +3051,84 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
 			"class": "person",
@@ -2997,7 +3141,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
 			"class": "person",
@@ -3232,49 +3376,49 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action consent/actions.ts#rejectConsentChallenge": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action consent/page.tsx#acceptAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action consent/page.tsx#acceptDemoAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action consent/page.tsx#demoForm": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action consent/page.tsx#rejectAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action consent/page.tsx#rejectDemoAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /": {
 			"class": "person",
@@ -3293,7 +3437,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /activity/day": {
 			"class": "person",
@@ -3306,14 +3450,14 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /chat": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /connect-an-app": {
 			"class": "person",
@@ -3374,42 +3518,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
-		},
-		"console page /server-checks": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
-		},
-		"console page /server-checks/sign-in-apps-for-data-sources": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
-		},
-		"console page /server-checks/technical": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
-		},
-		"console page /server-checks/access-for-scripts-and-tools": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
-		},
-		"console page /server-checks/access-for-scripts-and-tools/technical": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /design-system": {
 			"class": "public",
@@ -3428,14 +3537,14 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /webhooks/:subscriptionId": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /explore": {
 			"class": "person",
@@ -3472,7 +3581,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /apps/grant-packages/:packageId": {
 			"class": "person",
@@ -3485,7 +3594,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /apps/technical": {
 			"class": "person",
@@ -3498,14 +3607,14 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /privacy": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /schedules": {
 			"class": "person",
@@ -3518,7 +3627,42 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+		},
+		"console page /server-checks": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+		},
+		"console page /server-checks/access-for-scripts-and-tools": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+		},
+		"console page /server-checks/access-for-scripts-and-tools/technical": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+		},
+		"console page /server-checks/sign-in-apps-for-data-sources": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
+		},
+		"console page /server-checks/technical": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /settings": {
 			"class": "person",
@@ -3531,7 +3675,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /settings/data-source-updates": {
 			"class": "person",
@@ -3544,21 +3688,21 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /settings/password-and-sign-in": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /settings/technical": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /data-sources": {
 			"class": "person",
@@ -3688,7 +3832,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console route GET /api/connect-read": {
 			"class": "person",
@@ -3701,7 +3845,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console route GET /api/origin-proof": {
 			"class": "public",
@@ -3863,7 +4007,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console route POST /consent/*path": {
 			"class": "person",
@@ -3958,6 +4102,13 @@
 			"evidence": "read",
 			"result": "not_applicable",
 			"reason": "Reconciles connector manifests for the install; no person's data.",
+			"kind": "install_maintenance"
+		},
+		"job handle postgresRunHistoryIndexMaintenanceDone": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Database maintenance over derived run-history indexes; no person's data.",
 			"kind": "install_maintenance"
 		},
 		"job handle postgresSemanticHnswMaintenanceDone": {
@@ -4157,13 +4308,6 @@
 			"reason": "Database maintenance window; no person's data.",
 			"kind": "install_maintenance"
 		},
-		"job handle postgresRunHistoryIndexMaintenanceDone": {
-			"class": "public",
-			"evidence": "read",
-			"result": "not_applicable",
-			"reason": "Database maintenance over derived run-history indexes; no person's data.",
-			"kind": "install_maintenance"
-		},
 		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {
 			"class": "public",
 			"evidence": "read",
@@ -4234,49 +4378,49 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /settings/how-people-sign-in": {
 			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console page /invite": {
 			"class": "public",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/people/people-actions.ts#cancelInvite": {
 			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/people/people-actions.ts#changePerson": {
 			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": {
 			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		},
 		"console action (console)/settings/people/people-actions.ts#createInvite": {
 			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow"
 		}
 	}
 }

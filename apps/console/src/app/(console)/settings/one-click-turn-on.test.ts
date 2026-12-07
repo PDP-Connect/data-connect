@@ -32,7 +32,7 @@ const fail = (code: string): Result => ({ ok: false, ...publicError(code, "serve
 
 const fact = (id: string, value: string) => ({ id, group: "cost", label: id, known: true, value, source: "provider", asOf: null });
 const candidate = (digest: string, facts = [fact("Cost", "free")], expiresAt = "2999-01-01T00:00:00.000Z") => ({
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   display: { label: "Tunnel service", description: "", needs: "" },
   consentFactsDigest: digest,
   expiresAt,
@@ -58,7 +58,7 @@ const review = (id: string, digest: string, facts?: ReturnType<typeof fact>[], e
   candidate: candidate(digest, facts, expiresAt),
 });
 const provider = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -101,7 +101,7 @@ function recorder(table: Record<string, Result | ((call: Call) => Result)>) {
   }) as unknown as typeof requestReachability;
   return { request, calls, urls: () => calls.map((item) => item.url.split("?")[0]) };
 }
-const choice = { providerId: "p-tunnel", usage: "session" };
+const choice = { providerId: "localhost-run", usage: "session" };
 const baseTable = {
   "/catalog": ok(catalog),
   "/state": ok({ routes: [], reasons: {}, starting: false, services: [] }),
@@ -119,7 +119,7 @@ test("the chain runs inventory, draft, commit, review in order and never applies
 });
 
 test("the chain reuses the service's draft by id and skips the commit when it is committed", async () => {
-  const services = [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: true, setup: null }];
+  const services = [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: true, setup: null }];
   const { request, urls } = recorder({
     ...baseTable,
     "/state": ok({ routes: [], reasons: {}, starting: false, services }),
@@ -149,7 +149,7 @@ test("the temporary address's trial-consent step does not stop the chain; its fa
 
 test("the chain waits while the service's own setup is open", async () => {
   const services = [
-    { providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: { operationId: "op", actionId: "a", expectedConfigurationRevision: "r" } },
+    { providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: { operationId: "op", actionId: "a", expectedConfigurationRevision: "r" } },
   ];
   const { request, urls } = recorder({
     ...baseTable,
@@ -164,7 +164,7 @@ test("the chain waits while the service's own setup is open", async () => {
 
 test("a blocked setup that holds nothing is cancelled, and the chain goes on", async () => {
   const services = [
-    { providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: { operationId: "op", actionId: "a", expectedConfigurationRevision: "r" } },
+    { providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: { operationId: "op", actionId: "a", expectedConfigurationRevision: "r" } },
   ];
   const { request, urls } = recorder({
     ...baseTable,
@@ -180,7 +180,7 @@ test("a blocked setup that holds nothing is cancelled, and the chain goes on", a
 
 test("a blocked setup that still holds a resource is shown as pending, never dropped", async () => {
   const services = [
-    { providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: { operationId: "op", actionId: "a", expectedConfigurationRevision: "r" } },
+    { providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: { operationId: "op", actionId: "a", expectedConfigurationRevision: "r" } },
   ];
   const { request, urls } = recorder({
     ...baseTable,
@@ -277,7 +277,7 @@ test("a draft the host no longer holds restarts the chain from a new draft witho
 });
 
 test("a draft another preparer committed is not discarded by a restart", async () => {
-  const committed = [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: true, setup: null }];
+  const committed = [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: true, setup: null }];
   let commits = 0;
   const { request, urls } = recorder({
     ...baseTable,
@@ -292,7 +292,7 @@ test("a draft another preparer committed is not discarded by a restart", async (
 });
 
 test("an uncommitted draft the host still names is discarded once when it is stale, so the restart starts fresh", async () => {
-  const uncommitted = [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
+  const uncommitted = [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
   let discarded = false;
   let commits = 0;
   const { request, urls } = recorder({
@@ -312,7 +312,7 @@ test("an uncommitted draft the host still names is discarded once when it is sta
 
 test("a declined stale discard re-reads the winner's committed state", async () => {
   let committed = false;
-  const entry = () => [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed, setup: null }];
+  const entry = () => [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed, setup: null }];
   const { request, urls } = recorder({
     ...baseTable,
     "/state": () => ok({ routes: [], reasons: {}, starting: false, services: entry() }),
@@ -456,7 +456,7 @@ function host(over: Record<string, Result | ((call: Call) => Result)> = {}): Han
     "/catalog": ok(catalog),
     "/state": ok(idleState),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     "/drafts": ok(draftWith()),
     "/drafts/d-1/commit": ok(draftWith().configuration),
     "/drafts/d-1/review": ok(review("rev-1", "digest-1")),
@@ -492,14 +492,14 @@ test("the recommended way's radio has a name and every way's radio carries its p
   await withScreen(host(), async ({ container }) => {
     const recommended = container.querySelector('[aria-label="Choose a way"] input[type="radio"]');
     assert.ok(recommended);
-    assert.equal(recommended.getAttribute("aria-label"), "Tunnel service");
-    assert.equal((recommended as HTMLInputElement).value, "p-tunnel");
+    assert.equal(recommended.getAttribute("aria-label"), "Temporary address");
+    assert.equal((recommended as HTMLInputElement).value, "localhost-run");
   });
 });
 
 test("the Turn on click sends the review id and digest whose facts are on screen", async () => {
   await withScreen(host({ "/operations": ok({ operationId: "op-1" }) }), async ({ calls, press, text }) => {
-    assert.match(text(), /Tunnel service can see what passes through\./);
+    assert.match(text(), /The service that provides the temporary address can see what passes through\./);
     await press(/^Turn on remote access$/);
     assert.deepEqual(approvals(calls).map((call) => call.body), [
       { reviewId: "rev-1", kind: "route", consentFactsDigest: "digest-1", acknowledgeDisconnect: true },
@@ -605,20 +605,28 @@ test("an effectful setup action waits for Allow, and Allow runs it with its own 
     assert.match(text(), /Check the SSH client/);
     assert.match(text(), /Changes \/opt\/x\./);
     assert.ok(!calls.some((call) => call.url.includes("/actions/")), "nothing ran before Allow");
-    assert.match(text(), /Choose another way/);
+    // This catalog has one way, so there is no other to choose and the button is not shown.
+    assert.doesNotMatch(text(), /Choose another way/);
     await press(/^Allow$/);
     assert.ok(calls.some((call) => call.url === "/drafts/d-1/actions/act-1"));
     assert.match(text(), /Turn on remote access/);
   });
 });
 
-test("Choose another way drops the step without running it", async () => {
+test("Choose another way selects the next way without running the step", async () => {
   const effectful = action({ effects: { ...none, requiresPrivilege: true } });
-  await withScreen(host({ "/drafts": ok(draftWith([effectful])) }), async ({ calls, press, text }) => {
+  const second = { ...provider, providerId: "tunnl-gg", label: "Second" };
+  const handler = host({
+    "/catalog": ok({ ...catalog, providers: [provider, second] }),
+    "/drafts": (call) => ok(call.body?.providerId === "localhost-run" ? draftWith([effectful]) : draftWith()),
+  });
+  await withScreen(handler, async ({ calls, press, text, container }) => {
+    assert.match(text(), /Check the SSH client/);
     await press(/^Choose another way$/);
     assert.ok(!calls.some((call) => call.url.includes("/actions/")));
     assert.doesNotMatch(text(), /Check the SSH client/);
-    assert.match(text(), /Choose a way/);
+    assert.equal((container.querySelector('[aria-label="Choose a way"] input:checked') as HTMLInputElement).value, "tunnl-gg");
+    assert.match(text(), /Turn on remote access/, "the way now selected has its action");
   });
 });
 
@@ -647,7 +655,7 @@ test("Turning on shows the three steps in place of the operation card", async ()
   await withScreen(host({ "/state": turningOn() }), async ({ text }) => {
     assert.match(text(), /Turning on/);
     assert.match(text(), /Checked this computer/);
-    assert.match(text(), /Connecting to Tunnel service/);
+    assert.match(text(), /Connecting to Temporary address/);
     assert.match(text(), /Checking it works from the internet/);
     assert.doesNotMatch(text(), /Working on it|Check again|Turn on remote access/);
   });
@@ -754,7 +762,7 @@ const positive = (call: Call) =>
 
 test("with no password, a saved draft and its setup action cannot be approved or run", async () => {
   const effectful = action({ effects: { ...none, writes: ["/opt/x"] } });
-  const services = [{ providerId: "p-tunnel", providerLabel: "Tunnel service", draftId: "d-1", usage: "session", committed: false, setup: null }];
+  const services = [{ providerId: "localhost-run", providerLabel: "Tunnel service", draftId: "d-1", usage: "session", committed: false, setup: null }];
   const handler = host({
     "/state": ok({ ...idleState, passwordSet: false, services }),
     "/drafts/d-1": ok(draftWith([effectful])),
@@ -789,7 +797,7 @@ test("an open review cannot be approved once the password is reported missing", 
 
 test("with no password the chain runs no setup action, even one that declares no effects", async () => {
   const quiet = action({ effects: none });
-  const services = [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
+  const services = [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
   const { request, urls } = recorder({
     ...baseTable,
     "/state": ok({ routes: [], reasons: {}, starting: false, services }),
@@ -855,7 +863,7 @@ test("password lost while the draft read is slow: no commit, review or setup fol
   for (const [name, draft] of [["no action", draftWith()], ["a sign-in step", draftWith([step])]] as const) {
     let passwordSet = true;
     const slow = deferred<Result>();
-    const services = [{ providerId: "p-tunnel", providerLabel: "Tunnel service", draftId: "d-1", usage: "session", committed: false, setup: null }];
+    const services = [{ providerId: "localhost-run", providerLabel: "Tunnel service", draftId: "d-1", usage: "session", committed: false, setup: null }];
     const handler = host({
       "/state": () => ok({ ...idleState, passwordSet, services }),
       "/drafts/d-1": () => slow.promise as unknown as Result,
@@ -879,7 +887,7 @@ test("a preparation that finds its own state without a password creates no draft
 
 test("with the guard closed, an actionless draft is not committed and a sign-in step is not returned", async () => {
   const step = action({ kind: "open-url", step: { actor: "owner", permission: { id: "p", label: "p" }, verification: "provider", purpose: "authorize" } });
-  const services = [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
+  const services = [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
   for (const draft of [draftWith(), draftWith([step])]) {
     const { request, urls } = recorder({ ...baseTable, "/state": ok({ routes: [], reasons: {}, starting: false, services }), "/drafts/d-1": ok(draft) });
     await assert.rejects(prepareTurnOn(request, choice, { mayRunActions: () => false }), PreparationStopped);
@@ -888,7 +896,7 @@ test("with the guard closed, an actionless draft is not committed and a sign-in 
 });
 
 test("a preparation that stops being current sends nothing further after each awaited step", async () => {
-  const services = [{ providerId: "p-tunnel", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
+  const services = [{ providerId: "localhost-run", providerLabel: "T", draftId: "d-1", usage: "session", committed: false, setup: null }];
   const quiet = action({ effects: none });
   const table = {
     ...baseTable,
@@ -939,7 +947,7 @@ test("two overlapping preparations send one POST /drafts", async (t) => {
         ...idleState,
         passwordSet,
         services: created
-          ? [{ providerId: "p-tunnel", providerLabel: "Tunnel service", draftId: "d-1", usage: "session", committed: false, setup: null }]
+          ? [{ providerId: "localhost-run", providerLabel: "Tunnel service", draftId: "d-1", usage: "session", committed: false, setup: null }]
           : [],
       }),
     "/drafts": () => slow.promise.then((result) => {
@@ -1146,7 +1154,7 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     const button = [...container.querySelectorAll("button")].find((node) => node.textContent === "Turn on remote access");
     assert.ok(button, "the Turn on button is on screen");
     // One line per kind above the button, under the caption naming the way.
-    assert.match(text(), /For Tunnel service:/);
+    assert.match(text(), /For Temporary address:/);
     const factLines = [...card.querySelectorAll("ul > li")].map((node) => node.textContent ?? "");
     assert.equal(factLines.length, 3, `exactly one line per kind: ${factLines.join("|")}`);
     // GRAMMAR.md 9: each line's icon is a line icon from the bundled set, not an emoji.
@@ -1154,7 +1162,7 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     icon(0, "lock");
     assert.match(factLines[0] ?? "", /must sign in with your password\. Apps also need your permission\./);
     icon(1, "eye");
-    assert.match(factLines[1] ?? "", /Tunnel service can see what passes through\./);
+    assert.match(factLines[1] ?? "", /The service that provides the temporary address can see what passes through\./);
     icon(2, "timer");
     assert.match(factLines[2] ?? "", /Free\. The address changes each time and turns off by itself\./);
     // The trial's own review heading and paragraph moved into the closed Details below the button.
@@ -1276,7 +1284,7 @@ async function withProviderSetup(
   const root = createRoot(container);
   try {
     await act(async () => root.render(createElement(ProviderSetup, {
-      reservation: { operationId: "op-provider", providerId: "p-tunnel", providerLabel: "Tunnel service", draftId: "d-1", actionId: "act-1", expectedConfigurationRevision: "r2", usage: "session" },
+      reservation: { operationId: "op-provider", providerId: "localhost-run", providerLabel: "Tunnel service", draftId: "d-1", actionId: "act-1", expectedConfigurationRevision: "r2", usage: "session" },
       request: (async (url, body) => body ? request(url, body) : ok({ operationId: "op-provider", revision: 1, state: "authorization-required", resources: [], evidence: { known: false }, scope: { draftId: "d-1", configurationRevision: "r2" }, nextAction })) as typeof requestReachability,
       disabled: false,
       acknowledgeDisconnect: true,

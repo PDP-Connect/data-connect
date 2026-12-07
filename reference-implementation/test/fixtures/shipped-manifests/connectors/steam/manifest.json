@@ -9,7 +9,7 @@
 	},
 	"connector_key": "steam",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/steam",
-	"version": "0.1.26",
+	"version": "0.1.32",
 	"display_name": "Steam",
 	"brand": {
 		"icon": "icon.svg",
@@ -55,7 +55,9 @@
 		}
 	},
 	"reason_display_messages": {
-		"steam_optional_resource_unavailable": "Steam did not make this optional account data available"
+		"steam_optional_resource_unavailable": "Steam did not make this optional account data available",
+		"steam_response_malformed": "Steam sent an unreadable answer, so this data was skipped; a later sync retries",
+		"steam_friend_persona_batch_incomplete": "Some friend names and avatars could not be refreshed from Steam; a later sync retries"
 	},
 	"capabilities": {
 		"human_interaction": [],
@@ -275,6 +277,7 @@
 						"type": ["string", "null"]
 					},
 					"rtime_last_played": {
+						"x_pdpp_role": "event-time",
 						"type": ["integer", "null"]
 					}
 				},
@@ -313,6 +316,7 @@
 						"x_pdpp_role": "secondary"
 					},
 					"friend_since": {
+						"x_pdpp_role": "event-time",
 						"type": "integer",
 						"description": "Unix epoch seconds, as returned by Steam's GetFriendList. Not named *_at because it is raw epoch seconds, not ISO-8601 (see the profile stream's timecreated/lastlogoff for the same convention)."
 					},

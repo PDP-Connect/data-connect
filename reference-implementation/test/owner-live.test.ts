@@ -218,7 +218,11 @@ for (const admin of [true, false]) {
     await sleep(30)
     live.bump("desktop.autostart")
     live.bumpAppReads(LIVE_SUBJECT)
-    await sleep(60)
+    // Wait for the events themselves, not for a fixed time: the stream has sent both topics it should, or the deadline passes.
+    const wanted = (topic: string) => chunks.some(chunk => chunk.startsWith("event: invalidate") && chunk.includes(`"topic":"${topic}"`))
+    for (let waited = 0; waited < 2000 && !(wanted("app-reads") && (!admin || wanted("desktop.autostart"))); waited += 10) {
+      await sleep(10)
+    }
     onClose()
     const topics = chunks.filter(chunk => chunk.startsWith("event: invalidate")).map(chunk => JSON.parse(chunk.split("data: ")[1] ?? "{}").topic)
     const hello = JSON.parse(chunks[0]?.split("data: ")[1] ?? "{}") as { revisions: Record<string, string> }

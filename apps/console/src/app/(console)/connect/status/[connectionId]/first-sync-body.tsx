@@ -14,7 +14,7 @@ import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { durationWords } from "../../../syncs/[runId]/one-sync-model.ts";
 import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-parts.tsx";
 import { resultHref, sourceDetailHref } from "./connect-status-links.ts";
-import type { FirstSyncOutcome, OutcomeLink } from "./first-sync-outcome.ts";
+import { headingWords, type FirstSyncOutcome, type OutcomeLink } from "./first-sync-outcome.ts";
 import { StopCopying } from "./stop-copying.tsx";
 
 function LinkButton({ link, primary }: { link: OutcomeLink; primary: boolean }) {
@@ -88,7 +88,7 @@ export function FirstSyncBody({
         icon={icon}
         lastCrumb={crumb}
         name={name}
-        title={outcome.title}
+        title={headingWords(outcome.title)}
         step={outcome.step}
       >
         <div className="rr-g-stack">
