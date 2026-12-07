@@ -42,7 +42,8 @@ const streams = [
   },
   { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "messages" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
   // A stream that declares no title field and carries no readable text: its records can only be named from their kind.
-  { name: "events", primary_key: ["id"], schema: { properties: { id: { type: "string" }, received_at: { format: "date-time", type: "string" } } } },
+  // Its declared label differs from any prettified form of the stream name, so the trail proves the manifest label is read.
+  { display: { label: "Calendar entries" }, name: "events", primary_key: ["id"], schema: { properties: { id: { type: "string" }, received_at: { format: "date-time", type: "string" } } } },
 ];
 const data: Record<string, unknown> = {
   author_kind: "user",
@@ -156,12 +157,13 @@ test("a record whose stream declares no title field and has no readable text is 
   // The kind row's title rule, on the page: "Events" to "Event", plus the date it is from.
   assert.match(html, /<h1 class="rr-g-page__title">Event from Mar 2, 2026<\/h1>/);
   assert.ok(!html.includes(">evt-9<"), "the raw record id is not read as text");
-  // The kind crumb in the trail is the human label too, not the wire name.
-  assert.ok(breadcrumb(html).includes(">Events<"), "the trail names the kind in human words");
+  // The kind crumb in the trail is the manifest's declared label, not the wire name and not a prettified stream name.
+  assert.ok(breadcrumb(html).includes(">Calendar entries<"), "the trail names the kind by its declared label");
+  assert.ok(!breadcrumb(html).includes(">Events<"), "the trail does not fall back to a prettified stream name");
   // The data source is named in the trail by its label, not its id.
   assert.ok(breadcrumb(html).includes(">Mail<"), "the trail names the data source");
   // The kind is named once: a record titled from its kind adds no redundant second kind crumb.
-  assert.equal((breadcrumb(html).match(/>Events</g) ?? []).length, 1, "the kind crumb is not repeated");
+  assert.equal((breadcrumb(html).match(/>Calendar entries</g) ?? []).length, 1, "the kind crumb is not repeated");
   assert.ok(!html.includes(">events<"), "the raw stream name is not read as text");
 });
 
