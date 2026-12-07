@@ -64,3 +64,10 @@ test("actor names with directional controls cannot become a record title", () =>
   const preview = buildRecordPreview("message", { label: "Ada\u202eExample Smith", line: "Draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
   assert.equal(exploreRecordTitle({ ...row("bidi-actor"), preview: preview ?? undefined }), "Draft note");
 });
+
+test("actor names with any invisible format or control mark cannot become a record title", () => {
+  for (const mark of ["\u061c", "\u2060", "\ufeff", "\u200b", "\u0085"]) {
+    const preview = buildRecordPreview("message", { label: `Ada${mark}Example`, line: "Draft note" }, undefined, { headline: "primary-title", label: "actor", line: "secondary" });
+    assert.equal(exploreRecordTitle({ ...row(`mark-${mark.codePointAt(0)}`), preview: preview ?? undefined }), "Draft note", `U+${mark.codePointAt(0)?.toString(16)}`);
+  }
+});

@@ -486,15 +486,11 @@ export function buildRecordPreview(
 
 const NAMED_MAILBOX = /^([^<>@]+)\s*<[^<>@\s]+@[^<>@\s]+>$/u;
 const ADDRESS_MARK = /[@<>]/u;
+// Controls and invisible format marks (bidi overrides, zero-width, BOM) can disguise a name.
+const HIDDEN_MARK = /[\p{Cc}\p{Cf}]/u;
 
 function isNotADisplayName(name: string): boolean {
-  if (ADDRESS_MARK.test(name)) return true;
-  for (const char of name) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) ||
-      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
-  }
-  return false;
+  return ADDRESS_MARK.test(name) || HIDDEN_MARK.test(name);
 }
 
 function actorDisplayName(value: unknown): string | undefined {
