@@ -942,3 +942,15 @@ test("id-only malformed identities are refused even without a connector_key comp
     );
   }
 });
+
+test("streams accept a declared singular display label and reject blank or non-string singulars", () => {
+  const display = { label: "Calendar entries", singular_label: "Calendar entry" };
+  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display })));
+  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display: { label: display.label } })));
+  for (const singular_label of [null, 1, {}, "", "  "]) {
+    assert.throws(
+      () => validateConnectorManifest(manifestWithStream({ display: { ...display, singular_label } })),
+      /display\.singular_label/u
+    );
+  }
+});
