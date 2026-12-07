@@ -7,6 +7,9 @@ export interface AppPresentationInput {
   readonly sources: readonly string[];
   readonly state: "reading" | "stopped" | "waiting";
   readonly presentationIdentity?: string;
+  /** The name and place the app list searches by. A group's search covers every member, not only the primary. */
+  readonly name?: string;
+  readonly place?: string;
 }
 
 /** Deliberately cannot be passed to grant or registration mutation helpers. */
@@ -14,6 +17,12 @@ export interface AppPresentationRow {
   readonly hrefId: string;
   readonly lastRead: string | null;
   readonly sources: readonly string[];
+  /**
+   * The text the app list matches for this row: every member's name and place, the same fields the search uses for
+   * a single registration. Grouping is a presentation step, so the search must match what the group represents,
+   * all its registrations; otherwise grouping hides apps from search.
+   */
+  readonly searchText: string;
   readonly earlier: readonly { readonly hrefId: string; readonly lastRead: string | null }[];
 }
 
@@ -49,6 +58,7 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
     return [{
       hrefId: primary.hrefId,
       lastRead: used[0]?.lastRead ?? null,
+      searchText: ordered.map(({ name, place }) => `${name ?? ""} ${place ?? ""}`).join(" ").trim(),
       sources: [...new Set(ordered.filter(({ state }) => state === "reading").flatMap(({ sources }) => sources))],
       earlier: earlier.map(({ hrefId, lastRead }) => ({ hrefId, lastRead })),
     }];

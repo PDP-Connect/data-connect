@@ -70,7 +70,10 @@ export function AppsGroups({
     (app.state === "stopped" || removed.includes(app.hrefId)) &&
     (!app.presentationIdentity || !activeIdentities.has(app.presentationIdentity))
   );
-  const stoppedIds = new Set(presentAppRegistrations(stoppedCandidates).map(({ hrefId }) => hrefId));
+  const stoppedView = presentAppRegistrations(stoppedCandidates);
+  const stoppedIds = new Set(stoppedView.map(({ hrefId }) => hrefId));
+  // The stopped rows are grouped too, so their search must cover every registration of the group.
+  const stoppedById = new Map(stoppedView.map((entry) => [entry.hrefId, entry] as const));
   const stopped = stoppedCandidates
     .filter(({ hrefId }) => stoppedIds.has(hrefId))
     .sort((a, b) => (b.stoppedAt || "").localeCompare(a.stoppedAt || ""));
@@ -180,7 +183,7 @@ export function AppsGroups({
             name={`${stopped.length} app${stopped.length === 1 ? "" : "s"} no longer ${stopped.length === 1 ? "has" : "have"} access${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${MAX_STOPPED_SHOWN} shown` : ""}`}
             onClick={() => setStoppedOpen(!stoppedOpen)}
           />
-          {stoppedOpen || filtering ? <AppAccessList apps={stopped} demo={demo} now={now} query={query} stopped /> : null}
+          {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} now={now} query={query} stopped /> : null}
         </RowGroup>
       ) : null}
     </>
