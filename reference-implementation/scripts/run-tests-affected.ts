@@ -206,7 +206,7 @@ function vendorExportTarget(manifest: Record<string, unknown>, key: string): str
   } else if (exports === undefined && key === "." && typeof manifest.main === "string") {
     target = manifest.main.startsWith("./") ? manifest.main : "./" + manifest.main;
   }
-  if (typeof target !== "string" || !/^\.\/src\/[A-Za-z0-9_.\/-]+\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(target)
+  if (typeof target !== "string" || !/^\.\/src\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(target)
       || target.split("/").slice(1).some((part) => part === "." || part === ".." || part === "")) return undefined;
   return target;
 }
