@@ -41,6 +41,9 @@ const streams = [
     },
   },
   { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "messages" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
+  // A stream that declares no title field and carries no readable text: its records can only be named from their kind.
+  // Its declared label differs from any prettified form of the stream name, so the trail proves the manifest label is read.
+  { display: { label: "Calendar entries" }, name: "events", primary_key: ["id"], schema: { properties: { id: { type: "string" }, received_at: { format: "date-time", type: "string" } } } },
 ];
 const data: Record<string, unknown> = {
   author_kind: "user",
@@ -59,6 +62,7 @@ const data: Record<string, unknown> = {
   thread_ref: "3f2c9a10-0000-4000-8000-000000000000",
 };
 const body = { data: { id: "body-1", mail_id: "m-1", text: "Hello, the renewal is attached." }, emitted_at: "2026-12-04T09:00:00.000Z", id: "body-1", object: "record", stream: "mail_bodies", warnings: [] };
+const eventsData = { id: "evt-9", received_at: "2026-03-02T08:00:00.000Z" };
 let withBody = true;
 // Since a missing live role no longer erases the installed declaration, a test about one actor field
 // takes the record's other declared actors out of the data, so only the field under test can name someone.
@@ -86,10 +90,13 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string) => {
       if (stream === "mail_bodies") return body;
+      if (stream === "events") return { data: eventsData, emitted_at: eventsData.received_at, expanded: {}, id: "evt-9", object: "record", stream: "events", warnings: [] };
       return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
     },
     getStreamMetadata: async (_c: string, stream: string) =>
-      stream === "messages"
+      stream === "events"
+        ? { expand_capabilities: [], field_capabilities: {} }
+        : stream === "messages"
         ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" }, ...liveOverrides } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
@@ -97,10 +104,17 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   },
 });
 
-async function render() {
+async function render(stream = "messages", searchParams: Record<string, string> = {}, recordKey = "m-1") {
   const { default: Page } = await import("./page.tsx");
-  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey: "m-1", stream: "messages" }), searchParams: Promise.resolve({}) });
+  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
   return renderToStaticMarkup(element as React.ReactElement);
+}
+
+/** The breadcrumb line a person walks back through, as drawn text. */
+function breadcrumb(html: string): string {
+  const nav = /<nav aria-label="Breadcrumb">[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+  assert.ok(nav, "the page draws a breadcrumb");
+  return nav;
 }
 
 test("a record with a body keeps plain values and dates under Details, reads yes/no as Yes or No, and leaves ids and objects off the page", async () => {
@@ -125,6 +139,43 @@ test("the page's title is the record's own subject, not its kind", async () => {
   withBody = true;
   const html = await render();
   assert.match(html, /<h1 class="rr-g-page__title">Lease renewal<\/h1>/);
+});
+
+test("the page title is the declared title field verbatim: a mail record's subject becomes the page's title", async () => {
+  withBody = true;
+  data.subject = "Your March statement";
+  try {
+    const html = await render();
+    assert.match(html, /<h1 class="rr-g-page__title">Your March statement<\/h1>/);
+  } finally {
+    data.subject = "Lease renewal";
+  }
+});
+
+test("a record whose stream declares no title field and has no readable text is titled by the human kind of its stream, never a raw id", async () => {
+  const html = await render("events", {}, "evt-9");
+  // The kind row's title rule, on the page: "Events" to "Event", plus the date it is from.
+  assert.match(html, /<h1 class="rr-g-page__title">Event from Mar 2, 2026<\/h1>/);
+  assert.ok(!html.includes(">evt-9<"), "the raw record id is not read as text");
+  // The kind crumb in the trail is the manifest's declared label, not the wire name and not a prettified stream name.
+  assert.ok(breadcrumb(html).includes(">Calendar entries<"), "the trail names the kind by its declared label");
+  assert.ok(!breadcrumb(html).includes(">Events<"), "the trail does not fall back to a prettified stream name");
+  // The data source is named in the trail by its label, not its id.
+  assert.ok(breadcrumb(html).includes(">Mail<"), "the trail names the data source");
+  // The kind is named once: a record titled from its kind adds no redundant second kind crumb.
+  assert.equal((breadcrumb(html).match(/>Calendar entries</g) ?? []).length, 1, "the kind crumb is not repeated");
+  assert.ok(!html.includes(">events<"), "the raw stream name is not read as text");
+});
+
+test("the breadcrumb names the record by the same title the page is titled with", async () => {
+  withBody = true;
+  data.subject = "Your March statement";
+  try {
+    const html = await render("messages", { technical: "1" });
+    assert.ok(breadcrumb(html).includes("Your March statement"), "the crumb carries the record's title");
+  } finally {
+    data.subject = "Lease renewal";
+  }
 });
 
 test("a record with no body shows its fields in the open under the same rule", async () => {

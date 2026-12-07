@@ -66,6 +66,7 @@ import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAut
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
+import { recordReadingQuery, recordRetryHref, type RecordRetryQuery } from "./record-retry-link.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -74,10 +75,10 @@ export default async function RecordDetailPage({
   searchParams,
 }: {
   params: Promise<{ connector: string; stream: string; recordKey: string }>;
-  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string; from?: string; own?: string }>;
+  searchParams?: Promise<RecordRetryQuery>;
 }) {
   const { connector, stream, recordKey } = await params;
-  const query = await searchParams;
+  const query = recordReadingQuery(await searchParams);
   const technical = query?.technical === "1";
   const routeId = decodeURIComponent(connector);
   const streamName = decodeURIComponent(stream);
@@ -180,7 +181,7 @@ export default async function RecordDetailPage({
     return (
       <RecordroomShellWithPalette>
         <ThingPage title="Can’t open this right now.">
-          <a href={technical ? `${retryPath}?technical=1` : retryPath}>Try again</a>
+          <a href={recordRetryHref(retryPath, query)}>Try again</a>
         </ThingPage>
       </RecordroomShellWithPalette>
     );

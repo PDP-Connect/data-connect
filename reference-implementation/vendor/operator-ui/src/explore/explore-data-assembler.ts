@@ -801,6 +801,17 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
  */
 type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
 
+function timelineParentFacts(record: ExploreTimelinePage["data"][number]): ExplorerFeedEntry["parentFacts"] {
+  if (!("parent_facts" in record)) return undefined;
+  const facts = record.parent_facts;
+  if (!facts || typeof facts !== "object") return undefined;
+  const value = facts as Record<string, unknown>;
+  if (typeof value.record_key !== "string" || !value.record_key || typeof value.stream !== "string" || !value.stream ||
+      typeof value.child_count !== "number" || !Number.isSafeInteger(value.child_count) || value.child_count < 1) return undefined;
+  return { recordKey: value.record_key, stream: value.stream, childCount: value.child_count,
+    ...(typeof value.title === "string" ? { title: value.title } : {}) };
+}
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
   filteredSummaries: readonly TimelineSource[],
@@ -883,6 +894,8 @@ function timelineRecordToEntry(
     hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
       ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
+    parentFacts: timelineParentFacts(rec),
+    timelineInstanceId: rec.connector_instance_id,
     stream: rec.stream,
   };
 }
