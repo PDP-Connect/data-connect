@@ -25,7 +25,11 @@ export function AppAccessList({
   query?: string;
   presentation?: ReadonlyMap<string, AppPresentationRow> | undefined;
 }) {
-  const filtered = apps.filter((app) => `${app.name} ${app.place}`.toLowerCase().includes(query.toLowerCase()));
+  const filtered = apps.filter((app) => {
+    // A grouped row is searched by what the whole group represents: every registration's name and place.
+    const group = presentation?.get(app.hrefId);
+    return (group?.searchText || `${app.name} ${app.place}`).toLowerCase().includes(query.toLowerCase());
+  });
   const visible = stopped ? filtered.slice(0, MAX_STOPPED_SHOWN) : filtered;
   return <RowList rows={visible.map((app) => appRowData(app, { clock, demo, now, stopped, presentation: presentation?.get(app.hrefId) }))} />;
 }
