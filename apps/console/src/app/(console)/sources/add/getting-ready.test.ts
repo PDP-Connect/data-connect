@@ -124,8 +124,9 @@ test("a check-only retry never installs, even when a refresh now offers an insta
     readinessCalls.length = 0;
     nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:cccc" } };
     await mount(view(null), async (container) => {
-      assert.deepEqual(installCalls, [], "an installed service whose check now needs an install shows Add instead");
+      assert.deepEqual(installCalls, [], "an installed service whose check now needs an install never installs");
       assert.deepEqual(readinessCalls, ["amazon"]);
+      assert.equal(container.querySelector("button")?.textContent, "Check again", "until the refresh offers Add");
     });
   } finally {
     nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
