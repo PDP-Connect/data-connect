@@ -17,6 +17,7 @@ import {
   deriveFieldSchemaTypes,
   formatRecordFieldValue,
   formatStructuredCell,
+  hasOwnRecordContent,
   humanizeFieldLabel,
   parseTimestampValue,
 } from "@pdpp/display";
@@ -60,6 +61,7 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { recordLead } from "../../../explore/explore-presentation.ts";
 import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
@@ -187,6 +189,7 @@ export default async function StreamPage({
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
     const [pageResult, manifestRead, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
+        browseText: true,
         connectionId,
         connectorInstanceId,
         count: countModeForFilters(filtered),
@@ -311,6 +314,9 @@ export default async function StreamPage({
     return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
   };
 
+  // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
+  const leadOf = (record: StreamRecord) => recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
+
   const partialReadMessage = partialReadSentence(page.warnings);
 
   // GRAMMAR.md 7: how the records were collected is for checking, not acting: it folds at the foot.
@@ -399,17 +405,18 @@ export default async function StreamPage({
           const listed = page.data.map((record) => {
             const preview = recordPreviewFor(record);
             const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
           });
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
-          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number]) => {
+          const renderRecord = ({ lead, record: r, preview, timestamp }: (typeof listed)[number]) => {
             return (
               <li className="py-2" key={r.id}>
                 <StreamRecordRow
                   connectionDisplayName={sourceLabel}
                   displayAt={timestamp.value}
                   href={recordHref(r.id)}
+                  lead={lead}
                   now={Date.now()}
                   preview={preview ?? undefined}
                   stream={streamName}

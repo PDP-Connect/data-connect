@@ -484,7 +484,7 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   const copied = recordCount(run.records_accepted);
   const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
-  const sentence = stopSentence(stop, name, { copied, retryByItself });
+  const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
 }

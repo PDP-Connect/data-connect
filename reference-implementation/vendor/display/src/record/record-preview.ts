@@ -31,6 +31,7 @@
  * `field_capabilities` consumer, this heuristic extraction is the seam that a
  * declared-schema dispatch would replace.
  */
+import { parseTimestampValue } from "../time/timestamp.ts";
 import {
   type DeclaredFieldRoles,
   EMPTY_DECLARED_FIELD_ROLES,
@@ -76,6 +77,8 @@ export interface RecordPreview {
   body?: string | undefined;
   /** Formatted coordinate pair for location rows, e.g. "37.7749, -122.4194". */
   coordinates?: string;
+  /** A declared event instant preserved for local date/time presentation. */
+  eventAt?: string;
   /** Pre-formatted time-of-day or range for event rows, e.g. "2:00 PM". */
   eventTime?: string | undefined;
   /**
@@ -468,14 +471,18 @@ export function buildRecordPreview(
   // Leave the title decision to the display surface; preserve a safe fallback from declared roles.
   if (!preview) return preview;
 
+  const eventField = fieldForRole(roles, "event-time");
+  const rawEvent = eventField ? data[eventField] : undefined;
+  const event = typeof rawEvent === "string" ? parseTimestampValue(rawEvent) : null;
+  const withTime = event?.kind === "instant" ? { ...preview, eventAt: event.dateTime } : preview;
   const actorField = fieldForRole(roles, "actor");
   const bodyField = fieldForRole(roles, "secondary");
   const actor = actorDisplayName(actorField ? data[actorField] : undefined);
   const rawBody = bodyField ? data[bodyField] : undefined;
   const firstLine = typeof rawBody === "string" ? str(rawBody.split(/\r?\n/u, 1)[0], 120) : undefined;
-  if (!actor && typeof rawBody !== "string") return preview;
+  if (!actor && typeof rawBody !== "string") return withTime;
   return {
-    ...preview,
+    ...withTime,
     titleFallback: {
       ...(actor ? { actor } : {}),
       ...(typeof rawBody === "string" ? { bodyFirstLine: firstLine ?? "" } : {}),

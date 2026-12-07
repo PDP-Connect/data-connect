@@ -17,6 +17,8 @@ export function tryAgainOnItsOwn(coming = ""): string {
 
 /** What the words of a stopped sync depend on. */
 export interface StopFacts {
+  /** The source is a file export (source kind "manual"): its words never promise a retry or a sync again. */
+  fileExport?: boolean;
   /** Records the server saved before the sync stopped, when known. */
   copied: number | null;
   /** A scheduled check will run again by itself. A sync the person started does not. */
@@ -31,6 +33,8 @@ export interface StopFacts {
 export interface WordedStop {
   /** The first sentence. */
   head: (name: string, retryByItself: boolean) => string;
+  /** The whole sentence for a file export, which cannot sync again on its own; it already says what was kept. */
+  exportHead?: string;
   /** Supporting copy that does not quote the connector. */
   detail?: (name: string) => string;
   /** The connector-reported terminal reason is excluded by the scheduler classifier. */
@@ -57,7 +61,8 @@ export function keptSentence(copied: number | null): string | null {
 }
 
 /** The sentence for a stopped sync: head, then KEPT, then RETRY. */
-export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself }: StopFacts): string {
+export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself, fileExport }: StopFacts): string {
+  if (fileExport && stop.exportHead) return stop.exportHead;
   return [stop.head(name, retryByItself), stop.detail?.(name) ?? null, stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
 }
 
@@ -76,7 +81,7 @@ export const STOPPED_SYNC = "This sync was stopped.";
 
 const STOPS = {
   busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true },
-  closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
+  closed: { head: () => "DataConnect closed while this sync was running.", exportHead: "DataConnect closed while this export was being copied. What it copied is kept.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
   saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
   /** The same fault with nothing promised: the scheduler does not retry it by itself. */
   faultNoRetry: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: false, button: true, failure: true },

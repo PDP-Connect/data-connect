@@ -28,9 +28,10 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
     record("steam", "steam_level", {steamid: "76561198000000001", player_level: 4}),
   ], [], source);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry, Date.now(), 0).title), ["User from Nov 19, 2026", "User stat from Nov 19, 2026", "Balance from Nov 19, 2026", "Portal", "Sam Plays", "Steam level from Nov 19, 2026"]);
-  // Chase declares neither currency nor a monetary presentation type; never guess dollars from the field name.
-  assert.equal(entries[2]!.preview?.amountHasCurrency, false);
-  assert.deepEqual(entries.map(entry => entry.hasNameOrAmountRole), [true, false, true, true, true, false]);
+  // The shipped Chase balances stream declares a currency but no amount role, so its row shows no amount figure
+  // and does not qualify by name or amount; never guess dollars from the field name.
+  assert.equal(entries[2]!.preview?.amount, undefined);
+  assert.deepEqual(entries.map(entry => entry.hasNameOrAmountRole), [true, false, false, true, true, false]);
   // This shipped Steam profile is undeclared and keeps Explore’s existing default row role.
   assert.deepEqual(homeRecordRows(entries, 0).map(row => row.entry.stream), ["user", "balances", "owned_games", "profile"]);
   const [, entry] = entries;

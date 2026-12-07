@@ -274,7 +274,7 @@ export const liveDashboardDataSource: DashboardDataSource = {
   listRuns,
   listStreams,
   listTraces,
-  queryRecords,
+  queryRecords: (connectorId, stream, opts) => queryRecords(connectorId, stream, { ...opts, browseText: true }),
   refSearch,
   searchRecordsHybrid,
   searchRecordsLexical,

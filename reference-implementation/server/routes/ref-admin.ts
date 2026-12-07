@@ -12,6 +12,7 @@
 // posture, contract metadata, response envelopes, status codes, error
 // mapping, and query-string parsing are unchanged.
 
+import { BROWSE_TEXT_HEADER } from "../browse-content.ts";
 import { executeRefApprovalDetail, type RefApprovalDetail } from "../../operations/ref-approval-detail/index.ts";
 import { executeRefApprovalsList, type RefApproval } from "../../operations/ref-approvals-list/index.ts";
 import {
@@ -55,6 +56,7 @@ import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract
 // `server/routes/ref-connectors.ts`.
 
 interface RouteRequest {
+  readonly headers?: Readonly<Record<string, unknown>>;
   readonly body?: unknown;
   readonly ownerSession?: { readonly sub?: string } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -705,7 +707,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
 
-        const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req));
+        const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
         if (upcomingCursor) {
           // Page the rest of the bounded future set with the upcoming limit so one
