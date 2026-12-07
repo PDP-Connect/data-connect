@@ -182,3 +182,28 @@ test("the shipped ChatGPT manifest names no author from its undeclared role fiel
   const html = render({ items, sourceName: "ChatGPT" });
   assert.doesNotMatch(html, /rr-g-reading__who|>assistant<|>user<|>tool<|>You<|>ChatGPT</);
 });
+
+test("rows from the shipped ChatGPT manifest show no role as a second line", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
+  const messageStream = manifest.streams.find(stream => stream.name === "messages");
+  assert.ok(messageStream);
+  const roles: Record<string, FieldRole> = {};
+  for (const [field, property] of Object.entries(messageStream.schema?.properties ?? {})) {
+    const role = parseFieldRole(property?.x_pdpp_role);
+    if (role) roles[field] = role;
+  }
+  const data = { id: "m1", conversation_id: "c1", role: "assistant", content: "Here is the plan for the trip" };
+  const stream = messageStream.name;
+  const kind = classifyRecordKind(stream, data, undefined, undefined, roles).kind;
+  const preview = buildRecordPreview(kind, data, {}, roles) ?? undefined;
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const displayAt = "2026-12-07T01:00:00Z";
+  const rows = [
+    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "ChatGPT", displayAt, href: "/m1", now, preview, stream, zone: "America/Chicago" })),
+    renderToStaticMarkup(React.createElement(RecordRow, { entry: { connectionId: "cin_chatgpt", connectorId: "chatgpt", connectionDisplayName: "ChatGPT", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "m1", stream }, now, zone: "America/Chicago" })),
+  ];
+  for (const row of rows) {
+    assert.match(row, /Here is the plan for the trip/);
+    assert.doesNotMatch(row, /assistant/);
+  }
+});
