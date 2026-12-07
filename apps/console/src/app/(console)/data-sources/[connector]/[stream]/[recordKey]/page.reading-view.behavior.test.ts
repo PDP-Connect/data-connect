@@ -201,13 +201,12 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(html.indexOf("Technical details") > fold);
 });
 
-test("without actor classifications the declared actor is literal and no step is hidden", async () => {
+test("a manifest that declares no actor values names no author and hides no step", async () => {
   manifestStreams = chatgptStreams({ actorValues: false });
   try {
     const html = await render("conversations", "conv-big");
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
-    assert.ok(!html.includes(">You<") && !html.includes("steps not shown"));
-    assert.match(html, /rr-g-reading__who[^>]*>user<\/p>/);
+    assert.ok(!html.includes(">You<") && !html.includes("rr-g-reading__who") && !html.includes("steps not shown"));
     assert.ok(!html.includes("User") && !html.includes("Assistant"));
   } finally {
     manifestStreams = manifest.streams;

@@ -127,7 +127,7 @@ const sentAt = "2026-06-05T02:15:22.000Z";
 const whatsappMessage = { id: "msg-1", chat_id: "chat-1", author: "Practice Example", content: "Awesome!", has_attachment: false, sent_at: sentAt };
 const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">[^<]*4 Jun 2026[^<]*21:15<\/time>/i;
 
-test("shipped WhatsApp exports show literal senders and local sent times in message rows", () => {
+test("shipped WhatsApp exports show local sent times, and no sender yet, in message rows", () => {
   const manifest = whatsappManifest;
   const edge = readingViewEdge(manifest.streams, "chats");
   assert.ok(edge);
@@ -139,7 +139,7 @@ test("shipped WhatsApp exports show literal senders and local sent times in mess
   ], edge);
   const html = render({ items: shown, sourceName: "WhatsApp", zone: "America/Chicago" });
   const message = html.match(/<li[^>]+id="record-msg-1"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
-  assert.match(message, /Practice Example/);
+  assert.doesNotMatch(message, /Practice Example/);
   assert.match(message, localSentTime);
   assert.match(message, /Awesome!/);
   const system = html.match(/<li[^>]+id="record-msg-2"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
@@ -147,7 +147,7 @@ test("shipped WhatsApp exports show literal senders and local sent times in mess
   assert.doesNotMatch(system, /<time|rr-g-reading__who/);
 });
 
-test("ordinary WhatsApp rows use declared actors and sent time rather than import time", () => {
+test("ordinary WhatsApp rows use sent time rather than import time", () => {
   const messageStream = whatsappManifest.streams.find(stream => stream.name === "messages");
   assert.ok(messageStream);
   const roles: Record<string, FieldRole> = {};
@@ -167,8 +167,18 @@ test("ordinary WhatsApp rows use declared actors and sent time rather than impor
   ];
   for (const row of rows) {
     assert.match(row, /Awesome!/);
-    assert.match(row, /Practice Example/);
     assert.match(row, localSentTime);
     assert.doesNotMatch(row, /Dec 2026|From today/i);
   }
+});
+
+test("the shipped ChatGPT manifest names no author from its undeclared role field", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
+  const edge = readingViewEdge(manifest.streams, "conversations");
+  assert.ok(edge);
+  assert.equal(edge.actorField, "role");
+  const items = readingEntries(["user", "assistant", "tool"].map((role, i) => ({ id: `m${i}`, data: { id: `m${i}`, conversation_id: "c1", role, content: `Text ${role}` } })), edge);
+  assert.ok(items.every(item => item.kind === "message" && item.by === null));
+  const html = render({ items, sourceName: "ChatGPT" });
+  assert.doesNotMatch(html, /rr-g-reading__who|>assistant<|>user<|>tool<|>You<|>ChatGPT</);
 });
