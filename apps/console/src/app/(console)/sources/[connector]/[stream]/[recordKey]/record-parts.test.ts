@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RecordBodyText } from "../../../../components/record-body-text.tsx";
 import {
 	partExpansionNames,
 	presentRecordParts,
@@ -37,7 +40,7 @@ const metadata = {
 test("message bodies discard leading blank lines but retain internal whitespace", () => {
 	const text = "  \r\n\r\nHello Alex,\n\n  See you soon.\n";
 	const parts = presentRecordParts([{ stream: "bodies", relation: "body", href: "/b" }], capabilities, { body: { ...body, data: { text } } }, metadata);
-	assert.deepEqual(parts[0]?.texts, ["Hello Alex,\n\n  See you soon.\n"]);
+	assert.deepEqual(parts[0]?.texts, [{ text: "Hello Alex,\n\n  See you soon.\n" }]);
 });
 test("request only declared usable parts, never an ungranted expansion", () => {
 	assert.deepEqual(partExpansionNames(streams, capabilities), [
@@ -72,7 +75,7 @@ test("long declared text reads inline; attachment rows cap at five with the exis
 		},
 		metadata,
 	);
-	assert.deepEqual(parts[0]?.texts, [body.data.text]);
+	assert.deepEqual(parts[0]?.texts, [{ text: body.data.text }]);
 	assert.equal(parts[0]?.rows.length, 0);
 	assert.equal(parts[1]?.rows.length, 5);
 	assert.equal(parts[1]?.allLabel, "All 7");
@@ -137,7 +140,7 @@ test("the shared record row truncates names while the detail page folds fields u
 		source.indexOf("<RecordPage", source.indexOf("<RecordInspector")),
 	);
 	assert.match(content, /textPartCount > 1/);
-	assert.match(content, /foldFields=\{textPartCount > 0\}/);
+	assert.match(content, /foldFields=\{Boolean\(ownBody\) \|\| textPartCount > 0 \|\| Boolean\(reading\)\}/);
 });
 
 test("a long record name fits beside its time and actually paints an ellipsis", async () => {
@@ -153,6 +156,7 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 		const html = renderToStaticMarkup(
 			React.createElement(RecordRow, {
 				now: 0,
+				zone: 0,
 				entry: {
 					connectorId: "gmail",
 					connectionDisplayName: "Gmail",
@@ -205,7 +209,7 @@ test("cardinality keeps short singleton text inline and long collection names in
 		{ body: short, files: { data: [long], has_more: false } },
 		{ ...metadata, attachments: { ...metadata.bodies, name: "attachments" } }
 	);
-	assert.deepEqual(parts[0]?.texts, ["Hi!"]);
+	assert.deepEqual(parts[0]?.texts, [{ text: "Hi!" }]);
 	assert.deepEqual(parts[1]?.texts, []);
 	assert.deepEqual(parts[1]?.rows, [long]);
 	const undeclared = presentRecordParts(
@@ -234,7 +238,7 @@ test("each same-stream relation retains its own expansion and cardinality", () =
 		metadata
 	);
 	assert.deepEqual(parts[0]?.rows, []);
-	assert.deepEqual(parts[1]?.texts, ["Hi!"]);
+	assert.deepEqual(parts[1]?.texts, [{ text: "Hi!" }]);
 	const granted = presentRecordParts(
 		[
 			{ stream: "bodies", relation: "archive", href: "/archive" },
@@ -248,7 +252,7 @@ test("each same-stream relation retains its own expansion and cardinality", () =
 		metadata
 	);
 	assert.deepEqual(granted[0]?.rows, [archived]);
-	assert.deepEqual(granted[1]?.texts, ["Hi!"]);
+	assert.deepEqual(granted[1]?.texts, [{ text: "Hi!" }]);
 });
 
 test("a confirmed empty attachments expansion has no link, while unavailable evidence keeps a fallback", () => {
@@ -262,4 +266,19 @@ test("a positive attachment total keeps the full-list link even when no preview 
   const part = presentRecordParts([{stream:"attachments",relation:"files",href:"/a"}],capabilities,{files:{data:[],total:3,has_more:false}})[0];
   assert.equal(part?.fallback,true);
   assert.equal(part?.href,"/a");
+});
+
+test("record-detail parts render the same text literally or as declared Markdown", () => {
+  const text = "An *important* point.";
+  const links = [{ stream: "bodies", relation: "body", href: "/b" }];
+  const expanded = { body: { ...body, data: { text } } };
+  const render = (childStreams: Parameters<typeof presentRecordParts>[4]) => {
+    const selected = presentRecordParts(links, capabilities, expanded, metadata, childStreams)[0]?.texts[0];
+    assert.ok(selected);
+    return renderToStaticMarkup(createElement(RecordBodyText, selected));
+  };
+  const schema = (contentMediaType: string) => [{ name: "bodies", schema: { properties: { text: { contentMediaType } } } }];
+  assert.ok(render([]).includes(text));
+  assert.ok(render(schema("text/plain")).includes(text));
+  assert.match(render(schema("text/markdown")), /<em>important<\/em>/);
 });

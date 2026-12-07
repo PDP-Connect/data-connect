@@ -3,22 +3,18 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { privateTempRoot } from "./helpers/private-temp-root.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
-async function scratch() {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  return mkdtemp(join(parent, "rhd-"));
-}
+const scratch = () => privateTempRoot("rhd-");
 
 test("desktop host accepts the owned console port only with the current parent lease and proof", async (t) => {
   const root = await scratch();
@@ -77,6 +73,7 @@ test("desktop host accepts the owned console port only with the current parent l
   });
   assert.deepEqual(host.service.capabilities()["installer.execute"], { known: true, value: false });
   assert.deepEqual(host.service.capabilities()["secrets.backend"], { known: true, value: true });
+  assert.deepEqual(host.service.capabilities()["host.platform"], { known: true, value: process.platform });
   assert.deepEqual(host.usage("session"), { kind: "session", lifetimeMs: 3_600_000 });
   assert.deepEqual(host.usage("attached"), { kind: "attached" });
   assert.throws(() => host.usage("durable"), { code: "host_runtime_unavailable" });

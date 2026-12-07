@@ -455,6 +455,39 @@ test("TIME-RANGE baseline: since/until with no exclusion returns records from BO
   assert.ok(connectors.has("chase"), "chase records present without exclusion");
 });
 
+test("TIME-RANGE never lists a record outside the window, even when the source returns one", async () => {
+  // The source hands back its newest records whatever the window is (no window is sent to it); the page itself
+  // drops every record whose time is outside [since, until) or unreadable. A June record under a Dec 4 window
+  // must not reach the list.
+  const WINDOW = { since: "2026-12-04T08:00:00.000Z", until: "2026-12-05T08:00:00.000Z" } as const;
+  const rows = [
+    { at: "2026-12-04T20:00:00.000Z", id: "inside" },
+    { at: "2026-12-05T08:00:00.000Z", id: "at-the-exclusive-end" },
+    { at: "2026-06-15T00:00:00Z", id: "june" },
+    { at: "not a time", id: "unreadable" },
+  ];
+  const base = twoConnectorTimeRangeDs({ queryCalls: [] });
+  const ds: DashboardDataSource = {
+    ...base,
+    queryRecords: (_connectorId: string, stream: string) =>
+      Promise.resolve({
+        data: rows.map((row) => ({
+          data: { [CONSENT_FIELD]: row.at },
+          emitted_at: row.at,
+          id: row.id,
+          object: "record" as const,
+          stream,
+        })),
+        has_more: false,
+        object: "list",
+      } satisfies RecordsPage),
+  };
+  const result = await assembleExplorerData({ ...WINDOW }, ds, "https://rs.test");
+  assert.equal(result.lens, "time_range");
+  const ids = new Set(result.feed.map((entry) => entry.recordId));
+  assert.deepEqual([...ids].sort(), ["inside"]);
+});
+
 test("since/until + xconnection excludes the connection from TIME-RANGE (skipped at the fetch source)", async () => {
   const capture = { queryCalls: [] as Array<{ connectorId: string; stream: string }> };
   const result = await assembleExplorerData(

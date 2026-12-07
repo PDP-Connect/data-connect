@@ -53,6 +53,7 @@
   },
   "scripts": {
     "//dev": "Default dev is quiet again. Use `pnpm dev:trace-gc` only when investigating native/V8 crash behavior under load. Diagnostic reports go to ../tmp/node-reports/ and exclude env/network sections so connector credentials are not persisted.",
+    "build:relation-key-indexes": "node --env-file-if-exists=../.env.local --import tsx scripts/build-relation-key-indexes.ts",
     "check": "ultracite check",
     "check:seam:pr89:receipt": "node --import tsx ../scripts/test-scratch/run-command.ts -- node --import tsx scripts/check-pr89-seam-receipt.ts",
     "cli": "node cli/index.ts",

@@ -1450,6 +1450,7 @@ export type WebPushServerUnavailableCause =
   | "stored_keys_unreadable";
 
 export interface WebPushConfig {
+  current_web_origin?: string;
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
@@ -1472,6 +1473,7 @@ export interface WebPushSubscriptionSummary {
   revoked_at: string | null;
   updated_at: string;
   user_agent: string | null;
+  web_origin?: string | null;
 }
 
 class RefNotFoundError extends Error {
@@ -1864,7 +1866,7 @@ export async function listExploreTimeline(
       limit: opts.limit,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
-    })) as ExploreTimelinePage;
+    }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
   }
   const connection = opts.connectionIds?.filter((v) => typeof v === "string" && v.length > 0).join(",");
   const stream = opts.streams?.filter((v) => typeof v === "string" && v.length > 0).join(",");
@@ -1881,7 +1883,7 @@ export async function listExploreTimeline(
     upcoming_limit: opts.upcomingLimit,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
-  })) as ExploreTimelinePage;
+  }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
 }
 
 /** Max page size the reference accepts (`CONNECTOR_SUMMARY_PAGE_LIMIT_MAX`). */
@@ -2390,7 +2392,8 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
 }
@@ -2878,6 +2881,8 @@ export interface ManualUploadSetup {
   large_file_fallback: string | null;
   max_file_bytes: number | null;
   object: "manual_upload_setup";
+  /** The service as the manifest names it, apart from the connector's label in `display_name`. Absent from older servers. */
+  service_name?: string | null;
   validation_expectations: string[];
 }
 

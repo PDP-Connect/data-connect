@@ -37,10 +37,11 @@
  */
 
 import { redirect } from "next/navigation";
+import type { ComponentProps, ReactElement } from "react";
 import { readKindTotal } from "./explore-kind-total.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
-import { readPersonOffset } from "../history/server-day.ts";
+import { readPersonOffset, readPersonZone } from "../history/server-day.ts";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { assembleExplorerData } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -76,11 +77,6 @@ async function canOpenRememberedView(scope: string | string[]): Promise<boolean>
   }
 }
 
-/** This page runs once per request on the server, so the request's own time is the clock the feed is cut by. */
-function requestTime(): number {
-  return Date.now();
-}
-
 /** Parse the peek body JSON the assembler attached, for child → parent links. */
 function parsePeekData(bodyJson: string | null): Record<string, unknown> {
   if (!bodyJson) {
@@ -95,6 +91,35 @@ function parsePeekData(bodyJson: string | null): Record<string, unknown> {
 }
 
 export const dynamic = "force-dynamic";
+
+type ExploreCanvasProps = ComponentProps<typeof ExploreCanvas>;
+
+/** The moment this request is served, read once and sent down as the page's one clock (see `ExploreClock`). */
+const requestTime = (): number => Date.now();
+
+/** The live page's markup. It is built here, outside the outage handling, so a render error is not caught as one. */
+function renderExplore({
+  now,
+  ...canvas
+}: Pick<
+  ExploreCanvasProps,
+  "connectorIcons" | "data" | "dayOffset" | "dayZone" | "kindTotal" | "order" | "peekRelationships" | "rememberedViewScope"
+> & { now: number }): ReactElement {
+  return (
+    <RecordroomShellWithPalette host="this server">
+      <ListPage title="Explore" wide>
+        <DayCut />
+        <ExploreClock now={now}>
+          <ExploreCanvas
+            {...canvas}
+            explorePath={dashboardRoutes.section.explore}
+            recordsBasePath={dashboardRoutes.section.records}
+          />
+        </ExploreClock>
+      </ListPage>
+    </RecordroomShellWithPalette>
+  );
+}
 
 export default async function RecordsExplorerPage({
   searchParams,
@@ -202,8 +227,8 @@ export default async function RecordsExplorerPage({
             summaryTotal: (connection) => connection.stream_records?.find((row) => row.stream === onlyStream)?.record_count,
           })
         : null;
-    const dayOffset = await readPersonOffset();
-    const order: "newest" | "oldest" = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
+    const [dayOffset, dayZone] = await Promise.all([readPersonOffset(), readPersonZone()]);
+    const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? ("oldest" as const) : ("newest" as const);
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
     // resolved server-side here (links are plain serializable data) and passed
@@ -221,7 +246,7 @@ export default async function RecordsExplorerPage({
         liveDashboardDataSource
       );
     }
-    return { connectorIcons, data, dayOffset, kindTotal, now: requestTime(), order, peekRelationships };
+    return { connectorIcons, data, dayOffset, dayZone, kindTotal, now: requestTime(), order, peekRelationships };
   };
   let view: Awaited<ReturnType<typeof loadView>>;
   try {
@@ -236,25 +261,8 @@ export default async function RecordsExplorerPage({
     }
     throw err;
   }
-  const { connectorIcons, data, dayOffset, kindTotal, now, order, peekRelationships } = view;
-  return (
-    <RecordroomShellWithPalette host="this server">
-      <ListPage title="Explore" wide>
-        <DayCut />
-        <ExploreClock now={now}>
-          <ExploreCanvas
-            connectorIcons={connectorIcons}
-            data={data}
-            dayOffset={dayOffset}
-            explorePath={dashboardRoutes.section.explore}
-            kindTotal={kindTotal}
-            order={order}
-            peekRelationships={peekRelationships}
-            recordsBasePath={dashboardRoutes.section.records}
-            rememberedViewScope={typeof savedViewScope === "string" ? savedViewScope : undefined}
-          />
-        </ExploreClock>
-      </ListPage>
-    </RecordroomShellWithPalette>
-  );
+  return renderExplore({
+    ...view,
+    ...(typeof savedViewScope === "string" ? { rememberedViewScope: savedViewScope } : {}),
+  });
 }
