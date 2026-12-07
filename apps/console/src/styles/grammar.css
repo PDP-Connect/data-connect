@@ -1014,6 +1014,21 @@ button.rr-g-chip:focus-visible {
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+  /* A currency figure or long date must not take the record title's entire
+     column. Scope this to record rows: action and switch trails keep their size. */
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  }
+  .rr-g-row[data-mark]:has(> .rr-g-row__text .rr-g-record-name) {
+    grid-template-columns: var(--row-mark) minmax(0, 1fr) minmax(0, 40%);
+  }
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) > .rr-g-row__trail .rr-g-row__time {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: end;
+  }
 }
 
 /* A chosen filter: one chip-like line; the words give way (ellipsis), the clear control and the count stay. */

@@ -7,6 +7,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
 import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "./app-access-words.ts";
+import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
@@ -51,14 +52,16 @@ export function appSecondLine(
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean }
+  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
 ): ListRowData {
-  const { clock, demo, now, stopped = false } = options;
+  const { clock, demo, now, stopped = false, presentation } = options;
+  const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
+  const sources = grouped?.sources;
   const detail = [
     appOriginLine(app),
-    appLastReadPhrase(app, now),
-    appReadsPhrase(app),
-    appAccessEndingSoon(app, clock, now),
+    appLastReadPhrase(grouped ?? app, now),
+    sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
+    grouped ? "" : appAccessEndingSoon(app, clock, now),
   ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`

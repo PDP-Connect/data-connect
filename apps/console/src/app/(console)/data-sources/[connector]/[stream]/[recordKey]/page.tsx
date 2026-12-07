@@ -13,6 +13,7 @@ import {
   formatRecordFieldValue,
 } from "@pdpp/display";
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
+import { RecordBodyText } from "../../../../components/record-body-text.tsx";
 import { RecordRow } from "../../../../components/record-row.tsx";
 import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
 import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
@@ -24,7 +25,7 @@ import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-uti
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
-import { notFound, redirect } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../../../components/server-unreachable.tsx";
@@ -35,6 +36,8 @@ import {
   getRecord,
   getStreamMetadata,
   listConnectorManifests,
+  OwnerRecordConnectionEndedError,
+  OwnerRecordHandleUnavailableError,
   type StreamMetadata,
   type StreamRecord,
 } from "../../../../lib/rs-client.ts";
@@ -152,11 +155,12 @@ export default async function RecordDetailPage({
     );
     parentRelations = parentRelationsForChild(parentMetadata, streamName);
   } catch (err) {
+    unstable_rethrow(err);
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
           <ThingPage title="Data sources">
-          <ServerUnreachable />
+            <ServerUnreachable />
           </ThingPage>
         </RecordroomShellWithPalette>
       );
@@ -169,7 +173,18 @@ export default async function RecordDetailPage({
     // typed `ResourceServerHttpError.status` — authoritative and 410-aware —
     // rather than substring-matching the wrapped message.
     notFoundIfRecordGone(err);
-    throw err;
+    // Any other failure goes to the segment's error boundary; only a missing address gets the plain retry page.
+    if (!(err instanceof OwnerRecordHandleUnavailableError)) {
+      throw err;
+    }
+    const retryPath = `/data-sources/${encodeURIComponent(routeId)}/${encodeURIComponent(streamName)}/${encodeURIComponent(recordId)}`;
+    return (
+      <RecordroomShellWithPalette>
+        <ThingPage title="Can’t open this right now.">
+          <a href={technical ? `${retryPath}?technical=1` : retryPath}>Try again</a>
+        </ThingPage>
+      </RecordroomShellWithPalette>
+    );
   }
 
   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
@@ -202,7 +217,7 @@ export default async function RecordDetailPage({
   const streamHref = `${connectorHref}/${encodeURIComponent(streamName)}`;
   const recordReadUrl = `/v1/streams/${encodeURIComponent(streamName)}/records/${encodeURIComponent(record.id)}?${new URLSearchParams(
     {
-      ...(record.instance_id ? { instance_id: record.instance_id } : { connection_id: connectionId }),
+      ...(record.instance_id ? { instance_id: record.instance_id } : {}),
       connector_id: connectorId,
     }
   ).toString()}`;
@@ -303,7 +318,7 @@ export default async function RecordDetailPage({
   const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks, reverseChildListLinks});
 
   // The children read in order below are the page's content; they are not also a row of links.
-  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata).filter(part => !(reading && part.stream === readingEdge?.childStream));
+  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
 
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
@@ -381,7 +396,7 @@ export default async function RecordDetailPage({
         foldFields={textPartCount > 0 || Boolean(reading)}
         author={author}
         named={namedRows.length ? namedRows : undefined}
-        text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}</>}
+        text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(body => <RecordBodyText key={body.text} {...body} />)}</RowGroup>)}</>}
         fields={fieldRows.length ? fieldRows : null}
         related={<>
           {parentLink ? <RowGroup><Row href={parentLink.href} name={parentLink.name} /></RowGroup> : null}
@@ -389,7 +404,19 @@ export default async function RecordDetailPage({
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];
             const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
-            return <RecordRow key={child.id} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt: child.emitted_at, emittedAt: child.emitted_at, displayIsSemantic: false, preview: buildRecordPreview("generic", child.data, deriveDeclaredFieldTypes(metadata), roles) ?? undefined}} />;
+            const fieldTypes = deriveDeclaredFieldTypes(metadata);
+            const kind = classifyRecordKind(part.stream, child.data, fieldTypes, undefined, roles).kind;
+            const display = pickSearchDisplayTimestamp({
+              data: child.data,
+              emittedAt: child.emitted_at,
+              metadata: {
+                consent_time_field: typeof metadata?.consent_time_field === "string" ? metadata.consent_time_field : null,
+                cursor_field: typeof metadata?.cursor_field === "string" ? metadata.cursor_field : null,
+              },
+            });
+            const childTime = exploreRecordCalendarDate(display.value, zone) ? display.value : child.emitted_at;
+            const displayAt = recordEventTime(childTime, child.data, roles);
+            return <RecordRow key={child.id} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
@@ -410,7 +437,10 @@ async function resolveRecordsConnection(routeId: string) {
 }
 
 function notFoundIfRecordGone(err: unknown): void {
-  if (err instanceof ResourceServerHttpError && (err.status === 404 || err.status === 410)) {
+  if (
+    err instanceof OwnerRecordConnectionEndedError ||
+    (err instanceof ResourceServerHttpError && (err.status === 404 || err.status === 410))
+  ) {
     notFound();
   }
 }
