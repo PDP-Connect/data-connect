@@ -15,6 +15,7 @@ import { ActivityView } from "../activity/activity-view.tsx";
 import { ReadDayView } from "../activity/day/read-day-view.tsx";
 import { groupAppHistory, practiceAppHistory, practiceHistoryApps } from "./history-apps.ts";
 import { historyDayCount, personDay, visibleDays } from "./day-cut.ts";
+import { guardTechnicalDetails } from "./technical-details-guard.ts";
 mock.module(new URL("../syncs/[runId]/actions.ts",import.meta.url).href, { exports: { cancelRunAction: async () => ({ok:true}), submitRunInteractionAction: async () => ({error:null,status:"success"}) } });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh() {}, replace() {} }) } });
@@ -22,21 +23,10 @@ mock.module("next/navigation", { exports: { useRouter: () => ({ refresh() {}, re
 const banned = /\b(run|trace|grant|stream|checkpoint|gap|rejected|surface|skipped|abandoned|succeeded|collected|Peek|events|Duration|Details|active|Waiting|PDPP|install|package|connector|manifest|digest|registered|operator|instance|dashboard|modality|credential|seal|coverage|fetched|retryable|outbox|heartbeat|backoff|configuration|revision|client|scope|OAuth|bearer|token|registration|consent|revoke|revoked|issued)\b|\d{2}:\d{2}:\d{2}|\b[a-z]+_[a-z]+_/i;
 export function assertPlain(node: React.ReactElement) {
   const document = new JSDOM(renderToStaticMarkup(node)).window.document;
-  for (const link of document.querySelectorAll("a")) if (link.textContent === "Technical details") link.remove();
-  // "Technical details" is the name of the page section, allowed as a link above and when a sentence points to it.
-  // A remaining occurrence is only allowed inside a sentence pointing to the section: its text node
-  // must contain other words and end with a period, as in "See Technical details for the ids.".
-  // A bare label, heading or split fragment anywhere else fails here.
-  const walker = document.createTreeWalker(document.body, 4 /* SHOW_TEXT */);
-  let text = "";
-  for (let at = walker.nextNode(); at; at = walker.nextNode()) {
-    const value = at.textContent ?? "";
-    if (!value.includes("Technical details")) { text += value; continue; }
-    const pointsToSection = value.replaceAll("Technical details", "").trim().length > 0 && value.trimEnd().endsWith(".");
-    assert.ok(pointsToSection, `"Technical details" sits outside a link or a sentence pointing to it: ${JSON.stringify(value.trim())}`);
-    text += value.replaceAll("Technical details", "");
-  }
-  assert.ok(!text.includes("Technical details"), '"Technical details" split across elements is not a sentence pointing to it.');
+  // "Technical details" is the name of the page section. The shared guard allows it only as the text
+  // of a link, or inside a block sentence pointing to it, as in "See Technical details for the ids.".
+  // A bare label, heading or split fragment throws here.
+  const text = guardTechnicalDetails(document);
   assert.doesNotMatch(text,banned);
   return document;
 }
@@ -115,6 +105,19 @@ test("practice sync rows stay inside their stated day just after midnight",()=>{
 
 test("a bare Technical details label fails the plain-words guard", () => {
   assert.throws(() => assertPlain(<div><h2 id="technical">Technical details</h2></div>), /outside a link or a sentence pointing to it/);
+});
+test("a Technical details heading ending in a period fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><h2>Technical details.</h2></div>), /outside a link or a sentence pointing to it/);
+});
+test("a bare Technical details sentence fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><p>Technical details.</p></div>), /outside a link or a sentence pointing to it/);
+});
+test("a link with extra words passes the plain-words guard", () => {
+  assertPlain(<div><a href="/sync-history/run-1/technical">Open Technical details</a></div>);
+});
+test("valid prose split by inline markup passes the plain-words guard", () => {
+  const document = assertPlain(<div><p>See <strong>Technical details</strong> for the ids.</p></div>);
+  assert.match(document.body.textContent ?? "", /See Technical details for the ids\./);
 });
 test("a sentence pointing to Technical details passes the plain-words guard", () => {
   const document = assertPlain(<div><p>See Technical details for the ids.</p></div>);
