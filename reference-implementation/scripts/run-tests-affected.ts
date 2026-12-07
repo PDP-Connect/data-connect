@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverTestFiles } from "./run-tests-discovery.ts";
-import { isRiImpactPath } from "./run-tests-impact-paths.ts";
+import { CONSOLE_DEPENDENT_TESTS, CONSOLE_SERVER_MODULES, forcesFullRi, isConsoleRiInput, isRiImpactPath, referencesConsoleBuild } from "./run-tests-impact-paths.ts";
 
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"] as const;
 const FALLBACK_PATHS = [
@@ -44,11 +44,13 @@ export interface Selection {
   depth?: number | "all";
   /** Count of closure tests at each shortest import distance (0 = changed test). */
   countsByDepth?: Record<number, number>;
+  consoleFiles?: string[];
 }
 
 export interface SelectionOptions {
   /** Maximum import distance from a changed file. Default 1; "all" takes the whole import closure, which is not a complete run. */
   depth?: number | "all";
+  prFeedback?: boolean;
 }
 
 const DEFAULT_DEPTH = 1;
@@ -393,22 +395,21 @@ export async function selectAffectedTests(
     fallback: true,
   });
   for (const path of changed) {
-    if (FALLBACK_PATHS.some((pattern) => pattern.test(path)))
+    if ((options.prFeedback && forcesFullRi(path)) || FALLBACK_PATHS.some((pattern) => pattern.test(path)))
       return fallback(`unmodelled change: ${path}`);
   }
   const outside = changed.filter(
-    (path) => !path.startsWith("reference-implementation/"),
+    (path) => !path.startsWith("reference-implementation/") && !(options.prFeedback && isConsoleRiInput(path)),
   );
   if (outside.length > 0)
     return fallback(
       `change outside reference-implementation may affect RI resolution: ${outside[0]}`,
     );
-  const deletedModule = changes.deleted.find((path) => isModulePath(path));
+  const deletedModule = changes.deleted.find((path) => isModulePath(path) && !(options.prFeedback && isConsoleRiInput(path)));
   if (deletedModule) return fallback(`deleted module: ${deletedModule}`);
 
-  const changedRel = changed.map((path) =>
-    path.slice("reference-implementation/".length),
-  );
+  const riChanges = changed.filter((path) => path.startsWith("reference-implementation/"));
+  const changedRel = riChanges.map((path) => path.slice("reference-implementation/".length));
   const testAbs = discoveredTests.map((path) => resolve(repoRoot, path));
   const vendorChange = changedRel.some((path) => /^vendor\/(?:display|operator-ui)\/src\//.test(path));
   const sources = new Map<string, string>();
@@ -492,7 +493,7 @@ export async function selectAffectedTests(
       direct.add(absolute);
       continue;
     }
-    unresolved.push(changed[index] ?? path);
+    unresolved.push(riChanges[index] ?? path);
   }
   if (unresolved.length > 0)
     return fallback(`changed file is not a code module in the import graph: ${unresolved[0]}`);
@@ -506,6 +507,23 @@ export async function selectAffectedTests(
       if (list) list.push(modulePath);
       else importers.set(dependency, [modulePath]);
     }
+  const consoleConsumers = new Set<string>();
+  if (options.prFeedback) {
+    const roots = new Set<string>(CONSOLE_SERVER_MODULES.map((path) => resolve(repoRoot, path)));
+    for (const [modulePath, source] of sources) if (referencesConsoleBuild(source)) roots.add(modulePath);
+    for (const test of CONSOLE_DEPENDENT_TESTS) roots.add(resolve(repoRoot, test));
+    const pending = [...roots];
+    for (let head = 0; head < pending.length; head += 1) {
+      const path = pending[head] as string;
+      if (consoleConsumers.has(path)) continue;
+      consoleConsumers.add(path);
+      pending.push(...(importers.get(path) ?? []));
+    }
+    if (changed.some(isConsoleRiInput)) {
+      for (const test of testAbs) if (consoleConsumers.has(test)) direct.add(test);
+      if (!testAbs.some((path) => consoleConsumers.has(path))) return fallback("no proven Console-dependent tests");
+    }
+  }
   const distance = new Map<string, number>([...direct].map((m) => [m, 0]));
   const frontier = [...direct];
   for (let head = 0; head < frontier.length; head += 1) {
@@ -570,6 +588,7 @@ export async function selectAffectedTests(
       : `no discovered tests depend on ${changed.join(", ")}`;
   return {
     files: selected.sort(),
+    ...(options.prFeedback ? { consoleFiles: selected.filter((path) => consoleConsumers.has(resolve(repoRoot, path))) } : {}),
     reason,
     fallback: false,
     depth: depthLimit,
@@ -725,7 +744,7 @@ export function collectPrChangeSet(repoRoot: string, base: string): ChangeSet {
 
 export function prFeedbackPlan(selection: Selection | undefined, total: number) {
   return selection && !selection.fallback && selection.files.length > 0 && selection.files.length < total
-    ? { mode: "affected", files: selection.files, total }
+    ? { mode: "affected", files: selection.files, consoleFiles: selection.consoleFiles ?? [], total }
     : { mode: "full", files: [], total, reason: selection?.reason ?? "PR base or changed paths are not proven" };
 }
 
@@ -742,7 +761,7 @@ async function main(): Promise<void> {
     let selection: Selection | undefined;
     if (baseOverride) {
       try {
-        selection = await selectAffectedTests(repoRoot, testFiles, collectPrChangeSet(repoRoot, baseOverride), { depth: "all" });
+        selection = await selectAffectedTests(repoRoot, testFiles, collectPrChangeSet(repoRoot, baseOverride), { depth: "all", prFeedback: true });
       } catch {
         // Missing base or unproven graph: run the full suite.
       }

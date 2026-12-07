@@ -16,7 +16,7 @@ import {
   selectAffectedTests,
   validateFilesFrom,
 } from "./run-tests-affected.ts";
-import { isOutsideRiInput, isRiImpactPath } from "./run-tests-impact-paths.ts";
+import { forcesFullRi, isRiImpactPath } from "./run-tests-impact-paths.ts";
 
 const scratchRoot = join(homedir(), ".tmp", "testeng", "dcri");
 const roots: string[] = [];
@@ -69,45 +69,65 @@ afterEach(async () => {
 });
 
 test("CI classification and selection share exact outside impact paths", async () => {
-  const expectedOutside = [
-    "package.json", "package-lock.json",
-    ".github/workflows/reference-implementation.yml",
-    ".github/actions/reference-dependencies/action.yml",
-    "apps/console/src/styles/ink-carbon.css",
-    "apps/console/src/styles/grammar-tokens.css",
-    "public/desktop-ui-tokens.generated.css", "scripts/ci-test-resource-sampler.mjs",
-    "scripts/ci-test-resource-sampler.test.mjs", "scripts/test-sandbox/deep/file",
-    "scripts/test-scratch/deep/file",
-  ];
-  for (const path of expectedOutside) assert.ok(isOutsideRiInput(path), path);
-  for (const path of ["apps/console/readme.md", "docs/a.md", "packages/other/index.ts", "scripts/test-sandbox-old/file"]) {
+  for (const path of [
+    "package.json", "package-lock.json", ".github/anything.yml", "packages/other/index.ts",
+    "another/app/package.json", "docs/nested/Cargo.lock", "apps/console/pnpm-lock.yaml",
+  ]) assert.ok(forcesFullRi(path), path);
+  for (const path of ["docs/a.md", "apps/other/index.ts", "scripts/test-sandbox-old/file"]) {
     assert.equal(isRiImpactPath(path), false, path);
   }
+  assert.equal(isRiImpactPath("apps/console/src/route.ts"), true);
+  assert.equal(forcesFullRi("apps/console/src/route.ts"), false);
   assert.equal(isRiImpactPath("reference-implementation/server/index.ts"), true);
   const [root, ri] = await gitTree({
     "reference-implementation/test/changed.test.ts": "export const v=1",
     "reference-implementation/test/other.test.ts": "",
-    "apps/console/readme.md": "old",
-    "scripts/test-scratch/a": "retire",
+    "apps/other/readme.md": "old",
+    ".github/protected/a": "retire",
   });
   const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   await writeFile(join(ri, "test/changed.test.ts"), "export const v=2");
-  await writeFile(join(root, "apps/console/readme.md"), "new");
+  await writeFile(join(root, "apps/other/readme.md"), "new");
   git(root, "add", ".");
   git(root, "commit", "-q", "-m", "mixed", "--no-gpg-sign");
   const files = ["test/changed.test.ts", "test/other.test.ts"];
   const mixed = collectPrChangeSet(ri, base);
   assert.deepEqual(mixed.addedOrModified, ["reference-implementation/test/changed.test.ts"]);
   const selected = await selectAffectedTests(ri, files, mixed, { depth: "all" });
-  assert.deepEqual(prFeedbackPlan(selected, files.length), { mode: "affected", files: [files[0]], total: 2 });
-  git(root, "mv", "scripts/test-scratch/a", "apps/console/moved");
+  assert.deepEqual(prFeedbackPlan(selected, files.length), { mode: "affected", files: [files[0]], consoleFiles: [], total: 2 });
+  git(root, "mv", ".github/protected/a", "apps/other/moved");
   git(root, "commit", "-q", "-m", "move out of policy", "--no-gpg-sign");
   const protectedMove = collectPrChangeSet(ri, base);
-  assert.deepEqual(protectedMove.deleted, ["scripts/test-scratch/a"]);
-  const fallback = await selectAffectedTests(ri, files, protectedMove, { depth: "all" });
+  assert.deepEqual(protectedMove.deleted, [".github/protected/a"]);
+  const fallback = await selectAffectedTests(ri, files, protectedMove, { depth: "all", prFeedback: true });
   assert.equal(prFeedbackPlan(fallback, files.length).mode, "full");
   assert.equal(prFeedbackPlan(undefined, files.length).mode, "full");
   assert.equal(prFeedbackPlan({ ...selected, files: [] }, files.length).mode, "full");
+});
+
+test("mixed Console change adds build references and transitive hosted-UI importers", async () => {
+  const root = await tree({
+    "server/hosted-ui.ts": "export const ui = 1;",
+    "server/hosted-forward.ts": 'export { ui } from "./hosted-ui.ts";',
+    "test/hosted.test.ts": 'import { ui } from "../server/hosted-forward.ts";',
+    "test/build.test.ts": 'const path = "apps/console/.next/standalone";',
+    "test/composed-origin.test.ts": "",
+    "test/dashboard-proxy-redirect.test.ts": "",
+    "test/source.test.ts": "",
+    "test/unrelated.test.ts": "",
+  });
+  const files = ["test/hosted.test.ts", "test/build.test.ts", "test/composed-origin.test.ts",
+    "test/dashboard-proxy-redirect.test.ts", "test/source.test.ts", "test/unrelated.test.ts"];
+  const addedOrModified = ["apps/console/src/proxy.ts", "reference-implementation/test/source.test.ts"];
+  const selection = await selectAffectedTests(root, files, { addedOrModified, deleted: [] }, { depth: "all", prFeedback: true });
+  assert.equal(selection.fallback, false);
+  assert.deepEqual(selection.files, files.slice(0, 5).sort());
+  assert.deepEqual(selection.consoleFiles, files.slice(0, 4).sort());
+  for (const changed of [".github/actions/sandbox/action.yml", "packages/api/index.ts", "tools/app/package.json", "apps/console/bun.lock"]) {
+    const broadened = await selectAffectedTests(root, files, { addedOrModified: [...addedOrModified, changed], deleted: [] },
+      { depth: "all", prFeedback: true });
+    assert.equal(broadened.fallback, true, changed);
+  }
 });
 
 test("vendor subpaths, barrel reexports, and transitive TSX/package edges select only importers", async () => {

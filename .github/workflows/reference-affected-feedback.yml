@@ -11,42 +11,40 @@ on:
 permissions:
   contents: read
 jobs:
-  # A large selection runs on the same measured-time shards as the full suite,
-  # so feedback is never slower than a full run; a small one runs as one job.
+  # Each matrix row receives its own weighted list; there is no runner shard.
   plan:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
-      shards: ${{ steps.plan.outputs.shards }}
-      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
+      - name: Checkout timing inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup planning runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
       - id: plan
         env:
           FILES: ${{ inputs.files }}
           PROFILE: ${{ inputs.profile }}
         run: |
           set -euo pipefail
-          n=$(jq -er 'length' <<< "$FILES")
-          # Same shard count as the profile's full run (run-tests-shard.ts PROFILE_SHARD_SETUP).
-          case "$PROFILE" in
-            memory-default) count=5 ;;
-            postgres) count=6 ;;
-            *) echo "::error::unknown affected-test profile"; exit 1 ;;
-          esac
-          if (( n >= 10 * count )); then
-            echo "shards=$(jq -cn --argjson c "$count" '[range($c)]')" >> "$GITHUB_OUTPUT"
-            echo "count=$count" >> "$GITHUB_OUTPUT"
-          else
-            echo 'shards=[-1]' >> "$GITHUB_OUTPUT"; echo 'count=0' >> "$GITHUB_OUTPUT"
-          fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          matrix=$(node --experimental-strip-types reference-implementation/scripts/run-tests-feedback-plan.ts "$PROFILE" <<< "$FILES")
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   feedback:
     needs: plan
     if: github.event_name == 'pull_request'
     strategy:
       fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
-    name: feedback${{ matrix.shard >= 0 && format(' shard {0}', matrix.shard) || '' }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: feedback part ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -89,9 +87,11 @@ jobs:
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
+        if: matrix.console
         run: rm -rf apps/console/.next
 
       - name: Build Console for affected tests
+        if: matrix.console
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           PDPP_WEB_BUILD_WORKERS: "1"
@@ -100,16 +100,11 @@ jobs:
 
       - name: Run affected files (feedback only)
         env:
-          FILES: ${{ inputs.files }}
+          FILES: ${{ toJSON(matrix.files) }}
           PROFILE: ${{ inputs.profile }}
           PDPP_OWNER_PASSWORD: reference-implementation-ci
-          SHARD: ${{ matrix.shard }}
-          SHARD_COUNT: ${{ needs.plan.outputs.count }}
         run: |
           set -euo pipefail
-          if (( SHARD >= 0 )); then
-            export PDPP_TEST_SHARD_INDEX="$SHARD" PDPP_TEST_SHARD_COUNT="$SHARD_COUNT"
-          fi
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           list="$RUNNER_TEMP/affected-ri-files.txt"
           jq -er '.[]' <<< "$FILES" > "$list"

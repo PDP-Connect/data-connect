@@ -24,7 +24,7 @@ on:
     branches: [integration]
   merge_group: {}
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     # A `paths` filter would apply to every base branch, so the lane-files rule
@@ -42,6 +42,9 @@ jobs:
   # scripts/ci/postgres-lane-gate.sh decides; its test runs first.
   gate:
     name: decide whether the postgres lane runs
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -54,12 +57,34 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && '0' || '2' }}
           persist-credentials: false
 
+      - name: Read full-ci override for opted-in PRs
+        id: full-ci
+        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected'
+        env:
+          EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          full="$EVENT_FULL_CI"
+          # A rerun keeps the original event payload; refresh the PR's current labels.
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then
+            if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] &&
+               labels=$(gh api --hostname github.com "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name | ascii_downcase] | index("full-ci") != null'); then
+              full="$labels"
+            else
+              full=true
+            fi
+          fi
+          [[ "$full" == false ]] || full=true
+          printf 'full=%s\n' "$full" >> "$GITHUB_OUTPUT"
+
       - name: Decide
         id: decide
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_CI: ${{ steps.full-ci.outputs.full }}
         run: |
           set -euo pipefail
           bash scripts/ci/postgres-lane-gate-test.sh
@@ -71,14 +96,14 @@ jobs:
 
       - name: Setup Node.js for the classifier
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && steps.full-ci.outputs.full == 'false'
         with:
           node-version: "24.22.1"
           package-manager-cache: false
 
       - name: Select affected PR files
         id: affected
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && steps.full-ci.outputs.full == 'false'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -88,10 +113,14 @@ jobs:
             exit 0
           fi
           if jq -e '.mode == "affected" and (.files | type == "array" and length > 0)' <<< "$plan" >/dev/null; then
-            jq -cr '"files=" + (.files | tojson)' <<< "$plan" >> "$GITHUB_OUTPUT"
+            jq -cr '"files=" + ({files, consoleFiles} | tojson)' <<< "$plan" >> "$GITHUB_OUTPUT"
             jq -r '"Affected feedback: \(.files | length) of \(.total) files"' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
           else
-            jq -r '"Full suite: " + (.reason // "unproven selection")' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+            {
+              printf '\x60\x60\x60\n'
+              jq -r '"Full suite: " + ((.reason // "unproven selection") | @json)' <<< "$plan"
+              printf '\x60\x60\x60\n'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file

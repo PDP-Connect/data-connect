@@ -809,12 +809,14 @@ const failedResults = results.flatMap((result, index) =>
   result.exitCode !== 0 || failedOtherwise.has(result) ? [{ index, result }] : []
 );
 // Display only. Partial feedback never produces or changes full-suite accounting receipts.
-if (filesFromIndex !== -1 && reportFeedbackFiles) {
+if (reportFeedbackFiles) {
   const observed = new Map(results.map((result) =>
     [result.filePath, result.exitCode !== 0 || failedOtherwise.has(result) ? "FAIL" : "PASS"] as const,
   ));
   for (const path of testFiles) {
-    process.stdout.write(`[affected] ${observed.get(path) ?? "NOT RUN"} ${JSON.stringify(path)}\n`);
+    const outcome = observed.get(path);
+    if (!outcome) runnerErrors.push(new Error(`selected feedback file did not run: ${JSON.stringify(path)}`));
+    process.stdout.write(`[affected] ${outcome ?? "NOT RUN"} ${JSON.stringify(path)}\n`);
   }
 }
 function failureReasonFor(result: NodeTestResult, index: number): string {
