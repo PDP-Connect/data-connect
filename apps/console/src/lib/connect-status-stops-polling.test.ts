@@ -35,13 +35,13 @@ test("a truncated timeline is not evidence that a selected run ended", () => {
   }, "running", pending).ended, true, "an explicit terminal event is still evidence");
 });
 
-test("three consecutive unavailable refreshes pause polling, but successful reads reset the budget", () => {
+test("three consecutive failed reads including the initial read pause polling, but successful reads reset the budget", () => {
   const decision = resolveConnectionSetupPolling({
     ...input, runReadsUnavailable: true,
   }, "unavailable", pending);
   assert.deepEqual(decision, { ended: false, enabled: true, unavailable: true });
   let failed = 0;
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 2; i += 1) {
     const attempt = nextConnectionPoll(decision, failed);
     assert.equal(attempt.refresh, true);
     failed = attempt.failed;

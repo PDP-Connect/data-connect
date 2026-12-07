@@ -69,12 +69,14 @@ async function readRegistrations() {
 }
 
 async function readFacts(
-  status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
+  status: Awaited<ReturnType<typeof getConnectionSetupStatus>>,
+  requestedRunId?: string,
 ): Promise<FirstSyncFacts & {
   scheduleUnavailable: boolean;
   pollEvidence: Parameters<typeof resolveConnectionSetupPolling>[0];
 }> {
   const runId = status.run?.run_id;
+  const selectedRunId = !requestedRunId || requestedRunId === runId ? runId : undefined;
   // The schedule endpoint only accepts active connections. A draft can already be syncing.
   const scheduleReadPromise = scheduleReadApplies(status)
     ? readResult(
@@ -87,9 +89,9 @@ async function readFacts(
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
-    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null), (error) => error.status === 404),
+    readResult(selectedRunId ? getRunTimeline(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
     scheduleReadPromise,
-    readResult(runId ? getRunStatus(runId) : Promise.resolve(null), (error) => error.status === 404),
+    readResult(selectedRunId ? getRunStatus(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
   const runStatus = runStatusRead.available ? runStatusRead.data : null;
@@ -123,6 +125,7 @@ async function readFacts(
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
     connectorError: terminalConnectorError(terminal) ?? runStatus?.failure?.connector_error_message,
     runStatus: runStatus?.status,
+    timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
     signedIn: hasResolvedBrowserSurfaceAssistance(signInEvents),
     pendingSignIn,
     recordOutcomes: runStatus?.record_outcomes,
@@ -196,13 +199,13 @@ export default async function ConnectionSetupStatusPage({
   }
 
   const status = statusRead.data;
-  const [manifestRead, facts] = await Promise.all([readResult(listConnectorManifests()), readFacts(status)]);
+  const [manifestRead, facts] = await Promise.all([readResult(listConnectorManifests()), readFacts(status, runId)]);
   const manifest = manifestRead.available ? findManifestForConnectorId(manifestRead.data, status.connector_id) : undefined;
   const shouldCheckRetained = !(facts.kinds || status.running) &&
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
   const [nameRead, retained, noApp] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
-    shouldCheckRetained ? hasRetainedRecords(status.connection_id) : false,
+    shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
     facts.kinds?.length ? noAppConnected(readRegistrations) : false,
   ]);

@@ -29,7 +29,7 @@ export type ConnectionPollDecision = {
   readonly unavailable: boolean;
 };
 
-const isRetryableAttempt = (status?: string | null): boolean => status === "deferred" || status === "released";
+export const isRetryableAttempt = (status?: string | null): boolean => status === "deferred" || status === "released";
 
 /** The requested run wins over the server's most recent run; an ended attempt need not end setup. */
 export function resolveConnectionSetupPolling(
@@ -49,7 +49,7 @@ export function resolveConnectionSetupPolling(
   };
 }
 
-const UNAVAILABLE_REFRESH_LIMIT = 3;
+const UNAVAILABLE_READ_LIMIT = 3;
 
 export function nextConnectionPoll(
   decision: ConnectionPollDecision, failed: number,
@@ -60,7 +60,7 @@ export function nextConnectionPoll(
   if (!decision.unavailable) {
     return { refresh: true, failed: 0 };
   }
-  return failed >= UNAVAILABLE_REFRESH_LIMIT
-    ? { refresh: false, failed }
-    : { refresh: true, failed: failed + 1 };
+  // `failed` counts earlier failed reads. The current settled read counts too.
+  const total = Math.min(failed + 1, UNAVAILABLE_READ_LIMIT);
+  return { refresh: total < UNAVAILABLE_READ_LIMIT, failed: total };
 }

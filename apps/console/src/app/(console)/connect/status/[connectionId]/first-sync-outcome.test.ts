@@ -122,9 +122,29 @@ test("a file sync that found zero records offers to choose a different file", ()
   });
 });
 
+test("a deferred or released first sync still waiting never renders a terminal failure", async () => {
+  for (const runStatus of ["deferred", "released"] as const) {
+    const current = status();
+    assert.ok(current.run);
+    assert.ok(current.run.run_id);
+    const outcome = firstSyncOutcome(status({
+      pending: true, setup_state: "first_sync_failed", run: { ...current.run, status: runStatus },
+    }), "Amazon", { ...noCounts, runStatus }, current.run.run_id);
+    const html = await markup(outcome);
+    assert.match(html, /data-testid="first-sync-running"/);
+    assert.doesNotMatch(visibleText(html), /Try again|Nothing was copied|Open records/);
+  }
+});
+
+test("the requested run never displays the previous run's records or actions", async () => {
+  const html = await markup(firstSyncOutcome(status(), "Amazon", withOrders, "run_next"));
+  assert.match(html, /data-testid="first-sync-running"/);
+  assert.doesNotMatch(visibleText(html), /records were copied|1,204|Open records|Technical details/);
+});
+
 test("a verified empty result, missing evidence, and a failed result read each have their own action", () => {
   const empty = firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts);
-  const unverified = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts, "requested");
+  const unverified = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
