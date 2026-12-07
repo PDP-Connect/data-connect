@@ -151,10 +151,8 @@ export interface RecordLead {
  * What a shown record with nothing of its own to lead with says: what its readable children carry
  * (attachments by name, or the first lines of its body), else "No text". Never an empty line.
  */
-export function recordLead(entry: { childSummary?: string | undefined; hasOwnContent?: boolean | undefined; preview?: { title?: string | undefined } | undefined }): RecordLead | undefined {
+export function recordLead(entry: { childSummary?: string | undefined; hasOwnContent?: boolean | undefined }): RecordLead | undefined {
   if (entry.hasOwnContent !== false) return undefined;
-  // The title already comes from the child (a lone attachment names the row): do not say it twice.
-  if (entry.childSummary && entry.childSummary === entry.preview?.title?.trim()) return undefined;
   return entry.childSummary ? { muted: false, text: entry.childSummary } : { muted: true, text: "No text" };
 }
 

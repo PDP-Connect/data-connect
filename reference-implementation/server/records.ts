@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { appendSqliteBrowsePredicate, appendSqliteKeyRange, browseTextRequested, requestedKeyPrefix } from "./browse-content.ts";
+import { appendSqliteBrowsePredicate, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
@@ -364,7 +364,6 @@ interface VisibleRecordRow {
 }
 interface FetchVisibleRecordsArgs {
   browseText?: boolean;
-  keyPrefix?: string | null | undefined;
   compiledFilters?: readonly CompiledFilter[];
   connectorId: string;
   connectorInstanceId: string;
@@ -4094,7 +4093,6 @@ function sqliteRecordOrder(
 function fetchVisibleRecordRowsInMemory({
   connectorInstanceId,
   browseText,
-  keyPrefix,
   stream,
   effective,
   manifestStream,
@@ -4115,7 +4113,6 @@ function fetchVisibleRecordRowsInMemory({
     whereBinds.push(...effective.resources);
   }
 
-  if (keyPrefix) appendSqliteKeyRange(whereParts, whereBinds, keyPrefix);
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
   const sql = `
@@ -4196,7 +4193,6 @@ function fetchVisibleRecordRowsPaginated({
   connectorId,
   connectorInstanceId,
   browseText,
-  keyPrefix,
   stream,
   effective,
   manifestStream,
@@ -4216,7 +4212,6 @@ function fetchVisibleRecordRowsPaginated({
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
-      keyPrefix,
       compiledFilters,
       connectorId,
       connectorInstanceId,
@@ -4239,7 +4234,6 @@ function fetchVisibleRecordRowsPaginated({
     order
   );
 
-  if (keyPrefix) appendSqliteKeyRange(whereParts, whereBinds, keyPrefix);
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
   const whereSqlPart = `WHERE ${whereParts.join(" AND ")} ${seekSql}`;
@@ -5194,7 +5188,6 @@ async function buildPagedRecordsPage({
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
     browseText: browseTextRequested(requestParams),
-    keyPrefix: requestedKeyPrefix(requestParams),
     compiledFilters,
     connectorId,
     connectorInstanceId,
@@ -7956,7 +7949,6 @@ function fanInQueryShape(requestParams: RequestParams, order: PageOrder): Record
   delete shape.sort;
   shape.order = order;
   if (browseTextRequested(requestParams)) shape.consoleBrowseText = true;
-  if (requestedKeyPrefix(requestParams)) shape.consoleKeyPrefix = true;
   return shape;
 }
 

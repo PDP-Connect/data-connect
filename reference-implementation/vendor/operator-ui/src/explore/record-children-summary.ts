@@ -8,8 +8,6 @@ export const CHILD_SUMMARY_LOOKUPS_PER_PAGE = 25;
 const LEAD_MAX_CHARS = 120;
 const LEAD_LINES = 2;
 const NAMED_CHILDREN = 2;
-/** Children read per row: enough to name two and count a few more. */
-const CHILD_READ_LIMIT = 20;
 
 export interface ChildSummaryRow {
   readonly connectionId?: string | null | undefined;
@@ -21,12 +19,13 @@ export interface ChildSummaryRow {
 interface ChildPage {
   readonly data: readonly { readonly data?: Record<string, unknown> | null }[];
   readonly has_more?: boolean;
+  readonly meta?: { readonly count?: { readonly value?: number } };
 }
 
 export type ChildRecordReader = (
   connectorId: string,
   stream: string,
-  opts: { connectionId?: string | null; filter: Record<string, string>; keyPrefix: string; limit: number },
+  opts: { connectionId?: string | null; count: "exact"; filter: Record<string, string>; limit: number },
 ) => Promise<ChildPage>;
 
 function leadLines(data: Record<string, unknown> | null | undefined, fields: readonly string[]): string[] {
@@ -55,11 +54,12 @@ export function summarizeChildPage(child: ReadableChildRelationship, page: Child
   }
   const names = page.data.flatMap((record) => leadLines(record.data, child.contentFields).slice(0, 1)).map(clip);
   if (names.length === 0) return undefined;
+  const total = page.meta?.count?.value;
   const shown = names.slice(0, NAMED_CHILDREN);
+  const more = typeof total === "number" ? Math.max(total - shown.length, 0) : page.has_more ? 1 : 0;
   const list = shown.join(", ");
-  const more = page.data.length - shown.length;
-  if (page.has_more) return `${list} and more`;
-  return more > 0 ? `${list} and ${more} more` : list;
+  if (more === 0) return list;
+  return `${list} and ${typeof total === "number" ? `${more} more` : "more"}`;
 }
 
 /**
@@ -81,11 +81,9 @@ export async function summarizeChildren<Row extends ChildSummaryRow>(
       try {
         const page = await read(row.connectorId, child.stream, {
           connectionId: row.connectionId ?? null,
-          // A bounded range on the child's record key; the foreign key is the residual check that the key
-          // prefix was no coincidence. A child whose key does not begin with its parent's is not found.
+          count: "exact",
           filter: { [child.foreignKey]: row.recordId },
-          keyPrefix: row.recordId,
-          limit: CHILD_READ_LIMIT,
+          limit: NAMED_CHILDREN + 1,
         });
         const summary = summarizeChildPage(child, page);
         if (summary) return summary;

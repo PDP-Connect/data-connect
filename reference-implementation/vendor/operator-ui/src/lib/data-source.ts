@@ -191,8 +191,6 @@ export interface DashboardDataSource {
       connectorInstanceId?: string | null;
       cursor?: string;
       count?: "estimated" | "exact" | "none";
-      /** Only records whose key is this key or starts with it plus ':' (a record's children). */
-      keyPrefix?: string;
       /** Exact-match field filters, sent as `filter[field]=value`. */
       filter?: Record<string, string>;
       limit?: number;
