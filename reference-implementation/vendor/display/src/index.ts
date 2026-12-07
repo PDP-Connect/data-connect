@@ -66,7 +66,7 @@ export {
   stripConnectorPackageSuffix,
 } from "./identity/connector-display.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
-export { streamDisplayDetail, streamDisplayLabel } from "./identity/stream-display.ts";
+export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {
   ClientDisplayInput,
   GrantLabelInput,

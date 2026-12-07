@@ -6,7 +6,7 @@ export type FeedRole = "row" | "part" | "facet" | "account";
 
 export interface FeedStream {
   cursor_field?: unknown;
-  display?: { feed_role?: unknown };
+  display?: { feed_role?: unknown; label?: string; singular_label?: string };
   name: string;
   parent_streams?: unknown;
   query?: { expand?: Array<{ name: string }> };
@@ -22,6 +22,17 @@ export function parseFeedRole(value: unknown): FeedRole | undefined {
     return value;
   }
   throw new Error("display.feed_role must be row, part, facet or account");
+}
+
+/** Validate the optional authored singular label without changing its words. */
+export function parseStreamSingularLabel(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error("display.singular_label must be a non-empty string");
+  }
+  return value;
 }
 
 export function streamFeedRole(stream: FeedStream, streams: readonly FeedStream[] = []): FeedRole {

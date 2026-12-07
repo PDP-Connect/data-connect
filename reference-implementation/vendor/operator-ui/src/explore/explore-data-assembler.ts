@@ -16,6 +16,7 @@ import {
   humanizeFieldLabel,
   humanRecordTitle,
   parseFieldRole,
+  streamSingularLabel,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
 /**
@@ -2615,7 +2616,7 @@ interface ManifestMetadata {
 interface ManifestStream {
   consent_time_field?: unknown;
   cursor_field?: unknown;
-  display?: { label?: string; feed_role?: FeedRole };
+  display?: { label?: string; singular_label?: string; feed_role?: FeedRole };
   parent_streams?: string[];
   query?: { expand?: Array<{ name: string }>; range_filters?: Record<string, unknown> };
   relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
@@ -2870,6 +2871,8 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       indexManifestStream(connectorKey, stream, maps);
       const streams = manifest.streams as ManifestStream[];
       const key = searchTimestampMetadataKey(connectorKey, stream.name);
+      const recordLabel = streamSingularLabel(stream);
+      if (recordLabel) maps.recordLabels.set(key, recordLabel);
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
       maps.contentFields.set(key, streamContentFields(stream));

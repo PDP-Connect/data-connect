@@ -10,6 +10,8 @@ import {
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   humanizeFieldLabel,
+  type StreamManifestEntry,
+  streamSingularLabel,
   formatRecordFieldValue,
 } from "@pdpp/display";
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
@@ -95,7 +97,7 @@ export default async function RecordDetailPage({
   let partMetadata: Record<string, StreamMetadata | null> = {};
   let expandCapabilities: ExpandCapability[] = [];
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
-  interface ManifestStream {
+  interface ManifestStream extends StreamManifestEntry {
     name: string;
     query?: { expand?: Array<{ name: string }> };
     relationships?: Array<{ name: string; stream?: string; foreign_key?: string; cardinality?: string }>;
@@ -128,9 +130,10 @@ export default async function RecordDetailPage({
     const connectorManifest = findManifestForConnectorId(manifests, connection.connector_id);
     serviceName = connectorManifest?.display_name ?? connection.connector_display_name ?? sourceLabel;
     const summary = (connectorManifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}} | undefined)?.mobile?.pageshim?.summary;
-    if (summary?.stream === streamName && summary.singular?.trim()) recordLabel = humanizeFieldLabel(summary.singular);
     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
     childManifestStream = connectorStreams.find((s) => s.name === streamName);
+    recordLabel = streamSingularLabel(childManifestStream) ??
+      (summary?.stream === streamName && summary.singular?.trim() ? humanizeFieldLabel(summary.singular) : undefined);
     const partNames = technical ? [] : partExpansionNames(connectorStreams as FeedStream[], expandCapabilities);
     record = await readWithOptionalParts(
       expand => getRecord(connection.connector_id, streamName, recordId, { connectionId, connectorInstanceId, expand }),

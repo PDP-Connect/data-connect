@@ -140,7 +140,7 @@ export interface ConnectorManifest {
   display_name?: string;
   name?: string;
   provider_id?: string;
-  streams?: Array<{ name: string; [k: string]: unknown }>;
+  streams?: Array<{ display?: { detail?: string; label?: string; singular_label?: string }; name: string; [k: string]: unknown }>;
 }
 
 /**

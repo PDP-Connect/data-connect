@@ -77,8 +77,8 @@ test("addresses, links, opaque ids and code are not promoted to names; short ord
 
 test("a record is never titled by its kind: a thread whose subject is empty is named from its date", async () => {
   const entry = await present({ subject: "" });
-  assert.equal(exploreRecordTitle(entry), "Thread from Dec 4, 2026");
-  assert.equal(exploreRecordRow(entry, Date.now(), 0).title, "Thread from Dec 4, 2026");
+  assert.equal(exploreRecordTitle(entry), "Your conversation from Dec 4, 2026");
+  assert.equal(exploreRecordRow(entry, Date.now(), 0).title, "Your conversation from Dec 4, 2026");
   const kinds = new Set(["threads", "messages", "owned_games", "user", "balances", "message_bodies"].flatMap(stream => [
     humanizeFieldLabel(stream), humanizeFieldLabel(stream).toLowerCase(),
   ]));
@@ -147,7 +147,7 @@ test("when the per-stream metadata read fails, Explore still never titles a reco
   const view = await assembleExplorerData({ since: "2026-12-01", until: "2026-12-06" }, source, "https://data.example");
   const titles = view.feed.map(entry => exploreRecordTitle(entry)).sort();
   assert.equal(titles.length, 3);
-  assert.deepEqual(titles, ["Lease renewal", "Thread from Dec 4, 2026", "Thread from Dec 4, 2026"]);
+  assert.deepEqual(titles, ["Lease renewal", "Your conversation from Dec 4, 2026", "Your conversation from Dec 4, 2026"]);
   // The fallback really ran: the metadata read failed and said so.
   assert.ok(view.warnings.some(warning => warning.code === "search_meta_warning"));
 });
@@ -189,4 +189,25 @@ test("an address or link is refused wherever it sits in the text, and the next s
   for (const value of ["Q3", "iPhone15"]) {
     assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec 4, 2026", value);
   }
+});
+
+test("a nameless Explore row uses the singular of the manifest's declared stream label", async () => {
+  const events = {
+    ...thread({}),
+    connector_id: "calendar",
+    connector_instance_id: "calendar-account",
+    data: { id: "event-1" },
+    emitted_at: "2026-03-02T08:00:00.000Z",
+    record_key: "event-1",
+    semantic_time: "2026-03-02T08:00:00.000Z",
+    stream: "events",
+  };
+  const [row] = await presentTimelineRecords([events], [], {
+    listConnectorManifests: async () => [{
+      connector_id: "calendar",
+      streams: [{ display: { label: "Calendar entries" }, name: "events" }],
+    }],
+  } as never);
+  assert.ok(row);
+  assert.equal(exploreRecordRow(row, Date.now(), 0).title, "Calendar entry from Mar 2, 2026");
 });

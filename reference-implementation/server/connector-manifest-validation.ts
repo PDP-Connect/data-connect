@@ -1,4 +1,4 @@
-import { parseFeedRole } from "@pdpp/connector-protocol";
+import { parseFeedRole, parseStreamSingularLabel } from "@pdpp/connector-protocol";
 
 import { BindingDeclarationError, normalizeBindingDeclarations } from "../runtime/binding-declarations.ts";
 import { collectionProfileDeclarationProblem } from "../runtime/collection-profile-support.ts";
@@ -2095,6 +2095,11 @@ function validateManifestStream({
     parseFeedRole((streamObj.display as { feed_role?: unknown } | undefined)?.feed_role);
   } catch {
     throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
+  }
+  try {
+    parseStreamSingularLabel((streamObj.display as { singular_label?: unknown } | undefined)?.singular_label);
+  } catch {
+    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.singular_label must be a non-empty string`, code);
   }
   validateStreamAvailabilityDeclaration(streamObj, code);
   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));

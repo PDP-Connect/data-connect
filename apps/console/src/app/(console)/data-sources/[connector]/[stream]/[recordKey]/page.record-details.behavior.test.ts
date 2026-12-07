@@ -154,8 +154,8 @@ test("the page title is the declared title field verbatim: a mail record's subje
 
 test("a record whose stream declares no title field and has no readable text is titled by the human kind of its stream, never a raw id", async () => {
   const html = await render("events", {}, "evt-9");
-  // The kind row's title rule, on the page: "Events" to "Event", plus the date it is from.
-  assert.match(html, /<h1 class="rr-g-page__title">Event from Mar 2, 2026<\/h1>/);
+  // The kind row's title rule, on the page: "Calendar entries" to "Calendar entry", plus the date it is from.
+  assert.match(html, /<h1 class="rr-g-page__title">Calendar entry from Mar 2, 2026<\/h1>/);
   assert.ok(!html.includes(">evt-9<"), "the raw record id is not read as text");
   // The kind crumb in the trail is the manifest's declared label, not the wire name and not a prettified stream name.
   assert.ok(breadcrumb(html).includes(">Calendar entries<"), "the trail names the kind by its declared label");

@@ -110,6 +110,7 @@ export {
   type FeedRole,
   type FeedStream,
   parseFeedRole,
+  parseStreamSingularLabel,
   streamBelongsTo,
   streamFeedRole,
   streamTitleFromChild,

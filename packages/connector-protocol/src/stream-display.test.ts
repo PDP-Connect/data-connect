@@ -110,3 +110,12 @@ test("a titled stream takes an empty title from its first titled child, through 
     titleField: "subject",
   });
 });
+
+test("manifest singular labels are optional, nonblank strings", async () => {
+  const streamDisplay = await import("./stream-display.ts");
+  assert.equal(streamDisplay.parseStreamSingularLabel?.("Calendar entry"), "Calendar entry");
+  assert.equal(streamDisplay.parseStreamSingularLabel?.(undefined), undefined);
+  for (const value of [null, 0, {}, "", "  "]) {
+    assert.throws(() => streamDisplay.parseStreamSingularLabel?.(value), /display\.singular_label/u);
+  }
+});
