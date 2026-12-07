@@ -6,7 +6,7 @@
   },
   "deploy": {
     "healthcheckPath": "/.well-known/oauth-authorization-server",
-    "healthcheckTimeout": 180,
+    "healthcheckTimeout": 600,
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 3
   }

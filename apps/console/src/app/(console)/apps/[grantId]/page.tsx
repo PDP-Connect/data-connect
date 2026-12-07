@@ -1,12 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { listOwnerIssuedClients } from "../../lib/ref-client.ts";
-import { pendingApprovalAppName } from "../app-access.ts";
+import { formatAppLastRead, pendingApprovalAppName } from "../app-access.ts";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
 import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { presentAppRegistrations } from "../app-presentation.ts";
 import { AppPage } from "./app-page.tsx";
 export const dynamic = "force-dynamic";
 export default async function AppDetailPage({ params, searchParams }: { params: Promise<{ grantId: string }>; searchParams: Promise<{ demo?: string }> }) {
@@ -22,5 +24,14 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   if (!app) notFound();
   const hasSeparateAccess = keyPage?.data.some((key) => key.active_token_count > 0 && pendingApprovalAppName(key.client_name, "Unnamed app") === app.name);
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
-  return <RecordroomShellWithPalette><DayCut /><AppPage app={app} demo={demo} hasSeparateAccess={hasSeparateAccess} recent={recent} /></RecordroomShellWithPalette>;
+  const identity = app.presentationIdentity;
+  const [presentation] = identity ? presentAppRegistrations(apps.filter((row) => row.presentationIdentity === identity)) : [];
+  const earlier = presentation?.hrefId === app.hrefId ? presentation.earlier : [];
+  return <RecordroomShellWithPalette>
+    <DayCut />
+    <AppPage app={app} demo={demo} hasSeparateAccess={hasSeparateAccess} recent={recent} />
+    {earlier.length ? <RowGroup label="Earlier connections">{earlier.map((row) =>
+      <Row key={row.hrefId} href={`/apps/${encodeURIComponent(row.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`} name={row.lastRead ? `Last used ${formatAppLastRead(row.lastRead, loaded.now)}` : "Never used"} second="Review this connection’s access" />
+    )}</RowGroup> : null}
+  </RecordroomShellWithPalette>;
 }

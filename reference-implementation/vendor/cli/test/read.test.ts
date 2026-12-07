@@ -458,7 +458,9 @@ for (const format of ["json", "jsonl", "table"]) {
       await withReadResponse({ data: [{ id: "returned-row" }], meta: { warnings: [{ code: "partial_results" }] } },
         ["--format", format, "--data", ...(allowPartial ? ["--allow-partial"] : [])], (code, captured) => {
           assert.equal(code, allowPartial ? 0 : 7);
-          assert.ok(captured.stdout().includes("returned-row"));
+          // A refused read writes no rows: stdout is data only for a read that is whole or accepted as partial.
+          if (allowPartial) assert.ok(captured.stdout().includes("returned-row"));
+          else assert.equal(captured.stdout(), "");
           assert.ok(captured.stderr().includes(allowPartial ? "partial_results" : "incomplete_results"));
           if (format === "json" && !allowPartial) assert.equal(JSON.parse(captured.stderr()).code, "incomplete_results");
         });
@@ -474,9 +476,10 @@ for (const format of ["json", "jsonl", "table"]) {
         await withReadResponse({ data: [{ id: "returned-row" }], has_more: true, next_cursor: nextCursor },
           ["--format", format, ...(allowPartial ? ["--allow-partial"] : [])], (code, captured) => {
             assert.equal(code, usable || allowPartial ? 0 : 7);
-            assert.ok(captured.stdout().includes("returned-row"));
+            if (usable || allowPartial) assert.ok(captured.stdout().includes("returned-row"));
+            else assert.equal(captured.stdout(), "");
             if (usable) assert.ok(captured.stdout().includes(nextCursor));
-            else assert.ok(captured.stderr().includes("incomplete_results"));
+            else if (!allowPartial) assert.ok(captured.stderr().includes("incomplete_results"));
           });
       });
     }
@@ -652,7 +655,7 @@ test("partial_results stays incomplete when the page also has a usable next_curs
     { data: [{ id: "returned-row" }], has_more: true, next_cursor: "next-page", meta: { warnings: [{ code: "partial_results" }] } },
     [], (code, captured) => {
       assert.equal(code, 7);
-      assert.ok(captured.stdout().includes("next-page"));
+      assert.equal(captured.stdout(), "");
       assert.equal(JSON.parse(captured.stderr()).code, "incomplete_results");
     });
 });

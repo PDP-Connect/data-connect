@@ -1,16 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { ReactNode } from "react";
 import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { type AppAccess, formatAppLastRead } from "./app-access.ts";
-import { appAccessEndingSoon } from "./app-access-words.ts";
+import { newestFirst } from "../lib/newest-read.ts";
+import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
+import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "./app-access-words.ts";
+import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => (b.lastRead ?? "").localeCompare(a.lastRead ?? "") || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
   );
 }
 
@@ -24,31 +27,53 @@ export function appReadsPhrase(app: AppAccess): string {
   return count ? `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}` : "No data sources";
 }
 
-/**
- * "Not verified" is the normal case for apps that run on the owner's own computer. When most apps
- * share it, it is said once above the list; a mark on a row means that row differs from the rest.
- */
-export function unverifiedIsNormal(apps: readonly Pick<AppAccess, "verified">[]): boolean {
-  return apps.length > 0 && apps.filter((app) => !app.verified).length * 2 > apps.length;
-}
-
 /** When an app last read, in the words a row shows: a time, or "Never read". */
 export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
   return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
 }
 
+/** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
+export function appSecondLine(
+  app: Pick<AppAccess, "connections" | "name" | "place" | "sharesName" | "state" | "verified">,
+  detail: string
+): ReactNode {
+  if (app.state !== "reading" || app.verified) return detail;
+  const joined = appActiveConnections(app).length;
+  // What is known, in quiet text; only a name that passes for a verified app's gets the attention mark.
+  const known = [joined > 1 ? appConnectionsLine(joined) : "", appOriginUnconfirmedLine(app), detail].filter(Boolean).join(" · ");
+  return (
+    <span>
+      {known}
+      {app.sharesName ? <> <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark></> : null}
+    </span>
+  );
+}
+
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; markUnverified?: boolean }
+  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
 ): ListRowData {
-  const { clock, demo, now, stopped = false, markUnverified = false } = options;
-  const detail = [appLastReadPhrase(app, now), appReadsPhrase(app), appAccessEndingSoon(app, clock, now)].filter(Boolean).join(" · ");
+  const { clock, demo, now, stopped = false, presentation } = options;
+  const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+  if (app.localSignIns && app.state === "reading" && !stopped) {
+    const count = appActiveConnections(app).length;
+    return {
+      id: app.hrefId, title: `${app.name} on this computer`,
+      second: `${count.toLocaleString("en-US")} sign-in${count === 1 ? "" : "s"} · not confirmed`,
+      href, label: "app",
+    };
+  }
+  const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
+  const sources = grouped?.sources;
+  const detail = [
+    appOriginLine(app),
+    appLastReadPhrase(grouped ?? app, now),
+    sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
+    grouped ? "" : appAccessEndingSoon(app, clock, now),
+  ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
-    : markUnverified && !app.verified
-      ? <span><StateMark tone="attention">Not verified</StateMark>{` · ${detail}`}</span>
-      : detail;
-  const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+    : appSecondLine(app, detail);
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }

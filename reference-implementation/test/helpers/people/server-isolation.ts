@@ -29,6 +29,13 @@ export interface IsolationReply {
  * timestamps, codes, nulls, or missing fields.
  */
 export function normalizeReply(reply: IsolationReply, echoedIds: readonly string[]): IsolationReply {
+  if (typeof reply.body === "string") {
+    // A hosted page repeats the code or id the caller typed and carries a fresh form token on every response.
+    // Neither says anything about whose thing was found, so a page for B's code and one for an unknown code
+    // are compared with both masked. Every other part of the page stays observable.
+    const masked = reply.body.replace(/(name="_csrf" value=")[^"]*"/g, '$1"');
+    return { body: echoedIds.reduce((page, id) => (id ? page.replaceAll(id, "") : page), masked), status: reply.status };
+  }
   function visit(value: unknown, key = ""): unknown {
     if (Array.isArray(value)) {
       return value.map((item) => visit(item));

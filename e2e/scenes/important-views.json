@@ -54,5 +54,8 @@
   { "number": 53, "view": "Choose a data source that can be added from another computer", "path": "/data-sources/add", "scene": "home-nothing-connected" },
   { "number": 54, "view": "Explore on a large account", "path": "/explore", "scene": "large-account" },
   { "number": 55, "view": "Server-drawn approval request", "path": "/consent?request_uri={request:r}", "scene": "approval-server-single-request" },
-  { "number": 56, "view": "A page still loading after eight seconds", "path": "/explore", "scene": "explore-still-loading" }
+  { "number": 56, "view": "A page still loading after eight seconds", "path": "/explore", "scene": "explore-still-loading" },
+  { "number": 57, "view": "An invitation opened without a token", "path": "/invite", "scene": "people-invite-unavailable" },
+  { "number": 58, "view": "Choose how invited people sign in", "path": "/settings/how-people-sign-in", "scene": "people-sign-in-settings" },
+  { "number": 59, "view": "See who can sign in to this server", "path": "/settings/people", "scene": "people-roster" }
 ]

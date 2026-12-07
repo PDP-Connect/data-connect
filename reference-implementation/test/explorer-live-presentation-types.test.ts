@@ -97,7 +97,7 @@ const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token"
 const PILOT: Record<string, PilotSpec> = {
   chase: {
     expectedKind: "money",
-    expectedTypes: { amount: "currency", date: "timestamp", name: "text" },
+    expectedTypes: { amount: "currency_minor_units", date: "timestamp", name: "text" },
     manifest: "chase.json",
     stream: "transactions",
     // A non-pilot field that MUST stay untyped (honest absence).

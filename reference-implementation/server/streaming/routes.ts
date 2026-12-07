@@ -292,6 +292,8 @@ interface RegisterStreamingRoutesOptions {
   nekoWindowSettleProbe?: WindowSettleProbe | null;
   now?: () => number;
   onPresentationRestoreFailure?: PresentationFailureHandler | null;
+  /** Test-visible notification that a viewport request entered the per-session dispatch queue. */
+  onViewportDispatchQueued?: (input: { interactionId: string; runId: string }) => void;
   ownerAuth: OwnerAuth;
   presentationAttachmentCookieName?: string;
   setTimeoutImpl?: (handler: () => void, delayMs: number) => Timer;
@@ -868,6 +870,7 @@ export function registerStreamingRoutes({
   presentationAttachmentCookieName = PRESENTATION_ATTACHMENT_COOKIE,
   makePresentationAttachmentId = () => randomBytes(18).toString("base64url"),
   onPresentationRestoreFailure = null,
+  onViewportDispatchQueued,
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
   logger = null,
@@ -1422,6 +1425,11 @@ export function registerStreamingRoutes({
     const prior = presentationViewportDispatches.get(sessionKey) || Promise.resolve();
     const dispatched = prior.catch(() => undefined).then(() => companion.dispatch({ type: "viewport", ...viewport }));
     presentationViewportDispatches.set(sessionKey, dispatched);
+    try {
+      onViewportDispatchQueued?.({ interactionId: session.interaction_id, runId: session.run_id });
+    } catch {
+      // A test observer cannot change the serialized viewport dispatch.
+    }
     try {
       await dispatched;
     } finally {
