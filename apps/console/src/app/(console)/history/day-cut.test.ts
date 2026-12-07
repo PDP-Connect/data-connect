@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { dayLabel, historyDayCount, historyHref, personDate, personDateSettings, personDateTime, personDay, personDayHeading, personLanguage, personOffset, personTime, sentenceDayLabel } from "./day-cut.ts";
+import * as history from "./day-cut.ts";
 test("the person's cookie overrides the server; missing and invalid cookies use the server", () => {
   assert.equal(personOffset("120", -360), 120);
   for (const value of [undefined,"","bad","841","2.5"]) { assert.equal(personOffset(value, -360),-360); }
@@ -12,6 +13,17 @@ test("the person's cookie overrides the server; missing and invalid cookies use 
 test("day paging validates URL input and filters reset the day count", () => {
   assert.equal(historyDayCount("14"),14); assert.equal(historyDayCount("bad"),7);
   assert.equal(historyHref("/sync-history", { days: "14", connection_id: "mail" }, { days: undefined, only_problems: "true" }), "/sync-history?connection_id=mail&only_problems=true");
+});
+
+test("Activity history times use the historical zone offset and negotiated language", () => {
+  const { personHistoryTime } = history;
+  assert.equal(typeof personHistoryTime, "function");
+  const january = "2026-01-15T05:30:00Z";
+  const july = Date.parse("2026-07-15T12:00:00Z");
+  assert.equal(personHistoryTime(january, "America/New_York", "en-US", july), "12:30 AM");
+  assert.equal(personHistoryTime(january, "America/New_York", "de-DE", july), "0:30");
+  assert.equal(personHistoryTime(january, -240, "en-US", july), "1:30 AM");
+  assert.equal(personHistoryTime(january, "America/New_York", "de-DE", Date.parse(january) + 120_000), "vor 2 Minuten");
 });
 
 

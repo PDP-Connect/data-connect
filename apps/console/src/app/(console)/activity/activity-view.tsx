@@ -10,7 +10,7 @@ import type { AccessChange } from "../lib/ref-client.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceName } from "../apps/app-access.ts";
 import { approvalAllowed, approvalRefused } from "@pdpp/display";
-import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
+import { dayLabel, historyHref, personHistoryTime, visibleDays, type PersonZone } from "../history/day-cut.ts";
 import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
@@ -98,23 +98,23 @@ export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[]): s
   if (names.length <= 2) { return names.join(" and "); }
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
 }
-export function activityDayGroups({rows,changes,apps,sources,offset,language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
+export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;zone?:PersonZone;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
   const items = activityItems({rows,changes,apps,sources,params});
   const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
   return visibleDays(items,days).map(day => ({
     id: day,
-    heading: dayLabel(day,offset,language),
+    heading: dayLabel(day,zone,language),
     rows: items.filter(item=>item.day===day).map((item): ListRowData => {
       if ("row" in item && item.row) {
-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: historyTime(item.row.last_at,offset) };
+        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language) };
       }
       if ("refusal" in item && item.refusal) {
-        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: historyTime(item.at,offset) };
+        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language) };
       }
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
-      return { id: item.key, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: historyTime(item.at,offset) };
+      return { id: item.key, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language) };
     }),
   }));
 }
@@ -129,9 +129,9 @@ export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
 export function appFilterOptions(apps: AppAccess[]) {
   return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
-export function ActivityView({ rows, changes, apps, sources, offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
-  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
+  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; zone?: PersonZone; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
   /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
@@ -151,6 +151,6 @@ export function ActivityView({ rows, changes, apps, sources, offset, language, d
         />
       </RowGroup>
     )}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} zone={zone} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
   </ListPage>;
 }

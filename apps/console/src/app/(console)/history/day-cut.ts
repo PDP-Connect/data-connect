@@ -100,6 +100,17 @@ export function historyTime(at: string | null, offset: number, now = Date.now())
   }
   return clockLabel(at, offset);
 }
+/** A history time in the same locale and zone as other dates on the page. */
+export function personHistoryTime(at: string | null, zone: PersonZone, language: string, now = Date.now()): string {
+  if (!at) return "";
+  if (personDay(at, zone) === personDay(now, zone)) {
+    const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
+    if (minutes === 0 && language === "en-US") return "Just now";
+    if (minutes < 60) return new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-minutes, "minute");
+  }
+  return personTime(at, zone, language);
+}
+
 export function historyRange(offset: number, now = Date.now()) {
   return { first: "1970-01-01", last: personDay(now,offset), offset };
 }

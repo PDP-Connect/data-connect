@@ -10,11 +10,21 @@ import { renderToStaticMarkup } from "react-dom/server";
 import fixture from "../../../../../../reference-implementation/test/fixtures/reachability/configuration.json" with {
   type: "json",
 };
-import { SetupApprovalCard } from "./reachability-consent.tsx";
+import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { TurnOnCard } from "./turn-on.tsx";
 
 // The shared Button (vendored, classic JSX runtime) reads the React global while rendering.
 Object.assign(globalThis, { React });
+
+test("the approval disclosure uses the supplied language and zone on first render", () => {
+  const markup = renderToStaticMarkup(createElement(PersonDateProvider, {
+    settings: { language: "de-DE", zone: "America/Chicago" },
+    children: createElement(PlainDisclosure, { value: { summary: "Ends 2024-12-07T02:00:00Z" } }),
+  }));
+  assert.match(markup, /Ends 6\. Dez\. 2024, 20:00/);
+  assert.doesNotMatch(markup, /Dec 7|2:00 AM/);
+});
 
 const turnOnCard = (candidate: ReturnType<typeof projectCandidate>) =>
   createElement(TurnOnCard, { review: { id: "review-1", kind: "route", candidate }, busy: false, changed: null, onTurnOn: () => {} });

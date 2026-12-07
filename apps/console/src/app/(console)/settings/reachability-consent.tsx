@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { Diagnostics } from "./diagnostics.tsx";
 import { isKnownFalseCondition } from "./known-false-conditions.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { formatLocalTime, humanizeKey, plain, verbatimValue } from "./plain-text.ts";
+import { formatLocalTime, humanizeKey, plain, verbatimValue, type LocalTimeOptions } from "./plain-text.ts";
 import { Button } from "../components/button.tsx";
 
 type Fact = ReturnType<typeof projectFact>;
@@ -25,10 +25,11 @@ export function splitFacts(facts: Fact[]): { shown: Fact[]; unknown: number } {
 }
 
 export function UnknownFactsCount({ count, service }: { count: number; service: string }) {
+  const dates = usePersonDate();
   if (count === 0) return null;
   return (
     <p className="pdpp-caption">
-      {count} {count === 1 ? "fact" : "facts"} {plain(service)} doesn't publish.
+      {count} {count === 1 ? "fact" : "facts"} {plain(service, dates)} doesn't publish.
     </p>
   );
 }
@@ -41,19 +42,19 @@ export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; provid
   return (
     <div className="grid gap-4">
       {groups.map((group) => (
-        <section aria-label={plain(group)} key={group}>
-          <h4 className="pdpp-label">{plain(group)}</h4>
+        <section aria-label={plain(group, dates)} key={group}>
+          <h4 className="pdpp-label">{plain(group, dates)}</h4>
           <dl className="grid gap-3">
             {facts
               .filter((fact) => fact.group === group)
               .map((fact) => (
                 <div key={fact.id}>
-                  <dt className="pdpp-label">{plain(fact.label)}</dt>
+                  <dt className="pdpp-label">{plain(fact.label, dates)}</dt>
                   <dd className="pdpp-caption whitespace-pre-wrap break-words">
-                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value), dates)) : (fact.reason ? `Unknown: ${plain(fact.reason)}` : "Unknown")}
+                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value), dates)) : (fact.reason ? `Unknown: ${plain(fact.reason, dates)}` : "Unknown")}
                   </dd>
                   <dd className="pdpp-caption text-muted-foreground">
-                    {plain(fact.source)}
+                    {plain(fact.source, dates)}
                     {fact.asOf ? ` · ${formatLocalTime(fact.asOf, dates)}` : " · Date not recorded"}
                   </dd>
                 </div>
@@ -145,8 +146,8 @@ export function readDisclosure(value: unknown, providerId?: string | null): { se
   return { sentences: found, unreadable };
 }
 
-const asSentence = (text: string) => {
-  const sentence = plain(text).trim();
+const asSentence = (text: string, dates?: LocalTimeOptions) => {
+  const sentence = plain(text, dates).trim();
   const cased = `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`;
   return /[.!?]$/.test(cased) ? cased : `${cased}.`;
 };
@@ -155,12 +156,12 @@ const asSentence = (text: string) => {
  * The sentences a disclosure holds, in reading order, found by walking it (see readDisclosure), so the
  * text is shown wherever the host puts it. Sentences in `except` are already on screen and are left out.
  */
-export function disclosureSentences(value: unknown, except: readonly string[] = [], providerId?: string | null): string[] {
-  const seen = new Set(except.filter((line) => line.trim() !== "").map(asSentence));
+export function disclosureSentences(value: unknown, except: readonly string[] = [], providerId?: string | null, dates?: LocalTimeOptions): string[] {
+  const seen = new Set(except.filter((line) => line.trim() !== "").map((line) => asSentence(line, dates)));
   const sentences: string[] = [];
   for (const text of readDisclosure(value, providerId).sentences) {
-    if (plain(text).trim() === "") continue;
-    const sentence = asSentence(text);
+    if (plain(text, dates).trim() === "") continue;
+    const sentence = asSentence(text, dates);
     if (!seen.has(sentence)) {
       seen.add(sentence);
       sentences.push(sentence);
@@ -177,7 +178,8 @@ export function DisclosureDetails({ value, providerId, open }: { value: unknown;
 }
 
 export function PlainDisclosure({ value, except, providerId }: { value: unknown; except?: readonly string[]; providerId?: string | null }) {
-  const sentences = disclosureSentences(value, except, providerId);
+  const dates = usePersonDate();
+  const sentences = disclosureSentences(value, except, providerId, dates);
   if (sentences.length === 0) return null;
   return (
     <ul className="grid gap-2">
@@ -235,6 +237,7 @@ export function SetupApprovalCard({
   children?: React.ReactNode;
   buttonLabel?: string;
 }) {
+  const dates = usePersonDate();
   const [approvedDigest, setApprovedDigest] = useState<string | null>(null);
   const consent = action.consent;
   const complete =
@@ -247,7 +250,7 @@ export function SetupApprovalCard({
   const checked = approvedDigest === consent?.consentFactsDigest;
   return (
     <section aria-label="Setup approval" className="grid gap-4 rounded-lg border p-4">
-      <h3 className="pdpp-label">{plain(action.label)}</h3>
+      <h3 className="pdpp-label">{plain(action.label, dates)}</h3>
       {children}
       {complete ? (
         <>
