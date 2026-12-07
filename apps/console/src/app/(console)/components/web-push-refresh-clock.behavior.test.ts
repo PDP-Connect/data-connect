@@ -114,23 +114,26 @@ test("a refreshed device list dates itself against the refresh time, not the fir
 // server stamped moments ago is in the browser's future, and its "last used"
 // hides. The refresh must date rows against the server's own clock, which the
 // response's Date header carries.
-test("a device used moments before the refresh keeps its last used when the browser clock lags the server", async () => {
+for (const { label, lastUsedOffsetMs } of [
+	{ label: "one minute before the response", lastUsedOffsetMs: -60_000 },
+	{ label: "within the response Date's reported second", lastUsedOffsetMs: 400 },
+]) test(`a device used ${label} keeps its last used when the browser clock lags`, async () => {
 	const dom = new JSDOM("<!doctype html><body></body>", {
 		url: "https://example.test",
 	});
 	const currentEndpoint = "https://push.example/current";
 	// This browser's clock. The server is ten minutes ahead of it.
 	const browserNow = Date.now();
-	const serverNow = browserNow + 10 * 60_000;
+	const serverNow = Math.floor(browserNow / 1_000) * 1_000 + 10 * 60_000;
 	const refreshed = {
 		endpoint: "https://push.example/fresh",
 		device_label: "DataConnect browser",
 		user_agent: null,
 		revoked_at: null,
 		created_at: new Date(serverNow - 3 * 86_400_000).toISOString(),
-		// The server stamped this a minute ago — nine minutes in the browser's
-		// future, because the browser's clock lags.
-		last_used_at: new Date(serverNow - 60_000).toISOString(),
+		// Both timestamps are in the browser's future; the same-second
+		// timestamp also follows the Date header parsed at second precision.
+		last_used_at: new Date(serverNow + lastUsedOffsetMs).toISOString(),
 	} as WebPushSubscriptionSummary;
 	const subscription = {
 		endpoint: currentEndpoint,

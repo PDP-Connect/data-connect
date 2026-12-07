@@ -669,7 +669,8 @@ export function WebPushSettings({
       // just-stamped last_used_at in the browser's future and hiding the label.
       // An absent or unparsable header falls back to the browser clock.
       const serverClock = Date.parse(response.headers.get("Date") ?? "");
-      setRefreshedNow(Number.isFinite(serverClock) ? serverClock : Date.now());
+      // HTTP Date has whole-second precision; include valid activity in that second.
+      setRefreshedNow(Number.isFinite(serverClock) ? serverClock + 999 : Date.now());
       setCurrentSubscriptions(body.data as WebPushSubscriptionSummary[]);
     } catch {
       dispatch({ status: "The device list could not be refreshed.", type: "status" });
