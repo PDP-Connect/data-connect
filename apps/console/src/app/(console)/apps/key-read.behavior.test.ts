@@ -7,6 +7,8 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
+// No browser zone has been reported for this render, so the page reads the person's zone from an empty cookie store.
+mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
 let failed = true;

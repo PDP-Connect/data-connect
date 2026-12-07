@@ -10,6 +10,7 @@ import { DashboardPaletteProvider } from "./components/dashboard-palette-provide
 import { LiveProvider } from "./components/live-provider.tsx";
 import { OwnerAccountScopeBoundary } from "./components/shell-account.tsx";
 import { readDashboardOwnerAccount } from "./lib/owner-account-scope.ts";
+import { PasswordWindowScrim } from "./components/password-window-scrim.tsx";
 import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
 import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
 
@@ -42,6 +43,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
       <AskNavProvider enabled={isAskEnabled()}>
         <OwnerAccountScopeBoundary answer={ownerAccountAnswer} scope={accountScope}>
           <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+          <PasswordWindowScrim />
         </OwnerAccountScopeBoundary>
       </AskNavProvider>
     </DashboardPaletteProvider>

@@ -40,6 +40,7 @@ import {
   type PostgresCatalogQueryable,
   readPostgresTemplateCloneState,
 } from "./postgres-bootstrap-fingerprint.ts";
+import { RELATION_KEY_INDEX_NAME_PATTERN } from "./relation-key-index-declarations.ts";
 import {
   advancePostgresMigrationCursor,
   blockPostgresMigration,
@@ -57,6 +58,7 @@ import {
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -474,9 +476,14 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+// The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
+// connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
+// ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
+// starts alike.
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
   ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
   ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+  ignoredTableIndexPatterns: [{ namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" }],
 };
 
 /** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
@@ -1594,30 +1601,24 @@ export type PostgresTransactionClient = PoolClient;
 
 export async function withPostgresTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
-  options?: { lockConnectorInstanceId?: string; lockConnectorInstanceIds?: readonly string[] }
-): Promise<T> {
-  const client = await getPostgresPool().connect();
-  try {
-    await client.query("BEGIN");
-    if (options?.lockConnectorInstanceId) {
-      await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
-    }
-    if (options?.lockConnectorInstanceIds) {
-      await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
-    }
-    const value = await fn(client);
-    await client.query("COMMIT");
-    return value;
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original transaction error.
-    }
-    throw err;
-  } finally {
-    client.release();
+  options?: {
+    lockConnectorInstanceId?: string;
+    lockConnectorInstanceIds?: readonly string[];
+    /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
+    bounds?: PostgresTransactionBounds | undefined;
   }
+): Promise<T> {
+  return await runPostgresTransaction(getPostgresPool(), fn, {
+    bounds: options?.bounds,
+    prepare: async (client) => {
+      if (options?.lockConnectorInstanceId) {
+        await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
+      }
+      if (options?.lockConnectorInstanceIds) {
+        await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
+      }
+    },
+  });
 }
 
 /**
@@ -3075,11 +3076,13 @@ async function bootstrapPostgresSchemaOnce({
         platform TEXT,
         device_label TEXT,
         owner_session_hash TEXT,
-        registration_revision TEXT NOT NULL DEFAULT ''
+        registration_revision TEXT NOT NULL DEFAULT '',
+        web_origin TEXT
       );
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
-      DO $$ BEGIN
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+      DO $ BEGIN
         IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
           ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
         END IF;

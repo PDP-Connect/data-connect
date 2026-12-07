@@ -9,7 +9,7 @@
 	},
 	"connector_key": "chase",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/chase",
-	"version": "0.2.23",
+	"version": "0.2.34",
 	"display_name": "Chase",
 	"brand": {
 		"icon": "icon.svg",
@@ -195,13 +195,15 @@
 						"x_pdpp_role": "event-time"
 					},
 					"amount": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_currency_field": "currency",
 						"type": "integer",
-						"x_pdpp_type": "currency",
+						"x_pdpp_type": "currency_minor_units",
 						"description": "Signed amount in cents. Negative for debits, positive for credits."
 					},
 					"currency": {
 						"type": "string",
-						"description": "Always 'USD' for Chase retail accounts. QFX CURDEF."
+						"description": "ISO 4217 code of the currency `amount` is in: the transaction's own QFX CURRENCY/CURSYM when it states one, otherwise the statement's CURDEF. 'USD' when the statement names no currency."
 					},
 					"type": {
 						"type": ["string", "null"],
@@ -325,15 +327,18 @@
 					},
 					"activity_date": {
 						"type": "string",
-						"format": "date"
+						"format": "date",
+						"x_pdpp_role": "event-time"
 					},
 					"posted_date": {
 						"type": ["string", "null"],
 						"format": "date"
 					},
 					"amount": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_currency_field": "currency",
 						"type": "integer",
-						"x_pdpp_type": "currency",
+						"x_pdpp_type": "currency_minor_units",
 						"description": "Signed amount in cents. Negative for visible debits, positive for visible credits."
 					},
 					"currency": {
@@ -537,13 +542,20 @@
 						"description": "QFX DTASOF — when Chase measured the balance."
 					},
 					"ledger_balance_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
 						"type": ["integer", "null"],
-						"description": "QFX LEDGERBAL.",
-						"x_pdpp_role": "amount"
+						"description": "QFX LEDGERBAL."
 					},
 					"available_balance_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
 						"type": ["integer", "null"],
 						"description": "QFX AVAILBAL."
+					},
+					"currency": {
+						"type": "string",
+						"description": "ISO 4217 code of the currency both balances are in: the statement's QFX CURDEF. 'USD' when the statement names no currency. Absent on snapshots collected before connector 0.2.28."
 					}
 				},
 				"required": ["id", "account_id", "as_of"]

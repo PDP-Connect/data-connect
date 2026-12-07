@@ -1936,7 +1936,7 @@ function getRuntimeProjection(
  * polyfill connectors use). The brief explicitly accepted a small
  * duplication here over a workspace dependency.
  */
-function resolveWebBaseUrl(): string {
+export function configuredWebBaseUrl(): string | null {
   const explicit = process.env.PDPP_WEB_BASE_URL?.trim();
   if (explicit) {
     return explicit;
@@ -1945,7 +1945,11 @@ function resolveWebBaseUrl(): string {
   if (referenceOrigin) {
     return referenceOrigin;
   }
-  return "http://localhost:3000";
+  return null;
+}
+
+function resolveWebBaseUrl(): string {
+  return configuredWebBaseUrl() ?? "http://localhost:3000";
 }
 
 /**

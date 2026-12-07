@@ -9,13 +9,13 @@ import { recordCrumbLabel, recordTitlePreview } from "./record-title.ts";
 // DIRECTION.md, “One data source”: the record page identifies its own content; round 4 item 2 adopts the kind-row title rule.
 
 test("a declared title is the record title and the last breadcrumb", () => {
-  const preview = recordTitlePreview({ kind: "generic", title: "Blue Monday" }, "generic", "top_tracks");
+  const preview = recordTitlePreview({ kind: "generic", title: "Blue Monday" }, "generic", "top_tracks", undefined, { zone: 0 });
   assert.equal(rowPrimary(preview), "Blue Monday");
   assert.equal(recordCrumbLabel(preview, "top_tracks"), "Blue Monday");
 });
 
 test("a message with a body but no title uses its first line", () => {
-  const preview = recordTitlePreview({ body: "See you at six", kind: "message" }, "message", "messages");
+  const preview = recordTitlePreview({ body: "See you at six", kind: "message" }, "message", "messages", undefined, { zone: 0 });
   assert.equal(rowPrimary(preview), "See you at six");
   assert.equal(recordCrumbLabel(preview, "messages"), "See you at six");
 });
@@ -26,13 +26,13 @@ test("a record with only generic fields is named from its date, not a field line
     "generic",
     "top_artists",
     undefined,
-    { displayAt: "2026-11-30T12:00:00Z" }
+    { displayAt: "2026-11-30T12:00:00Z", zone: 0 }
   );
   assert.equal(rowPrimary(preview), "Top artist from Nov 30, 2026");
 });
 
 test("a record with no preview or a blank title is named from its source", () => {
-  const from = { sourceName: "Reader" };
+  const from = { sourceName: "Reader", zone: 0 };
   assert.equal(rowPrimary(recordTitlePreview(null, "generic", "saved_posts", undefined, from)), "Saved post from Reader");
   assert.equal(rowPrimary(recordTitlePreview({ kind: "generic", title: "  " }, "generic", "saved_posts", undefined, from)), "Saved post from Reader");
 });
@@ -45,7 +45,7 @@ test("record page uses the same human title as the kind row", () => {
     popularity: 100,
   };
   const preview = buildRecordPreview("generic", data, {}, {});
-  const title = recordTitlePreview(preview, "generic", "top_artists");
+  const title = recordTitlePreview(preview, "generic", "top_artists", undefined, { zone: 0 });
 
   // DIRECTION.md, “What must stay true” #4: keep working addresses; round 4 item 2 aligns the detail title with its kind row.
   assert.equal(rowPrimary(title), "Taylor Swift");
@@ -54,6 +54,6 @@ test("record page uses the same human title as the kind row", () => {
 
 test("round-6: a payment with no title is named from its date", () => {
   // The header shows one line, so the amount would otherwise be missing from it.
-  const preview = recordTitlePreview({ amount: "$12.50", kind: "money" }, "money", "transactions", undefined, { displayAt: "2026-11-30T12:00:00Z" });
+  const preview = recordTitlePreview({ amount: "$12.50", kind: "money" }, "money", "transactions", undefined, { displayAt: "2026-11-30T12:00:00Z", zone: 0 });
   assert.equal(rowPrimary(preview), "Transaction from Nov 30, 2026");
 });

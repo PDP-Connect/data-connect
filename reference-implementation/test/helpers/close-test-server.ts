@@ -62,6 +62,7 @@ async function closeOnce(server: TestServer): Promise<void> {
       () => server.schedulerManager?.refresh(),
       () => server.manifestReconciliationDone,
       () => server.postgresSemanticHnswMaintenanceDone,
+      () => server.postgresRelationKeyIndexMaintenanceDone,
       () => server.postgresRunHistoryIndexMaintenanceDone,
       () => server.startupBackfillDone,
       () => server.startupRunHistoryBackfillDone,
