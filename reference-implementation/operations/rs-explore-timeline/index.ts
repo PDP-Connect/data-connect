@@ -189,7 +189,6 @@ export interface CompositeCursorPayload {
 export interface TimelineParentFacts {
   readonly record_key: string;
   readonly stream: string;
-  readonly child_count: number;
   readonly title?: string;
 }
 
