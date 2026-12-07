@@ -353,8 +353,10 @@ export interface ExploreTimelineOutput {
   readonly data: readonly ExploreTimelineRecord[];
   readonly has_more: boolean;
   /**
-   * Count of records ingested (across all partitions) after `snapshot_at`.
-   * UI can show an "N new" pill and refresh on click.
+   * Count of records ingested (across all partitions) after `snapshot_at`,
+   * counted up to 1,000. 1,001 means "more than 1,000": the count stops there
+   * so it never makes the reader wait. UI can show an "N new" pill and refresh
+   * on click.
    */
   readonly new_since_snapshot: number;
   /**

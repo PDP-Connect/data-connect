@@ -47,6 +47,7 @@ import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
+import { newRecordsBadge } from "../components/views/home-copy.ts";
 import { Search } from "lucide-react";
 import {
   IcDialog,
@@ -3561,7 +3562,7 @@ export function ExploreCanvas({
             live head (drops anchor + cursor). We do NOT auto-insert rows. */}
         {!(feedStateOnly || data.fromSearch) && data.newSinceAnchor !== null && data.newSinceAnchor > 0 ? (
           <button className="rr-x-new-pill" onClick={() => navigate({ clearCursor: true })} type="button">
-            {data.newSinceAnchor.toLocaleString()} new
+            {newRecordsBadge(data.newSinceAnchor)} new
           </button>
         ) : null}
 

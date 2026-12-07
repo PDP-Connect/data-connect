@@ -24,6 +24,7 @@ import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
+import { newRecordsBadge } from "./home-copy.ts";
 import { StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
@@ -1674,6 +1675,23 @@ test("with no app read today the subtitle counts the new records today, and says
   assert.equal(line({ partial: false, records: 127, sources: 6 }), "127 new records today from 6 data sources.");
   assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today from 1 data source.");
   assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today from 4 data sources.");
+});
+
+test("the subtitle's count stops at 1,000: exact up to it, then \"More than 1,000\", cut short or not", () => {
+  const apps = homeAppGroups(appsReadsOf(base({ grants: [readingGrant("ChatGPT", "Slack", ago(1.5))] })), NOW.getTime());
+  const line = (records: { partial: boolean; records: number; sources: number }) =>
+    homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
+  assert.equal(line({ partial: false, records: 999, sources: 3 }), "999 new records today from 3 data sources.");
+  assert.equal(line({ partial: false, records: 1000, sources: 3 }), "1,000 new records today from 3 data sources.");
+  assert.equal(line({ partial: false, records: 1001, sources: 3 }), "More than 1,000 new records today from 3 data sources.");
+  assert.equal(line({ partial: true, records: 1001, sources: 3 }), "More than 1,000 new records today from 3 data sources.");
+  assert.equal(line({ partial: true, records: 1000, sources: 3 }), "At least 1,000 new records today from 3 data sources.");
+  assert.equal(line({ partial: false, records: 50_000, sources: 3 }), "More than 1,000 new records today from 3 data sources.");
+  assert.equal(newRecordsBadge(0), "0");
+  assert.equal(newRecordsBadge(1), "1");
+  assert.equal(newRecordsBadge(1000), "1,000");
+  assert.equal(newRecordsBadge(1001), "1,000+");
+  assert.equal(newRecordsBadge(50_000), "1,000+");
 });
 
 test("with neither an app read nor a new record today the subtitle is the counts, and nothing when those are unknown", () => {
