@@ -7,13 +7,13 @@ export type FeedRole = "row" | "part" | "facet" | "account";
 export interface FeedStream {
   cursor_field?: unknown;
   display?: { feed_role?: unknown; label?: string };
-  /** What one record of the stream is called ("Your exported photo or video"). Top-level, beside `display`. */
-  singular_label?: string;
   name: string;
   parent_streams?: unknown;
   query?: { expand?: Array<{ name: string }> };
   relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
   schema?: { properties?: Record<string, unknown> };
+  /** What one record of the stream is called ("Your exported photo or video"). Top-level, beside `display`. */
+  singular_label?: string;
 }
 
 export function parseFeedRole(value: unknown): FeedRole | undefined {
