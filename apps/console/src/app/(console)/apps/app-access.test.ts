@@ -703,7 +703,7 @@ test("removing one connection drops its source even when another account is show
   assert.deepEqual(afterB.currentRows.map((row) => row.source.connection_id), ["account-a"]);
 });
 
-test("shared return hosts never vouch for an app, and a registered loopback return omits the internet-host warning", () => {
+test("a lookalike that returns to a private or loopback address keeps the prompt and the warning next to a verified app there", () => {
   // The verified app and the lookalike share a name and a return address, but any program on that network or machine
   // can be at that address, so it says nothing about who the lookalike is.
   const verifiedAt = (host: string, patch: Partial<Registration> = {}) =>
@@ -721,16 +721,16 @@ test("shared return hosts never vouch for an app, and a registered loopback retu
     one.clientIds.includes("cli_local")
   );
   assert.equal(withLocal?.returnsToVerifiedOrigin, false);
-  assert.equal(withLocal?.sharesName, false);
+  assert.equal(withLocal?.sharesName, true);
 });
 
-test("a localhost return does not show an internet-host warning even beside a verified app", () => {
+test("a localhost return is not warned about without a verified app of that name, and is warned about with one", () => {
   const local = () => ofOneApp("cli_local", { client_name: "Notes", return_host: "localhost", returns_to_this_computer: true });
   const findLocal = (apps: AppAccess[]) => apps.find((one) => one.clientIds.includes("cli_local"));
   // No verified Notes: the localhost return alone raises no warning, even next to an unverified app of that name.
   const elsewhere = ofOneApp("cli_elsewhere", { client_name: "Notes", return_host: "notes.example" });
   assert.equal(findLocal(groupGrantAccessByApp([local(), elsewhere]))?.sharesName, false);
-  // Any program on this computer can be there: the sign-in stays unconfirmed, without an internet-host warning.
+  // A verified Notes at localhost: any program on this computer can be at that address, so the warning stays.
   const verifiedLocal = registration("https://localhost/client.json", {
     client_name: "Notes",
     return_host: "localhost",
@@ -738,7 +738,7 @@ test("a localhost return does not show an internet-host warning even beside a ve
   });
   const withVerified = findLocal(groupGrantAccessByApp([verifiedLocal, local()]));
   assert.equal(withVerified?.returnsToVerifiedOrigin, false);
-  assert.equal(withVerified?.sharesName, false);
+  assert.equal(withVerified?.sharesName, true);
 });
 
 test("two separate registrations at one public host are each vouched for by the verified app of their name", () => {

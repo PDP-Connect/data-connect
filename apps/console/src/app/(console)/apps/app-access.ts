@@ -564,8 +564,9 @@ export function groupGrantAccessByApp(
       !isSharedReturnHost(app.place) &&
       sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
     app.returnsToVerifiedOrigin = !app.verified && vouchedFor;
-    // Local programs do not inherit another app's identity. They stay unconfirmed without an internet-host warning.
-    app.sharesName = !app.verified && !app.returnsToThisComputer && named.has(key) && sameName.length > 0 && !vouchedFor;
+    // Only the qualified local sign-in group (every redirect loopback, one path) is exempt from the internet-host warning.
+    // It stays unconfirmed. A registration that mixes loopback and web callbacks keeps the warning.
+    app.sharesName = !app.verified && !app.localSignIns && named.has(key) && sameName.length > 0 && !vouchedFor;
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));

@@ -166,3 +166,47 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
   assert.equal(screen.getAllByRole("button", { name: /More actions for Signed in/ }).length, 7);
 });
+
+test("a Codex registration that mixes a loopback and a public callback keeps the lookalike warning, in either order, and never joins the local group", () => {
+  const now = "2026-11-15T00:00:00Z";
+  const verifiedId = "https://chatgpt.com/oauth/codex/vVziC_3bncGJ/client.json";
+  const callback = "/callback/vVziC_3bncGJ";
+  const grant = (clientId: string, redirectUris: string[]) => ({
+    grant_id: `grant-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "codex" }, streams: [{ name: "sessions" }] },
+    storage_binding_json: { connector_id: "codex" },
+    trust_signal_json: clientId === verifiedId ? { status: "domain_control_verified", subject: verifiedId } : null,
+    metadata_json: { client_name: "Codex", redirect_uris: redirectUris },
+  });
+  const loopback = `http://127.0.0.1:44800${callback}`;
+  const web = `https://other.example${callback}`;
+  const projected = projectAppAccess([
+    grant("cli_local_a", [`http://127.0.0.1:43800${callback}`]),
+    grant("cli_local_b", [`http://127.0.0.1:43801${callback}`]),
+    grant("cli_mixed_loopback_first", [loopback, web]),
+    grant("cli_mixed_web_first", [web, loopback]),
+    grant(verifiedId, [`http://127.0.0.1:44900${callback}`]),
+  ], [], [], [], now);
+  for (const id of ["cli_mixed_loopback_first", "cli_mixed_web_first"]) {
+    const registration = projected.find((one) => one.client_id === id);
+    assert.equal(registration?.returns_to_this_computer, false, `${id}: not a local sign-in`);
+    assert.equal(registration?.loopback_return_path, null, id);
+  }
+  const grouped = groupGrantAccessByApp(projected, Date.parse(now));
+  const localGroup = grouped.find((one) => one.clientIds.includes("cli_local_a"));
+  assert.deepEqual(new Set(localGroup?.clientIds), new Set(["cli_local_a", "cli_local_b"]));
+  assert.equal(localGroup?.sharesName, false);
+  for (const id of ["cli_mixed_loopback_first", "cli_mixed_web_first"]) {
+    const app = grouped.find((one) => one.clientIds.includes(id));
+    assert.ok(app, id);
+    assert.equal(app.clientIds.length, 1, `${id}: alone`);
+    assert.equal(app.verified, false, `${id}: nothing grants verification`);
+    assert.equal(app.returnsToVerifiedOrigin, false, id);
+    assert.equal(app.sharesName, true, `${id}: warned about beside the verified Codex`);
+  }
+  assert.deepEqual(grouped.find((one) => one.verified)?.clientIds, [verifiedId]);
+});
