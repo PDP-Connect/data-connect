@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDate, personDay, type PersonZone } from "../history/day-cut.ts";
+import { personDateShort, type PersonZone } from "../history/day-cut.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client.ts";
 import { joinHuman } from "./join-human.ts";
@@ -96,7 +96,7 @@ export function gapDetailSentences(source: RefConnectorSummary, words: Words & {
   const untried: { at: string; text: string }[] = [];
   const tried: { count: number; noun: (count: number) => string }[] = [];
   const stale: string[] = [];
-  const date = (at: string) => personDate(at, words.zone, personDay(at, words.zone).slice(0, 4) !== personDay(words.now.getTime(), words.zone).slice(0, 4));
+  const date = (at: string) => personDateShort(at, words.zone, words.now.getTime());
   for (const entry of entries) {
     const { permanent: lost } = missingItems(entry);
     if (lost > 0) {

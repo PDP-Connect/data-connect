@@ -130,6 +130,15 @@ export function startedAgo(at: string, now = Date.now()): string {
 }
 
 /** Absolute dates first use the same day cut as the reader's history. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** "5 Sep", or "5 Sep 2025" when the year is not the current one: a fixed month table, never locale output. */
+export function personDateShort(at: string | number, zone: PersonZone, nowMs: number): string {
+  const [year = "", month = "1", day = "1"] = personDay(at, zone).split("-");
+  const named = `${Number(day)} ${MONTHS[Number(month) - 1]}`;
+  return year === personDay(nowMs, zone).slice(0, 4) ? named : `${named} ${year}`;
+}
+
 export function personDate(at: string | number, offset: PersonZone, includeYear = true): string {
   return new Date(`${personDay(at,offset)}T12:00:00Z`).toLocaleDateString("en-GB", {day:"numeric",month:"short",year:includeYear ? "numeric" : undefined,timeZone:"UTC"});
 }

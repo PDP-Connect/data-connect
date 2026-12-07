@@ -1336,7 +1336,7 @@ test("Gmail with 3 attachments lost and 2 items waiting says only when it last s
   assert.equal(answer.action, null);
   assert.deepEqual(detailWords(value), [
     "3 attachments could not be copied.",
-    "1 text of your email was not copied on 5 Sept.",
+    "1 text of your email was not copied on 5 Sep.",
     "1 message was not copied on 17 Nov.",
   ]);
 });
@@ -1351,7 +1351,7 @@ test("a tried item still failing after more than 30 days says since when, and is
   assert.deepEqual(detailWords(gmailCase(true)), [
     "3 attachments could not be copied.",
     "1 message is still being tried.",
-    "1 text of your email has not copied since 5 Sept. DataConnect still tries now and then.",
+    "1 text of your email has not copied since 5 Sep. DataConnect still tries now and then.",
   ]);
 });
 
@@ -1402,4 +1402,11 @@ test("one USAA transaction that could not be copied goes to Details only, and th
 
 test("no gap fact makes no Details sentence", () => {
   assert.deepEqual(detailWords(finishedSource("Gmail", [gapEntry("messages", "complete")], GMAIL_COUNTS)), []);
+});
+
+test("Details dates read as a fixed short month, with the year only when it is not this year", () => {
+  const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
+  assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sep 2025."]);
+  const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
+  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sep."]);
 });
