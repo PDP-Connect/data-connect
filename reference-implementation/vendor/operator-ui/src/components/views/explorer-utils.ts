@@ -44,6 +44,10 @@ export interface ExplorerFeedEntry {
   accountLabel?: string | undefined;
   /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
   belongsToParent?: boolean | undefined;
+  /** Parent context projected by the owner feed from declared relations. */
+  parentFacts?: { readonly recordKey: string; readonly stream: string; readonly childCount: number; readonly title?: string } | undefined;
+  /** Exact wire instance, not a connector-type fallback. */
+  timelineInstanceId?: string | undefined;
   /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */
   connectionKnown?: boolean | undefined;
   /**
