@@ -105,7 +105,8 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapDetailSentences } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
@@ -889,14 +890,8 @@ export function ConnectorPageView({
   const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
-  // The open set-aside rows per stream, read with the source's collection report (one read for
-  // the page), so the line stays while an item is missing and goes when its row recovers.
-  const setAsideLine = setAsideItemsSentence(
-    (source.collection_report ?? []).flatMap((entry) =>
-      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
-    ),
-    { displayName: serviceName }
-  );
+  // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
+  const gapDetails = gapDetailSentences(source, { now: renderedAt, serviceName, streams: statusOptions.streams, zone });
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
@@ -937,10 +932,10 @@ export function ConnectorPageView({
           <>
             {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
+        technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={displayName}
         trail={navTrail("/data-sources", { label: displayName })}

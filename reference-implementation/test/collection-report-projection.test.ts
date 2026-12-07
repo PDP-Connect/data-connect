@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -2632,4 +2633,81 @@ test("a set-aside item stays in the report across clean runs and leaves when its
   assert.equal(entryFor(run2, "messages").set_aside_items, 1, "a clean later run does not clear an open set-aside row");
   const run3 = await project([], "run_3");
   assert.equal(run3.find((entry) => entry.stream === "messages")?.set_aside_items, undefined, "recovered or removed rows leave the report");
+});
+
+// What did not copy, per stream, from the gap rows the summary already reads: items that cannot be copied (with a
+// shared reason when there is one) and the open retries by the day they first failed and whether a try followed.
+test("a Gmail source reports permanent items, a shared reason and waiting items by day and try", async () => {
+  const gmail = readShippedManifests().find((entry) => entry.file === "gmail.json");
+  assert.ok(gmail, "gmail is a shipped manifest");
+  const connection = "cin_gmail_gap_details";
+  const evidence = await getTerminalGapEvidenceForInstanceIds(
+    batchGapStore({
+      gapsByConnectorInstanceId: new Map([[connection, [
+        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
+        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
+        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
+      ]]]),
+      truncatedConnectorInstanceIds: new Set(),
+    }),
+    [connection]
+  );
+  const entries = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: (gmail.manifest as { streams: never[] }).streams,
+    pendingDetailGaps: [
+      { stream: "message_bodies", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-09-05 08:00:00" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-11-17T09:12:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 2, last_attempt_at: "2026-11-20T00:00:00.000Z", created_at: "2026-11-17T21:00:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T22:00:00.000Z" },
+      { stream: "labels", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
+    ],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+    terminalDetailGapsByStream: new Map([["attachments", 3]]),
+    terminalGapEvidence: evidence?.get(connection) ?? null,
+  });
+  assert.equal(entryFor(entries, "attachments").permanent_items, 3);
+  assert.equal(entryFor(entries, "attachments").permanent_reason, undefined, "the set-aside code is not a reason");
+  assert.deepEqual(entryFor(entries, "message_bodies").waiting_items, [{ count: 1, first_failed_at: "2026-09-05T08:00:00.000Z", tried: false }]);
+  assert.deepEqual(entryFor(entries, "messages").waiting_items, [
+    { count: 2, first_failed_at: "2026-11-17T09:12:00.000Z", tried: false },
+    { count: 1, first_failed_at: "2026-11-17T21:00:00.000Z", tried: true },
+  ], "same day groups by tried or not; a recorded try is attempt_count > 0 or a last_attempt_at");
+  assert.equal(entryFor(entries, "labels").permanent_items, 1, "a pending row that can never be retried is a permanent item");
+  assert.equal(entryFor(entries, "labels").permanent_reason, "not_found");
+  assert.equal(entryFor(entries, "labels").waiting_items, undefined);
+});
+
+test("permanent items share a reason only when every one of them names the same one", async () => {
+  const connection = "cin_reasons";
+  const project = async (rows: Record<string, unknown>[]) => {
+    const evidence = await getTerminalGapEvidenceForInstanceIds(
+      batchGapStore({ gapsByConnectorInstanceId: new Map([[connection, rows]]), truncatedConnectorInstanceIds: new Set() }),
+      [connection]
+    );
+    return entryFor(projectCollectionReport({
+      connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+      lastRun: null,
+      manifestStreams: [],
+      pendingDetailGaps: [],
+      refreshPolicy: SCHEDULABLE_REFRESH,
+      schedule: { enabled: true },
+      terminalDetailGapsByStream: new Map([["transactions", rows.length]]),
+      terminalGapEvidence: evidence?.get(connection) ?? null,
+    }), "transactions");
+  };
+  const same = await project([
+    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
+    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
+  ]);
+  assert.equal(same.permanent_items, 2);
+  assert.equal(same.permanent_reason, "not_found");
+  const mixed = await project([
+    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
+    { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
+  ]);
+  assert.equal(mixed.permanent_items, 2);
+  assert.equal(mixed.permanent_reason, undefined);
 });

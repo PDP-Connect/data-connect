@@ -6,6 +6,8 @@ import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
+import { readFileSync } from "node:fs";
+import { gapDetailSentences } from "./not-copied-words.ts";
 import { CUT_OFF_BY_CLOSE, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -278,7 +280,7 @@ test("pending detail work uses one shared sentence for rows 19 and 20", () => {
   for (const row of [19, 20] as const) {
     assert.equal(
       sourceStateSentence(fixture(row), { now: NOW, name: "Example source", pendingDetails: true }).text,
-      "Synced 2 hours ago. Still checking a few things."
+      "Last synced 2 hours ago."
     );
   }
 });
@@ -895,7 +897,7 @@ test("stalled local work and partial scope never offer a remote sync", () => {
 function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary {
   const entry = {
     checkpoint: "committed",
-    collected: 2,
+    collected: 5000,
     considered: "unknown",
     coverage_condition: retry === "pending" ? "retryable_gap" : "terminal_gap",
     forward_disposition: retry === "pending" ? "resumable" : "terminal",
@@ -967,20 +969,20 @@ test("an older quarantined gap offers Try again and needs the person", () => {
   assert.equal(sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW }).words, "Some older items could not be copied.");
 });
 
-test("a past dispatch time leaves an older item pending without promising recovery", () => {
+test("a past dispatch time leaves a waiting older item off the main line", () => {
   const value = sourceWithOlderGap("pending");
   const { schedule } = value;
   assert.ok(schedule);
   const answer = sourceAnswer({ ...value, schedule: { ...schedule, next_due_at: SUCCESS } }, { now: NOW, scheduleConfirmed: true });
-  assert.equal(answer.words, "A few older items have not been copied yet.");
+  assert.equal(answer.words, "Last synced 2 hours ago.", "a waiting older item is in Details, not on the main line");
   assert.equal(answer.tone, "plain");
   assert.equal(answer.needsYou, false);
   assert.equal(answer.action, null);
 });
 
-test("a failed fresh schedule read leaves an older item pending despite a saved future dispatch", () => {
+test("a failed fresh schedule read leaves a waiting older item off the main line", () => {
   const answer = sourceAnswer(sourceWithOlderGap("pending"), { now: NOW, scheduleConfirmed: false });
-  assert.equal(answer.words, "A few older items have not been copied yet.");
+  assert.equal(answer.words, "Last synced 2 hours ago.", "a waiting older item is in Details, not on the main line");
   assert.equal(answer.tone, "plain");
   assert.equal(answer.needsYou, false);
   assert.equal(answer.action, null);
@@ -1285,4 +1287,119 @@ test("a finished sync keeps a real sign-in action and a local-device control", (
   }), { now: NOW });
   assert.equal(device.needsYou, true);
   assert.doesNotMatch(device.sentence.text, STOP_WORDS);
+});
+
+// What did not copy: the main line says it only for a whole kind, a real share (more than 1 in 100) or a step for the
+// person; everything else is one sentence per cause in the Details fold. Real shipped manifests, real-shaped gap facts.
+function shippedStreams(connector: string) {
+  const url = new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${connector}/manifest.json`, import.meta.url);
+  return JSON.parse(readFileSync(url, "utf8")).streams as never[];
+}
+
+type Entry = Record<string, unknown>;
+function gapEntry(stream: string, coverage_condition: string, extra: Entry = {}) {
+  return { checkpoint: "committed", collected: 5, considered: "unknown", coverage_condition, forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra } as unknown as NonNullable<RefConnectorSummary["collection_report"]>[number];
+}
+function records(counts: Record<string, number>): RefConnectorSummary["stream_records"] {
+  return Object.entries(counts).map(([stream, record_count]) => ({ stream, record_count, last_updated: SUCCESS, count_state: "known" as const }));
+}
+function finishedSource(name: string, collection_report: NonNullable<RefConnectorSummary["collection_report"]>, counts: Record<string, number>, extra: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  return source({
+    connector_display_name: name,
+    collection_report,
+    stream_records: records(counts),
+    last_run: succeededRun(),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, resolver: "system_degraded" },
+    rendered_verdict: verdict("Missing data"),
+    ...extra,
+  });
+}
+const GMAIL_COUNTS = { messages: 120_000, message_bodies: 118_000, attachments: 11_400, threads: 90_000 };
+const wait = (first_failed_at: string, tried: boolean, count = 1) => ({ count, first_failed_at, tried });
+function gmailCase(tried: boolean, bodiesSince = "2026-09-05T08:00:00.000Z"): RefConnectorSummary {
+  return finishedSource("Gmail", [
+    gapEntry("attachments", "terminal_gap", { permanent_items: 3, set_aside_items: 3 }),
+    gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", tried)] }),
+    gapEntry("message_bodies", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(bodiesSince, tried)] }),
+  ], GMAIL_COUNTS);
+}
+const detailWords = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail") => gapDetailSentences(value, { now: NOW, serviceName: name, streams: shippedStreams(manifest), zone: 0 });
+
+test("Gmail with 3 attachments lost and 2 items waiting says only when it last synced, and the rest sits in Details", () => {
+  const value = gmailCase(false);
+  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
+  assert.equal(answer.sentence.text, "Last synced 2 hours ago.");
+  assert.equal(answer.words, "Last synced 2 hours ago.");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.problem, false);
+  assert.equal(answer.action, null);
+  assert.deepEqual(detailWords(value), [
+    "3 attachments could not be copied.",
+    "1 text of your email was not copied on 5 Sept.",
+    "1 message was not copied on 17 Nov.",
+  ]);
+});
+
+test("items with a recorded try within 30 days are still being tried; none is promised before a try", () => {
+  const sentences = detailWords(gmailCase(true, "2026-11-01T08:00:00.000Z"));
+  assert.deepEqual(sentences.slice(1), ["1 text of your email and 1 message are still being tried."]);
+  assert.ok(!detailWords(gmailCase(false)).some((sentence) => /still being tried|still tries/.test(sentence)));
+});
+
+test("a tried item still failing after more than 30 days says since when, and is not counted as being tried", () => {
+  assert.deepEqual(detailWords(gmailCase(true)), [
+    "3 attachments could not be copied.",
+    "1 message is still being tried.",
+    "1 text of your email has not copied since 5 Sept. DataConnect still tries now and then.",
+  ]);
+});
+
+test("a permanent reason is worded only when the gap store documents its code", () => {
+  const withReason = (permanent_reason?: string) => finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: 3, ...(permanent_reason ? { permanent_reason } : {}) })], GMAIL_COUNTS);
+  assert.deepEqual(detailWords(withReason("permanent_forbidden")), ["3 attachments could not be copied. Gmail does not let DataConnect copy them."]);
+  assert.deepEqual(detailWords(withReason("not_found")), ["3 attachments could not be copied. Gmail no longer has them."]);
+  assert.deepEqual(detailWords(withReason("a_code_with_no_words")), ["3 attachments could not be copied."]);
+  assert.deepEqual(detailWords(withReason()), ["3 attachments could not be copied."]);
+});
+
+test("a kind with none of it copied is the main line, lower-cased, with no counts to give", () => {
+  const value = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { collected: 0, permanent_items: 3 })], { ...GMAIL_COUNTS, attachments: 0 });
+  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
+  assert.equal(answer.sentence.text, "Not copied: your attachments. Last synced 2 hours ago.");
+  const bodies = finishedSource("Gmail", [gapEntry("message_bodies", "terminal_gap", { collected: 0 })], { ...GMAIL_COUNTS, message_bodies: 0 });
+  assert.equal(sourceAnswer(bodies, { now: NOW, streams: shippedStreams("gmail") }).sentence.text, "Not copied: the text of your emails. Last synced 2 hours ago.");
+});
+
+test("more than 1 in 100 of a kind missing is the main line with a rounded count; 1 in 100 or fewer is not", () => {
+  const share = (missing: number) => sourceAnswer(finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: missing })], GMAIL_COUNTS), { now: NOW, streams: shippedStreams("gmail") }).sentence.text;
+  assert.equal(share(228), "About 230 of your 11,400 attachments are not copied yet. Last synced 2 hours ago.");
+  assert.equal(share(1_243), "About 1,200 of your 11,400 attachments are not copied yet. Last synced 2 hours ago.");
+  assert.equal(share(150), "150 of your 11,400 attachments are not copied yet. Last synced 2 hours ago.");
+  assert.equal(share(57), "Last synced 2 hours ago.");
+  assert.equal(share(114), "Last synced 2 hours ago.", "exactly 1 in 100 is not more than 1 in 100");
+});
+
+test("a sign-in the person can redo keeps the action line and the Needs you entry", () => {
+  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 2 })], GMAIL_COUNTS, {
+    last_run: succeededRun({ status: "succeeded_with_gaps", known_gaps: [{ kind: "skip_result", stream: "attachments", reason: "session_expired" }] }),
+  });
+  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
+  assert.equal(answer.sentence.text, "Not copied: your attachments. Gmail asked for a new sign-in.");
+  assert.equal(answer.action?.label, "Sign in again");
+  assert.equal(answer.needsYou, true);
+});
+
+test("one USAA transaction that could not be copied goes to Details only, and the name keeps USAA", () => {
+  const value = finishedSource("USAA", [gapEntry("transactions", "terminal_gap", { permanent_items: 1, permanent_reason: "not_found" })], { transactions: 4_800 });
+  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("usaa") });
+  assert.equal(answer.sentence.text, "Last synced 2 hours ago.");
+  assert.equal(answer.needsYou, false);
+  assert.deepEqual(detailWords(value, "USAA", "usaa"), ["1 USAA transaction could not be copied. USAA no longer has it."]);
+  const many = finishedSource("USAA", [gapEntry("transactions", "terminal_gap", { permanent_items: 4 })], { transactions: 4_800 });
+  assert.deepEqual(detailWords(many, "USAA", "usaa"), ["4 USAA transactions could not be copied."]);
+});
+
+test("no gap fact makes no Details sentence", () => {
+  assert.deepEqual(detailWords(finishedSource("Gmail", [gapEntry("messages", "complete")], GMAIL_COUNTS)), []);
 });

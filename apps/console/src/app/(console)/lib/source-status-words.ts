@@ -12,6 +12,7 @@ import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuff
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
+import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
@@ -164,8 +165,10 @@ export function newestSyncFinished(source: Pick<RefConnectorSummary, "last_run">
 /** What is true of a source whose newest sync finished but that the server marks as having a problem: which kinds were not copied, else only when it last synced. Existing wording only. */
 function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOptions): string {
   const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
-  const kinds = notCopiedKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams));
-  if (kinds.length > 0) return `Not copied: ${joinNames(kinds)}.${when ? ` Last synced ${when}.` : ""}`;
+  const lines = notCopiedSentences(source, options);
+  if (lines.length > 0) return `${lines.join(" ")}${when ? ` Last synced ${when}.` : ""}`;
+  // Items still missing but too few to say on this line are in the Details fold; this line says only when it last synced.
+  if (when && allGapKinds(source).length > 0) return `Last synced ${when}.`;
   return `Synced${when ? ` ${when}` : ""}.`;
 }
 
@@ -177,7 +180,7 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
   const words = finishedSyncWords(source, options);
   if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
-  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedKinds(source).length > 0 };
+  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
 }
 
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
@@ -542,15 +545,28 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
-const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
-
 /** "Friends", "Friends and Games", "Friends, Games and Level". */
 function joinNames(names: readonly string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function notCopiedKinds(source: RefConnectorSummary): string[] {
-  return [...new Set((source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition)).map(entry => entry.stream))];
+function serviceNameOf(source: RefConnectorSummary): string {
+  return stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+}
+
+/**
+ * The main-line sentences for what did not copy: a kind with none of it ("Not copied: your attachments."), and a kind
+ * with more than 1 in 100 missing ("About 1,200 of your 11,400 attachments are not copied yet."). Nothing else
+ * reaches the main line; the rest is in the Details fold (`gapDetailSentences`).
+ */
+function notCopiedSentences(source: RefConnectorSummary, options: SourceStatusOptions): string[] {
+  const { whole, share } = mainLineKinds(source);
+  const service = { displayName: serviceNameOf(source) };
+  const words = { streams: options.streams, serviceName: service.displayName };
+  return [
+    ...(whole.length > 0 ? [`Not copied: ${joinNames(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []),
+    ...share.map(item => shareSentence(item, words)),
+  ];
 }
 
 /**
@@ -559,7 +575,7 @@ function notCopiedKinds(source: RefConnectorSummary): string[] {
  * A whole-run cause (a timeout, a restart) is stop language, which a finished sync never uses; the gap is named by `Not copied`.
  */
 function partialCause(source: RefConnectorSummary, name: string): SyncCause | null {
-  const kinds = notCopiedKinds(source);
+  const kinds = allGapKinds(source);
   const gaps = (Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : [])
     .filter(gap => typeof gap === "object" && gap !== null && "stream" in gap && kinds.includes(String((gap as { stream: unknown }).stream)));
   const cause = gaps.length > 0 ? resolveSyncCause({ connector_error: gaps }, name) : null;
@@ -569,15 +585,20 @@ function partialCause(source: RefConnectorSummary, name: string): SyncCause | nu
 
 /** Some record kinds did not come at the last sync: which ones, why when known, and what happens next. */
 function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
-  const kinds = notCopiedKinds(source);
-  if (kinds.length === 0) {
+  const known = partialCause(source, name);
+  // A sign-in the person must redo names every kind that did not come, whatever its size. Otherwise only a kind
+  // with none of it, or a real share missing, reaches the main line.
+  const asksForPerson = known?.needsPerson === true && known.action === "Sign in again";
+  const service = { displayName: serviceNameOf(source) };
+  const lines = asksForPerson
+    ? allGapKinds(source).length > 0 ? [`Not copied: ${joinNames(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []
+    : notCopiedSentences(source, options);
+  if (lines.length === 0) {
     return null;
   }
-  const labels = kinds.map(kind => sourceRecordLabelInSentence(kind, options.streams));
-  const known = partialCause(source, name);
-  const head = `Not copied: ${joinNames(labels)}.`;
+  const head = lines.join(" ");
   const words = known ? `${head} ${known.sentence}` : head;
-  if (known?.needsPerson && known.action === "Sign in again") {
+  if (asksForPerson && known) {
     const savedKey = savedKeyRejected(source, options, known);
     return { needsOwner: true, row: 16, words, tone: "attention", action: canStartSync(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
   }
@@ -619,8 +640,6 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
     if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
       return retryingStatus(source, options, name, true);
     }
-    const words = "A few older items have not been copied yet.";
-    return { row: 16, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
   }
   return null;
 }
@@ -722,7 +741,8 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "healthy") {
     if (options.pendingDetails || source.connection_health.detail_gap_backlog?.pending || source.collection_report?.some(entry=>entry.pending_detail_gaps>0)) {
-      const text=`Synced${when ? ` ${when}` : ""}. Still checking a few things.`;
+      // Items still waiting are in the Details fold, once; the line says only when it last synced.
+      const text=when ? `Last synced ${when}.` : "Synced.";
       return {row:20,words:text,tone:"plain",action:null,sentence:{text,slot:null},problem:false};
     }
     if (source.rendered_verdict?.pill.label === "Import complete") {

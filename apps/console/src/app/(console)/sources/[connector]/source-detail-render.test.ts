@@ -964,18 +964,22 @@ async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null })));
 }
 
-const SET_ASIDE_SENTENCE = /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./;
+const GONE_WORDS = /could not be copied after several tries|set (it|them) aside|keeps syncing/;
+/** The one-sentence-per-cause lines in the page's Details fold. */
+const detailSentences = (dom: JSDOM) => [...dom.window.document.querySelectorAll('[data-testid="gap-details"] li')].map((item) => item.textContent);
 
-test("a set-aside sentence stays on the source page and ordinary gaps have their own Raw report", async () => {
+test("a set-aside item is worded once, in the Details fold, and ordinary gaps have their own Raw report", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
   const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
   const model = buildRecoveryDemoModel(16, true);
   model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
   model.latestKnownGaps = [setAside];
-  const main = (await sourcePage(model)).window.document;
-  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), SET_ASIDE_SENTENCE);
-  assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
+  const page = await sourcePage(model);
+  const main = page.window.document;
+  assert.doesNotMatch(visibleOutsideDetails(page), /could not be copied\./, "not in the main area");
+  assert.doesNotMatch(main.body.textContent ?? "", new RegExp(`${GONE_WORDS.source}|quarantined|not_retriable`));
+  assert.deepEqual(detailSentences(page), ["1 message could not be copied."]);
   const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
   const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
   assert.equal(aloneFold?.querySelector("summary")?.textContent, "Items set aside", "not 'What went wrong' for a set-aside item alone");
@@ -997,24 +1001,26 @@ test("a source with set-aside items and older items a retry can copy says both",
     reportEntry("messages", { detail_gap_retry: "exhausted" }),
     reportEntry("photos", { set_aside_items: 2 }),
   ] as never;
-  const text = visibleOutsideDetails(await sourcePage(model as never));
-  assert.match(text, /Some older .* could not be copied\./);
-  assert.match(text, /2 items could not be copied after several tries, so DataConnect set them aside\. The rest keeps syncing\./);
+  const page = await sourcePage(model as never);
+  assert.match(visibleOutsideDetails(page), /Some older .* could not be copied\./);
+  assert.doesNotMatch(visibleOutsideDetails(page), GONE_WORDS);
+  assert.equal(detailSentences(page).length, 1);
+  assert.match(detailSentences(page)[0] ?? "", /^2 .* could not be copied\.$/);
 });
 
-test("the set-aside line follows the open rows, not the latest run", async () => {
+test("the set-aside sentence in Details follows the open rows, not the latest run", async () => {
   const model = buildRecoveryDemoModel(16, true);
   const setAside = { kind: "detail_gap", reason: "quarantined", stream: "messages" };
   // Run 1 set the item aside.
   model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
   model.latestKnownGaps = [setAside];
-  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  assert.deepEqual(detailSentences(await sourcePage(model)), ["1 message could not be copied."]);
   // Run 2 is clean and reports no gap, but the row is still open.
   model.latestKnownGaps = [];
-  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  assert.deepEqual(detailSentences(await sourcePage(model)), ["1 message could not be copied."]);
   // Run 3 recovers it: the row is no longer open.
   model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
-  assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
+  assert.deepEqual(detailSentences(await sourcePage(model)), []);
 });
 
 test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
@@ -1028,17 +1034,17 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
 });
 
-test("the source set-aside copy uses the display name from the heading", async () => {
+test("the Details sentence names a kind as its heading does, keeping the service's own name", async () => {
   const model = buildRecoveryDemoModel(16, true);
   model.connectorId = "usaa";
   model.source.connector_id = "usaa";
   model.source.display_name = "USAA";
   model.source.connector_display_name = "USAA";
   model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
-  for (const [count, noun, pronoun] of [[1, "transaction", "it"], [2, "transactions", "them"]] as const) {
+  for (const [count, noun] of [[1, "transaction"], [2, "transactions"]] as const) {
     model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
-    const document = (await sourcePage(model)).window.document;
-    assert.match(document.querySelector("h1")?.textContent ?? "", /^USAA/);
-    assert.equal(document.querySelector('[data-testid="set-aside-items"]')?.textContent, `${count} USAA ${noun} could not be copied after several tries, so DataConnect set ${pronoun} aside. The rest keeps syncing.`);
+    const page = await sourcePage(model);
+    assert.match(page.window.document.querySelector("h1")?.textContent ?? "", /^USAA/);
+    assert.deepEqual(detailSentences(page), [`${count} USAA ${noun} could not be copied.`]);
   }
 });

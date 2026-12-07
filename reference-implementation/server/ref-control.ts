@@ -19,6 +19,7 @@ import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
+import { isPermanentTerminalRow, pendingGapDetailsByStream, sharedPermanentReason, type WaitingItemsGroup } from "./collection-report-gap-details.ts";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
 import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
@@ -694,6 +695,8 @@ export interface PendingDetailGapSummary {
    */
   readonly attempt_count?: unknown;
   readonly connector_instance_id?: unknown;
+  /** `connector_detail_gaps.created_at`: when the gap first failed. Read by the collection report's waiting-items grouping. */
+  readonly created_at?: unknown;
   /**
    * Durable `connector_detail_gaps.detail_locator_json`, as parsed by
    * `rowToGap`. Optional/`unknown` because not every gap projection populates
@@ -724,6 +727,9 @@ interface TerminalGapStreamEvidence {
   readonly retryExhausted: boolean;
   /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
   readonly setAside: number;
+  /** Open terminal items that cannot be copied: set aside, or lost for good. */
+  readonly permanentItems: number;
+  readonly permanentReason: string | null;
 }
 
 interface DetailGapProjection {
@@ -2292,6 +2298,8 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
         row.reason !== QUARANTINED_GAP_REASON
       ),
       setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
+      permanentItems: group.filter(isPermanentTerminalRow).length,
+      permanentReason: sharedPermanentReason(group.filter(isPermanentTerminalRow)),
     });
   }
   return result;
@@ -3719,6 +3727,15 @@ export interface CollectionReportEntry {
   readonly detail_gap_retry?: "pending" | "exhausted";
   /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
   readonly set_aside_items?: number;
+  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none or unmeasured. */
+  readonly permanent_items?: number;
+  /** The one reason code those items share, when they share one (never the set-aside code). */
+  readonly permanent_reason?: string;
+  /**
+   * Open retryable items by the day they first failed and whether a try followed, oldest first, at most
+   * five days per stream. From the pending rows already read, so a bounded read can only understate.
+   */
+  readonly waiting_items?: readonly WaitingItemsGroup[];
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -4422,6 +4439,7 @@ export function projectCollectionReport(input: {
       ? new Map([...input.terminalGapEvidence].map(([stream, evidence]) => [stream, evidence.unfillableAccounted]))
       : input.unfillableAccountedByStream ?? null,
   });
+  const pendingDetails = pendingGapDetailsByStream(input.pendingDetailGaps ?? []);
   return report.map(entry => {
     const evidence = input.terminalGapEvidence?.get(entry.stream);
     const setAside = evidence?.setAside ?? 0;
@@ -4429,7 +4447,22 @@ export function projectCollectionReport(input: {
       entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
         ? { ...entry, detail_gap_retry: "exhausted" as const }
         : entry;
-    return setAside > 0 ? { ...withRetry, set_aside_items: setAside } : withRetry;
+    const pending = pendingDetails.get(entry.stream);
+    const terminalPermanent = evidence?.permanentItems ?? 0;
+    const pendingPermanent = pending?.permanentItems ?? 0;
+    const permanent = terminalPermanent + pendingPermanent;
+    // One reason only when every permanent item shares it; two sources of rows count only if both name the same one.
+    const permanentReason =
+      terminalPermanent > 0 && pendingPermanent > 0
+        ? (evidence?.permanentReason === pending?.permanentReason ? evidence?.permanentReason ?? null : null)
+        : terminalPermanent > 0 ? evidence?.permanentReason ?? null : pending?.permanentReason ?? null;
+    return {
+      ...withRetry,
+      ...(setAside > 0 ? { set_aside_items: setAside } : {}),
+      ...(permanent > 0 ? { permanent_items: permanent } : {}),
+      ...(permanent > 0 && permanentReason ? { permanent_reason: permanentReason } : {}),
+      ...(pending && pending.waiting.length > 0 ? { waiting_items: pending.waiting } : {}),
+    };
   });
 }
 
