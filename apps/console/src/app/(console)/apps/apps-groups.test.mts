@@ -72,7 +72,7 @@ after(() => dom.window.close());
 
 test("one search filters unused, stopped and waiting apps", () => {
   const { apps } = buildAppPractice("forty-eight");
-  const stopped = { ...apps[0]!, name: "Stopped practice", hrefId: "stopped", state: "stopped" as const };
+  const stopped = { ...apps[0]!, name: "Stopped practice", hrefId: "stopped", presentationIdentity: "fixture.stopped", state: "stopped" as const };
   const view = render(
     React.createElement(AppsGroups, {
       now: Date.now(),
@@ -106,6 +106,52 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   await React.act(async()=>fireEvent.click(question.querySelector("button")!));
   assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds)}]);
 });
+test("unused registrations grouped under a recent sibling can still be removed", () => {
+  const { apps } = buildAppPractice("one");
+  const common = { ...apps[0]!, since: "2026-10-01", presentationIdentity: "fixture.shared", name: "Shared app" };
+  const recent = { ...common, hrefId: "recent", place: "recent.example", lastRead: "2026-12-05" };
+  const dormant = { ...common, hrefId: "dormant", place: "dormant.example", lastRead: null };
+  const view = render(React.createElement(AppsGroups, {
+    now: Date.parse("2026-12-06"), apps: [recent, dormant],
+  }));
+  fireEvent.click(view.getByRole("button", { name: "1 app that has not read lately" }));
+  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  assert.deepEqual(view.getAllByRole<HTMLInputElement>("checkbox").map((tick) => tick.value), ["dormant"]);
+  fireEvent.click(view.getByRole("button", { name: "Tick all" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for 1 apps" }));
+  const dialog = view.getByRole("alertdialog");
+  assert.ok(dialog.textContent?.includes("dormant.example"));
+  assert.equal(dialog.textContent?.includes("recent.example"), false);
+  assert.equal(calls.length, 0);
+});
+
+test("filtering after Tick all discards hidden selections", () => {
+  const { apps } = buildAppPractice("one");
+  const common = { ...apps[0]!, since: "2026-10-01" };
+  const recent = Array.from({ length: 9 }, (_, i) => ({
+    ...common, hrefId: `recent-${i}`, name: `Recent ${i}`, presentationIdentity: `fixture.recent.${i}`, lastRead: "2026-12-05",
+  }));
+  const dormant = [
+    { ...common, hrefId: "visible", name: "Visible app", place: "visible.example", presentationIdentity: "fixture.visible", lastRead: null },
+    { ...common, hrefId: "hidden", name: "Hidden app", place: "hidden.example", presentationIdentity: "fixture.hidden", lastRead: null },
+  ];
+  const view = render(React.createElement(AppsGroups, {
+    now: Date.parse("2026-12-06"), apps: [...recent, ...dormant],
+  }));
+  fireEvent.click(view.getByRole("button", { name: "2 apps that have not read lately" }));
+  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  fireEvent.click(view.getByRole("button", { name: "Tick all" }));
+  assert.ok(view.getByRole("button", { name: "Remove access for 2 apps" }));
+  const filter = view.getByRole("searchbox", { name: "Find an app" });
+  fireEvent.change(filter, { target: { value: "visible.example" } });
+  assert.deepEqual(view.getAllByRole<HTMLInputElement>("checkbox").map((tick) => [tick.value, tick.checked]), [["visible", true]]);
+  fireEvent.click(view.getByRole("button", { name: "Remove access for 1 apps" }));
+  assert.equal(view.getByRole("alertdialog").textContent?.includes("hidden.example"), false);
+  fireEvent.change(filter, { target: { value: "" } });
+  assert.equal(view.queryByRole("alertdialog"), null);
+  assert.equal(view.getByRole<HTMLInputElement>("checkbox", { name: "Remove Hidden app" }).checked, false);
+});
+
 test("merged waiting requests put Cancel and every request in the same question", () => {
   const { approvals } = buildAppPractice("waiting-three");
   const view = render(
@@ -174,14 +220,14 @@ test("the list never carries one warning over every app: only rows with nothing 
 
 test("the Apps count is the number of apps, not their approvals", () => {
   const { apps } = buildAppPractice("one");
-  const six = Array.from({ length: 6 }, (_, index) => ({ ...apps[0]!, hrefId: `app-${index}`, name: `App ${index}`, clientIds: [`a${index}`, `b${index}`, `c${index}`] }));
+  const six = Array.from({ length: 6 }, (_, index) => ({ ...apps[0]!, hrefId: `app-${index}`, presentationIdentity: `fixture.active.${index}`, name: `App ${index}`, clientIds: [`a${index}`, `b${index}`, `c${index}`] }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: six }));
   assert.ok(view.getByText("Can read your data · 6"));
 });
 
 test("No longer have access is folded by default and shows at most three when opened", () => {
   const { apps } = buildAppPractice("one");
-  const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
+  const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, presentationIdentity: `fixture.stopped.${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
   assert.equal(view.queryByText("Gone 4"), null);
   fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
