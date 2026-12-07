@@ -45,6 +45,7 @@ import type {
 } from "../operations/rs-explore-timeline/index.ts";
 import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
+import { parentFactsJson, parentFactsQuery, projectParentFacts } from "./explore-parent-facts.ts";
 import { getDb } from "./db.ts";
 import {
   type PersonScope,
@@ -776,6 +777,13 @@ function compareUpcomingAsc(a: PartitionRow, b: PartitionRow): number {
 export function buildSqliteExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
   const person = requirePersonScope(scope);
   return {
+    projectParentFacts(entries, snapshotSeq) {
+      const json = parentFactsJson(entries);
+      if (json === "[]") return Promise.resolve(entries);
+      const query = parentFactsQuery("sqlite", person, json, snapshotSeq);
+      const rows = [...iterateDynamicSqlAcknowledged(query.sql, query.params)];
+      return Promise.resolve(projectParentFacts(entries, rows));
+    },
     countNewSinceSnapshot(input) {
       return Promise.resolve(sqliteCountNewSinceSnapshot(input, person));
     },
@@ -1175,6 +1183,13 @@ async function postgresFetchUpcomingPartition(
 export function buildPostgresExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
   const person = requirePersonScope(scope);
   return {
+    async projectParentFacts(entries, snapshotSeq) {
+      const json = parentFactsJson(entries);
+      if (json === "[]") return entries;
+      const query = parentFactsQuery("postgres", person, json, snapshotSeq);
+      const rows = await postgresQuery(query.sql, query.params);
+      return projectParentFacts(entries, rows.rows);
+    },
     countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person),
     fetchPartitionPage: (input) => postgresFetchPartitionPage(input, person),
     fetchSnapshotAnchor: () => postgresFetchSnapshotAnchor(person),
