@@ -38,7 +38,13 @@
 import { resolveEnforcedOptionKind } from "../polyfill-connectors-runtime.ts";
 import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
-import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import {
+  getStorageBackendKind,
+  isPostgresStorageBackend,
+  type PostgresTransactionClient,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../postgres-storage.ts";
 
 /** A config revision shapes what a connector collects, or only how it collects. */
 export type ConfigOptionKind = "collection_scope" | "transport";
@@ -515,35 +521,42 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
   };
 }
 
-async function readPointerPostgres(connectorInstanceId: string): Promise<CurrentPointer | null> {
-  const result = await postgresQuery<PointerRow>(
-    `SELECT connector_instance_id, active_revision, storage_epoch, updated_at
-     FROM connector_instance_config_current WHERE connector_instance_id = $1`,
-    [connectorInstanceId]
-  );
-  const row = result.rows[0];
-  return row ? mapPointerRow(row) : null;
+async function readPointerPostgres(
+  connectorInstanceId: string,
+  client?: PostgresTransactionClient
+): Promise<CurrentPointer | null> {
+  const sql = `SELECT connector_instance_id, active_revision, storage_epoch, updated_at
+     FROM connector_instance_config_current WHERE connector_instance_id = $1`;
+  const params = [connectorInstanceId];
+  const { rows } = client ? await client.query<PointerRow>(sql, params) : await postgresQuery<PointerRow>(sql, params);
+  return rows[0] ? mapPointerRow(rows[0]) : null;
 }
 
-async function readRevisionPostgres(connectorInstanceId: string, revision: number): Promise<RevisionRow | undefined> {
-  const result = await postgresQuery<RevisionRow>(
-    `SELECT connector_instance_id, revision, config_json::text AS config_json, config_contract_id,
+async function readRevisionPostgres(
+  connectorInstanceId: string,
+  revision: number,
+  client?: PostgresTransactionClient
+): Promise<RevisionRow | undefined> {
+  const sql = `SELECT connector_instance_id, revision, config_json::text AS config_json, config_contract_id,
             config_contract_version, option_kind, origin, is_explicit, status,
             collection_boundary_fingerprint, source_of_change, set_by, set_at, confirmed_by, confirmed_at
-     FROM connector_instance_config_revisions WHERE connector_instance_id = $1 AND revision = $2`,
-    [connectorInstanceId, revision]
-  );
-  return result.rows[0];
+     FROM connector_instance_config_revisions WHERE connector_instance_id = $1 AND revision = $2`;
+  const params = [connectorInstanceId, revision];
+  const { rows } = client ? await client.query<RevisionRow>(sql, params) : await postgresQuery<RevisionRow>(sql, params);
+  return rows[0];
 }
 
 async function requireConnectorInstanceAuthorityPostgres(
+  client: PostgresTransactionClient,
   connectorInstanceId: string
 ): Promise<ConnectorInstanceAuthorityRow> {
-  const result = await postgresQuery<ConnectorInstanceAuthorityRow>(
-    "SELECT connector_id, owner_subject_id FROM connector_instances WHERE connector_instance_id = $1",
+  // Take the instance advisory lock before this row lock, as instance deletion
+  // does. This row exists even before the first active revision is recorded.
+  const { rows } = await client.query<ConnectorInstanceAuthorityRow>(
+    "SELECT connector_id, owner_subject_id FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
     [connectorInstanceId]
   );
-  const row = result.rows[0];
+  const row = rows[0];
   if (!row) {
     throw new Error(`connector_instance_config: no connector instance ${connectorInstanceId}`);
   }
@@ -554,47 +567,52 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
   return {
     async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
       assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
-      const authority = await requireConnectorInstanceAuthorityPostgres(connectorInstanceId);
-      // The caller/auth boundary establishes authentication; this store binds
-      // that authenticated subject to the persisted connection owner.
-      assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
-      const target = await readRevisionPostgres(connectorInstanceId, revision);
-      if (!target) {
-        throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
-      }
-      if (target.status !== "proposed") {
-        throw new Error(
-          `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be confirmed`
-        );
-      }
-      const pointer = await readPointerPostgres(connectorInstanceId);
-      await postgresQuery(
-        `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = $1, confirmed_at = $2
-         WHERE connector_instance_id = $3 AND revision = $4`,
-        [authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision]
+      return withPostgresTransaction(
+        async (client) => {
+          const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
+          // The caller/auth boundary establishes authentication; this store binds
+          // that authenticated subject to the persisted connection owner.
+          assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
+          const target = await readRevisionPostgres(connectorInstanceId, revision, client);
+          if (!target) {
+            throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
+          }
+          if (target.status !== "proposed") {
+            throw new Error(
+              `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be confirmed`
+            );
+          }
+          const pointer = await readPointerPostgres(connectorInstanceId, client);
+          await client.query(
+            `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = $1, confirmed_at = $2
+             WHERE connector_instance_id = $3 AND revision = $4`,
+            [authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision]
+          );
+          if (pointer) {
+            await client.query(
+              `UPDATE connector_instance_config_revisions SET status = 'superseded'
+               WHERE connector_instance_id = $1 AND revision = $2`,
+              [connectorInstanceId, pointer.activeRevision]
+            );
+          }
+          await client.query(
+            `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (connector_instance_id) DO UPDATE SET
+               active_revision = excluded.active_revision,
+               updated_at = excluded.updated_at`,
+            [connectorInstanceId, revision, pointer?.storageEpoch ?? 1, confirmedAt]
+          );
+          const confirmed = await readRevisionPostgres(connectorInstanceId, revision, client);
+          if (!confirmed) {
+            throw new Error(
+              `connector_instance_config: revision vanished mid-confirm for ${connectorInstanceId}/${revision}`
+            );
+          }
+          return mapRevisionRow(confirmed);
+        },
+        { lockConnectorInstanceId: connectorInstanceId }
       );
-      if (pointer) {
-        await postgresQuery(
-          `UPDATE connector_instance_config_revisions SET status = 'superseded'
-           WHERE connector_instance_id = $1 AND revision = $2`,
-          [connectorInstanceId, pointer.activeRevision]
-        );
-      }
-      await postgresQuery(
-        `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (connector_instance_id) DO UPDATE SET
-           active_revision = excluded.active_revision,
-           updated_at = excluded.updated_at`,
-        [connectorInstanceId, revision, pointer?.storageEpoch ?? 1, confirmedAt]
-      );
-      const confirmed = await readRevisionPostgres(connectorInstanceId, revision);
-      if (!confirmed) {
-        throw new Error(
-          `connector_instance_config: revision vanished mid-confirm for ${connectorInstanceId}/${revision}`
-        );
-      }
-      return mapRevisionRow(confirmed);
     },
 
     async getActiveRevision(connectorInstanceId) {
@@ -625,103 +643,109 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
     },
     async propose({ connectorInstanceId, config, provenance, baseRevision, baseEpoch, boundaryFingerprint }) {
       assertProvenanceOrThrow(provenance);
-      const authority = await requireConnectorInstanceAuthorityPostgres(connectorInstanceId);
-      // Postgres path: no ambient cross-statement transaction helper is
-      // wired here (unlike SQLite's writeTransaction), so concurrency
-      // safety comes from the CAS check re-verified by the conditional
-      // UPDATE below (WHERE active_revision = baseRevision), which is
-      // atomic at the single-statement level even without an explicit
-      // BEGIN/COMMIT wrapper.
-      const existingPointer = await readPointerPostgres(connectorInstanceId);
-      const currentRevision = existingPointer?.activeRevision ?? 0;
-      const currentEpoch = existingPointer?.storageEpoch ?? 1;
-      if (currentRevision !== baseRevision || currentEpoch !== baseEpoch) {
-        throw new ConfigStaleWriteError(currentRevision, currentEpoch);
-      }
+      return withPostgresTransaction(
+        async (client) => {
+          const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
+          // Compare the base of the active pointer while holding the instance
+          // lock. Pending-only proposals append revisions without advancing it.
+          const existingPointer = await readPointerPostgres(connectorInstanceId, client);
+          const currentRevision = existingPointer?.activeRevision ?? 0;
+          const currentEpoch = existingPointer?.storageEpoch ?? 1;
+          if (currentRevision !== baseRevision || currentEpoch !== baseEpoch) {
+            throw new ConfigStaleWriteError(currentRevision, currentEpoch);
+          }
 
-      const nextRevisionResult = await postgresQuery<{ next: string }>(
-        "SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM connector_instance_config_revisions WHERE connector_instance_id = $1",
-        [connectorInstanceId]
-      );
-      const revision = Number(nextRevisionResult.rows[0]?.next ?? 1);
-      const optionKind = deriveOptionKind(authority.connector_id, config);
-      const status = initialStatusFor(optionKind);
-
-      await postgresQuery(
-        `INSERT INTO connector_instance_config_revisions(
-           connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
-           option_kind, origin, is_explicit, status, collection_boundary_fingerprint,
-           source_of_change, set_by, set_at
-         ) VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-        [
-          connectorInstanceId,
-          revision,
-          JSON.stringify(config),
-          CONNECTOR_CONFIG_CONTRACT_ID,
-          CONNECTOR_CONFIG_CONTRACT_VERSION,
-          optionKind,
-          provenance.origin,
-          provenance.isExplicit,
-          status,
-          boundaryFingerprint ?? null,
-          provenance.sourceOfChange,
-          provenance.setBy,
-          provenance.setAt,
-        ]
-      );
-
-      if (status === "active") {
-        if (existingPointer) {
-          await postgresQuery(
-            `UPDATE connector_instance_config_revisions SET status = 'superseded'
-             WHERE connector_instance_id = $1 AND revision = $2`,
-            [connectorInstanceId, existingPointer.activeRevision]
+          const nextRevisionResult = await client.query<{ next: string }>(
+            "SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM connector_instance_config_revisions WHERE connector_instance_id = $1",
+            [connectorInstanceId]
           );
-        }
-        await postgresQuery(
-          `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (connector_instance_id) DO UPDATE SET
-             active_revision = excluded.active_revision,
-             updated_at = excluded.updated_at`,
-          [connectorInstanceId, revision, currentEpoch, provenance.setAt]
-        );
-      }
+          const revision = Number(nextRevisionResult.rows[0]?.next ?? 1);
+          const optionKind = deriveOptionKind(authority.connector_id, config);
+          const status = initialStatusFor(optionKind);
 
-      const written = await readRevisionPostgres(connectorInstanceId, revision);
-      if (!written) {
-        throw new Error(`connector_instance_config: revision did not persist for ${connectorInstanceId}/${revision}`);
-      }
-      return mapRevisionRow(written);
+          await client.query(
+            `INSERT INTO connector_instance_config_revisions(
+               connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
+               option_kind, origin, is_explicit, status, collection_boundary_fingerprint,
+               source_of_change, set_by, set_at
+             ) VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            [
+              connectorInstanceId,
+              revision,
+              JSON.stringify(config),
+              CONNECTOR_CONFIG_CONTRACT_ID,
+              CONNECTOR_CONFIG_CONTRACT_VERSION,
+              optionKind,
+              provenance.origin,
+              provenance.isExplicit,
+              status,
+              boundaryFingerprint ?? null,
+              provenance.sourceOfChange,
+              provenance.setBy,
+              provenance.setAt,
+            ]
+          );
+
+          if (status === "active") {
+            if (existingPointer) {
+              await client.query(
+                `UPDATE connector_instance_config_revisions SET status = 'superseded'
+                 WHERE connector_instance_id = $1 AND revision = $2`,
+                [connectorInstanceId, existingPointer.activeRevision]
+              );
+            }
+            await client.query(
+              `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
+               VALUES ($1, $2, $3, $4)
+               ON CONFLICT (connector_instance_id) DO UPDATE SET
+                 active_revision = excluded.active_revision,
+                 updated_at = excluded.updated_at`,
+              [connectorInstanceId, revision, currentEpoch, provenance.setAt]
+            );
+          }
+
+          const written = await readRevisionPostgres(connectorInstanceId, revision, client);
+          if (!written) {
+            throw new Error(`connector_instance_config: revision did not persist for ${connectorInstanceId}/${revision}`);
+          }
+          return mapRevisionRow(written);
+        },
+        { lockConnectorInstanceId: connectorInstanceId }
+      );
     },
 
     async reject({ connectorInstanceId, revision, authenticatedOwnerSubjectId, rejectedAt }) {
       assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
-      const authority = await requireConnectorInstanceAuthorityPostgres(connectorInstanceId);
-      assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
-      const target = await readRevisionPostgres(connectorInstanceId, revision);
-      if (!target) {
-        throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
-      }
-      if (target.status !== "proposed") {
-        throw new Error(
-          `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be rejected`
-        );
-      }
-      // Mirrors the SQLite branch exactly: no pointer read, no pointer write.
-      // A refusal closes a decision; it never changes what a run collects.
-      await postgresQuery(
-        `UPDATE connector_instance_config_revisions SET status = 'rejected', confirmed_by = $1, confirmed_at = $2
-         WHERE connector_instance_id = $3 AND revision = $4`,
-        [authenticatedOwnerSubjectId, rejectedAt, connectorInstanceId, revision]
+      return withPostgresTransaction(
+        async (client) => {
+          const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
+          assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
+          const target = await readRevisionPostgres(connectorInstanceId, revision, client);
+          if (!target) {
+            throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
+          }
+          if (target.status !== "proposed") {
+            throw new Error(
+              `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be rejected`
+            );
+          }
+          // Mirrors the SQLite branch exactly: no pointer read, no pointer write.
+          // A refusal closes a decision; it never changes what a run collects.
+          await client.query(
+            `UPDATE connector_instance_config_revisions SET status = 'rejected', confirmed_by = $1, confirmed_at = $2
+             WHERE connector_instance_id = $3 AND revision = $4`,
+            [authenticatedOwnerSubjectId, rejectedAt, connectorInstanceId, revision]
+          );
+          const rejected = await readRevisionPostgres(connectorInstanceId, revision, client);
+          if (!rejected) {
+            throw new Error(
+              `connector_instance_config: revision vanished mid-reject for ${connectorInstanceId}/${revision}`
+            );
+          }
+          return mapRevisionRow(rejected);
+        },
+        { lockConnectorInstanceId: connectorInstanceId }
       );
-      const rejected = await readRevisionPostgres(connectorInstanceId, revision);
-      if (!rejected) {
-        throw new Error(
-          `connector_instance_config: revision vanished mid-reject for ${connectorInstanceId}/${revision}`
-        );
-      }
-      return mapRevisionRow(rejected);
     },
   };
 }
