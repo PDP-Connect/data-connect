@@ -73,8 +73,11 @@ test("runtime checkpoint fixtures are template-eligible, not cold-required", () 
   }
 });
 
-test("all 55 cold-required entries remain cold, including desktop startup, durable startup retry and the wrong-code column upgrade", () => {
-  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 55);
+test("all 57 cold-required entries remain cold, including the two lock-order files that need a cold database (the deadlock cannot be shown on a cloned template), desktop startup, durable startup retry and the wrong-code column upgrade", () => {
+  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 57);
+  // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
+  assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/access-family-lock.test.ts"));
+  assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/access-lock-order.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/desktop-startup-identity.test.ts"));
   // It drops the wrong_attempts column and re-bootstraps, which a template database cannot show.
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/owner-device-wrong-code-budget.test.ts"));

@@ -602,7 +602,7 @@ test("transaction-time parent package revoke rejects incremental package without
         approval_review_revision: review?.reviewRevision,
         approvedSourceIndexes: [0],
       }),
-    /parent_package_id .*inactive|no longer eligible|review/i
+    /parent_package_id is not an active package of this client and owner/
   );
   assert.deepEqual(await pendingStatus(deviceCode), { review: review?.reviewRevision ?? null, status: "pending" });
   assert.equal(await countRows("grant_packages"), packageCountBefore);

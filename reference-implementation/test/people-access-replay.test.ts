@@ -35,6 +35,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
 import { createLiveRevisions } from "../server/live-revisions.ts";
+import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
 import { consoleReach, driveConsoleSeam, seamLeaks as bearerLeaks, type SeamObservation } from "./helpers/people/console-reach.ts";
 import {
@@ -725,23 +726,44 @@ test("a no-twin change is green only with a stated reason, a read with its own c
 	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
 });
 
-test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", async () => {
+test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 2000 }, async () => {
+	function gate() {
+		let resolve!: () => void;
+		const promise = new Promise<void>((release) => { resolve = release; });
+		return { promise, resolve };
+	}
+	const reachedHandler = gate();
+	const allowWrite = gate();
+	const committed = gate();
 	let landed = 0;
 	const server = createServer((_request, response) => {
-		// A write the server takes only after a delay: it lands after the client has given up.
-		setTimeout(() => {
+		reachedHandler.resolve();
+		void allowWrite.promise.then(() => {
 			landed += 1;
 			response.end("ok");
-		}, 250);
+			committed.resolve();
+		});
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const requestAbort = new AbortController();
 	try {
-		const slow = await guarded((signal) => sendActorRequest(base, "/write", {}, { method: "POST", signal }), 40);
+		const response = sendActorRequest(base, "/write", {}, { method: "POST", signal: requestAbort.signal });
+		// Start the deadline only after the server has accepted the write. Hold
+		// the write until the client settles, rather than racing two wall-clock sleeps.
+		await Promise.race([
+			reachedHandler.promise,
+			response.then(() => assert.fail("the write returned before the handler gate")),
+		]);
+		const slow = await guarded((signal) => {
+			signal.addEventListener("abort", () => requestAbort.abort(), { once: true });
+			return response;
+		}, 40);
 		assert.equal(slow.kind, "timeout");
 		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
 		assert.equal(landed, 0, "at the abort the write has not landed yet");
-		await new Promise((resolve) => setTimeout(resolve, 500));
+		allowWrite.resolve();
+		await committed.promise;
 		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
 		// A request that ignores the abort is reported as not settled, never awaited for ever.
 		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
@@ -749,7 +771,9 @@ test("a request over its limit is aborted and awaited; a write that lands after 
 		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
 		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
 	} finally {
-		await new Promise((resolve) => server.close(resolve));
+		requestAbort.abort();
+		allowWrite.resolve();
+		await closeHttpServer(server);
 	}
 });
 
@@ -830,7 +854,6 @@ test("a leak in B's completed answer is kept when its unknown-id control then ti
 		// The replay still stops: the route after it is not sent.
 		assert.deepEqual(seen.get(keys[1] as string)?.unobservedLegs, ["stopped"]);
 	} finally {
-		stub.closeAllConnections();
-		await new Promise((resolve) => stub.close(resolve));
+		await closeHttpServer(stub);
 	}
 });

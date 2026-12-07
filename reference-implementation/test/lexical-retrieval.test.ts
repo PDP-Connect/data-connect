@@ -2204,6 +2204,15 @@ test("startup backfill treats records with only empty lexical field values as in
       },
     ]);
 
+    // Ingest records that the stream participates but saves no index position; only a finished backfill pass does.
+    // With no connection when the connector registered, that first pass is the first startup, so settle it once;
+    // the next startup is the one that must find the stream in sync.
+    await closeServer(server);
+    closeDb();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    server = await bootServer();
+    await server.startupBackfillDone;
+
     const db = getDb();
     assert.equal(
       db
