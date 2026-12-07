@@ -41,24 +41,13 @@ export function ProviderSettings({
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
 
-  if (settings.proof && draft) {
-    return (
-      <TestSignIn
-        cancel={settings.cancelProof}
-        csrfToken={csrfToken}
-        hasPassword={hasPassword}
-        providerProofLabel={providerProofLabel}
-        revision={draft.revision}
-      />
-    );
-  }
-
   function onTest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
   }
 
+<<<<<<< HEAD
   const providerLabel = fields.label.trim() || "your provider";
   const returnAddress = loopback(callback) ? null : callback;
   const setup = (
@@ -72,6 +61,30 @@ export function ProviderSettings({
           This server has no address people can reach it at yet, so there is no return address to copy. Set one first.
         </p>
       )}
+=======
+  const providerLabel = fields.label.trim() || "your sign-in service";
+  // Confirming a test is a screen of its own: it replaces the settings while it is open.
+  return settings.proof && draft ? (
+    <TestSignIn
+      cancel={settings.cancelProof}
+      csrfToken={csrfToken}
+      hasPassword={hasPassword}
+      providerProofLabel={providerProofLabel}
+      revision={draft.revision}
+    />
+  ) : (
+    <div className="rr-g-stack">
+      {active ? (
+        <section aria-label="Who gets in" className="rr-g-prose">
+          <p>{active.label} is on.</p>
+          <p>Only people you invite can join. Passwords remain available.</p>
+        </section>
+      ) : null}
+
+      <Field label={`Return address · copy this into ${providerLabel}`}>
+        <CopyField label="Return address" value={callback} />
+      </Field>
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 
       <form className="rr-g-form" method="post" onSubmit={onTest}>
         <Field id="provider-issuer" label="Provider address">
@@ -85,11 +98,8 @@ export function ProviderSettings({
             type="url"
             value={fields.issuer}
           />
-          <details className="rr-g-prose">
-            <summary>Where to find it</summary>
-            <p>Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-            <p>Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
-          </details>
+          <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
+          <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
         </Field>
         <Field id="provider-client-id" label="Client ID">
           <input

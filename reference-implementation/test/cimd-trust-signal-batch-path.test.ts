@@ -30,6 +30,7 @@ import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts"
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const AS_PUBLIC_URL = "https://as.cimd-batch.test"
 const SUBJECT_ID = "owner_local"
@@ -191,7 +192,7 @@ async function withCimdBatchHarness(
     const documentId = await createCimdDocument({
       clientName: "CIMD Batch Client",
       redirectUris: [`${AS_PUBLIC_URL}/callback`],
-      subjectId: SUBJECT_ID,
+      scope: scopeFor(SUBJECT_ID),
     })
 
     await fn({

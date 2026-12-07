@@ -9,7 +9,7 @@
 	},
 	"connector_key": "google-maps-data-portability",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-maps-data-portability",
-	"version": "0.1.25",
+	"version": "0.1.28",
 	"display_name": "Google Maps Data Portability",
 	"brand": {
 		"icon": "icon.svg",
@@ -29,6 +29,9 @@
 			"GOOGLE_DATAPORTABILITY_CLIENT_SECRET",
 			"GOOGLE_DATAPORTABILITY_REDIRECT_URI"
 		]
+	},
+	"reason_display_messages": {
+		"archive_export_incomplete": "Google did not finish this Maps export, so no Maps data arrived for it; a later sync asks again"
 	},
 	"capabilities": {
 		"auth": {
@@ -192,8 +195,7 @@
 					},
 					"start_time": {
 						"type": ["string", "null"],
-						"format": "date-time",
-						"x_pdpp_role": "event-time"
+						"format": "date-time"
 					},
 					"export_time": {
 						"type": ["string", "null"],

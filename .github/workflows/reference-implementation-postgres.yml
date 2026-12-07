@@ -5,15 +5,17 @@ name: reference-implementation postgres
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
 # the pg_dump/psql backup tests. It is a scheduled backstop rather than a
 # per-PR check because it takes far longer than the PR gate. It also runs on
-# every PR into integration, a design/set1-on-integration-* branch, or a
-# People stack branch, on every push to integration
+# every PR into `integration`, `feat/people`, a feat/people-* branch or a
+# `people/*` stack branch, or a design/set1-on-integration-* branch (a
+# PostgreSQL-only break is caught on the PR), on every push to `integration`
 # (a merge that breaks it is seen on the merge commit), and on PRs that change
 # the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
-# (scripts/test-sandbox/README.md). The cluster and tests share a private
-# Bubblewrap network namespace with a loopback interface.
+# (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
+# network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
+# the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
 
 on:
   schedule:
@@ -36,9 +38,7 @@ permissions:
   contents: read
 
 jobs:
-  # Schedule, manual and push runs always run the lane. A PR runs it when its base
-  # is integration, a design/set1-on-integration-* branch, feat/people or
-  # people/*, or when it changes the lane's files.
+  # scripts/ci/postgres-lane-gate.sh decides; its test runs first.
   gate:
     name: decide whether the postgres lane runs
     runs-on: ubuntu-24.04
@@ -59,61 +59,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          run=false
-          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == integration || "${BASE_REF}" == design/set1-on-integration-* || "${BASE_REF}" == feat/people || "${BASE_REF}" == people/* ]]; then
-            run=true
-          else
-            changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
-              run=true
-            fi
-          fi
-          echo "run=${run}" >> "$GITHUB_OUTPUT"
-
-  build-console:
-    name: build shared console artifact
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.1"
-          package-manager-cache: false
-
-      - name: Install reference dependencies
-        uses: ./.github/actions/reference-dependencies
-
-      - name: Build workspace packages
-        run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
-
-      - name: Build console
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
-
-      - name: Upload built console
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # One name per run, not per attempt: re-running only a failed shard
-          # keeps the producer's earlier upload, and a re-run producer replaces it.
-          name: reference-console-${{ github.run_id }}
-          overwrite: true
-          path: apps/console/.next/**
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
+          bash scripts/ci/postgres-lane-gate-test.sh
+          bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" >> "$GITHUB_OUTPUT"
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
   # list (scripts/run-tests-shard.ts), each on its own runner with its own
@@ -121,7 +68,7 @@ jobs:
   # matrix and PDPP_TEST_SHARD_COUNT the same length.
   test-postgres-shard:
     name: test reference implementation (postgres) shard ${{ matrix.shard }}
-    needs: [gate, build-console]
+    needs: [gate]
     if: needs.gate.outputs.run == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
@@ -135,6 +82,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # MCP provenance tests create a worktree at a pinned historical commit.
           fetch-depth: 0
           persist-credentials: false
 
@@ -151,6 +99,7 @@ jobs:
         uses: ./.github/actions/pgvector-cache
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
@@ -158,29 +107,63 @@ jobs:
         run: npx --no-install patchright install chromium
 
       - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
-      - name: Download built console
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: reference-console-${{ github.run_id }}
-          path: apps/console/.next
+      - name: Remove stale console build output
+        run: rm -rf apps/console/.next
 
-      - name: Verify the private test network
-        run: |
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends bubblewrap
-          fi
-          bwrap --dev-bind / / --tmpfs /tmp --unshare-net -- node --input-type=module \
-            -e 'import { assertLoopbackOnly } from "./e2e/harness-safety.mjs"; assertLoopbackOnly();'
+      - name: Restore Console build cache
+        id: console-cache
+        if: matrix.shard == 0 || matrix.shard == 4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Only Next's incremental compiler cache is portable. The .next
+          # build output is always recreated by the dependent shard.
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
+
+      # Only shards 0 and 4 contain tests that start the console's standalone
+      # server. Their assignment is checked against test timings and setup cost.
+      - name: Build console for dependent tests
+        id: build-console
+        if: matrix.shard == 0 || matrix.shard == 4
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          PDPP_WEB_BUILD_WORKERS: "1"
+          NEXT_PUBLIC_ASK_E2E: ""
+        run: npm --prefix apps/console run build
+
+      - name: Save Console build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration' && matrix.shard == 4 && steps.build-console.outcome == 'success' && steps.console-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/console/.next/cache
+          key: ${{ steps.console-cache.outputs.cache-primary-key }}
+
+      - name: Publish retained console build for People browser run
+        if: matrix.shard == 0 && steps.build-console.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-console-next-${{ github.run_id }}
+          overwrite: true
+          path: apps/console/.next/**
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Test reference implementation (postgres)
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
           # test/search-index-repair-correctness.postgres.test.ts has a 20k-record
           # repair case that prints nothing for about 100 s on a fast host; the
           # default 120 s idle watchdog killed it on the hosted runner.
@@ -188,20 +171,70 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "6"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
+          PDPP_TEST_TIMING: "1"
+          PDPP_TEST_RESOURCE_CGROUP: agent-tests
         run: |
-          set -euo pipefail
-          # test-sandbox's default slice is half the cores and 35% of memory,
-          # sized for a shared workstation. This runner is a disposable VM
-          # running only this job: give the sandbox all the cores (it logged 2
-          # workers on 4 cores) and 90% of memory.
-          TEST_SANDBOX_SLICE_CPU=$(( $(nproc) * 100 ))
-          TEST_SANDBOX_SLICE_MEM=$(awk '/^MemTotal:/ { print int($2 * 1024 * 0.9) }' /proc/meminfo)
-          export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
-          rm -f "${RUNNER_TEMP}/postgres-lane.success"
-          log="${RUNNER_TEMP}/postgres-lane.log"
-          npm --prefix reference-implementation run test:postgres 2>&1 | tee "$log"
-          grep '^[{]"tool":"test-sandbox"' "$log" | tail -n 1 | grep -Eq '"enforcement":"(cgroup\+)?netns"'
-          printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
+          node scripts/ci-test-resource-sampler.mjs -- bash -euo pipefail -c '
+            # The test sandbox default slice is half the cores and 35% of memory,
+            # sized for a shared workstation. This runner is a disposable VM
+            # running only this job: give the sandbox all the cores (it logged 2
+            # workers on 4 cores) and 90% of memory.
+            TEST_SANDBOX_SLICE_CPU=$(( $(nproc) * 100 ))
+            TEST_SANDBOX_SLICE_MEM=$(awk "/^MemTotal:/ { print int(\$2 * 1024 * 0.9) }" /proc/meminfo)
+            export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
+            rm -f "${RUNNER_TEMP}/postgres-lane.success"
+            npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+            printf "%s\\n" success > "${RUNNER_TEMP}/postgres-lane.success"
+          '
+
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts), and this is the lane's only PostgreSQL run of
+      # it. As in reference-implementation.yml, sudo creates an empty network namespace and setpriv returns to
+      # the runner user with no capabilities before anything else starts. The disposable cluster is then
+      # started by test-sandbox inside that namespace, so it listens on that namespace's own 127.0.0.1.
+      - name: Test the files that need a private network (postgres)
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+          PDPP_TEST_TIMING: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:postgres:private-network
+          '
+
+      - name: Upload shard accounting receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-test-shard-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Verify the PR89 PostgreSQL receipt
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+        run: npm run test:seam:pr89 -- --backend postgresql
+
+      - name: Upload verified PR89 receipt
+        if: matrix.shard == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-pr89-receipt
+          overwrite: true
+          path: reference-implementation/test/seam-spike/artifacts/pr89-receipt.json
+          if-no-files-found: error
+          retention-days: 3
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL
@@ -220,19 +253,110 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres-count-${{ matrix.shard }}
+          overwrite: true
           path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
           if-no-files-found: warn
           retention-days: 1
+
+  verify-console-distdir:
+    name: verify custom Console distDir
+    needs: [gate]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install reference dependencies
+        id: reference-dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
+
+      - name: Remove stale console build output
+        run: rm -rf apps/console/.next
+
+      - name: Restore Console build cache
+        id: console-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
+
+      - name: Build default Console output for comparison
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix apps/console run build
+
+      - name: Verify custom Console distDir at runtime
+        env:
+          PDPP_TEST_NEXT_DIST_DIR: .next-test-ci-${{ github.run_id }}
+        run: node scripts/console-custom-distdir-proof.mjs
+
+      - name: Upload custom Console distDir failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-console-distdir-proof-${{ github.run_id }}
+          path: ${{ runner.temp }}/reference-console-custom-distdir-${{ github.run_id }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 3
 
   # One check for the lane, whatever the shard count: the name a branch rule
   # would require. A skipped lane (the gate decided not to run it) passes.
   test-postgres:
     name: test reference implementation (postgres)
-    needs: [gate, test-postgres-shard]
+    needs: [gate, test-postgres-shard, verify-console-distdir]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Checkout
+        if: needs.test-postgres-shard.result == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: needs.test-postgres-shard.result == 'success'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Download shard accounting receipts
+        if: needs.test-postgres-shard.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: postgres-test-shard-*
+          merge-multiple: true
+          path: shard-receipts
+
+      - name: Verify complete PostgreSQL file and skip coverage
+        if: needs.test-postgres-shard.result == 'success'
+        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 6 postgres
+
       - name: Download the slices' PostgreSQL case counts
         if: needs.test-postgres-shard.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -251,11 +375,13 @@ jobs:
           echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 6 slices" >> "$GITHUB_STEP_SUMMARY"
           [[ "$total" -ge 20 ]] || { echo "::error::PostgreSQL execution evidence is insufficient: ${total} cases, expected at least 20"; exit 1; }
 
-      - name: Require every shard to pass
+      - name: Require the PostgreSQL lane checks to pass
+        if: always()
         env:
           GATE_RESULT: ${{ needs.gate.result }}
           RUN_LANE: ${{ needs.gate.outputs.run }}
           SHARD_RESULT: ${{ needs.test-postgres-shard.result }}
+          DISTDIR_RESULT: ${{ needs.verify-console-distdir.result }}
         run: |
           set -euo pipefail
           if [[ "$GATE_RESULT" != success ]]; then
@@ -264,6 +390,8 @@ jobs:
           fi
           if [[ "$RUN_LANE" != true ]]; then
             [[ "$SHARD_RESULT" == skipped ]] || { echo "::error::unexpected shard result: $SHARD_RESULT"; exit 1; }
+            [[ "$DISTDIR_RESULT" == skipped ]] || { echo "::error::unexpected Console proof result: $DISTDIR_RESULT"; exit 1; }
             exit 0
           fi
           [[ "$SHARD_RESULT" == success ]] || { echo "::error::one or more shards reported $SHARD_RESULT"; exit 1; }
+          [[ "$DISTDIR_RESULT" == success ]] || { echo "::error::custom Console distDir proof reported $DISTDIR_RESULT"; exit 1; }

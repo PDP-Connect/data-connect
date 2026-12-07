@@ -52,13 +52,13 @@ export function nodeField(node: Node, field: string): Node | undefined {
   return value && typeof value === "object" ? (value as Node) : undefined;
 }
 
-export function children(node: Node): Node[] {
-  const out: Node[] = [];
+function appendChildren(node: Node, out: Node[]): void {
+  out.length = 0;
   for (const key of Object.keys(node)) {
     if (key === "loc" || key === "start" || key === "end" || key === "type") {
       continue;
     }
-    const value = (node as Record<string, unknown>)[key];
+    const value = node[key];
     if (Array.isArray(value)) {
       for (const item of value) {
         if (item && typeof item === "object" && typeof (item as Node).type === "string") {
@@ -69,16 +69,41 @@ export function children(node: Node): Node[] {
       out.push(value as Node);
     }
   }
+}
+
+export function children(node: Node): Node[] {
+  const out: Node[] = [];
+  appendChildren(node, out);
   return out;
 }
 
-export function walk(node: Node, visit: (n: Node, parent: Node | null, ancestors: Node[]) => void): void {
+/** Walk when each visit needs only the node and its immediate parent. */
+export function walk(node: Node, visit: (n: Node, parent: Node | null) => void): void {
+  const stack: Array<{ node: Node; parent: Node | null }> = [{ node, parent: null }];
+  const childNodes: Node[] = [];
+  while (stack.length > 0) {
+    const { node: current, parent } = stack.pop() as { node: Node; parent: Node | null };
+    visit(current, parent);
+    appendChildren(current, childNodes);
+    for (const child of childNodes) {
+      stack.push({ node: child, parent: current });
+    }
+  }
+}
+
+/** Walk when a scanner needs the full lexical path for a visit. */
+export function walkWithAncestors(
+  node: Node,
+  visit: (n: Node, parent: Node | null, ancestors: Node[]) => void
+): void {
   const stack: Array<{ node: Node; ancestors: Node[] }> = [{ ancestors: [], node }];
+  const childNodes: Node[] = [];
   while (stack.length > 0) {
     const { node: current, ancestors } = stack.pop() as { node: Node; ancestors: Node[] };
     visit(current, ancestors.at(-1) ?? null, ancestors);
     const nextAncestors = [...ancestors, current];
-    for (const child of children(current)) {
+    appendChildren(current, childNodes);
+    for (const child of childNodes) {
       stack.push({ ancestors: nextAncestors, node: child });
     }
   }
@@ -178,6 +203,11 @@ export function calleeName(callee: Node, trustedReceivers?: ReadonlySet<string>)
   return null;
 }
 
+// scanFile runs both AST scanners back-to-back for one source. Keep only that
+// last parse so the second scanner can reuse it without retaining a whole tree
+// of ASTs for the duration of the test process.
+let lastParsedSource: { content: string; optionsKey: string; program: Node } | undefined;
+
 /**
  * Parse one file's source into a Babel AST `program` node, using the exact
  * options both scanners require: `errorRecovery: true` (never throw on
@@ -207,11 +237,18 @@ export function calleeName(callee: Node, trustedReceivers?: ReadonlySet<string>)
  */
 export function parseSource(raw: string, absPath: string): Node {
   const isJsxExtension = absPath.endsWith(".tsx") || absPath.endsWith(".jsx");
-  const ast = parse(raw, {
+  const parserOptions = {
     errorRecovery: true,
     plugins: isJsxExtension ? ["typescript", "jsx", "decorators"] : ["typescript", "decorators"],
     sourceType: "module",
-  }) as unknown as { program: Node };
+  } satisfies NonNullable<Parameters<typeof parse>[1]>;
+  const optionsKey = JSON.stringify(parserOptions);
+  if (lastParsedSource?.content === raw && lastParsedSource.optionsKey === optionsKey) {
+    return lastParsedSource.program;
+  }
+
+  const ast = parse(raw, parserOptions) as unknown as { program: Node };
+  lastParsedSource = { content: raw, optionsKey, program: ast.program };
   return ast.program;
 }
 

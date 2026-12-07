@@ -85,6 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+<<<<<<< HEAD
 import {
   createPeopleStore,
   foundAtPasswordSignIn,
@@ -93,6 +94,9 @@ import {
   serverOwnerName,
   signInNameRequiredFor,
 } from "./stores/people-store.ts";
+=======
+import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
@@ -1827,9 +1831,13 @@ export function createOwnerAuthPlaceholder({
       res.setHeader("Content-Type", "application/json").status(200).json({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
+<<<<<<< HEAD
         is_admin: person?.isAdmin === true,
         // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
         sign_in_name: person?.signInName ?? null,
+=======
+        is_admin: isLiveAdmin(person),
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
         // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
         credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
@@ -2038,7 +2046,7 @@ export function createOwnerAuthPlaceholder({
       res
         .setHeader("Content-Type", "application/json")
         .status(200)
-        .json({ object: "owner_sessions", sessions, bearers, isAdmin: person?.isAdmin === true });
+        .json({ object: "owner_sessions", sessions, bearers, isAdmin: isLiveAdmin(person) });
     });
 
     app.post("/owner/sessions/revoke-others", async (req, res) => {

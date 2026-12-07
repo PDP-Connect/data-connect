@@ -34,6 +34,7 @@
  *     reference-implementation/test/auth-consent-device-postgres-path.test.js
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -204,6 +205,7 @@ if (POSTGRES_URL) {
     const initiated = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT_ID, {
       expiresIn: 300,
       interval: 1,
+      subjectId: "owner_local",
     });
     assert.ok(initiated.user_code, "initiate returns a user_code");
     assert.ok(initiated.device_code, "initiate returns a device_code");
@@ -211,14 +213,14 @@ if (POSTGRES_URL) {
     // Public verification view: reads the row back via getByUserCode (PG SELECT).
     // The public view intentionally omits `status`; assert on the fields it
     // does return.
-    const view = await getOwnerDeviceAuthorizationByUserCode(initiated.user_code);
+    const view = await getOwnerDeviceAuthorizationByUserCode(initiated.user_code, scopeFor("owner_local"));
     assert.ok(view, "pending owner-device view is returned by user_code lookup");
     assert.equal(view.device_code, initiated.device_code, "view device_code matches");
     assert.equal(view.user_code, initiated.user_code, "view user_code matches");
     assert.equal(view.client_id, CONSOLE_CLIENT_ID, "view client_id matches");
 
     // Approve: markApproved (PG UPDATE) + mints an owner token.
-    const approved = await approveOwnerDeviceAuthorization(initiated.user_code, "owner_local");
+    const approved = await approveOwnerDeviceAuthorization(initiated.user_code, scopeFor("owner_local"));
     assert.ok(approved.access_token, "approve mints an owner access token");
     assert.equal(approved.subject_id, "owner_local", "approved subject is owner_local");
 
@@ -246,7 +248,7 @@ if (POSTGRES_URL) {
     );
 
     await assert.rejects(
-      approveOwnerDeviceAuthorization(failed.user_code, "owner_local", {
+      approveOwnerDeviceAuthorization(failed.user_code, scopeFor("owner_local"), {
         faultHook: (stage) => {
           if (stage === "after_token_insert") {
             throw new Error("forced postgres after_token_insert");
@@ -267,9 +269,9 @@ if (POSTGRES_URL) {
     );
     assert.equal(orphanCount.rows[0]?.count, ownerTokenCountBeforeFault.rows[0]?.count, "fault leaves no owner token");
 
-    const recovered = await approveOwnerDeviceAuthorization(failed.user_code, "owner_local");
+    const recovered = await approveOwnerDeviceAuthorization(failed.user_code, scopeFor("owner_local"));
     assert.equal(typeof recovered.access_token, "string");
-    const retry = await approveOwnerDeviceAuthorization(failed.user_code, "owner_local");
+    const retry = await approveOwnerDeviceAuthorization(failed.user_code, scopeFor("owner_local"));
     assert.equal(retry.access_token, recovered.access_token, "retry returns the bound token");
 
     const concurrentStarted = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT_ID, {
@@ -278,7 +280,7 @@ if (POSTGRES_URL) {
     });
     assert.equal(typeof concurrentStarted.user_code, "string");
     const approvals = await Promise.all(
-      Array.from({ length: 8 }, () => approveOwnerDeviceAuthorization(concurrentStarted.user_code, "owner_local"))
+      Array.from({ length: 8 }, () => approveOwnerDeviceAuthorization(concurrentStarted.user_code, scopeFor("owner_local")))
     );
     const tokens = new Set(approvals.map((approval) => approval.access_token));
     assert.equal(tokens.size, 1, "concurrent postgres approvals return one token");
@@ -317,9 +319,9 @@ if (POSTGRES_URL) {
     assert.equal(typeof initiated.user_code, "string");
     assert.equal(typeof initiated.device_code, "string");
 
-    const ownerA = await approveOwnerDeviceAuthorization(initiated.user_code, "owner_A");
+    const ownerA = await approveOwnerDeviceAuthorization(initiated.user_code, scopeFor("owner_A"));
     assert.equal(ownerA.subject_id, "owner_A");
-    await assert.rejects(approveOwnerDeviceAuthorization(initiated.user_code, "owner_B"), (err) => {
+    await assert.rejects(approveOwnerDeviceAuthorization(initiated.user_code, scopeFor("owner_B")), (err) => {
       assert.ok(isDeviceAuthError(err), "rejection is an Error");
       assert.equal(err.code, "not_found", "cross-subject recovery is hidden");
       return true;
@@ -347,7 +349,7 @@ if (POSTGRES_URL) {
     assert.equal(typeof initiated.user_code, "string");
     const attempts = await Promise.allSettled(
       Array.from({ length: 8 }, (_, index) =>
-        approveOwnerDeviceAuthorization(initiated.user_code, index % 2 === 0 ? "owner_A" : "owner_B")
+        approveOwnerDeviceAuthorization(initiated.user_code, scopeFor(index % 2 === 0 ? "owner_A" : "owner_B"))
       )
     );
     const approvals = attempts
@@ -384,7 +386,7 @@ if (POSTGRES_URL) {
     assert.ok(initiated.device_code, "second initiate returns a device_code");
 
     // Deny: markDeniedAtomically (PG UPDATE + denial event transaction).
-    await denyOwnerDeviceAuthorization(initiated.user_code);
+    await denyOwnerDeviceAuthorization(initiated.user_code, scopeFor("owner_local"));
 
     // Exchange against a denied row must be rejected. getByDeviceCode (PG
     // SELECT) returns status='denied' and exchangeOwnerDeviceCode throws
@@ -406,11 +408,11 @@ if (POSTGRES_URL) {
   test("owner device authorization: approve and deny arbitrate one terminal decision on postgres", async () => {
     const approvalWins = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT_ID, { expiresIn: 300, interval: 1 });
     const pause = createDecisionPause();
-    const denial = denyOwnerDeviceAuthorization(approvalWins.user_code, "owner_local", {
+    const denial = denyOwnerDeviceAuthorization(approvalWins.user_code, scopeFor("owner_local"), {
       beforeCasHook: pause.hook,
     });
     await pause.paused;
-    const approved = await approveOwnerDeviceAuthorization(approvalWins.user_code, "owner_local");
+    const approved = await approveOwnerDeviceAuthorization(approvalWins.user_code, scopeFor("owner_local"));
     pause.release();
     await assert.rejects(denial, (err: unknown) => isDeviceAuthError(err) && err.code === "approval_conflict");
     assert.equal((await introspect(approved.access_token)).active, true);
@@ -421,9 +423,9 @@ if (POSTGRES_URL) {
     assert.equal(losingDenialEvents.rows[0]?.count, "0");
 
     const denialWins = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT_ID, { expiresIn: 300, interval: 1 });
-    await denyOwnerDeviceAuthorization(denialWins.user_code, "owner_local");
+    await denyOwnerDeviceAuthorization(denialWins.user_code, scopeFor("owner_local"));
     await assert.rejects(
-      approveOwnerDeviceAuthorization(denialWins.user_code, "owner_local"),
+      approveOwnerDeviceAuthorization(denialWins.user_code, scopeFor("owner_local")),
       (err: unknown) => isDeviceAuthError(err) && err.code === "approval_conflict"
     );
   });
@@ -580,13 +582,14 @@ if (POSTGRES_URL) {
   test("pending consent: approve and deny arbitrate atomically with rollback on postgres", async () => {
     const approvalWins = await startReviewedPendingConsent();
     const pause = createDecisionPause();
-    const denial = denyGrant(approvalWins.deviceCode, { beforeCasHook: pause.hook });
+    const denial = denyGrant(approvalWins.deviceCode, { scope: scopeFor("owner_local"), beforeCasHook: pause.hook });
     await pause.paused;
     const approved = await approveGrant(approvalWins.deviceCode, "owner_local", {
       approval_review_revision: approvalWins.reviewRevision,
     });
     pause.release();
-    await assert.rejects(denial, (err: unknown) => isDeviceAuthError(err) && err.code === "approval_conflict");
+    // A person's denial that loses to an approval changes nothing and says so.
+    assert.equal(await denial, false);
     assert.equal((await introspect(approved.token)).active, true);
 
     const rollback = await startReviewedPendingConsent();
@@ -595,11 +598,11 @@ if (POSTGRES_URL) {
         throw new Error("forced postgres denial rollback");
       }
     };
-    await assert.rejects(denyGrant(rollback.deviceCode, { faultHook }), FORCED_POSTGRES_DENIAL_ROLLBACK_RE);
+    await assert.rejects(denyGrant(rollback.deviceCode, { scope: scopeFor("owner_local"), faultHook }), FORCED_POSTGRES_DENIAL_ROLLBACK_RE);
     assert.ok(await getPendingConsent(rollback.deviceCode), "rolled-back denial remains pending");
 
     const denialWins = await startReviewedPendingConsent();
-    assert.equal(await denyGrant(denialWins.deviceCode), true);
+    assert.equal(await denyGrant(denialWins.deviceCode, { scope: scopeFor("owner_local") }), true);
     await assert.rejects(
       approveGrant(denialWins.deviceCode, "owner_local", {
         approval_review_revision: denialWins.reviewRevision,

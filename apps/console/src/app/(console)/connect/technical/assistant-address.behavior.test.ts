@@ -48,7 +48,7 @@ mock.module("../../apps/load-source-names.ts", {
 
 async function renderTechnical() {
   Object.assign(globalThis, { React });
-  const { default: ConnectTechnicalPage } = await import("./page.tsx");
+  const { default: ConnectTechnicalPage } = await import("../../connect-an-app/technical/page.tsx");
   const page = await ConnectTechnicalPage({ searchParams: Promise.resolve({}) });
   copied.clear();
   return renderToStaticMarkup(page);

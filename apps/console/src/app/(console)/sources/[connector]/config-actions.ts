@@ -66,8 +66,8 @@ function classify(err: unknown): { failure: ConfigWriteFailure; message: string 
 }
 
 function revalidateSource(connectorId: string): void {
-  revalidatePath(`/sources/${connectorId}`);
-  revalidatePath("/sources");
+  revalidatePath(`/data-sources/${connectorId}`);
+  revalidatePath("/data-sources");
 }
 
 /**
@@ -88,7 +88,7 @@ export async function proposeConfigAction(input: {
   connectorId: string;
   sourceOfChange: string;
 }): Promise<ProposeConfigResult> {
-  await requireDashboardAccess(`/sources/${encodeURIComponent(input.connectorId)}#configuration`);
+  await requireDashboardAccess(`/data-sources/${encodeURIComponent(input.connectorId)}#configuration`);
   const reason = input.sourceOfChange.trim();
   if (!reason) {
     return {
@@ -127,7 +127,7 @@ export async function confirmConfigAction(input: {
   connectorId: string;
   revision: number;
 }): Promise<ConfirmConfigResult> {
-  await requireDashboardAccess(`/sources/${encodeURIComponent(input.connectorId)}#configuration`);
+  await requireDashboardAccess(`/data-sources/${encodeURIComponent(input.connectorId)}#configuration`);
   try {
     const revision = await confirmConnectionConfigRevision(input.connectionId, input.revision);
     revalidateSource(input.connectorId);

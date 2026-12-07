@@ -49,13 +49,12 @@ test("same failed-sync evidence gives every current surface the history cause an
     const words=sourceStatusWords(shared,{now:new Date()});
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
-    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/sources/${id}`,sources:"/sources"}});
-    const [need] = homeModel.needs;
-    assert.notEqual(need?.kind, "group", "a single source has its own row");
-    const item = need?.kind === "group" ? undefined : need;
-    const home = homeModel.dataSources[0]?.status ?? item?.status;
+    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/data-sources/add",connect:"/connect-an-app",deployment:"/server-checks",deploymentTokens:"/server-checks/access-for-scripts-and-tools",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/data-sources/${id}`,sources:"/data-sources"}});
+    // The fixture's dates are old by the real clock, so Home may fold its need into the quiet line: read the status from the full list of needs.
+    const [needing] = homeModel.needingSources;
+    const home = homeModel.dataSources[0]?.status ?? needing?.status;
     assert.ok(home);
-    if (label === "Sign in again") assert.equal(item?.actionLabel, label);
+    if (label === "Sign in again") assert.equal(needing?.status.action?.label, label);
     for(const status of [list,home]) {assert.equal(status.words,sentence);assert.equal(status.action?.label ?? null,surfaceLabel);}
     assert.equal(words.words,sentence);assert.equal(words.action?.label ?? null,surfaceLabel);
   }
@@ -88,7 +87,7 @@ test("a day link keeps the data source when the history is for one data source",
   const one=model.history.data[0]!;
   const rows=model.history.data.filter(row=>row.connection_id===one.connection_id).map(row=>({...row,day:"2026-08-13",failed:0,stopped:0,interrupted:0,could_not_start:0,missing:undefined}));
   const html=renderToStaticMarkup(<SyncHistoryDays rows={rows} sources={model.sources} offset={0} />);
-  const hrefs=[...html.matchAll(/href="(\/syncs\/day[^"]*)"/g)].map(match=>match[1]);
+  const hrefs=[...html.matchAll(/href="(\/sync-history\/day[^"]*)"/g)].map(match=>match[1]);
   assert.ok(hrefs.length>0);
   for(const href of hrefs) { assert.match(href!,new RegExp(`connection_id=${encodeURIComponent(one.connection_id)}`)); }
 });

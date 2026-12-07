@@ -73,7 +73,8 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
-import { clientPublishedLinks } from "./consent-screen-model.ts";
+import { jumpToSourceList } from "./consent-jump.ts";
+import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import { PendingButton } from "../../app/(console)/components/pending-button.tsx";
 
@@ -168,20 +169,6 @@ function humanFieldName(name: string): string {
     .replace(/[_-]+/gu, " ")
     .replace(/\bid\b/giu, "identifier")
     .replace(/\b\w/gu, (letter) => letter.toLocaleUpperCase());
-}
-
-function plainCopy(value: string): string {
-  return value
-    .replace(/\bMCP client\b/giu, "app")
-    .replace(/\bclients?\b/giu, "app")
-    .replace(/\bscopes?\b/giu, "what it can read")
-    .replace(/\bgrants?\b/giu, "access")
-    .replace(/\bstreams?\b/giu, (word) => (word.toLowerCase() === "stream" ? "kind of data" : "kinds of data"))
-    .replace(/\btokens?\b/giu, "access details")
-    .replace(/\bOAuth\b/giu, "sign-in")
-    .replace(/\bPKCE\b/giu, "secure sign-in check")
-    .replace(/\bchallenge\b/giu, "request")
-    .replace(/\b([A-Za-z]+)_([A-Za-z]+)\b/gu, "$1 $2");
 }
 
 function fieldDisplayLabel(field: ConsentStreamModel["fields"][number]): string {
@@ -724,6 +711,12 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
 }
 
+/** With nothing ticked, the hint beside Allow is the way to the list (`consent-jump.ts`). */
+const SOURCE_LIST_ID = "consent-sources";
+function jumpToSources(event: { preventDefault(): void }) {
+  jumpToSourceList(event, SOURCE_LIST_ID);
+}
+
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose.
   const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
@@ -1057,7 +1050,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const decision = (
     <aside aria-label="Your choice" className={styles.decision}>
-      {summary ? <p>{summary}</p> : null}
+      {summary ? <p>{nothingChosen && model.sources.length && !review ? <a className="underline underline-offset-4" href={`#${SOURCE_LIST_ID}`} onClick={jumpToSources}>{summary}</a> : summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
           <form action={review.approveAction}>
@@ -1094,7 +1087,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const afterYouAllow = model.sources.length ? (
     <RowGroup label={approvalLabels.after}>
       <p>{approvalCopies(model.client.name)}</p>
-      {model.retention ? <p><bdi>{plainCopy(model.retention)}</bdi></p> : null}
+      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, model.client.name)}</bdi></p> : null}
       {model.afterGrant ? <div className={styles.endNotes}>
         {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
         <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
@@ -1180,11 +1173,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           label={model.sources.length ? approvalLabels.read : undefined}
           note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
         >
-          <section aria-labelledby={undefined} className={styles.recordsSection}>
+          <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
             {model.sources.length === 0 ? (
               <div className={styles.searchEmpty}>
                 <p>You have no data sources yet, so there is nothing to share.</p>
-                <a className={buttonClass({ tone: "filled" })} href="/sources/add">
+                <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
                   Add a data source
                 </a>
               </div>

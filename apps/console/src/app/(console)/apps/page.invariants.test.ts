@@ -15,7 +15,7 @@ test("old permission addresses resolve through the complete app list", () => {
   assert.doesNotMatch(read("./[grantId]/page.tsx"), /listGrants|getGrantTimeline/);
 });
 test("only explicit confirmation triggers removal, using all registrations", () => {
-  assert.match(read("./[grantId]/use-app-removal.ts"), /client_ids: clientIds/);
+  assert.match(read("./[grantId]/use-app-removal.ts"), /client_ids: only \?\? clientIds/);
   assert.match(read("./[grantId]/app-page.tsx"), /role="alertdialog"/);
   assert.match(read("./[grantId]/app-page.tsx"), /Cancel/);
   assert.match(read("./remove-app-action.ts"), /await requireDashboardAccess/);

@@ -20,6 +20,8 @@ import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
 import {
   medianOf,
   parseShardTimingHistory,
+  shardSetupForProfile,
+  type ShardSetup,
   type ShardTimingHistory,
   type ShardTimings,
   selectTestShard,
@@ -190,14 +192,20 @@ async function readExistingHistory(profile: string): Promise<ShardTimingHistory>
 }
 
 /**
- * Seconds each shard needs on `workers` workers: its files' total over the
- * workers, but never less than its longest file.
+ * Predicted wall seconds per shard: max(longest file, total file time / workers),
+ * plus that shard's fixed non-test job time.
  */
-export function predictShardSeconds(timings: ShardTimings, count: number, workers: number): number[] {
+export function predictShardSeconds(
+  timings: ShardTimings,
+  count: number,
+  workers: number,
+  setup: ShardSetup = { secondsByShard: [], requiredShardByFile: {} }
+): number[] {
   const files = Object.keys(timings);
   return Array.from({ length: count }, (_, index) => {
-    const seconds = selectTestShard(files, index, count, timings).map((file) => timings[file] as number);
-    return Math.max(Math.max(...seconds), seconds.reduce((sum, value) => sum + value, 0) / workers);
+    const seconds = selectTestShard(files, index, count, timings, setup).map((file) => timings[file] as number);
+    return Math.max(Math.max(...seconds), seconds.reduce((sum, value) => sum + value, 0) / workers) +
+      (setup.secondsByShard[index] ?? 0);
   });
 }
 
@@ -321,7 +329,8 @@ async function writeProfileTimings(profile: string, runs: ProfileTimingRuns): Pr
     throw new Error(`${profile}: no timing history is available to write`);
   }
   await writeFile(shardTimingsPath(profile), formatShardTimings(history));
-  const predicted = predictShardSeconds(timings, runs.shards, Math.max(1, runs.workers));
+  const setup = shardSetupForProfile(profile, runs.shards);
+  const predicted = predictShardSeconds(timings, runs.shards, Math.max(1, runs.workers), setup);
   const total = Object.values(timings).reduce((sum, seconds) => sum + seconds, 0);
   process.stdout.write(
     `${profile}: ${Object.keys(timings).length} files, ${Math.round(total)} s total; predicted shard seconds on ${runs.workers} workers: ${predicted.map((seconds) => Math.round(seconds)).join(" ")}\n`

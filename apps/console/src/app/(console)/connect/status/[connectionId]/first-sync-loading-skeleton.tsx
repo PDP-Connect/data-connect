@@ -19,7 +19,7 @@ export function FirstSyncLoadingSkeleton() {
   return (
     <LoadingRegion className="[&>header]:mb-0" label="your first sync">
       <PageHeader
-        breadcrumbs={navTrail("/sources")}
+        breadcrumbs={navTrail("/data-sources")}
         title={<span className="inline-flex items-center gap-2"><Bar className="h-8 w-8 shrink-0 rounded-md" /><Bar className="h-7 w-56 max-w-[70%]" /></span>}
       />
       <div aria-hidden="true" className="grid max-w-xl gap-4 pb-4 pt-6">

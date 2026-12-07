@@ -30,6 +30,8 @@ export async function approveReviewedPendingApprovalAction(formData: FormData) {
   const requestUri = asString(formData.get("request_uri"));
   const approvalReviewRevision = asString(formData.get("approval_review_revision"));
   const confirmation = asString(formData.get("approval_confirmation"));
+  // The code the owner typed from their device; the server accepts a device approval only when it is this request's.
+  const userCode = asString(formData.get("typed_code"));
   if (confirmation !== "approve") {
     redirect(`/apps/approvals/${encodeURIComponent(approvalId)}`);
   }
@@ -43,6 +45,7 @@ export async function approveReviewedPendingApprovalAction(formData: FormData) {
       approvalReviewRevision,
       kind,
       requestUri,
+      userCode,
     });
     // An app's request goes back to the app with its code, as the server's own approval page does.
     if (outcome && typeof outcome === "object" && "returnTo" in outcome && typeof outcome.returnTo === "string") {

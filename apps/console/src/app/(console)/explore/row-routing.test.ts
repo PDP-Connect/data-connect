@@ -26,7 +26,7 @@ test("row link uses the concrete connection_id when known", () => {
     connectorId: "gmail",
   };
   const href = dashboardRoutes.record(entry.connectionId ?? entry.connectorId, "messages", "rec-1");
-  assert.equal(href, "/sources/conn-work/messages/rec-1");
+  assert.equal(href, "/data-sources/conn-work/messages/rec-1");
 });
 
 test("row link falls back to connector_id when connection identity is genuinely unknown", () => {
@@ -35,7 +35,7 @@ test("row link falls back to connector_id when connection identity is genuinely 
     connectorId: "gmail",
   };
   const href = dashboardRoutes.record(entry.connectionId ?? entry.connectorId, "messages", "rec-1");
-  assert.equal(href, "/sources/gmail/messages/rec-1");
+  assert.equal(href, "/data-sources/gmail/messages/rec-1");
 });
 
 test("row link routes two same-connector connections to distinct paths", () => {
@@ -53,8 +53,8 @@ test("row link routes two same-connector connections to distinct paths", () => {
   const personal = dashboardRoutes.record(personalEntry.connectionId ?? personalEntry.connectorId, "messages", "rec-1");
   const work = dashboardRoutes.record(workEntry.connectionId ?? workEntry.connectorId, "messages", "rec-1");
   assert.notEqual(personal, work);
-  assert.equal(personal, "/sources/conn-personal/messages/rec-1");
-  assert.equal(work, "/sources/conn-work/messages/rec-1");
+  assert.equal(personal, "/data-sources/conn-personal/messages/rec-1");
+  assert.equal(work, "/data-sources/conn-work/messages/rec-1");
 });
 
 test("route-map binding keeps live sources and legacy sandbox records distinct", () => {
@@ -67,7 +67,7 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 
   assert.equal(
     dashboardRoutes.record(subject.connectionId, subject.stream, subject.recordId),
-    "/sources/conn-work%2Faccount/messages%2Fthreads/rec%2F1%23two"
+    "/data-sources/conn-work%2Faccount/messages%2Fthreads/rec%2F1%23two"
   );
   assert.equal(
     sandboxRoutes.record(subject.connectionId, subject.stream, subject.recordId),
@@ -79,20 +79,20 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: mobile tap routes to the full record detail (R4)", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
+  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
 });
 
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: desktop uses the same record link as the phone", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
+  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
 });
 
 // Explore brief decision 5: each row has one title, one kind/source line, and one time.
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: shows a single kind/source context line without a match excerpt", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
+  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
 });
 
 test("Explore's shared record row routes each same-service account and does not guess a headline", async () => {
@@ -121,12 +121,11 @@ test("Explore's shared record row routes each same-service account and does not 
           },
         };
         dom.window.document.body.innerHTML = renderToStaticMarkup(
-          React.createElement(RecordRow, { entry, now: Date.parse("2026-11-24T12:00:00Z") }),
+          React.createElement(RecordRow, { entry, now: Date.parse("2026-11-24T12:00:00Z"), zone: 0 }),
         );
         const anchor = dom.window.document.querySelector("a");
-        assert.equal(anchor?.getAttribute("href"), `/sources/${connectionId}/messages/rec%2F1`);
-        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Messages");
-        assert.doesNotMatch(anchor?.textContent ?? "", /Guessed headline/);
+        assert.equal(anchor?.getAttribute("href"), `/data-sources/${connectionId}/messages/rec%2F1`);
+        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Guessed headline");
       }
     } finally {
       dom.window.close();

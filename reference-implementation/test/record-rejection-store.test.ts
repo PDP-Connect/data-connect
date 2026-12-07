@@ -22,11 +22,11 @@ import {
 } from "../server/postgres-storage.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "../server/record-rejection-replay-key.ts";
 import {
-  getRetainedSizeGlobal,
   listRetainedSizeConnections,
   listRetainedSizeStreams,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
   createRecordRejectionStore,
   DEFAULT_RECORD_REJECTION_OWNER_QUOTA_BYTES,
@@ -43,6 +43,7 @@ import {
   recordRejectionOwnerQuotaBytes,
 } from "../server/stores/record-rejection-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const execFileAsync = promisify(execFile);
@@ -608,7 +609,7 @@ test("SQLite record rejection retained-size accounting covers insert, replay, re
     assert.equal(replay.receiptId, first.receiptId);
     assert.equal(replay.replayed, true);
 
-    let global = await getRetainedSizeGlobal();
+    let global = await retainedTotals();
     assert.equal(global.record_rejection_payload_bytes, payloadBytes);
     assert.equal(global.record_rejection_count, 1);
     assert.equal(global.total_retained_bytes, payloadBytes);
@@ -623,7 +624,7 @@ test("SQLite record rejection retained-size accounting covers insert, replay, re
 
     closeDb();
     initDb(dbPath);
-    global = await getRetainedSizeGlobal();
+    global = await retainedTotals();
     assert.equal(global.record_rejection_payload_bytes, payloadBytes);
     assert.equal(global.record_rejection_count, 1);
 
@@ -635,8 +636,8 @@ test("SQLite record rejection retained-size accounting covers insert, replay, re
     [connection] = await listRetainedSizeConnections({ connectorInstanceId: "cin_test" });
     assert.ok(connection);
     assert.equal(connection.dirty, true);
-    await reconcileDirtyRetainedSize();
-    global = await getRetainedSizeGlobal();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
+    global = await retainedTotals();
     assert.equal(global.record_rejection_payload_bytes, 0);
     assert.equal(global.record_rejection_count, 0);
     assert.equal(global.total_retained_bytes, 0);
@@ -1324,8 +1325,8 @@ test("SQLite record rejection migration converts legacy text payloads, rekeys v2
       })
     );
     assertSqliteQuotaMatchesRows("owner_a");
-    await reconcileDirtyRetainedSize();
-    const migratedRetainedGlobal = await getRetainedSizeGlobal();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
+    const migratedRetainedGlobal = await retainedTotals();
     assert.equal(migratedRetainedGlobal.record_rejection_payload_bytes, 11);
     assert.equal(migratedRetainedGlobal.record_rejection_count, 1);
     assert.equal(
@@ -1438,7 +1439,7 @@ test("Postgres record rejection store contract", {
     await admin.query(
       `TRUNCATE
          retained_size_top_rows, retained_size_record_family, retained_size_stream,
-         retained_size_connection, retained_size_global,
+         retained_size_connection,
          record_rejections, record_rejection_quota, controller_active_runs,
          run_history, connector_instances, connectors
        CASCADE`
@@ -1473,7 +1474,7 @@ test("Postgres record rejection store contract", {
     assert.notEqual(changedReasonReplay.receiptId, first.receiptId);
     assert.equal(changedReasonReplay.code, "malformed_ndjson");
     const rejectionPayloadBytes = Buffer.byteLength(input.rawLine);
-    const retainedGlobal = await getRetainedSizeGlobal();
+    const retainedGlobal = await retainedTotals();
     assert.equal(retainedGlobal.record_rejection_payload_bytes, rejectionPayloadBytes * 2);
     assert.equal(retainedGlobal.record_rejection_count, 2);
     const [retainedConnection] = await listRetainedSizeConnections({ connectorInstanceId: "cin_test" });
@@ -1726,7 +1727,6 @@ test("Postgres record rejection store contract", {
     try {
       await Promise.all(
         [
-          "retained_size_global",
           "retained_size_connection",
           "retained_size_stream",
           "retained_size_record_family",
@@ -1740,8 +1740,8 @@ test("Postgres record rejection store contract", {
       await migrationAdmin.end();
     }
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
-    await reconcileDirtyRetainedSize();
-    const migratedGlobal = await getRetainedSizeGlobal();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
+    const migratedGlobal = await retainedTotals();
     assert.equal(migratedGlobal.record_rejection_payload_bytes, Number(canonicalRetained.rows[0]?.bytes));
     assert.equal(migratedGlobal.record_rejection_count, Number(canonicalRetained.rows[0]?.count));
   } finally {

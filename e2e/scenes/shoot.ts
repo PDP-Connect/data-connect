@@ -324,7 +324,7 @@ async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: b
 async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
   const visible = { state: "visible", timeout: 15_000 } as const
   try {
-    await page.getByText(/^Nothing needs you · \d+ data sources?$/).first().waitFor(visible)
+    await page.getByText(/^\d+ data sources?\b/).first().waitFor(visible)
   } catch (error) {
     const status = await heldHomeRowsStatus(page)
     const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
@@ -416,12 +416,17 @@ async function capture(
         }
         const asProxy = stack.proxies[0]
         const initialReadFault = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
+        const delayedRead = scenePage.delayRead ? new RegExp(scenePage.delayRead) : undefined
+        const unavailableRead = scenePage.unavailableRead ? new RegExp(scenePage.unavailableRead) : undefined
         if (asProxy) asProxy.failRead = initialReadFault
         const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
         const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
-        for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
+        for (const proxy of backendProxies) {
+          proxy.unavailable = serverUnavailable && unavailableRead === undefined
+          proxy.unavailableRead = unavailableRead
+        }
         for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
           const page = await browserFor.newPage()
           // Sample forbidden text during rendering as well as checking the settled page.
@@ -463,7 +468,10 @@ async function capture(
               continue
             }
           } else if (loading) {
-            for (const proxy of backendProxies) proxy.delayMs = prolongedLoading ? 12_000 : 6_000
+            for (const proxy of backendProxies) {
+              proxy.delayMs = prolongedLoading ? 12_000 : 6_000
+              proxy.delayRead = delayedRead
+            }
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(prolongedLoading ? 8_000 : 1500)
           } else {
@@ -542,7 +550,10 @@ async function capture(
             await waitForSceneText(page, scenePage.expect)
           }
           if (await rejectCapture(page, errors, loading)) {
-            for (const proxy of backendProxies) proxy.delayMs = 0
+            for (const proxy of backendProxies) {
+              proxy.delayMs = 0
+              proxy.delayRead = undefined
+            }
             await page.close()
             continue
           }
@@ -570,7 +581,10 @@ async function capture(
           }
           const facts = await checksOf(page, sizeName !== "desktop")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
-          if (loading) for (const proxy of backendProxies) proxy.delayMs = 0
+          if (loading) for (const proxy of backendProxies) {
+            proxy.delayMs = 0
+            proxy.delayRead = undefined
+          }
           const text = await page.innerText("body").catch(() => "")
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)

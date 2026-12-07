@@ -115,12 +115,11 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
-	"open-install-live-token-stops-when-a-second-person-joins",
-
 	"sign-out-removes-this-browsers-push-registration",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 ];
 const GREEN_GUARD_BASELINE = [
+	"open-install-live-token-stops-when-a-second-person-joins",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"webhook-transport-removal-window",
 	"P6-silent-collector-alert-goes-to-its-owner",
@@ -138,6 +137,7 @@ const GREEN_GUARD_BASELINE = [
 	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
 	"provider-setup-and-invite-issue-person-sessions",
+<<<<<<< HEAD
 	"provider-sign-in-refuses-every-bad-token-and-attempt",
 	"provider-sign-in-matches-issuer-and-subject-never-email",
 	"provider-link-needs-a-recent-password",
@@ -173,6 +173,9 @@ const GREEN_GUARD_BASELINE = [
 	"password-sign-in-works-while-the-provider-lookup-fails",
 	"provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused",
 	"sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step-away",
+=======
+	"home-reads-answer-for-the-person-signed-in",
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",

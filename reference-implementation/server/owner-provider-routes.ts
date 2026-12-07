@@ -27,6 +27,7 @@ import {
 	saveOidcDraft,
 	unlinkOidcIdentity,
 } from "./stores/people-oidc-store.ts";
+<<<<<<< HEAD
 import {
 	type PeopleStore,
 	type PersonRecord,
@@ -34,6 +35,9 @@ import {
 	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
 } from "./stores/people-store.ts";
+=======
+import { isLiveAdmin, type PeopleStore, type PersonRecord, previewPeopleInvite, redeemPeopleInvite } from "./stores/people-store.ts";
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 
 const BASE = "/owner/provider";
 const SETTINGS = "/settings/how-people-sign-in";
@@ -445,7 +449,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!admin) return replyTestFailure(req, res, 401, "provider_admin_required");
 		const revision = field(req.body, "revision");
 		const person = await deps.people.findBySubject(admin.sub);
-		if (!person?.isAdmin) return replyTestFailure(req, res, 403, "provider_admin_required");
+		if (!person || !isLiveAdmin(person)) return replyTestFailure(req, res, 403, "provider_admin_required");
 		if (field(req.body, "proofMethod") === "provider") {
 			const active = await readOidcConfig("active");
 			if (!active) return replyTestFailure(req, res, 401, "provider_existing_proof_required");
@@ -686,7 +690,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (purpose.kind === "reauth") {
 			const subject = await findOidcPersonSubject(identity, revision);
 			const admin = subject === purpose.admin.sub && await deps.people.findBySubject(purpose.admin.sub);
-			if (!admin || !admin.isAdmin) return replyAttemptError(req, res, purpose, 401, "provider_existing_proof_required");
+			if (!admin || !isLiveAdmin(admin)) return replyAttemptError(req, res, purpose, 401, "provider_existing_proof_required");
 			const draft = await readOidcConfig("draft");
 			if (!draft || draft.revision !== purpose.draftRevision) return replyAttemptError(req, res, purpose, 409, "stale_provider_config");
 			await begin(req, res, { kind: "test", admin: purpose.admin, proofExpires: attempt.expires }, draft);

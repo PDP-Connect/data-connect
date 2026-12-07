@@ -73,6 +73,16 @@ export interface OidcIdentity {
 	email: string | null;
 }
 
+/** A provider's subject: 1 to 255 characters, all ASCII and none a NUL. */
+function isAsciiSubject(value: unknown): value is string {
+	if (typeof value !== "string" || value.length < 1 || value.length > 255) return false;
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x01 || code > 0x7f) return false;
+	}
+	return true;
+}
+
 function httpsUrl(value: unknown): URL {
 	if (typeof value !== "string" || value.includes("#") || /[\s\\]/u.test(value)) {
 		throw new Error("Invalid HTTPS URL");
@@ -205,7 +215,7 @@ export async function startOidc(
 			}
 			const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
 			if (audiences.length !== 1 || (payload.azp !== undefined && payload.azp !== client.client_id) ||
-				payload.nonce !== nonce || !payload.sub || !/^[\x01-\x7f]{1,255}$/u.test(payload.sub)) {
+				payload.nonce !== nonce || !payload.sub || !isAsciiSubject(payload.sub)) {
 				throw new Error("ID token did not match the sign-in");
 			}
 			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" && payload.email_verified === true ? payload.email : null };

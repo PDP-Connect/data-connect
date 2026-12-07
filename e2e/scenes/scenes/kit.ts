@@ -79,8 +79,8 @@ export function sourceRow<const I extends string>(id: I, title: string, steps: S
     id,
     journey: "source-status",
     pages: [
-      { expect: listExpect, name: "sources", path: "/sources" },
-      { expect: pageExpect, name: "source", path: "/sources/{conn:a}" },
+      { expect: listExpect, name: "sources", path: "/data-sources" },
+      { expect: pageExpect, name: "source", path: "/data-sources/{conn:a}" },
       ...extraPages,
     ],
     steps,

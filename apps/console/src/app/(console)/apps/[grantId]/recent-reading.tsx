@@ -24,6 +24,7 @@ export function RecentReading({
   now = Date.now(),
   sources,
   offset,
+  timeZone,
   demo,
   app,
 }: {
@@ -33,6 +34,8 @@ export function RecentReading({
   now?: number;
   sources: HistorySource[];
   offset: number;
+  /** The browser's named zone, when it reported one; `offset` otherwise. */
+  timeZone?: string | undefined;
   demo?: string;
   app?: Pick<AppAccess,"state"|"lastRead"|"hrefId">;
 }) {
@@ -49,7 +52,7 @@ export function RecentReading({
       label="What it has read lately"
       note={records.length ? "Latest records it read" : undefined}
     >
-      <AppReadRecordRows records={records} now={now} />
+      <AppReadRecordRows records={records} now={now} zone={timeZone ?? offset} />
       {rows.slice(0, 5).map((row) => (
         <Row
           href={appDayHref(row, demo)}

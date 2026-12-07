@@ -20,7 +20,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getDb } from "../server/db.ts";
-import { __setIndexPublishPhaseHookForTest, recordIndexWorkStatsForGenerationForTests } from "../server/records.ts";
+import {
+  __setIndexPublishPhaseHookForTest,
+  drainConnectorInstanceIndexWorkForTests,
+  recordIndexWorkStatsForGenerationForTests,
+} from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import {
   __setSearchIndexReconcilePhaseHookForTest,
@@ -48,7 +52,6 @@ import {
   oneShotGate,
   STREAM,
   trackUnhandledRejections,
-  until,
   withTwoSqliteDatabases,
 } from "./helpers/lifecycle-race.ts";
 
@@ -122,15 +125,7 @@ function recordIndexMaintenanceTests(kit: BackendKit) {
           assertNewDatabaseUntouched(await derivedState(), seeded.revision, "before resume (seed check)");
 
           gate.release();
-          await until(
-            () => recordIndexWorkStatsForGenerationForTests(oldGeneration).active === 0,
-            "the old job to finish"
-          );
-          // Let any fire-and-forget tail of the old job settle.
-          for (let turn = 0; turn < 5; turn += 1) {
-            // biome-ignore lint/performance/noAwaitInLoops: yield a few turns, order matters.
-            await new Promise((resolve) => setImmediate(resolve));
-          }
+          await drainConnectorInstanceIndexWorkForTests();
           assert.ok((await currentRecordText()).includes(NEW_TEXT), "the new database still holds its own record text");
           assertNewDatabaseUntouched(await derivedState(), seeded.revision, `old job released from ${pause}`);
         });
@@ -450,15 +445,7 @@ function lazyVectorIndexInitTests() {
             const result = await reconcile;
             assert.equal(result.outcome, "failed", "old reconcile is dropped: not converged, not recontended");
           } else {
-            await until(
-              () => recordIndexWorkStatsForGenerationForTests(oldGeneration).active === 0,
-              "the old job to finish"
-            );
-            // Let any fire-and-forget tail of the old job settle.
-            for (let turn = 0; turn < 5; turn += 1) {
-              // biome-ignore lint/performance/noAwaitInLoops: yield a few turns, order matters.
-              await new Promise((resolve) => setImmediate(resolve));
-            }
+            await drainConnectorInstanceIndexWorkForTests();
           }
           assert.equal(seeded.revision, (await derivedState()).dirty[0]?.revision, "the dirty revision is unchanged");
           assert.deepEqual(

@@ -89,7 +89,7 @@ test("an added service that cannot take a second account is still a row, and ope
   const whoopRow = model.rows.find((row) => row.connectorKey === "whoop");
   assert.ok(whoopRow, "WHOOP has an account, so it is listed");
   assert.equal(whoopRow.accountCount, 1);
-  assert.deepEqual(whoopRow.action, { href: "/sources/whoop?connection_id=cin_w", label: "View accounts" });
+  assert.deepEqual(whoopRow.action, { href: "/data-sources/whoop?connection_id=cin_w", label: "View accounts" });
   assert.equal(model.blocked.some((row) => row.displayName === "WHOOP"), false);
   assert.deepEqual(searchAddSourceList(model, "whoo").kind, "rows");
 });
@@ -98,7 +98,7 @@ test("an added service that can take a second account opens the connect page", (
   const amazonRow = build({ amazon: ["cin_a"] }).rows.find((row) => row.connectorKey === "amazon");
   assert.ok(amazonRow);
   assert.equal(amazonRow.accountCount, 1);
-  assert.deepEqual(amazonRow.action, { href: "/sources/add/amazon", label: "Add another account" });
+  assert.deepEqual(amazonRow.action, { href: "/data-sources/add/amazon", label: "Add another account" });
 });
 
 // DEC-061: a saved service that left the catalog still gets its own named row.
@@ -115,7 +115,7 @@ test("a saved service that is no longer in the catalog is listed by its saved na
   assert.ok(retired, "the saved service has its own row");
   assert.equal(retired.displayName, "Retired Service Archive");
   assert.equal(retired.accountCount, 1);
-  assert.deepEqual(retired.action, { href: "/sources/retired-service?connection_id=cin_old", label: "View accounts" });
+  assert.deepEqual(retired.action, { href: "/data-sources/retired-service?connection_id=cin_old", label: "View accounts" });
   assert.equal(model.blocked.some((row) => row.connectorKey === "retired-service"), false);
   assert.equal(model.accountsNotInCatalog, true);
   assert.equal(model.rows.find((row) => row.connectorKey === "amazon")?.accountCount, 1);
@@ -242,7 +242,7 @@ test("a fresh signed file source offers import and waits for the installed setup
     existingConnectionIds: {},
     lifecycleFor: () => lifecycle,
   });
-  assert.deepEqual(model.rows[0]?.action, { href: "/sources/add/archive", label: "Import a file" });
+  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources/add/archive", label: "Import a file" });
   const card = sourceSetupCardModel(entry, lifecycle, false);
   assert.equal(card.packageNeedsInstall, true);
   assert.equal(card.setupAction, null, "install before opening a form that needs the full declaration");
@@ -267,7 +267,7 @@ test("preview permits install-before-proof, but development and unknown tiers do
 
 test("every row links to its own connect page, with no install step in the link", () => {
   for (const row of build().rows) {
-    assert.equal(row.action?.href, `/sources/add/${encodeURIComponent(row.connectorKey)}`);
+    assert.equal(row.action?.href, `/data-sources/add/${encodeURIComponent(row.connectorKey)}`);
   }
 });
 
@@ -305,7 +305,7 @@ test("file keywords match prefixes of at least two letters, not arbitrary substr
   const model = build();
   const file = model.rows.find((row) => row.group === "file");
   assert.ok(file);
-  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr", way: undefined }], blocked: [] };
   for (const query of ["file", "fil", "import", "imp", "csv"]) {
     assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
   }
@@ -328,7 +328,7 @@ test("a saved account for a service that cannot be added remains searchable and 
   const result = searchAddSourceList(build({ whoop: ["cin_w"] }), "whoo");
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") {
-    assert.equal(result.rows[0]?.action?.href, "/sources/whoop?connection_id=cin_w");
+    assert.equal(result.rows[0]?.action?.href, "/data-sources/whoop?connection_id=cin_w");
   }
 });
 
@@ -420,7 +420,7 @@ test("among aliases of one service the one that can really be added wins over a 
 test("an account already added in a sign-in-blocked state links to its own page", () => {
   const blockedChase = { ...chase, readiness: { ...signInBlockedReadiness, connectorKey: "chase" } } as ConnectorCatalogEntry;
   const row = build({ chase: ["conn_1"] }, [blockedChase]).rows[0]!;
-  assert.equal(row.action?.href, "/sources/chase?connection_id=conn_1");
+  assert.equal(row.action?.href, "/data-sources/chase?connection_id=conn_1");
 });
 
 
@@ -448,7 +448,7 @@ test("the picker keeps every matching block and names its setup method", () => {
 test("the picker counts existing accounts across aliases and labels the add path", () => {
   const model = build({ "apple-health": ["cin_a"], apple_health: ["cin_a", "cin_b"] }, [appleHealth]);
   assert.equal(model.rows[0]?.accountCount, 2);
-  assert.deepEqual(model.rows[0]?.action, { href: "/sources/add/apple-health", label: "Add another account" });
+  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources/add/apple-health", label: "Add another account" });
 });
 
 test("development tier is absent from ordinary search and named in Developer mode", () => {
@@ -462,7 +462,7 @@ test("development tier is absent from ordinary search and named in Developer mod
 test("View accounts opens the account list when more than one account is saved", () => {
   const model = build({ whoop: ["cin_a", "cin_b"] }, [whoop]);
   assert.equal(model.rows[0]?.accountCount, 2);
-  assert.deepEqual(model.rows[0]?.action, { href: "/sources", label: "View accounts" });
+  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources", label: "View accounts" });
 });
 
 test("known missing key storage blocks a key service before its package downloads", () => {
@@ -506,4 +506,20 @@ test("catalog package suffixes are hidden on Add", () => {
   const entries = ["Browser Sign-In", "browser session", "Live Session"].map((suffix, index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index} (${suffix})` }));
   const names = build({}, entries).rows.map(row => row.displayName);
   assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
+});
+
+test("search uses the service and way labels shown in the grouped list", () => {
+  const original = build();
+  const [first] = original.rows;
+  assert.ok(first);
+  const row = { ...first, displayName: "Browser setup", serviceName: "Acme", way: { title: "Full export", summary: "Copy an archive" } };
+  const model = { ...original, rows: [row], blocked: [] };
+  for (const query of ["Acme", "full export", "Browser setup"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.deepEqual(result.rows, [row]);
+  }
+  const development = { ...model, rows: [{ ...row, accountCount: 0, publicTier: "development" as const }] };
+  assert.equal(searchAddSourceList(development, "Acme").kind, "no-match");
+  assert.equal(searchAddSourceList(development, "Acme", true).kind, "rows");
 });

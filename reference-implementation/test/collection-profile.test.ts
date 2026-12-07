@@ -28,7 +28,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadSyncState } from "../runtime/index.ts";
-import { startServer } from "../server/index.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../server/local-collection-scope.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import {
@@ -43,8 +42,10 @@ import {
   requireRunId,
   runTestConnector,
   setupConnector,
+  startOwnedServer,
   startTestServer,
   closeTrackedTestServers,
+  withTestSourceDeclaration,
   type RsRecordsPage,
   type TimelineBody,
 } from "./collection-profile.fixture.ts";
@@ -174,6 +175,35 @@ rl.on('line', (line) => {
   writeFileSync(connectorPath, script, "utf-8");
   return { cleanup: () => rmSync(tmpDir, { force: true, recursive: true }), connectorPath };
 }
+
+test("a never-run connector has unresolved connection health", async () => {
+  const server = await startTestServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registration = await fetchJson(`${asUrl}/connectors`, {
+      body: JSON.stringify(withTestSourceDeclaration(MINIMAL_MANIFEST)),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.ok(
+      [200, 201].includes(registration.status),
+      `connector registration failed: ${JSON.stringify(registration.body)}`
+    );
+    const detail = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(MINIMAL_MANIFEST.connector_id)}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.connection_resolution, "unresolved");
+    assert.equal(detail.body.connection_health, null);
+  } finally {
+    await closeServer(server);
+  }
+});
 
 test("Collection Profile conformance", async (t) => {
   t.after(closeTrackedTestServers);
@@ -728,7 +758,7 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "an ordinary hosted run (no providedScope) folds the connection's declared collection_scope.since into every default stream's time_range",
     async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -799,7 +829,7 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "a declared collection_scope.since is folded ONLY into manifest streams with a non-empty consent_time_field — non-temporal streams stay unscoped",
     async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -877,7 +907,7 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "a declared collection_scope.since reaches each temporal stream in its consent field's format (Collection Profile 5.1)",
     async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -953,7 +983,7 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "a stored legacy collection_scope.since with no offset still runs, read at its earliest instant (+14:00)",
     async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -1021,7 +1051,7 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "an ordinary hosted run with no declared collection_scope omits time_range entirely (unscoped, unchanged default behavior)",
     async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,

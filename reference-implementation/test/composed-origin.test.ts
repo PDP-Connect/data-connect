@@ -3,13 +3,14 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
@@ -20,6 +21,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { requireConsoleBuild } from "./helpers/console-build.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -36,6 +38,7 @@ const TOP_REGEX_2 = /top artists/i;
 interface ClosableServer {
   asPort: number;
   asServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
+  controller: { awaitRun: (runId: string) => Promise<"succeeded" | "failed"> };
   rsPort: number;
   rsServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
 }
@@ -75,9 +78,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-const CONSOLE_BUILD_ID_PATH = join(CONSOLE_DIR, ".next/BUILD_ID");
-const CONSOLE_PRERENDER_MANIFEST_PATH = join(CONSOLE_DIR, ".next/prerender-manifest.json");
-const CONSOLE_STANDALONE_SERVER_PATH = join(CONSOLE_DIR, ".next/standalone/apps/console/server.js");
+let ownedConsoleBuild: Awaited<ReturnType<typeof createOwnedConsoleBuild>> | null = null;
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 const SPOTIFY_CONNECTOR_ID = "https://registry.pdpp.dev/connectors/spotify";
 const spotifyConnectorKeyLookup = canonicalConnectorKey(SPOTIFY_CONNECTOR_ID);
@@ -93,7 +94,12 @@ const HREF_ATTRIBUTE_PATTERN = /href="([^"]+)"/g;
 const WORK_RECORD_NAME_RE = /Nils Frahm \(work\)/;
 const PERSONAL_RECORD_NAME_RE = /Nils Frahm \(personal\)/;
 
-let consoleBuildPromise: Promise<void> | null = null;
+let consoleBuildPromise: Promise<ReturnType<typeof requireConsoleBuild>> | null = null;
+let consoleConsumerExitObserved = true;
+
+after(async () => {
+  await cleanupOwnedConsoleBuildAfterExit(ownedConsoleBuild, consoleConsumerExitObserved);
+});
 
 async function closeServer(server: ClosableServer) {
   server.asServer.closeAllConnections?.();
@@ -102,18 +108,15 @@ async function closeServer(server: ClosableServer) {
   const closeWithTimeout = (srv: { close: (cb: () => void) => void }) =>
     new Promise<void>((resolve) => {
       let settled = false;
+      // Exception: this bound waits for the real HTTP server close callback after its sockets are closed.
       const timer = setTimeout(() => {
-        if (settled) {
-          return;
-        }
+        if (settled) return;
         settled = true;
         resolve();
       }, 2000);
 
       srv.close(() => {
-        if (settled) {
-          return;
-        }
+        if (settled) return;
         settled = true;
         clearTimeout(timer);
         resolve();
@@ -152,43 +155,6 @@ function runCommand(command: string, args: string[], opts: Record<string, unknow
       );
     });
   });
-}
-
-async function ensureConsoleBuild() {
-  if (!consoleBuildPromise) {
-    consoleBuildPromise = (async () => {
-      try {
-        await assertCompleteConsoleBuild();
-        return;
-      } catch {
-        // Build artifacts are absent or incomplete; build them below.
-      }
-
-      try {
-        // This repo's package manager is npm (root package.json declares
-        // "workspaces", not a pnpm-workspace.yaml), which already wires
-        // apps/console's @pdpp/brand /-brand-react/-operator-ui/
-        // pdpp-reference-implementation deps to reference-implementation/
-        // vendor/* via workspace symlinks in the root node_modules/. `pnpm
-        // --dir` ignores that entirely and tries (and fails) to fetch those
-        // private, never-published packages from the public npm registry.
-        await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
-          cwd: REPO_ROOT,
-          env: {
-            ...process.env,
-            NEXT_TELEMETRY_DISABLED: "1",
-          },
-        });
-      } catch (error) {
-        if (error instanceof Error && error.message.includes("Another next build process is already running")) {
-          await waitForExistingConsoleBuild();
-          return;
-        }
-        throw error;
-      }
-    })();
-  }
-  await consoleBuildPromise;
 }
 
 async function materializeDefaultSpotifyConnection() {
@@ -233,27 +199,6 @@ function emittedHrefsForPath(html: string, origin: string, expectedPath: string)
         return false;
       }
     });
-}
-
-async function waitForExistingConsoleBuild(timeoutMs = 120_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: polling must observe one filesystem state at a time.
-      await assertCompleteConsoleBuild();
-      return;
-    } catch {
-      // Keep polling until the other build completes or the deadline expires.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error("Timed out waiting for another next build process to finish");
-}
-
-async function assertCompleteConsoleBuild() {
-  await access(CONSOLE_BUILD_ID_PATH);
-  await access(CONSOLE_PRERENDER_MANIFEST_PATH);
-  await access(CONSOLE_STANDALONE_SERVER_PATH);
 }
 
 async function allocatePort() {
@@ -301,46 +246,40 @@ async function startPublicOriginTrap() {
   };
 }
 
-interface WaitForHttpStatusOptions {
-  expectedStatus?: number;
-  headers?: Record<string, string>;
-  timeoutMs?: number;
-}
-
-async function waitForHttpStatus(
-  url: string,
-  { expectedStatus = 200, headers, timeoutMs = 20_000 }: WaitForHttpStatusOptions = {}
-) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown = null;
-  let lastStatus: number | null = null;
-  let lastBody = "";
-
-  while (Date.now() < deadline) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: readiness probes must be sequential retries.
-      const resp = await fetch(url, {
-        redirect: "manual",
-        ...(headers ? { headers } : {}),
-      });
-      lastStatus = resp.status;
-      if (resp.status === expectedStatus) {
-        return resp;
-      }
-      lastBody = await resp.text().catch(() => "");
-      lastError = new Error(`HTTP ${resp.status}`);
-    } catch (error) {
-      lastError = error;
+async function waitForConsoleReady(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  getOutput: () => string,
+  timeoutMs = 20_000
+): Promise<void> {
+  const ready = /Ready in \d+/i;
+  if (ready.test(getOutput())) return;
+  await new Promise<void>((resolve, reject) => {
+    // Exception: the owned Console child can fail to start; this deadline bounds that real process failure.
+    const timer = setTimeout(() => finish(new Error(`Console did not report ready within ${timeoutMs}ms`)), timeoutMs);
+    const onData = () => {
+      if (ready.test(getOutput())) finish();
+    };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      finish(new Error(`Console exited before ready (code=${code}, signal=${signal})`));
+    const onError = (error: Error) => finish(new Error(`Console failed before ready: ${error.message}`));
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      child.stdout.off("data", onData);
+      child.stderr.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+      if (error) reject(error);
+      else resolve();
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.once("exit", onExit);
+    child.once("error", onError);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onExit(child.exitCode, child.signalCode);
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-
-  const lastErrorMessage = lastError instanceof Error ? lastError.message : "unknown error";
-  throw new Error(
-    `Timed out waiting for ${url} to return HTTP ${expectedStatus}: ${lastErrorMessage}` +
-      `\nlastStatus=${lastStatus ?? "none"}` +
-      `\nlastBody=${lastBody.slice(0, 500)}`
-  );
+    if (ready.test(getOutput())) finish();
+  });
 }
 
 interface StartWebServerOptions {
@@ -350,13 +289,15 @@ interface StartWebServerOptions {
 }
 
 async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions) {
+  const consoleBuildPaths = await ensureConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
-  const child = spawn(process.execPath, [CONSOLE_STANDALONE_SERVER_PATH], {
-    cwd: dirname(CONSOLE_STANDALONE_SERVER_PATH),
+  const child = spawn(process.execPath, [consoleBuildPaths.standaloneServerPath], {
+    cwd: dirname(consoleBuildPaths.standaloneServerPath),
     env: {
       ...process.env,
+      ...(ownedConsoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir } : {}),
       HOSTNAME: host,
       NEXT_TELEMETRY_DISABLED: "1",
       PDPP_AS_URL: asUrl,
@@ -394,11 +335,15 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
   registerEphemeralOrigin(webOrigin);
 
   try {
-    await waitForHttpStatus(`${webOrigin}/owner/login`, { expectedStatus: 200 });
+    await waitForConsoleReady(child, () => output);
+    const response = await fetch(`${webOrigin}/owner/login`, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    if (response.status !== 200) {
+      throw new Error(`Console returned HTTP ${response.status} for /owner/login`);
+    }
     return { child, getOutput: () => output };
   } catch (error) {
     unregisterEphemeralOrigin(webOrigin);
-    child.kill("SIGTERM");
+    consoleConsumerExitObserved = await stopChildProcess(child);
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${message}\n\nWeb server output:\n${output}`, { cause: error });
   }
@@ -406,31 +351,50 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
 
 async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Readable>) {
   if (child.exitCode !== null || child.signalCode) {
-    return;
+    return true;
   }
 
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      child.kill("SIGKILL");
-      resolve();
-    }, 3000);
-
-    child.once("exit", () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    });
-
+  return new Promise<boolean>((resolve) => {
+    // Exception: this owned child may ignore SIGTERM; SIGKILL and exit bounds use real OS process behavior.
+    const killTimer: NodeJS.Timeout | undefined = setTimeout(() => child.kill("SIGKILL"), 3000);
+    const exitTimer = setTimeout(() => finish(false), 6000);
+    const finish = (observed: boolean) => {
+      if (killTimer) clearTimeout(killTimer);
+      clearTimeout(exitTimer);
+      resolve(observed);
+    };
+    child.once("exit", () => finish(true));
     child.kill("SIGTERM");
   });
+}
+
+async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBuild>> {
+  if (!consoleBuildPromise) {
+    consoleBuildPromise = (async () => {
+      if (process.env.CI === "true") {
+        // CI's shard runner owns the shared build. Keep the helper's shard-specific error.
+        return requireConsoleBuild(REPO_ROOT);
+      }
+
+      try {
+        return requireConsoleBuild(REPO_ROOT);
+      } catch {
+        // Reuse a complete shared/developer build; otherwise build privately.
+      }
+
+      ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
+      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
+          NEXT_TELEMETRY_DISABLED: "1",
+        },
+      });
+      return requireConsoleBuild(REPO_ROOT, ownedConsoleBuild.distDir);
+    })();
+  }
+  return consoleBuildPromise;
 }
 
 function extractCookie(resp: Response) {
@@ -481,23 +445,32 @@ interface TimelineBody {
   data: TimelineEvent[];
 }
 
-async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: polling must wait for each timeline response before retrying.
-    const { resp, body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
-    const timeline = body as Partial<TimelineBody> | null;
-    if (resp.status === 200 && Array.isArray(timeline?.data)) {
-      const terminal = timeline.data.find(
-        (event) => event.event_type === "run.completed" || event.event_type === "run.failed"
-      );
-      if (terminal) {
-        return timeline as TimelineBody;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+async function waitForRunTerminal(
+  server: Awaited<ReturnType<typeof startServer>>,
+  asUrl: string,
+  runId: string
+) {
+  await awaitWithin(server.controller.awaitRun(runId), 60_000, `run ${runId} did not reach terminal state`);
+  const { resp, body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
+  const timeline = body as Partial<TimelineBody> | null;
+  if (resp.status !== 200 || !Array.isArray(timeline?.data) || !timeline.data.some((event) =>
+    event.event_type === "run.completed" || event.event_type === "run.failed"
+  )) {
+    throw new Error(`Run ${runId} settled without a terminal timeline`);
   }
-  throw new Error(`Timed out waiting for run ${runId} to finish`);
+  return timeline as TimelineBody;
+}
+
+async function awaitWithin<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${message} within ${timeoutMs}ms`)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 const COMPOSED_INGEST_CONNECTOR_KEY = "composed-ingest-fixture";
@@ -586,7 +559,7 @@ test("composed controller runs ingest against the internal RS, not the public br
     assert.equal(runResp.status, 202);
     const started = (await runResp.json()) as { run_id: string };
 
-    const timeline = await waitForRunTerminal(asUrl, started.run_id);
+    const timeline = await waitForRunTerminal(server, asUrl, started.run_id);
     const completed = timeline.data.find((event) => event.event_type === "run.completed");
     assert.ok(completed, "the controller run should complete using the internal RS URL");
     assert.deepEqual(
@@ -637,7 +610,6 @@ interface ApprovedGrantBody {
 }
 
 test("composed browser origin carries metadata, owner session, console, device flow, and consent end to end", async () => {
-  await ensureConsoleBuild();
   const webPort = await allocatePort();
   const webOrigin = `http://127.0.0.1:${webPort}`;
   const spotifyManifest = JSON.parse(
@@ -702,10 +674,14 @@ test("composed browser origin carries metadata, owner session, console, device f
     assert.ok(ownerCookieLookup, "owner login should issue a session cookie");
     assert.ok(ownerCookieLookup.startsWith("pdpp_owner_session="), "owner login should issue a session cookie");
     const ownerCookie = ownerCookieLookup;
+    // A browser that signed in holds both cookies: the session and the CSRF token it was given at the login
+    // page. The console draws a signed-in page on the server only when the browser holds the CSRF token the
+    // server read returns, so the pages the journey opens as the browser send both.
+    const browserCookies = `${ownerCookie}; ${csrfCookie}`;
 
     const consoleResp = await fetch(`${webOrigin}/`, {
       headers: {
-        Cookie: ownerCookie,
+        Cookie: browserCookies,
       } satisfies Record<string, string>,
     });
     assert.equal(consoleResp.status, 200);
@@ -749,14 +725,14 @@ test("composed browser origin carries metadata, owner session, console, device f
       }
     );
     const exploreResp = await fetch(`${webOrigin}/explore`, {
-      headers: { Accept: "text/html", Cookie: ownerCookie },
+      headers: { Accept: "text/html", Cookie: browserCookies },
     });
     assert.equal(exploreResp.status, 200);
     const exploreHtml = await exploreResp.text();
     const encodedRecordId = encodeURIComponent(COMPOSED_EXPLORE_RECORD_ID);
     const connectionPaths = [SPOTIFY_DEFAULT_CONNECTION_ID, SPOTIFY_WORK_CONNECTION_ID].map((connectionId) => ({
       connectionId,
-      detailPath: `/sources/${encodeURIComponent(connectionId)}/top_artists/${encodedRecordId}`,
+      detailPath: `/data-sources/${encodeURIComponent(connectionId)}/top_artists/${encodedRecordId}`,
     }));
     for (const { detailPath } of connectionPaths) {
       assert.ok(
@@ -770,7 +746,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     const [workDetailHref] = emittedHrefsForPath(exploreHtml, webOrigin, workDetailPath);
     assert.ok(workDetailHref, "Explore should emit the work record href that the journey follows");
     const detailResp = await fetch(new URL(workDetailHref, webOrigin), {
-      headers: { Accept: "text/html", Cookie: ownerCookie },
+      headers: { Accept: "text/html", Cookie: browserCookies },
     });
     assert.equal(detailResp.status, 200);
     const detailHtml = await detailResp.text();
@@ -931,7 +907,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     // Withdraw the explicit guard handoff granted in startWebServer once the
     // console child is gone, so the port is not implicitly trusted afterward.
     unregisterEphemeralOrigin(webOrigin);
-    await stopChildProcess(webServer.child);
+    consoleConsumerExitObserved = await stopChildProcess(webServer.child);
     await closeServer(server);
   }
 });

@@ -291,6 +291,11 @@
       "evidence": "The seeded pending request for B's device can be approved. The unknown code is rejected."
     },
     {
+      "key": "AS POST /device/lookup",
+      "kind": "existence",
+      "evidence": "A's own pending code opens its approval form. B's code and an unknown code get the same not-found page."
+    },
+    {
       "key": "AS POST /device/deny",
       "kind": "existence",
       "evidence": "The seeded pending request for B's device can be denied. The unknown code is rejected."

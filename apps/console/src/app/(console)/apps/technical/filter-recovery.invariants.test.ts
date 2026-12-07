@@ -8,7 +8,7 @@ test("technical filters reset continuation and distinguish empty search results"
   assert.doesNotMatch(page, /name="cursor"/);
   assert.match(page, /No access records match these filters/);
   assert.doesNotMatch(page, /listConnectorManifests\(\)\.catch/);
-  const connect = await readFile(new URL("../../connect/technical/page.tsx", import.meta.url), "utf8");
-  assert.match(connect, /href=\{`\/connect\/technical\?client_identity=/);
+  const connect = await readFile(new URL("../../connect-an-app/technical/page.tsx", import.meta.url), "utf8");
+  assert.match(connect, /href=\{`\/connect-an-app\/technical\?client_identity=/);
   assert.doesNotMatch(connect, /listAppAccess\(\)\.catch/);
 });
