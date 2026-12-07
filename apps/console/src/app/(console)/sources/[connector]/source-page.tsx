@@ -901,7 +901,7 @@ export function ConnectorPageView({
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
   // Each kind is worded once: Details leaves out a count the main line above already said.
-  const gapWords = { serviceName, streams: statusOptions.streams, brands: model.brandNames };
+  const gapWords = { connectorKey: canonicalConnectorKey(connectorId), serviceName, streams: statusOptions.streams, brands: model.brandNames };
   const gapDetails = gapDetailSentences(source, { ...gapWords, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;

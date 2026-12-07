@@ -16,7 +16,7 @@ const REAL_SHARE = 0.01;
 /** A try that still has not worked after this long is "not copied since", not "being tried". */
 const STALE_DAYS = 30;
 
-export type Words = { readonly brands?: readonly string[]; readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
+export type Words = { readonly brands?: readonly string[]; readonly connectorKey?: string; readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
 const DAY_MS = 86_400_000;
 const n = (count: number) => count.toLocaleString("en-US");
 
@@ -77,7 +77,14 @@ export function countNoun(name: string, count: number, words: Words): string {
   const entry = words.streams?.find(stream => stream.name === name);
   if (count === 1 && entry) {
     const singular = midSentenceKind(declaredSingular(entry, namePhrases(words)) ?? null, service, words.brands);
-    if (singular) return singular;
+    if (singular) {
+      // The shipped Whole Foods profile describes the Amazon account used for Whole Foods orders.
+      // Qualify only its default singleton label; a manifest-authored singular still wins.
+      return words.connectorKey === "wholefoods" && name === "profile" && !entry.singular_label?.trim()
+        && entry.display?.label?.trim() === "Your Amazon account"
+        ? `${singular} for Whole Foods`
+        : singular;
+    }
   }
   const plural = midSentenceKind(sourceRecordLabel(name, words.streams), service, words.brands) ?? name;
   return count === 1 ? singularNoun(plural) ?? "item" : plural;

@@ -6,10 +6,9 @@
  * word is lowered — but never a whole brand name at the start of the label, never a brand word that is a
  * proper noun on its own ("Amazon", "Google", "USAA"), and never an all-caps acronym. A common word that
  * merely appears inside some connector's name ("Messages" in "Google Messages (via gmcli)") never
- * capitalises another connector's kind. The shipped wholefoods manifest labels its account stream "Your
- * Amazon account", so the count reads "1 Amazon account"; an owner-specific "... for Whole Foods" suffix
- * is not a shipped declaration, and the manifests are the only source here — brand names are the display
- * names of every shipped connector, read from the real vendored manifests, never a list spelled out here.
+ * capitalises another connector's kind. The Whole Foods count explains the relationship declared in its
+ * shipped profile: that Amazon account is used for Whole Foods orders. The Amazon connector, whose
+ * profile has the same display label, is not qualified. All stream declarations here are shipped fixtures.
  */
 
 import assert from "node:assert/strict";
@@ -24,6 +23,7 @@ const MANIFESTS_DIR = new URL(
 );
 
 function shippedManifest(connector: string): {
+	connector_key?: string;
 	display_name?: string;
 	streams?: StreamManifestEntry[];
 } {
@@ -37,15 +37,13 @@ const BRAND_NAMES: readonly string[] = readdirSync(MANIFESTS_DIR)
 	.map((entry) => shippedManifest(entry).display_name?.trim())
 	.filter((name): name is string => Boolean(name));
 
-function shippedStreams(connector: string): readonly StreamManifestEntry[] {
-	return shippedManifest(connector).streams ?? [];
-}
-
 /** The words exactly as the source page builds them: the service, its shipped streams, every brand name. */
 function wordsFor(connector: string): Words {
+	const manifest = shippedManifest(connector);
 	return {
-		serviceName: shippedManifest(connector).display_name,
-		streams: shippedStreams(connector),
+		connectorKey: manifest.connector_key,
+		serviceName: manifest.display_name,
+		streams: manifest.streams ?? [],
 		brands: BRAND_NAMES,
 	};
 }
@@ -54,9 +52,13 @@ function wordsFor(connector: string): Words {
 const countLine = (name: string, count: number, words: Words) =>
 	`${count} ${countNoun(name, count, words)}`;
 
-test("the Whole Foods account stream keeps the Amazon brand", () => {
-	// The shipped wholefoods manifest says "Your Amazon account"; Amazon is a whole brand name in context.
-	assert.equal(countLine("profile", 1, wordsFor("wholefoods")), "1 Amazon account");
+test("only the Whole Foods profile count qualifies the Amazon account as used for Whole Foods", () => {
+	const wholeFoods = wordsFor("wholefoods");
+	const amazon = wordsFor("amazon");
+	assert.equal(wholeFoods.streams?.find((entry) => entry.name === "profile")?.display?.label, "Your Amazon account");
+	assert.equal(amazon.streams?.find((entry) => entry.name === "profile")?.display?.label, "Your Amazon account");
+	assert.equal(countLine("profile", 1, wholeFoods), "1 Amazon account for Whole Foods");
+	assert.equal(countLine("profile", 1, amazon), "1 Amazon account");
 });
 
 test("a common word from another connector's name stays an ordinary word", () => {
