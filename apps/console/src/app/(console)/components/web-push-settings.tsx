@@ -633,9 +633,9 @@ export function WebPushSettings({
   const browserAgent = useSyncExternalStore(subscribeBrowser, () => navigator.userAgent, () => "");
   const [currentSubscriptions, setCurrentSubscriptions] = useState(subscriptions);
   // The clock the device dates are computed against: the page's read until a
-  // client refresh replaces it with that refresh's own time, read with the new
-  // list. Dates then move with the data instead of staying frozen at the first
-  // render's read, and render never calls Date.now() itself.
+  // client refresh replaces it with that refresh's server time, read with the
+  // new list. Dates then move with the data instead of staying frozen at the
+  // first render's read, and render never calls Date.now() itself.
   const [refreshedNow, setRefreshedNow] = useState<number | null>(null);
   const now = refreshedNow ?? deviceNow;
   const [device, dispatch] = useReducer(deviceReducer, INITIAL_DEVICE_STATE);
@@ -664,7 +664,12 @@ export function WebPushSettings({
       if (!Array.isArray(body.data)) {
         throw new Error("Device list response was not valid.");
       }
-      setRefreshedNow(Date.now());
+      // Date rows against the server's own clock, which this response's Date
+      // header carries: the browser's wall clock can lag the server, putting a
+      // just-stamped last_used_at in the browser's future and hiding the label.
+      // An absent or unparsable header falls back to the browser clock.
+      const serverClock = Date.parse(response.headers.get("Date") ?? "");
+      setRefreshedNow(Number.isFinite(serverClock) ? serverClock : Date.now());
       setCurrentSubscriptions(body.data as WebPushSubscriptionSummary[]);
     } catch {
       dispatch({ status: "The device list could not be refreshed.", type: "status" });
