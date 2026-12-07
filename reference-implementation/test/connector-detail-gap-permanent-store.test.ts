@@ -30,6 +30,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { openGapCountsByStream } from "../server/collection-report-gap-details.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
@@ -178,6 +179,30 @@ function ids(gaps: readonly { gap_id: string }[]): string[] {
 }
 
 for (const backend of BACKENDS) {
+  test(`[${backend.name}] one GROUP BY counts a connection's open gaps exactly, by status, reason and retryable flag`, async () => {
+    await backend.run(async (ctx) => {
+      for (const key of ["a", "b", "c"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key, retryable: true });
+      for (const key of ["d", "e"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key });
+      await seed(ctx, { reason: "not_found", recordKey: "lost", retryable: false });
+      await seed(ctx, { connectorInstanceId: "cin_perm_store_other", reason: "temporary_unavailable", recordKey: "elsewhere", retryable: true });
+      const stuck = await seed(ctx, { reason: "temporary_unavailable", recordKey: "stuck", retryable: true });
+      assert.ok(stuck);
+      assert.ok(await ctx.store.markGapQuarantined(stuck.gap_id, "pending", stuck.attempt_count, { reason: "quarantined" }));
+      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(["cin_perm_store_main", "cin_perm_store_other"]);
+      const key = (row: { reason: string | null; retryable: boolean | null; status: string }) => `${row.status}/${row.reason}/${row.retryable}`;
+      assert.deepEqual(
+        Object.fromEntries((read.get("cin_perm_store_main") ?? []).map((row) => [key(row), row.count])),
+        { "pending/temporary_unavailable/true": 3, "pending/temporary_unavailable/null": 2, "pending/not_found/false": 1, "terminal/quarantined/true": 1 }
+      );
+      assert.deepEqual((read.get("cin_perm_store_other") ?? []).map((row) => row.count), [1], "another connection is counted on its own");
+      assert.deepEqual(
+        openGapCountsByStream(read.get("cin_perm_store_main") ?? []).get("messages"),
+        { pending: 5, permanentItems: 2, permanentReasons: [{ count: 1, reason: "not_found" }, { count: 1, reason: null }], setAside: 1 }
+      );
+      assert.equal((await ctx.store.countOpenGapsByStreamForConnectorInstanceIds([])).size, 0);
+    });
+  });
+
   test(`[${backend.name}] retryable round-trips and the default recovery selection excludes only explicit false`, async () => {
     await backend.run(async (ctx) => {
       const permanent = await seed(ctx, { reason: "source_unrepresentable", recordKey: "p", retryable: false });

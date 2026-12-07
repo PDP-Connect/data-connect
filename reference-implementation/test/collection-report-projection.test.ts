@@ -2735,3 +2735,36 @@ test("permanent items keep every recorded reason, and a capped read says its cou
   assert.equal(entryFor(capped, "transactions").permanent_items, 1);
   assert.equal(entryFor(capped, "transactions").permanent_items_is_floor, true);
 });
+
+test("an exact open-gap count replaces the bounded read: 1,243 waiting is 1,243, never a floor", () => {
+  const rows = Array.from({ length: 100 }, (_, index) => ({
+    stream: "attachments",
+    status: "pending",
+    reason: "temporary_unavailable",
+    attempt_count: 0,
+    created_at: `2026-11-${String(1 + (index % 20)).padStart(2, "0")}T12:00:00.000Z`,
+  }));
+  const base = {
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: [],
+    pendingDetailGaps: rows,
+    pendingDetailGapsReadLimit: 100,
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  };
+  const exact = entryFor(projectCollectionReport({
+    ...base,
+    openGapCounts: new Map([["attachments", { pending: 1_243, permanentItems: 3, permanentReasons: [{ count: 3, reason: null }], setAside: 3 }]]),
+  }), "attachments");
+  assert.equal(exact.pending_detail_gaps, 1_243);
+  assert.equal(exact.pending_detail_gaps_is_floor, false);
+  assert.equal(exact.permanent_items, 3);
+  assert.equal(exact.set_aside_items, 3);
+  assert.equal(exact.permanent_items_is_floor, undefined);
+  assert.equal(exact.waiting_items?.length, 100, "the bounded rows still carry the per-item detail");
+  // No count query (store lacks it, or it failed): the bounded read is a floor and says so.
+  const bounded = entryFor(projectCollectionReport(base), "attachments");
+  assert.equal(bounded.pending_detail_gaps, 100);
+  assert.equal(bounded.pending_detail_gaps_is_floor, true);
+});

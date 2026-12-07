@@ -19,7 +19,7 @@ import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
-import { isPermanentTerminalRow, mergeReasonBuckets, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
+import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
 import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
@@ -222,6 +222,7 @@ import { getDefaultProviderInvalidationProofStore } from "./stores/provider-inva
 import {
   getDefaultConnectorDetailGapStore,
   type LatestPendingGapReason,
+  type OpenGapCountRow,
   QUARANTINED_GAP_REASON,
   TERMINAL_REQUEUE_REASON_ALLOWLIST,
 } from "./stores/connector-detail-gap-store.ts";
@@ -764,6 +765,11 @@ interface DetailGapProjection {
    */
   readonly terminal: number | null;
   readonly terminalByStream: ReadonlyMap<string, number> | null;
+  /**
+   * Exact open-gap totals per stream from one GROUP BY, or null when that count could not be read (the
+   * store lacks it or it failed): the report then carries floors and the console says nothing about totals.
+   */
+  readonly openGapCounts: ReadonlyMap<string, OpenGapStreamCounts> | null;
   /** Durable terminal-row evidence, or null when the read was unavailable. */
   readonly terminalGapEvidence: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
   readonly unreliable: boolean;
@@ -774,6 +780,10 @@ export interface ConnectorDetailGapStoreLike {
     connectorId: string,
     options: { status: string; connectorInstanceId?: string | null }
   ) => Promise<readonly { stream?: unknown; count?: unknown }[]> | readonly { stream?: unknown; count?: unknown }[];
+  /** Exact open (pending and terminal) gap counts by stream, status, reason and retryable flag, per connection. */
+  countOpenGapsByStreamForConnectorInstanceIds?: (
+    connectorInstanceIds: readonly string[]
+  ) => Promise<Map<string, readonly OpenGapCountRow[]>> | Map<string, readonly OpenGapCountRow[]>;
   countGapsByStatusByStreamForConnectorInstanceIds?: (
     connectorInstanceIds: readonly string[],
     options: { status: string }
@@ -2076,6 +2086,7 @@ async function getConnectorDetailGapProjection(
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
+      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, connectorInstanceId) : null,
       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
       unreliable: false,
     };
@@ -2087,9 +2098,26 @@ async function getConnectorDetailGapProjection(
       recovered: null,
       terminal: null,
       terminalByStream: null,
+      openGapCounts: null,
       terminalGapEvidence: null,
       unreliable: true,
     };
+  }
+}
+
+/** Exact open-gap totals for one connection, or null when the count cannot be read: no floor is ever invented in its place. */
+async function getOpenGapCounts(
+  store: ConnectorDetailGapStoreLike,
+  connectorInstanceId: string
+): Promise<ReadonlyMap<string, OpenGapStreamCounts> | null> {
+  if (typeof store.countOpenGapsByStreamForConnectorInstanceIds !== "function") {
+    return null;
+  }
+  try {
+    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds([connectorInstanceId]));
+    return openGapCountsByStream(read.get(connectorInstanceId) ?? []);
+  } catch {
+    return null;
   }
 }
 
@@ -3976,6 +4004,8 @@ export function buildCollectionReport(input: {
    */
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
   readonly pendingDetailGapsReadLimit?: number | null;
+  /** Exact pending (retryable) counts per stream from one count query; replaces the bounded-row count and clears the floor. */
+  readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   /**
    * Per-stream unfillable-accounted verdict (§10-A / `unfillableAccounted`),
@@ -4126,6 +4156,7 @@ function indexCollectionReportInputs(input: {
   readonly requiredCoverageEvidenceAuthoritative?: boolean;
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
   readonly pendingDetailGapsReadLimit?: number | null;
+  readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
 }): IndexedCollectionReportInputs {
@@ -4138,7 +4169,8 @@ function indexCollectionReportInputs(input: {
     input.pendingDetailGapsReadLimit > 0
       ? Math.floor(input.pendingDetailGapsReadLimit)
       : null;
-  const pendingGapCountByStream = pendingDetailGapCountsByStream(pendingDetailGaps);
+  const exactPending = input.exactPendingGapCountByStream ?? null;
+  const pendingGapCountByStream = exactPending ?? pendingDetailGapCountsByStream(pendingDetailGaps);
   const permanentGapCountByStream = pendingDetailGapCountsByStream(pendingDetailGaps, true);
   const terminalGapCountByStream = input.terminalDetailGapsByStream ?? new Map<string, number>();
   return {
@@ -4156,7 +4188,7 @@ function indexCollectionReportInputs(input: {
     manifestByStream,
     pendingGapCountByStream,
     permanentGapCountByStream,
-    pendingGapReadHitLimit: pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit,
+    pendingGapReadHitLimit: exactPending === null && pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit,
     requiredCoverageEvidenceAuthoritative: input.requiredCoverageEvidenceAuthoritative !== false,
     terminalGapCountByStream,
     unfillableAccountedByStream: input.unfillableAccountedByStream ?? new Map<string, boolean>(),
@@ -4408,6 +4440,8 @@ export function projectCollectionReport(input: {
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
   readonly terminalGapEvidence?: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
+  /** Exact open-gap totals per stream; when present they replace the bounded-read counts and no floor is flagged. */
+  readonly openGapCounts?: ReadonlyMap<string, OpenGapStreamCounts> | null;
   readonly refreshPolicy: unknown;
   readonly schedule?: { readonly enabled: boolean } | null;
   /**
@@ -4436,6 +4470,9 @@ export function projectCollectionReport(input: {
     manifestStreams: input.manifestStreams,
     pendingDetailGaps: input.pendingDetailGaps ?? [],
     pendingDetailGapsReadLimit: input.pendingDetailGapsReadLimit ?? null,
+    exactPendingGapCountByStream: input.openGapCounts
+      ? new Map([...input.openGapCounts].map(([stream, counts]) => [stream, counts.pending]))
+      : null,
     refresh: buildRefreshEvidence(input.refreshPolicy),
     requiredCoverageEvidenceAuthoritative:
       input.requiredCoverageEvidenceAuthoritative ??
@@ -4452,7 +4489,9 @@ export function projectCollectionReport(input: {
   const pendingReadHitLimit = pendingReadLimit !== null && pendingReadLimit > 0 && (input.pendingDetailGaps ?? []).length >= pendingReadLimit;
   return report.map(entry => {
     const evidence = input.terminalGapEvidence?.get(entry.stream);
-    const setAside = evidence?.setAside ?? 0;
+    // One exact count when the count query ran; otherwise the bounded rows, flagged as a floor where they stopped.
+    const exact = input.openGapCounts ? input.openGapCounts.get(entry.stream) ?? null : undefined;
+    const setAside = exact !== undefined ? exact?.setAside ?? 0 : evidence?.setAside ?? 0;
     const withRetry =
       entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
         ? { ...entry, detail_gap_retry: "exhausted" as const }
@@ -4460,9 +4499,11 @@ export function projectCollectionReport(input: {
     const pending = pendingDetails.get(entry.stream);
     const terminalPermanent = evidence?.permanentItems ?? 0;
     const pendingPermanent = pending?.permanent.length ?? 0;
-    const permanent = terminalPermanent + pendingPermanent;
-    const permanentReasons = mergeReasonBuckets(evidence?.permanentReasons ?? [], permanentReasonBuckets(pending?.permanent ?? []));
-    const permanentIsFloor = (terminalPermanent > 0 && evidence?.capped === true) || (pendingPermanent > 0 && pendingReadHitLimit);
+    const permanent = exact !== undefined ? exact?.permanentItems ?? 0 : terminalPermanent + pendingPermanent;
+    const permanentReasons = exact !== undefined
+      ? exact?.permanentReasons ?? []
+      : mergeReasonBuckets(evidence?.permanentReasons ?? [], permanentReasonBuckets(pending?.permanent ?? []));
+    const permanentIsFloor = exact === undefined && ((terminalPermanent > 0 && evidence?.capped === true) || (pendingPermanent > 0 && pendingReadHitLimit));
     return {
       ...withRetry,
       ...(setAside > 0 ? { set_aside_items: setAside } : {}),
@@ -5022,6 +5063,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     recovered,
     terminal,
     terminalByStream,
+    openGapRows,
     attention,
     acquisition,
     credentials,
@@ -5047,6 +5089,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     Promise.resolve(detailStore.countGapsByStatusByStreamForConnectorInstanceIds?.(ids, { status: "terminal" })).catch(
       () => null
     ),
+    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(ids)).catch(() => null),
     getDefaultConnectorAttentionStore()
       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
       .catch(() => null),
@@ -5082,6 +5125,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
               recovered: recovered.get(id) ?? 0,
               terminal: terminal.get(id) ?? 0,
               terminalByStream: terminalByStream.get(id) ?? new Map(),
+              // One exact GROUP BY for the page; null (unmeasured) when it could not be read.
+              openGapCounts: openGapRows ? openGapCountsByStream(openGapRows.get(id) ?? []) : null,
               // The per-stream unfillable verdict needs the terminal-gap ROWS,
               // not the counts the line above reads, so this path takes its own
               // batched row read (`listTerminalGapsByConnectorInstanceIds`) and
@@ -7091,6 +7136,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     schedule: localDeviceBacked ? null : normalizeScheduleEvidence(schedule),
     terminalDetailGapsByStream: detailGaps.terminalByStream,
     terminalGapEvidence: detailGaps.terminalGapEvidence,
+    openGapCounts: detailGaps.openGapCounts,
   });
   const collectionReport = terminalCoverage
     ? baseCollectionReport.map((entry) => {
@@ -8083,6 +8129,7 @@ async function projectConnectorSummaryForInstance(
             recovered: null,
             terminal: null,
             terminalByStream: null,
+            openGapCounts: null,
             terminalGapEvidence: null,
             unreliable: true,
           }

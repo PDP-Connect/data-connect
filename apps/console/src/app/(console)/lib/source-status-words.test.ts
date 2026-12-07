@@ -1380,28 +1380,39 @@ test("a row with no try evidence is not called never tried or tried", () => {
   assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17 Nov."]);
 });
 
+test("never-tried items are one sentence per kind: one day, several days, or no dates when the rows read do not cover the count", () => {
+  const kind = (rows: ReturnType<typeof wait>[], pending = rows.length, extra: Entry = {}) =>
+    finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
+  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17 Nov."]);
+  const week = Array.from({ length: 7 }, (_, index) => wait(`2026-11-${String(10 + index).padStart(2, "0")}T12:00:00.000Z`, false));
+  assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10 Nov and 16 Nov."], "no list of days, only the range");
+  assert.deepEqual(detailWords(kind(week, 51)), ["51 messages were not copied."], "the rows read cannot see the whole range, so no dates are given");
+  assert.deepEqual(detailWords(kind(week, 51, { pending_detail_gaps_is_floor: true })), [], "a count that is only a floor is not said");
+});
+
 test("waiting days are the owner's days, not UTC days", () => {
   const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
   assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31 Oct."]);
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["1 message was not copied on 30 Oct.", "1 message was not copied on 31 Oct."], "07:15Z is the evening before at UTC-8");
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["1 message was not copied on 30 Oct.", "1 message was not copied on 31 Oct."], "a named zone cuts the same days");
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30 Oct and 31 Oct."], "07:15Z is the evening before at UTC-8");
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30 Oct and 31 Oct."], "a named zone cuts the same days");
 });
 
-test("days past the fifth are counted, not dropped", () => {
-  const days = Array.from({ length: 7 }, (_, index) => wait(`2026-11-${String(10 + index).padStart(2, "0")}T12:00:00.000Z`, false));
-  const value = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 7, waiting_items: days })], GMAIL_COUNTS);
-  const sentences = detailWords(value);
-  assert.equal(sentences.length, 6);
-  assert.equal(sentences[0], "1 message was not copied on 10 Nov.");
-  assert.equal(sentences[5], "2 more messages were not copied on later days.");
-});
-
-test("a backlog bigger than the rows read says how many are unlisted, as at least when the read was bounded", () => {
-  const rows = [wait("2026-11-17T09:12:00.000Z", false)];
-  const exact = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 51, waiting_items: rows })], { ...GMAIL_COUNTS, messages: 500_000 });
-  assert.deepEqual(detailWords(exact), ["1 message was not copied on 17 Nov.", "50 more messages are not copied yet."]);
-  const bounded = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 51, pending_detail_gaps_is_floor: true, waiting_items: rows })], { ...GMAIL_COUNTS, messages: 500_000 });
-  assert.deepEqual(detailWords(bounded), ["1 message was not copied on 17 Nov.", "At least 50 more messages are not copied yet."]);
+test("Up to date is never said while anything is still waiting", () => {
+  const healthy = (pending: number) => source({
+    owner_state: healthyState,
+    rendered_verdict: verdict("Healthy"),
+    connection_health: health({ lateness: { state: "on_time" } }),
+    collection_report: [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: pending ? [wait("2026-11-17T09:12:00.000Z", false)] : [] })],
+    stream_records: records({ messages: 500_000 }),
+  });
+  assert.match(sourceAnswer(healthy(0), { now: NOW }).sentence.text, /^Up to date/, "control: a source with nothing waiting can say it");
+  for (const pending of [1, 2_000]) {
+    const answer = sourceAnswer(healthy(pending), { now: NOW });
+    assert.doesNotMatch(answer.sentence.text, /Up to date/, `${pending} waiting`);
+    assert.doesNotMatch(answer.words, /Up to date/, `${pending} waiting`);
+    assert.match(answer.sentence.text, /^Last synced 2 hours ago\.$/, `${pending} waiting`);
+  }
 });
 
 test("every recorded reason keeps its own sentence; unworded reasons share the plain one", () => {
@@ -1415,7 +1426,7 @@ test("every recorded reason keeps its own sentence; unworded reasons share the p
     "1 attachment could not be copied. It is too large to copy.",
     "4 attachments could not be copied.",
   ]);
-  assert.deepEqual(detailWords(permanent([{ reason: null, count: 3 }], { permanent_items_is_floor: true })), ["At least 3 attachments could not be copied."]);
+  assert.deepEqual(detailWords(permanent([{ reason: null, count: 3 }], { permanent_items_is_floor: true })), [], "a bounded count with no exact count behind it is not said");
 });
 
 test("a kind with none of it held is the main line, lower-cased; an unknown held count makes no claim", () => {
@@ -1427,16 +1438,16 @@ test("a kind with none of it held is the main line, lower-cased; an unknown held
   assert.equal(sourceAnswer(unknown, { now: NOW, streams: shippedStreams("gmail") }).sentence.text, "Last synced 2 hours ago.", "an unknown count is not an empty kind");
 });
 
-test("the share is missing out of held plus missing, and a bounded count says at least with no total", () => {
+test("the share is missing out of held plus missing, from exact counts; a count that is only a floor says nothing", () => {
   const share = (missing: number, extra: Entry = {}, held = 11_400) => sourceAnswer(finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: missing, ...extra })], { ...GMAIL_COUNTS, attachments: held }), { now: NOW, streams: shippedStreams("gmail") }).sentence.text;
   assert.equal(share(228), "About 230 of your 11,628 attachments are not copied yet. Last synced 2 hours ago.");
-  assert.equal(share(1_243), "About 1,200 of your 12,643 attachments are not copied yet. Last synced 2 hours ago.");
+  assert.equal(share(1_243), "About 1,200 of your 12,643 attachments are not copied yet. Last synced 2 hours ago.", "1,243 missing of 12,643");
   assert.equal(share(150), "150 of your 11,550 attachments are not copied yet. Last synced 2 hours ago.");
   assert.equal(share(1, {}, 99), "Last synced 2 hours ago.", "1 in 100 is not more than 1 in 100");
   assert.equal(share(2, {}, 98), "2 of your 100 attachments are not copied yet. Last synced 2 hours ago.", "the total includes what is missing");
   assert.equal(share(57), "Last synced 2 hours ago.");
-  assert.equal(share(1_243, { pending_detail_gaps_is_floor: true }), "At least 1,243 of your attachments are not copied yet. Last synced 2 hours ago.");
-  assert.equal(share(0, { permanent_items: 300, permanent_items_is_floor: true }), "At least 300 of your attachments are not copied yet. Last synced 2 hours ago.");
+  assert.equal(share(1_243, { pending_detail_gaps_is_floor: true }), "Last synced 2 hours ago.");
+  assert.equal(share(0, { permanent_items: 300, permanent_items_is_floor: true }), "Last synced 2 hours ago.");
 });
 
 test("a sign-in the person can redo keeps the action line and the Needs you entry", () => {

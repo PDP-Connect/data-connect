@@ -7,7 +7,7 @@
  * and nothing here is grouped by day: the day is the owner's, so the console cuts it.
  */
 
-import { QUARANTINED_GAP_REASON } from "./stores/connector-detail-gap-store.ts";
+import { type OpenGapCountRow, QUARANTINED_GAP_REASON } from "./stores/connector-detail-gap-store.ts";
 
 /** One open retryable item that did not copy: when it first failed and the try evidence the row holds. */
 export interface WaitingItem {
@@ -103,6 +103,35 @@ export function pendingGapDetailsByStream(pending: readonly GapRowLike[]): Map<s
   }
   for (const details of result.values()) {
     details.waiting.sort((a, b) => a.first_failed_at.localeCompare(b.first_failed_at));
+  }
+  return result;
+}
+
+/** Exact per-stream totals from one `GROUP BY` over a connection's open gap rows. */
+export interface OpenGapStreamCounts {
+  /** Pending rows that can be retried. */
+  pending: number;
+  /** Rows that cannot be copied: set aside, or lost at the source (terminal or pending with `retryable = false`). */
+  permanentItems: number;
+  permanentReasons: PermanentReasonBucket[];
+  /** Terminal rows set aside after repeated tries. */
+  setAside: number;
+}
+
+export function openGapCountsByStream(rows: readonly OpenGapCountRow[]): Map<string, OpenGapStreamCounts> {
+  const result = new Map<string, OpenGapStreamCounts>();
+  for (const row of rows) {
+    const counts = result.get(row.stream) ?? { pending: 0, permanentItems: 0, permanentReasons: [], setAside: 0 };
+    result.set(row.stream, counts);
+    const quarantined = row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON;
+    const permanent = row.retryable === false || quarantined;
+    if (row.status === "pending" && !permanent) {
+      counts.pending += row.count;
+    } else if (permanent) {
+      counts.permanentItems += row.count;
+      counts.permanentReasons = mergeReasonBuckets(counts.permanentReasons, [{ count: row.count, reason: quarantined ? null : row.reason }]);
+    }
+    if (quarantined) counts.setAside += row.count;
   }
   return result;
 }
