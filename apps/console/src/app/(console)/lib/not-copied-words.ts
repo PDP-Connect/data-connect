@@ -42,12 +42,12 @@ function namePhrases(words: Words): readonly string[] {
   return [...(words.serviceName ? [words.serviceName] : []), ...(words.brands ?? [])].filter(name => name.trim().length > 0);
 }
 
-/** True when the label ends with one of `phrases` whole, at two words or more ("... for Whole Foods"). */
+/** True when the label ends with one of `phrases` whole, at two words or more, with at least one word before the phrase once "Your" or "The" is dropped ("... for Whole Foods"). A label that is nothing but the article plus the name itself ("Your Google contacts") does not qualify: its end is the plural to singularize. */
 function endsInNamePhrase(label: string, phrases: readonly string[]): boolean {
-  const words = label.toLowerCase().split(/\s+/u);
+  const words = label.toLowerCase().replace(/^(?:your|the)\s+/u, "").split(/\s+/u);
   return phrases.some((phrase) => {
     const name = phrase.toLowerCase().split(/\s+/u);
-    return name.length > 1 && name.length <= words.length && name.every((word, index) => words[words.length - name.length + index] === word);
+    return name.length > 1 && name.length < words.length && name.every((word, index) => words[words.length - name.length + index] === word);
   });
 }
 
@@ -67,18 +67,19 @@ function declaredSingular(entry: StreamManifestEntry, names: readonly string[]):
 
 /**
  * The kind as a noun after a number. One item: the stream's declared singular label, else the display helper's
- * singular of its label, with "Your" dropped and the first word lowered (the service's own name, any connector's
- * brand name (`words.brands`), and an all-caps acronym keep their case).
+ * singular of its label, with "Your" or "The" dropped and the first word lowered (the service's own name, a
+ * whole brand name at the start (`words.brands`), a brand word that is a proper noun on its own, and an
+ * all-caps acronym keep their case).
  * Several: the plural label the same way.
  */
 export function countNoun(name: string, count: number, words: Words): string {
   const service = words.serviceName ? { displayName: words.serviceName } : undefined;
   const entry = words.streams?.find(stream => stream.name === name);
   if (count === 1 && entry) {
-    const singular = midSentenceKind(declaredSingular(entry, namePhrases(words)) ?? null, service, words.brands)?.replace(/^the\s+/i, "");
+    const singular = midSentenceKind(declaredSingular(entry, namePhrases(words)) ?? null, service, words.brands);
     if (singular) return singular;
   }
-  const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), service, words.brands) ?? name).replace(/^the\s+/i, "");
+  const plural = midSentenceKind(sourceRecordLabel(name, words.streams), service, words.brands) ?? name;
   return count === 1 ? singularNoun(plural) ?? "item" : plural;
 }
 
