@@ -8,7 +8,7 @@ interface DashboardPayload {
 
 interface DashboardClient {
   focus: () => Promise<unknown>;
-  navigate: (url: string) => Promise<unknown>;
+  navigate: (url: string) => Promise<{ url: string } | null>;
   url: string;
 }
 
