@@ -44,6 +44,25 @@ test("a plain value the manifest labels is plain; one it does not label is techn
   assert.equal(kind("current_node", "43ec1ea4-8b7e", {}), "technical");
 });
 
+test("a machine code-style value is technical however it is labelled", () => {
+  // (a) an ALL_CAPS_WITH_UNDERSCORES enum token (H-E-B: "Status code PAYMENT_RECEIPTED").
+  assert.equal(kind("status_code", "PAYMENT_RECEIPTED", { label: "Status code" }), "technical");
+  // (b) a single camelCase or PascalCase token with no spaces (YNAB: "Account type creditCard").
+  assert.equal(kind("account_type", "creditCard", { label: "Account type" }), "technical");
+  assert.equal(kind("payment_method", "CreditCard", { label: "Payment method" }), "technical");
+  // (c) a long hex or base64-like hash, 24+ chars with no spaces (a Steam icon hash).
+  assert.equal(kind("icon_image", "d4f8a2c1e6b9037a5c8d2e1f", { label: "Icon" }), "technical");
+  // (d) a field named rtime* or *_hash/ *Hash holding a number (Steam: "Rtime last played 0").
+  assert.equal(kind("rtime_last_played", 0, { label: "Rtime last played" }), "technical");
+  assert.equal(kind("icon_hash", 0, { label: "Icon hash" }), "technical");
+});
+
+test("normal words and places stay in the body", () => {
+  assert.equal(kind("status", "Delivered", { label: "Status" }), "plain");
+  assert.equal(kind("payment_method", "Credit card", { label: "Payment method" }), "plain");
+  assert.equal(kind("city", "Austin, TX", { label: "City" }), "plain");
+});
+
 test("a list of plain values is read as it is; a list holding objects is technical", () => {
   assert.equal(kind("labels", ["bug", "ui"]), "technical", "unlabelled leftover on a page read elsewhere");
   assert.equal(kind("labels", ["bug", "ui"], { leftoverIsTechnical: false }), "plain");

@@ -56,6 +56,7 @@ export function fieldPlacement(field: {
   const { name, value, schema } = field;
   if (typeof value === "boolean") return "yes-no";
   if (typeof value === "object" && value !== null && !isPlainList(value)) return "technical";
+  if (looksLikeCodeValue(name, value)) return "technical";
   const format = declared(schema, "format");
   if (field.identifiers.has(name) || format === "uuid") return "technical";
   const media = declared(schema, "contentMediaType");
@@ -67,6 +68,24 @@ export function fieldPlacement(field: {
 /** A list of strings and numbers (labels, tags, names) reads as it is; a list holding objects does not. */
 function isPlainList(value: object): boolean {
   return Array.isArray(value) && value.every((item) => typeof item === "string" || typeof item === "number");
+}
+
+/**
+ * A value that reads as a machine code rather than a plain fact: an ALL_CAPS_WITH_UNDERSCORES enum
+ * token, a single camelCase/PascalCase token, a long hex or base64-like hash, or a number in a field
+ * named for a machine counter (`rtime*`) or a hash (`*_hash`, `*Hash`). Such values belong in the
+ * technical details, however the manifest labels them.
+ */
+export function looksLikeCodeValue(name: string, value: unknown): boolean {
+  if (typeof value === "number") return /(^|_)rtime/i.test(name) || /hash$/i.test(name);
+  if (typeof value !== "string") return false;
+  const text = value.trim();
+  if (!text || /\s/.test(text)) return false;
+  if (/^[A-Z0-9]+_[A-Z0-9]+(?:_[A-Z0-9]+)*$/.test(text)) return true; // PAYMENT_RECEIPTED
+  if (/^[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(text)) return true; // creditCard
+  if (/^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+$/.test(text)) return true; // CreditCard
+  if (text.length >= 24 && /^[0-9a-f]+$/i.test(text)) return true; // a hex hash
+  return text.length >= 24 && /^[A-Za-z0-9+/]+={0,2}$/.test(text); // a base64-like hash
 }
 
 export const yesNo = (value: boolean): string => (value ? "Yes" : "No");
