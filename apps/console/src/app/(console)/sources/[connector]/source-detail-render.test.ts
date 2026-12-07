@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
 import * as navigation from "next/navigation";
@@ -219,6 +220,66 @@ test("connected sources show What is here only when there is a record detail or 
     assert.ok(headings(upload).includes("What is here"));
     assert.ok(upload.querySelector('a[href="/connect/manual-upload/fixture"]'));
   }
+});
+
+test("an interrupted WhatsApp chat export ends with one upload action in the notice", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const manifest = JSON.parse(readFileSync(new URL(
+    "../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/whatsapp/manifest.json",
+    import.meta.url
+  ), "utf8")) as typeof base.manifest & { connector_id: string; connector_key: string; display_name: string };
+  assert.equal(manifest.setup?.modality, "manual_or_upload");
+  const connectionId = "cin_whatsapp_export";
+  const uploadHref = `/connect/manual-upload/${manifest.connector_key}?connection_id=${connectionId}`;
+  const source = {
+    ...base.source,
+    acquisition_coverage: null,
+    connector_id: manifest.connector_id,
+    connector_display_name: manifest.display_name,
+    display_name: manifest.display_name,
+    source_kind: "manual" as const,
+    last_successful_run: null,
+    last_run: {
+      ...base.source.last_run!,
+      status: "abandoned" as const,
+      terminal_reason: "controller_terminated_before_run_finished",
+      failure_reason: null,
+      trigger_kind: "manual",
+    },
+  };
+  const model = {
+    ...base, connectionId, connectorId: manifest.connector_key,
+    connectorInstanceId: connectionId, manifest, manualUploadHref: uploadHref,
+    schedule: null, source,
+  };
+  const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
+    model, now: NOW.toISOString(), updateDemo: null,
+  }))).window.document;
+  const sentence = doc.querySelector('[data-testid="source-state-sentence"]');
+  assert.equal(sentence?.textContent?.trim(), "DataConnect closed while this export was being copied. What it copied is kept.");
+  const actions = [...doc.querySelectorAll('[data-testid="source-actions"] a, [data-testid="source-actions"] button')];
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0]?.textContent?.trim(), "Add the export again to finish");
+  assert.equal(actions[0]?.getAttribute("href"), uploadHref);
+  assert.equal(doc.querySelectorAll(`a[href="${uploadHref}"]`).length, 1);
+  assert.equal(doc.body.textContent?.split("Add the export again to finish").length, 2);
+});
+
+test("a source that is not a file export keeps the old words after the same abandoned run", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  assert.notEqual(base.source.source_kind, "manual");
+  const source = {
+    ...base.source,
+    last_run: { ...base.source.last_run!, status: "abandoned" as const, terminal_reason: "controller_terminated_before_run_finished", failure_reason: null, trigger_kind: "manual" },
+  };
+  const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
+    model: { ...base, source }, now: NOW.toISOString(), updateDemo: null,
+  }))).window.document;
+  const sentence = doc.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "";
+  assert.match(sentence, /^DataConnect closed while this sync was running\./);
+  assert.doesNotMatch(doc.body.textContent ?? "", /Add the export again to finish|this export was being copied/);
 });
 
 test("technical page keeps the two acknowledgement journeys and original evidence", async () => {
@@ -1026,4 +1087,19 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
   const { connectionRecentRunsForTest } = await import("./source-page.tsx");
   const runs = connectionRecentRunsForTest(model.source);
   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
+});
+
+test("the source set-aside copy uses the display name from the heading", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  model.connectorId = "usaa";
+  model.source.connector_id = "usaa";
+  model.source.display_name = "USAA";
+  model.source.connector_display_name = "USAA";
+  model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
+  for (const [count, noun, pronoun] of [[1, "transaction", "it"], [2, "transactions", "them"]] as const) {
+    model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
+    const document = (await sourcePage(model)).window.document;
+    assert.match(document.querySelector("h1")?.textContent ?? "", /^USAA/);
+    assert.equal(document.querySelector('[data-testid="set-aside-items"]')?.textContent, `${count} USAA ${noun} could not be copied after several tries, so DataConnect set ${pronoun} aside. The rest keeps syncing.`);
+  }
 });
