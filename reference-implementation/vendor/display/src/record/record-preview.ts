@@ -488,9 +488,14 @@ const NAMED_MAILBOX = /^([^<>@]+)\s*<[^<>@\s]+@[^<>@\s]+>$/u;
 const ADDRESS_MARK = /[@<>]/u;
 // Controls and invisible format marks (bidi overrides, zero-width, BOM) can disguise a name.
 const HIDDEN_MARK = /[\p{Cc}\p{Cf}]/u;
+// An id split by spaces ("550e8400 e29b 41d4 a716") is hex groups with a digit, not a name.
+const ID_PART_RE = /^[0-9a-f]+$/iu;
 
 function isNotADisplayName(name: string): boolean {
-  return ADDRESS_MARK.test(name) || HIDDEN_MARK.test(name);
+  if (ADDRESS_MARK.test(name) || HIDDEN_MARK.test(name)) return true;
+  if (!/\p{L}/u.test(name)) return true;
+  const parts = name.split(/\s+/u);
+  return parts.length > 1 && parts.every((part) => ID_PART_RE.test(part) && /\d/.test(part));
 }
 
 function actorDisplayName(value: unknown): string | undefined {
