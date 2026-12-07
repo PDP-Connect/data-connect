@@ -27,6 +27,8 @@ export interface AppAccess {
   clientIds: string[];
   presentationIdentity?: string;
   returnsToThisComputer?: boolean;
+  /** This group is a list of local sign-ins, not a verified identity or a unit of revocation. */
+  localSignIns?: boolean;
   expiresAt: string | null;
   grantIds: string[];
   hrefId: string;
@@ -302,16 +304,22 @@ export function pendingApprovalAppName(clientName: string | null | undefined, fa
 /**
  * The key of the row a registration belongs to. One function decides it for every list of apps.
  * - Verified: the identity document, its https client id. Two documents at one address are two apps.
- * - Unverified with a name and a return host elsewhere: the name together with that host, so a number of
- *   registrations of one app are one row. The same name with another host is a different row, never merged.
- * - Anything else, including no return host or a return to this computer: the registration's own client id.
+ * - Unverified with a name whose every redirect is a web address on one host elsewhere: the name together with that
+ *   host, so a number of registrations of one app are one row. The same name with another host is a different row, never merged.
+ * - Unverified named loopback web returns: name plus registered callback path, ignoring the ephemeral port.
+ * - Anything else: the registration's own client id.
  */
 function appRowKey(
-  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "returns_to_this_computer" | "return_host">,
+  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "returns_to_this_computer" | "return_host" | "return_host_from" | "loopback_return_path">,
   verified: boolean,
   name: string
 ): string {
-  if (!verified && name && !registration.returns_to_this_computer && registration.return_host) {
+  if (!verified && name && registration.returns_to_this_computer && registration.loopback_return_path) {
+    return JSON.stringify(["local-sign-ins", name, registration.loopback_return_path]);
+  }
+  // Only redirects that all name one web host are evidence of where the sign-in goes. Mixed or ambiguous registrations
+  // (loopback beside public, several hosts, a custom scheme) are never merged: each is its own row.
+  if (!verified && name && !registration.returns_to_this_computer && registration.return_host && registration.return_host_from === "web_redirect") {
     return JSON.stringify(["unverified", name, canonicalHost(registration.return_host)]);
   }
   return JSON.stringify(["registration", registration.client_id]);
@@ -376,6 +384,7 @@ export function groupGrantAccessByApp(
         verifiedHost,
         ...(presentationIdentity ? { presentationIdentity } : {}),
         returnsToThisComputer: registration.returns_to_this_computer === true,
+        localSignIns: !origin && Boolean(name && registration.returns_to_this_computer && registration.loopback_return_path),
         sources: [],
         sourceAccess: [],
         since: null,
@@ -552,15 +561,14 @@ export function groupGrantAccessByApp(
     // `isSharedReturnHost`), not a loopback, private or unreadable address. The name and the verified app matching is
     // not enough without both.
     const vouchedFor =
+      !app.returnsToThisComputer &&
       app.returnsToRegisteredWebAddress === true &&
       !isSharedReturnHost(app.place) &&
       sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
     app.returnsToVerifiedOrigin = !app.verified && vouchedFor;
-    // Returning to this computer is no exemption on its own: any program here can be at that address, so it
-    // vouches for nothing (see `vouchedFor` above). A localhost-returning app is left unwarned only when no
-    // verified app of its name exists to pass for, which `sameName` already decides; with one present, the
-    // warning stays.
-    app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !vouchedFor;
+    // Only the qualified local sign-in group (every redirect loopback, one path) is exempt from the internet-host warning.
+    // It stays unconfirmed. A registration that mixes loopback and web callbacks keeps the warning.
+    app.sharesName = !app.verified && !app.localSignIns && named.has(key) && sameName.length > 0 && !vouchedFor;
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));
