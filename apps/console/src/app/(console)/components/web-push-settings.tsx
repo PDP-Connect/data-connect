@@ -879,6 +879,9 @@ export function WebPushSettings({
 
   if (plain || practice) {
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
+    const onAtEarlierAddress = !practice && on && receivingDevices.some(
+      (row) => row.endpoint === endpoint && earlierAddress(row.web_origin, currentOrigin),
+    );
     const otherDevices = practice === "devices" ? [3, 4].map((days) => ({
       endpoint: `practice-browser-${days}`,
       device_label: "DataConnect browser",
@@ -899,8 +902,11 @@ export function WebPushSettings({
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
-        <p>On for this browser.</p>
-        <div className="flex gap-2"><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
+        <div>
+          <p>On for this browser.</p>
+          {onAtEarlierAddress ? <p>Turned on at an earlier address</p> : null}
+        </div>
+        <div className="flex flex-wrap gap-2">{onAtEarlierAddress ? enableAtCurrentAddress : null}<Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
         <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
