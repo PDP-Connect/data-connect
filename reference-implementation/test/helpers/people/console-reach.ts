@@ -183,6 +183,15 @@ function fileOf(key: string, files: Map<string, string>): string {
 	throw new Error(`no file for ${key}`);
 }
 
+/** The file an inventory key lives in, and the function it names (`null` for a page or a route handler). */
+export function consoleEntry(key: string): { file: string; names: string[] | null } {
+	const file = fileOf(key, appFiles());
+	const name = key.startsWith("console action ") ? key.split("#")[1] : undefined;
+	return { file, names: name ? [name] : null };
+}
+
+export const CONSOLE_ALIAS_ROOT = join(CONSOLE, "src");
+
 /** Reach of every console page, route handler and server action in the inventory. */
 export function consoleReach(): Map<string, Reach> {
 	const files = appFiles();
@@ -217,6 +226,15 @@ export interface SeamObservation {
 }
 
 /**
+ * Whether the console hands B a bearer that reads A's records. That alone is
+ * the leak: whether B's bearer is the same string as A's does not matter, a
+ * separate bearer that reads both people's records gives B the same reach.
+ */
+export function seamLeaks(seam: Pick<SeamObservation, "bearerReadsA">): boolean {
+	return seam.bearerReadsA;
+}
+
+/**
  * A's console request mints the owner bearer first; then B's console request
  * asks for one. Whatever B is handed is then used against both people's records.
  */
@@ -224,7 +242,6 @@ export async function driveConsoleSeam(
 	world: PeopleWorld,
 ): Promise<SeamObservation> {
 	const harness = await startConsoleHarness(world);
-	harness.ownerToken.clearOwnerToken();
 	const bearerA = await harness.asRequest("A", () =>
 		harness.ownerToken.getOwnerToken(),
 	);

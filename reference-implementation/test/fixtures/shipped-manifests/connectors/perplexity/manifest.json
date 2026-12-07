@@ -9,7 +9,7 @@
 	},
 	"connector_key": "perplexity",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/perplexity",
-	"version": "0.1.10",
+	"version": "0.1.18",
 	"display_name": "Perplexity (Browser Sign-In)",
 	"brand": {
 		"icon": "icon.svg",
@@ -85,6 +85,7 @@
 						"description": "The display model that answered, as the library shows it."
 					},
 					"create_time": {
+						"x_pdpp_role": "event-time",
 						"type": ["string", "null"],
 						"format": "date-time",
 						"description": "When the thread was created, taken from its first entry's creation time while the thread's entries are being read. Null on a conversations-only run or when the thread has no readable entry, because the list endpoint carries no creation time."

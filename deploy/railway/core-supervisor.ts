@@ -4,7 +4,7 @@
 
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import process from "node:process";
 
@@ -22,6 +22,7 @@ const SCREEN_RE = /^\d+x\d+x(?:8|16|24|32)$/u;
 const REFERENCE_READY_POLL_MS = 100;
 const DEFAULT_REFERENCE_READY_FILE = "/tmp/pdpp-reference-ready";
 const DEFAULT_REFERENCE_START_FILE = "/tmp/pdpp-reference-start";
+const DEFAULT_REFERENCE_PREPARING_FILE = "/tmp/pdpp-reference-preparing";
 
 function configuredDisplay(): string {
   const display = process.env.PDPP_XVFB_DISPLAY?.trim() || DEFAULT_XVFB_DISPLAY;
@@ -126,6 +127,11 @@ function referenceReadyFile(): string {
   return process.env.PDPP_REFERENCE_READY_FILE?.trim() || DEFAULT_REFERENCE_READY_FILE;
 }
 
+/** Where the server leaves its "preparing your records" note while it builds a large store before it listens. */
+function referencePreparingFile(): string {
+  return process.env.PDPP_REFERENCE_PREPARING_FILE?.trim() || DEFAULT_REFERENCE_PREPARING_FILE;
+}
+
 function referenceStartFile(): string {
   return process.env.PDPP_REFERENCE_START_FILE?.trim() || DEFAULT_REFERENCE_START_FILE;
 }
@@ -139,8 +145,29 @@ function referenceStartFile(): string {
  */
 function recordReferenceStartAttempt(startFile: string): string {
   const attempt = randomUUID();
-  writeFileSync(startFile, `${JSON.stringify({ attempt, started_at: new Date().toISOString() })}\n`, { mode: 0o600 });
+  const record = { attempt, started_at: new Date().toISOString(), startup_deadline_seconds: referenceStartupDeadlineSeconds() };
+  writeFileSync(startFile, `${JSON.stringify(record)}\n`, { mode: 0o600 });
   return attempt;
+}
+
+/**
+ * How long this start may take before the console stops calling it "starting". A SQLite store of more than 200,000
+ * records builds its record lookups once before the server listens (about 45 s for 8 million records, in a file of about
+ * 2.6 GiB), so the allowance grows with the database file: 120 s plus 120 s per GiB, at most 30 minutes more.
+ * PostgreSQL has no such build and no database file here, so it keeps the 120 s base.
+ */
+export function referenceStartupDeadlineSeconds(env: NodeJS.ProcessEnv = process.env): number {
+  const base = 120;
+  const dbPath = env.PDPP_DB_PATH?.trim();
+  let bytes = 0;
+  if (dbPath && dbPath !== ":memory:") {
+    try {
+      bytes = statSync(dbPath).size;
+    } catch {
+      bytes = 0;
+    }
+  }
+  return base + Math.min(30 * 60, Math.floor((bytes / 1024 ** 3) * 120));
 }
 
 function clearReferenceReadyFile(file: string): void {
@@ -222,6 +249,7 @@ async function main(): Promise<void> {
     RS_PORT: "7663",
     PDPP_AS_URL: "http://127.0.0.1:7662",
     PDPP_RS_URL: "http://127.0.0.1:7663",
+    PDPP_REFERENCE_PREPARING_FILE: referencePreparingFile(),
     PDPP_REFERENCE_READY_FILE: readyFile,
   };
 
@@ -232,6 +260,7 @@ async function main(): Promise<void> {
     PORT: process.env.PORT || "3000",
     PDPP_AS_URL: "http://127.0.0.1:7662",
     PDPP_RS_URL: "http://127.0.0.1:7663",
+    PDPP_REFERENCE_PREPARING_FILE: referencePreparingFile(),
     PDPP_REFERENCE_READY_FILE: readyFile,
     PDPP_REFERENCE_START_FILE: startFile,
   };

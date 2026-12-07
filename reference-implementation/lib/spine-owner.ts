@@ -6,7 +6,7 @@
  * attributed to the sole install person only while the install has no
  * history of another person, including people who were removed.
  */
-export function spineOwnerPredicate(binding: string, eventTable: "spine_events" | "event" | "terminal" = "spine_events"): string {
+export function spineOwnerPredicate(binding: string, eventTable: "spine_events" | "event" | "terminal" | "e" = "spine_events"): string {
   return `EXISTS (
     SELECT 1 FROM people viewer
      WHERE viewer.subject_id = ${binding}

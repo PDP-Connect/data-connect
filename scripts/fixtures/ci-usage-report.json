@@ -1,0 +1,92 @@
+{
+  "runs": [
+    {
+      "id": 81,
+      "name": "reference-implementation",
+      "workflow_id": 11,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "abc123",
+      "head_branch": "feature/ci-cost",
+      "run_number": 9,
+      "run_attempt": 2,
+      "pull_requests": [{ "number": 1127, "head": { "sha": "abc123" } }]
+    },
+    {
+      "id": 82,
+      "name": "reference-implementation-postgres",
+      "workflow_id": 12,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "abc123",
+      "head_branch": "feature/ci-cost",
+      "run_number": 4,
+      "run_attempt": 1,
+      "pull_requests": [{ "number": 1127, "head": { "sha": "abc123" } }]
+    },
+    {
+      "id": 83,
+      "name": "reference-implementation",
+      "workflow_id": 11,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "merge456",
+      "head_branch": "integration",
+      "run_number": 10,
+      "run_attempt": 1,
+      "pull_requests": []
+    }
+  ],
+  "jobsByRun": {
+    "81": [
+      { "attempt": 1, "jobs": [{
+        "name": "test reference implementation shard 0",
+        "labels": ["ubuntu-24.04"],
+        "started_at": "2026-12-04T10:00:00Z",
+        "completed_at": "2026-12-04T10:02:01Z",
+        "steps": [
+          { "number": 1, "name": "Checkout", "started_at": "2026-12-04T10:00:00Z", "completed_at": "2026-12-04T10:00:06Z", "conclusion": "success" },
+          { "number": 2, "name": "Install reference dependencies", "started_at": "2026-12-04T10:00:06Z", "completed_at": "2026-12-04T10:00:26Z", "conclusion": "success" },
+          { "number": 3, "name": "Test reference implementation", "started_at": "2026-12-04T10:00:26Z", "completed_at": "2026-12-04T10:02:01Z", "conclusion": "success" }
+        ]
+      }] },
+      { "attempt": 2, "jobs": [{
+        "name": "test reference implementation shard 0",
+        "labels": ["ubuntu-24.04"],
+        "started_at": "2026-12-04T10:03:00Z",
+        "completed_at": "2026-12-04T10:04:01Z",
+        "steps": [
+          { "number": 1, "name": "Checkout", "started_at": "2026-12-04T10:03:00Z", "completed_at": "2026-12-04T10:03:05Z", "conclusion": "success" },
+          { "number": 2, "name": "Test reference implementation", "started_at": "2026-12-04T10:03:05Z", "completed_at": "2026-12-04T10:04:01Z", "conclusion": "success" }
+        ]
+      }] }
+    ],
+    "82": [
+      { "attempt": 1, "jobs": [{
+        "name": "test reference implementation (postgres) shard 1",
+        "labels": ["ubuntu-24.04"],
+        "started_at": "2026-12-04T11:00:00Z",
+        "completed_at": "2026-12-04T11:03:30Z",
+        "steps": [
+          { "number": 1, "name": "Install PostgreSQL server tools and pgvector", "started_at": "2026-12-04T11:00:00Z", "completed_at": "2026-12-04T11:00:30Z", "conclusion": "success" },
+          { "number": 2, "name": "Test reference implementation (postgres)", "started_at": "2026-12-04T11:00:30Z", "completed_at": "2026-12-04T11:03:30Z", "conclusion": "success" }
+        ]
+      }] }
+    ],
+    "83": [
+      { "attempt": 1, "jobs": [{
+        "name": "test reference implementation shard 0",
+        "labels": ["ubuntu-24.04"],
+        "started_at": "2026-12-04T12:00:00Z",
+        "completed_at": "2026-12-04T12:01:30Z",
+        "steps": [
+          { "number": 1, "name": "Build workspace packages", "started_at": "2026-12-04T12:00:00Z", "completed_at": "2026-12-04T12:00:30Z", "conclusion": "success" },
+          { "number": 2, "name": "Test reference implementation", "started_at": "2026-12-04T12:00:30Z", "completed_at": "2026-12-04T12:01:30Z", "conclusion": "success" }
+        ]
+      }] }
+    ]
+  }
+}

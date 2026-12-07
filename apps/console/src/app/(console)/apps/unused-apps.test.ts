@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { AppAccess as Registration } from "../lib/ref-client.ts";
+import { groupGrantAccessByApp } from "./app-access.ts";
 import { buildAppPractice } from "./app-practice.ts";
 import { removeUnusedApps, unusedApps } from "./unused-apps.ts";
 
@@ -46,4 +48,26 @@ test("newly allowed and unknown-age apps never enter bulk removal", () => {
     { ...base, since: "2026-09-01T00:00:00Z", lastRead: null },
   ];
   assert.deepEqual(unusedApps(apps, now), [apps[2]]);
+});
+
+test("removing a joined app removes every registration in it and never a same-name app that returns elsewhere", async () => {
+  const [template] = buildAppPractice("one").registrations as [Registration];
+  const make = (client_id: string, domain_control_verified: boolean): Registration => ({
+    ...template, client_id, client_name: "ChatGPT", return_host: "chatgpt.com", domain_control_verified,
+    sources: template.sources.map((row) => ({ ...row, grant_ids: [`grant-${client_id}`], active_grant_ids: [`grant-${client_id}`] })),
+  });
+  const apps = groupGrantAccessByApp([
+    make("cli_a", false),
+    { ...make("cli_lookalike", false), return_host: "lookalike.example" },
+    make("cli_b", false),
+  ]);
+  const verified = apps.filter((app) => app.clientIds.includes("cli_a"));
+  assert.equal(verified.length, 1);
+  let input: { client_ids: string[] } | undefined;
+  await removeUnusedApps(verified, async (value) => {
+    input = value;
+    return { ok: true, message: null };
+  });
+  assert.deepEqual(input?.client_ids.sort(), ["cli_a", "cli_b"]);
+  assert.equal(apps.find((app) => app.clientIds.includes("cli_lookalike"))?.clientIds.includes("cli_a"), false);
 });

@@ -1,0 +1,60 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+// The only words a person reads for a way to reach this computer, keyed by the way's id. Nothing the
+// dependency wrote about a way (its label, its needs, its description) reaches the page; those stay
+// in Technical details.
+
+/** `{assistant}` in a line is the assistant the person is connecting, or "your assistant". */
+export type WayText = {
+  /** The row's name in the list. */
+  title: string;
+  /** The row's one line under its name. */
+  line: string;
+  /** The way's name inside a sentence, for example "Couldn't reach Tailscale". */
+  service: string;
+  /** Who may read what passes through, as the subject of a sentence. Defaults to `service`. */
+  reader?: string;
+};
+
+/**
+ * In the order the list shows them. The first three are the ones offered up front, always in this order.
+ * A way the dependency declares that has no entry here is not listed; choose-way.test.ts fails until it has one.
+ */
+export const WAY_TEXT: Readonly<Record<string, WayText>> = {
+  "localhost-run": {
+    title: "Temporary address",
+    line: "Free. No account. The address changes when DataConnect restarts, and you then add it to {assistant} again.",
+    service: "Temporary address",
+    reader: "The service that provides the temporary address",
+  },
+  "tailscale-funnel": { title: "Tailscale · public address", line: "Free account. Keeps the same address.", service: "Tailscale" },
+  "own-address": { title: "Your own address", line: "Needs a web address you already use.", service: "Your own address" },
+  "cloudflare-named": { title: "Cloudflare", line: "Needs a domain you own.", service: "Cloudflare" },
+  "ngrok-https-edge": { title: "ngrok", line: "Free. Needs an ngrok account.", service: "ngrok" },
+  "tunnl-gg": { title: "Temporary hosted address", line: "Free. Needs a tunnl.gg account.", service: "tunnl.gg" },
+  "tailscale-private": {
+    title: "Tailscale · my devices only",
+    line: "Free. Needs the Tailscale app on your phone and computer.",
+    service: "Tailscale",
+  },
+  lan: { title: "Same Wi-Fi only", line: "Free. Your phone and computer need the same Wi-Fi.", service: "Your Wi-Fi" },
+  "ngrok-tls-passthrough": {
+    title: "ngrok encrypted web address",
+    line: "Needs an ngrok account. Check your plan for cost. The connection stays encrypted until it reaches this computer.",
+    service: "ngrok",
+  },
+  "ngrok-tcp-passthrough": {
+    title: "ngrok network address",
+    line: "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.",
+    service: "ngrok",
+  },
+};
+
+/** The way's name inside a sentence. A way with no text of ours is "the service", never the dependency's own label. */
+export const serviceName = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "the service";
+/** The way's name in the list, or null when this console has no words for it. */
+export const wayTitle = (providerId: string): string | null => WAY_TEXT[providerId]?.title ?? null;
+/** The way's name where a capital starts it (a heading, the start of a sentence). A way with no text of ours is "The service". */
+export const serviceHeading = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "The service";
+/** Who may read what passes through, as the subject of a sentence. */
+export const readerName = (providerId: string): string => WAY_TEXT[providerId]?.reader ?? serviceHeading(providerId);

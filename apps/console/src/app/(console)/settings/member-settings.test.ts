@@ -14,7 +14,7 @@ Object.assign(globalThis, { React })
 // the admin sees. The real pages render with the data loaders and the heavy
 // widgets replaced; the pins are which rows and sentences each person gets.
 let admin = true
-let several = true
+const several = true
 mock.module("server-only", { namedExports: {} })
 mock.module("next/navigation", {
   namedExports: {

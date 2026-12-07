@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mountOwnerReachability } from '../server/routes/owner-reachability.ts';
 import { mountOwnerRemoteAccess } from '../server/routes/owner-remote-access.ts';
 import type { ReachabilityService } from '../server/reachability/service.ts';
 
@@ -42,4 +43,21 @@ test('legacy facade represents confirmed Off only, never an unknown provider', (
   assert.equal((captured.value as { data: { posture: string } }).data.posture, 'off');
   active = true; handler({}, response);
   assert.equal(captured.status, 409);
+});
+
+test('a route family left without one of its guards refuses to mount, so no route is open by omission', () => {
+  const guard = () => {};
+  const mounted: string[] = [];
+  const app = { get: (path: string) => mounted.push(path), post: (path: string) => mounted.push(path) };
+  const reachability = { service: null, requireToken: guard, requireOwner: guard, requireAdmin: guard, requireAdminBearer: guard };
+  const remoteAccess = { service: null, requireToken: guard, requireOwner: guard, requireAdminBearer: guard, requireCsrf: guard };
+  for (const missing of ['requireToken', 'requireOwner', 'requireAdmin', 'requireAdminBearer']) {
+    const rest = Object.fromEntries(Object.entries(reachability).filter(([key]) => key !== missing));
+    assert.throws(() => mountOwnerReachability(app, rest as never), new RegExp(`need ${missing} before`), `reachability without ${missing}`);
+  }
+  for (const missing of ['requireToken', 'requireOwner', 'requireAdminBearer', 'requireCsrf']) {
+    const rest = Object.fromEntries(Object.entries(remoteAccess).filter(([key]) => key !== missing));
+    assert.throws(() => mountOwnerRemoteAccess(app, rest as never), new RegExp(`need ${missing} before`), `remote access without ${missing}`);
+  }
+  assert.deepEqual(mounted, [], 'nothing was mounted by a refused call');
 });

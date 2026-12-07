@@ -27,7 +27,7 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { expect: "Nothing needs you", path: "/" },
+      { expect: "1 data source", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
@@ -60,6 +60,7 @@ export const pageScenes = [
           { in: "Apps that can read your data", text: "Checking app access…" },
         ],
         captureFault: "loading-after-eight-seconds",
+        delayRead: "^/_ref/(?:approvals|connectors)(?:\\?|$)",
         expect: "Checking today’s overview…",
         heading: "Today",
         name: "home-heading-first",

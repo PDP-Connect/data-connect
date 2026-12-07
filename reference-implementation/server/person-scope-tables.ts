@@ -20,6 +20,7 @@
  * - BY_OTHER_KEY: the table reaches a person through another table's key.
  * - NEEDS_OWNER_PATH: holds or summarises a person's data, but has no way to say whose.
  *   Each must get an owner path before a second person can use the install.
+ * - RETIRED: no longer read or written; kept in the schema for one release, then dropped.
  * - INSTALL_WIDE: about the install, not about a person.
  */
 
@@ -45,6 +46,7 @@ export const BY_OWNER_COLUMN: Readonly<Record<string, string>> = {
   manual_upload_artifacts: "owner_subject_id",
   oauth_refresh_tokens: "subject_id",
   owner_device_auth: "subject_id",
+  owner_device_code_guesses: "owner_subject_id",
   owner_sessions: "subject_id",
   owner_show_on_today_preferences: "owner_subject_id",
   pairwise_as_instance_authority: "subject_id",
@@ -130,19 +132,26 @@ export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
     "query_digest digests the authority key (the actor and the connections searched) with the query (operations/rs-search-semantic)",
 };
 
-export const NEEDS_OWNER_PATH: Readonly<Record<string, string>> = {
-  dataset_summary_projection:
-    "SQLite only: one summary of every record on the install, keyed by projection_key; the owner's dataset page reads it (dataset-summary-read-model.ts)",
+export const NEEDS_OWNER_PATH: Readonly<Record<string, string>> = {};
+
+/**
+ * Tables that held install-wide totals with no way to say whose they were. Nothing reads or writes
+ * them (test/people-retired-summary-tables.test.ts); they stay in the schema for one release so an
+ * older build can still run against the same database, and a migration then drops them.
+ */
+export const RETIRED: Readonly<Record<string, string>> = {
+  dataset_summary_projection: "SQLite only: one summary of every record on the install; a person's summary now comes from their own records",
   dataset_summary_stream_projection:
     "SQLite only: record counts and byte totals per connector_id and stream, summed over every connection of that connector, whoever owns it",
   retained_size_global:
-    "storage totals for the whole install; the owner's dataset page serves it as the owner's own summary (routes/ref-dataset.ts buildRetainedSizeProjection); a person's total must come from retained_size_connection",
+    "storage totals for the whole install; a person's total now comes from the sum of retained_size_connection over their connections",
 };
 
 export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   accepted_source_declaration_revisions: "accepted source declarations per source, not per person",
   as_issuance_cohort: "token issuance cutover state",
   as_issuance_cutover: "token issuance cutover state",
+  client_domain_verifications: "verified web domains of registered apps",
   connector_accepted_declarations: "connector catalog",
   connector_activation_source_identity_evidence: "connector manifest activation history, per connector type",
   connector_activations: "connector manifest activations, per connector type",

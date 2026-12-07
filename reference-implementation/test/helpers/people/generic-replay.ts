@@ -29,10 +29,28 @@ import {
 	createRequestManualUploadArtifactStore,
 	createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { createPeopleStore } from "../../../server/stores/people-store.ts";
+import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
+import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
+import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
+import { reconcilePersonalRetainedSize, rebuildPersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
+import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
+import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
+import { readShippedManifests } from "../shipped-manifests.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
+import { type MarkReport, markPerson, scannedColumns } from "./marking.ts";
+import { changedTables, hashPersonRows } from "./row-fingerprint.ts";
+import {
+	type ColumnRoles,
+	collectIds,
+	findColumnRoles,
+	holds,
+	idsOnlyIn,
+	openPersonalDb,
+	readSchema,
+} from "./personal-data.ts";
 import { sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
 	B_PASSWORD,
@@ -52,7 +70,7 @@ export const CANNOT_DRIVE_CODES = {
 	capability_token:
 		"authority is a token only a live browser session or run mints; the world cannot start one",
 	protocol_credential:
-		"the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
+		"the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one",
 	needs_other_connector_kind:
 		"the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
 	needs_unclaimed_install:
@@ -78,9 +96,16 @@ export const CANNOT_DRIVE_CODES = {
 	control_sees_no_seed:
 		"A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data",
 	console_session_forward:
-		"a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed",
+		"a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow",
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
+
+/**
+ * `timeout`: a request did not finish in time, so what it would change is not
+ * known and the replay stops. `stopped`: the route was not sent because an
+ * earlier request timed out.
+ */
+export type UnobservedLeg = "anon" | "own" | "pages" | "rows" | "stopped" | "timeout" | "unknown";
 
 /**
  * The response headers whose value is part of a route's contract and can carry a person's
@@ -105,6 +130,34 @@ export function answerText(answer: { readonly headers: Headers; readonly text: s
 	return lines.length === 0 ? answer.text : `${answer.text}\n${lines.join("\n")}`;
 }
 
+/**
+ * A's things that B's answer holds. A needle B itself put in the request and the server echoed back is not
+ * A's answer: in the answer to a change, or in an error naming the id B asked for.
+ *
+ * The one exception to "a successful read of a needle is a leak" is the hosted device page: it repeats the
+ * code typed into it, so the needle that equals the `user_code` this same request submitted is B's own input.
+ * Every other needle on that page, including a different pending code, still counts.
+ */
+export function leakedNeedles(args: {
+	readonly answer: string;
+	readonly body?: unknown;
+	readonly key: string;
+	readonly method: string;
+	readonly needles: readonly string[];
+	readonly path: string;
+	readonly status: number | "error";
+}): string[] {
+	const mutating = args.method !== "GET";
+	const submittedCode =
+		args.key === "AS GET /device" ? new URL(args.path, "http://x").searchParams.get("user_code") : null;
+	return args.needles.filter(
+		(needle) =>
+			holds(args.answer, needle) &&
+			((!mutating && ok(args.status) && needle !== submittedCode) ||
+				!(args.path + JSON.stringify(args.body ?? "")).includes(needle)),
+	);
+}
+
 export interface Observation {
 	/** A's own answer to the same GET holds one of B's things. */
 	readonly ownSawB: readonly string[];
@@ -120,19 +173,33 @@ export interface Observation {
 	readonly differsFromUnknown?: boolean;
 	/** The status B got for the id that names nothing. */
 	readonly unknownStatus?: number;
+	/** True when A's pending request URI was in B's request body, not its path. */
+	readonly bodyKeyed?: boolean;
 	/** True when B's call changed what A's own reads return. */
 	readonly changedA: boolean;
+	/** Personal tables in which B's request added, removed or changed a row of A's (hash of A's rows before and after). */
+	readonly changedRows?: readonly string[];
 	/** The `error` string, or `error.code`, of B's answer. */
 	readonly errorCode?: string;
 	/** A's things that appear in B's answer (any status). */
 	readonly leaked: readonly string[];
-	/** B's and A's answers to the same GET, without fields that move, are not equal. */
-	readonly bodyDiffers?: boolean;
+	/** For a route in `EXACT_ANSWER`: what is wrong with the two answers, or null when each person sees exactly their own. */
+	readonly exactWrong?: string | null;
+	/** For a route in `EXACT_ANSWER` whose two expected answers are equal: why the route cannot tell the people apart. */
+	readonly exactVacuous?: string;
+	/** For a route in `EXACT_ANSWER` with unpinned paths: the paths its comparison leaves out. */
+	readonly exactUnpinned?: readonly string[];
 	/** B's answer has no body at all. */
 	readonly bodyEmpty?: boolean;
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
 	readonly ownSaw: readonly string[];
 	readonly ownStatus?: number;
+	/** The request carries parameters or a body but none of A's ids, so no unknown-id twin was made: its own outcome, never a silent pass. */
+	readonly controlMissing?: true;
+	/** Legs (A's own control, the anonymous control, the unknown-id twin, A's rows and pages) that threw; the others' evidence stands. */
+	readonly unobservedLegs?: readonly UnobservedLeg[];
+	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
+	readonly observed?: false;
 	readonly status: number | "error";
 }
 
@@ -144,12 +211,69 @@ export type Judgement =
 			status: number;
 	  }
 	| { kind: "leak"; detail: string }
-	| { kind: "green"; detail: string }
+	| {
+			kind: "green";
+			detail: string;
+			/**
+			 * A change or an action that carries no id of A's, answered 2xx with no change to A's rows:
+			 * what a route that ignores ids also gives, so the manifest entry must say why there is nothing to swap in.
+			 */
+			noTwin?: true;
+	  }
+	/** Clean in everything the replay compares; the listed paths are not compared, so the route is not fully proven. */
+	| { kind: "partial"; detail: string; unpinned: readonly string[] }
 	| { kind: "public_clean" }
 	| { kind: "undriven"; detail: string };
 
-/** Only a guard so a hung request fails the replay instead of hanging it. */
+/** A request that takes longer than this is aborted, and the replay stops. */
 const REQUEST_GUARD_MS = 8000;
+/** After an abort, how long to wait for the request to settle before giving up on it. */
+const SETTLE_MS = 5000;
+
+export type Guarded<T> =
+	| { readonly kind: "done"; readonly value: T }
+	| { readonly kind: "failed" }
+	/** `settled`: the request ended after the abort. `false`: it ignored the abort and may still be running. */
+	| { readonly kind: "timeout"; readonly settled: boolean };
+
+/**
+ * Runs one request with a time limit, and never leaves it running unseen. At
+ * the limit the request is aborted and this waits for it to settle (up to
+ * `settleMs`) before returning, so nothing that the caller reads next is read
+ * while the request is still in flight. A timeout says nothing of what the
+ * server did with the request: a write may already have been taken, and may
+ * land after the abort. The caller must treat the state it reads next as dirty.
+ */
+export async function guarded<T>(
+	run: (signal: AbortSignal) => Promise<T>,
+	guardMs: number,
+	settleMs: number = SETTLE_MS,
+): Promise<Guarded<T>> {
+	const controller = new AbortController();
+	const work = run(controller.signal).then(
+		(value): Guarded<T> => ({ kind: "done", value }),
+		(): Guarded<T> => ({ kind: "failed" }),
+	);
+	let limit: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<"timeout">((resolve) => {
+		limit = setTimeout(() => {
+			controller.abort();
+			resolve("timeout");
+		}, guardMs);
+	});
+	const first = await Promise.race([work, timeout]);
+	clearTimeout(limit);
+	if (first !== "timeout") return first;
+	let giveUp: ReturnType<typeof setTimeout> | undefined;
+	const settled = await Promise.race([
+		work.then(() => true),
+		new Promise<false>((resolve) => {
+			giveUp = setTimeout(() => resolve(false), settleMs);
+		}),
+	]);
+	clearTimeout(giveUp);
+	return { kind: "timeout", settled };
+}
 
 /** Session-ending routes run last so they do not log B out of the rest. */
 /** What B's password becomes when B changes it, near the end of the run. */
@@ -161,15 +285,506 @@ const SESSION_ENDING =
 const COLLECTOR_CREDENTIAL_ROUTE =
 	/^\/_ref\/device-exporters\/:deviceId\/(heartbeat|ingest-batches|self-revoke|source-instances\/)/;
 
-/** Routes that answer with counts. A and B hold different amounts, so equal answers mean one scope. */
-export const COUNT_ORACLE = new Set([
-	"AS GET /_ref/dataset/summary",
-	"AS GET /_ref/dataset/summary/streams",
-	"AS GET /_ref/dataset/top",
-	"AS GET /_ref/dataset/size",
-	"AS GET /_ref/grant-packages/count",
-	"AS GET /_ref/explore/records/buckets",
-]);
+/**
+ * Routes whose answer holds the caller's own settings, inventory, revision or counts. Two different bodies prove
+ * little: an install-wide count or revision attributed to the wrong person differs from A's answer too, and an
+ * answer read back from the route under test only restates what the route says. Each entry therefore names
+ *
+ *   - `expected`: what this person must be answered, derived from the seeded rows, the fixture or the server's own
+ *     registry (never from the route under test);
+ *   - `seen`: the answer with only the listed exact paths cut (`withoutPaths`): the time a projection was computed, and
+ *     links the install fixes. Everything else is compared, so a foreign row, object, time, size or extra field fails.
+ *     The seed gives the two people different times and sizes so those fields can be compared; a field the seed cannot
+ *     fix is named in `unpinned`, and the route is then partly verified (the manifest entry carries `partial`).
+ *
+ * The replay is green only when B's answer is exactly B's expected answer. When the two people's expected answers
+ * are equal the route cannot tell them apart, and the entry stays unproven.
+ */
+export interface ExactContext {
+	/** The person the answer is for. */
+	readonly person: Person;
+	/** The request as sent (path and query): a route that filters by the query is judged against that filter. */
+	readonly request: string;
+	readonly world: PeopleWorld;
+}
+
+export interface ExactSpec {
+	readonly expected: (context: ExactContext) => Promise<unknown>;
+	readonly seen: (body: unknown) => unknown;
+	/**
+	 * Paths of the answer that describe the person but that the seed does not fix, so they are not compared. A route
+	 * with any is partly verified: it is green for everything else, and the manifest entry says what is left out.
+	 */
+	readonly unpinned?: readonly string[];
+}
+
+/** A body with its object keys sorted and its lists in a fixed order: every list in these answers is a set of rows. */
+const sorted = (value: unknown): unknown =>
+	Array.isArray(value)
+		? value.map(sorted).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))
+		: typeof value === "object" && value !== null
+			? Object.fromEntries(
+					Object.entries(value)
+						.sort(([left], [right]) => left.localeCompare(right))
+						.map(([name, inner]) => [name, sorted(inner)]),
+				)
+			: value;
+
+export const same = (left: unknown, right: unknown) => JSON.stringify(sorted(left)) === JSON.stringify(sorted(right));
+
+/**
+ * The body without the values at the named paths. A path is object keys joined by dots, from the root; a list is
+ * transparent (`rows.computed_at` is `computed_at` in every row). Only the listed paths go: everything else,
+ * including a field nobody expects, stays in the comparison.
+ */
+export function withoutPaths(value: unknown, paths: readonly string[]): unknown {
+	const strip = (node: unknown, rest: readonly (readonly string[])[]): unknown => {
+		if (Array.isArray(node)) return node.map((entry) => strip(entry, rest));
+		if (typeof node !== "object" || node === null) return node;
+		return Object.fromEntries(
+			Object.entries(node).flatMap(([name, inner]) => {
+				const here = rest.filter((path) => path[0] === name);
+				if (here.some((path) => path.length === 1)) return [];
+				return [[name, strip(inner, here.map((path) => path.slice(1)))]];
+			}),
+		);
+	};
+	return strip(
+		value,
+		paths.map((path) => path.split(".")),
+	);
+}
+
+const ownConnections = "SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?";
+const jsonBytes = (column: string, orEmpty = false) =>
+	isPostgresStorageBackend()
+		? `octet_length(${orEmpty ? `COALESCE(${column}::text, '')` : `${column}::text`})`
+		: `LENGTH(CAST(${orEmpty ? `COALESCE(${column}, '')` : column} AS BLOB))`;
+const notDeleted = () => (isPostgresStorageBackend() ? "deleted = FALSE" : "deleted = 0");
+
+/** What one person's connection holds in one stream, read from the stored rows and the seed, never from a route. */
+export interface StreamHold {
+	blobBytes: number;
+	blobCount: number;
+	connectionId: string;
+	connectorId: string;
+	firstIngested: string | null;
+	firstRecordTime: string | null;
+	historyBytes: number;
+	historyCount: number;
+	lastEmitted: string | null;
+	lastIngested: string | null;
+	lastRecordTime: string | null;
+	recordBytes: number;
+	recordCount: number;
+	rejectionBytes: number;
+	rejectionCount: number;
+	stream: string;
+}
+
+const emptyHold = (connectorId: string, connectionId: string, stream: string): StreamHold => ({
+	blobBytes: 0,
+	blobCount: 0,
+	connectionId,
+	connectorId,
+	firstIngested: null,
+	firstRecordTime: null,
+	historyBytes: 0,
+	historyCount: 0,
+	lastEmitted: null,
+	lastIngested: null,
+	lastRecordTime: null,
+	recordBytes: 0,
+	recordCount: 0,
+	rejectionBytes: 0,
+	rejectionCount: 0,
+	stream,
+});
+
+/** The stream's record-time field, from the shipped manifest (install-level: the same for everyone). */
+function consentTimeField(connectorId: string, stream: string): string | null {
+	const entry = readShippedManifests().find((candidate) => candidate.file === `${connectorId}.json`);
+	const streams = (entry?.manifest as { streams?: { consent_time_field?: string | null; name: string }[] } | undefined)?.streams;
+	return streams?.find((candidate) => candidate.name === stream)?.consent_time_field ?? null;
+}
+
+const earlier = (left: string | null, right: string | null) => (left === null || (right !== null && right < left) ? right : left);
+const later = (left: string | null, right: string | null) => (left === null || (right !== null && right > left) ? right : left);
+
+type CountRow = {
+	b: number | string;
+	connector_id: string;
+	connector_instance_id: string;
+	n: number | string;
+	stream: string;
+};
+
+/** Every stream a person holds anything in: records, history, blobs or rejected rows, with sizes, counts and times. */
+export async function ownHolds(subject: string): Promise<StreamHold[]> {
+	const holds = new Map<string, StreamHold>();
+	const hold = (connectorId: string, connectionId: string, stream: string) => {
+		const key = `${connectionId}\n${stream}`;
+		const found = holds.get(key) ?? emptyHold(connectorId, connectionId, stream);
+		holds.set(key, found);
+		return found;
+	};
+	const grouped = (sql: string) => sqlAll<CountRow>(sql, [subject]);
+	const group = "GROUP BY connector_instance_id, connector_id, stream";
+	for (const row of await grouped(
+		`SELECT connector_instance_id, connector_id, stream, COUNT(*) AS n, COALESCE(SUM(${jsonBytes("record_json")}), 0) AS b FROM records WHERE ${notDeleted()} AND connector_instance_id IN (${ownConnections}) ${group}`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.recordCount = Number(row.n);
+		found.recordBytes = Number(row.b);
+	}
+	for (const row of await grouped(
+		`SELECT connector_instance_id, connector_id, stream, COUNT(*) AS n, COALESCE(SUM(${jsonBytes("record_json", true)}), 0) AS b FROM record_changes WHERE connector_instance_id IN (${ownConnections}) ${group}`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.historyCount = Number(row.n);
+		found.historyBytes = Number(row.b);
+	}
+	for (const row of await grouped(
+		`SELECT bb.connector_instance_id AS connector_instance_id, bb.connector_id AS connector_id, bb.stream AS stream, COUNT(*) AS n, COALESCE(SUM(blobs.size_bytes), 0) AS b FROM blob_bindings bb JOIN blobs ON blobs.blob_id = bb.blob_id WHERE bb.connector_instance_id IN (${ownConnections}) GROUP BY bb.connector_instance_id, bb.connector_id, bb.stream`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.blobCount = Number(row.n);
+		found.blobBytes = Number(row.b);
+	}
+	for (const row of await grouped(
+		`SELECT connector_instance_id, connector_id, stream, COUNT(*) AS n, COALESCE(SUM(payload_bytes), 0) AS b FROM record_rejections WHERE connector_instance_id IN (${ownConnections}) ${group}`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.rejectionCount = Number(row.n);
+		found.rejectionBytes = Number(row.b);
+	}
+	// Times: when each row was taken in, and the time its stream's manifest field names inside the record.
+	for (const row of await sqlAll<{
+		connector_id: string;
+		connector_instance_id: string;
+		emitted_at: string;
+		record_json: unknown;
+		stream: string;
+	}>(
+		`SELECT connector_instance_id, connector_id, stream, emitted_at, record_json FROM records WHERE ${notDeleted()} AND connector_instance_id IN (${ownConnections})`,
+		[subject],
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.firstIngested = earlier(found.firstIngested, row.emitted_at);
+		found.lastIngested = later(found.lastIngested, row.emitted_at);
+		found.lastEmitted = later(found.lastEmitted, row.emitted_at);
+		const field = consentTimeField(row.connector_id, row.stream);
+		const data = typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json;
+		const time = field === null ? undefined : (data as Record<string, unknown> | null)?.[field];
+		if (typeof time === "string" && time !== "") {
+			found.firstRecordTime = earlier(found.firstRecordTime, time);
+			found.lastRecordTime = later(found.lastRecordTime, time);
+		}
+	}
+	return [...holds.values()].sort((left, right) =>
+		`${left.connectionId}\n${left.stream}`.localeCompare(`${right.connectionId}\n${right.stream}`),
+	);
+}
+
+const sum = (holds: readonly StreamHold[], pick: (hold: StreamHold) => number) =>
+	holds.reduce((total, one) => total + pick(one), 0);
+const totalBytes = (one: Pick<StreamHold, "blobBytes" | "historyBytes" | "recordBytes" | "rejectionBytes">) =>
+	one.recordBytes + one.historyBytes + one.blobBytes + one.rejectionBytes;
+const earliestOf = (holds: readonly StreamHold[], pick: (hold: StreamHold) => string | null) =>
+	holds.reduce<string | null>((found, one) => earlier(found, pick(one)), null);
+const latestOf = (holds: readonly StreamHold[], pick: (hold: StreamHold) => string | null) =>
+	holds.reduce<string | null>((found, one) => later(found, pick(one)), null);
+
+/** What a person's dataset projection says about itself when it is up to date: the same for everyone, so pinned too. */
+const PROJECTION_STATE = { last_error: null, rebuild_status: "idle", source_high_watermark: null, stale_since: null, state: "fresh" } as const;
+const METADATA_STATE = { last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" } as const;
+
+/** The size measures every dataset row carries, in the names the size and top routes use. */
+const measuresOf = (holds: readonly StreamHold[]) => ({
+	blob_bytes: sum(holds, (one) => one.blobBytes),
+	blob_count: sum(holds, (one) => one.blobCount),
+	current_record_json_bytes: sum(holds, (one) => one.recordBytes),
+	record_count: sum(holds, (one) => one.recordCount),
+	record_history_count: sum(holds, (one) => one.historyCount),
+	record_history_json_bytes: sum(holds, (one) => one.historyBytes),
+	record_rejection_count: sum(holds, (one) => one.rejectionCount),
+	record_rejection_payload_bytes: sum(holds, (one) => one.rejectionBytes),
+	total_retained_bytes: sum(holds, totalBytes),
+});
+
+/** A person's holds per connection, largest first and then by id: the order the top route ranks them in. */
+function perConnection(holds: readonly StreamHold[]) {
+	const byConnection = new Map<string, StreamHold[]>();
+	for (const one of holds) byConnection.set(one.connectionId, [...(byConnection.get(one.connectionId) ?? []), one]);
+	return [...byConnection]
+		.map(([connectionId, list]) => ({
+			connectionId,
+			connectorId: (list[0] as StreamHold).connectorId,
+			measures: measuresOf(list),
+		}))
+		.sort((left, right) => right.measures.total_retained_bytes - left.measures.total_retained_bytes || left.connectionId.localeCompare(right.connectionId));
+}
+
+const queryOf = (request: string) => new URL(request, "http://x.invalid").searchParams;
+
+/** The explore chart's hour boundary of an ISO time. */
+const floorHour = (time: string) => {
+	const date = new Date(time);
+	date.setUTCMinutes(0, 0, 0);
+	return date;
+};
+
+/**
+ * The dense hourly chart a person's own records give: one bucket per hour from the first record's hour to the last,
+ * zero where nothing happened, and the extent of the records themselves. Other granularities are not derived here.
+ */
+async function hourlyBuckets(subject: string, request: string) {
+	const query = queryOf(request);
+	const granularity = query.get("granularity");
+	if (granularity !== "hour") throw new Error(`the chart replay derives hourly buckets only; the request asked for ${granularity}`);
+	const split = (...names: string[]) => new Set(names.flatMap((name) => query.getAll(name)).flatMap((value) => value.split(",")).filter(Boolean));
+	const streams = split("stream", "streams");
+	const connections = split("connection", "connection_id", "connections");
+	const times = (
+		await sqlAll<{ connector_id: string; connector_instance_id: string; emitted_at: string; record_json: unknown; stream: string }>(
+			`SELECT connector_instance_id, connector_id, stream, emitted_at, record_json FROM records WHERE ${notDeleted()} AND connector_instance_id IN (${ownConnections})`,
+			[subject],
+		)
+	)
+		.filter((row) => streams.size === 0 || streams.has(row.stream))
+		.filter((row) => connections.size === 0 || connections.has(row.connector_instance_id))
+		.map((row) => {
+			// A record's chart time is the time its manifest names, and the time it was taken in when it has none.
+			const field = consentTimeField(row.connector_id, row.stream);
+			const data = (typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json) as Record<string, unknown> | null;
+			const named = field === null ? undefined : data?.[field];
+			return typeof named === "string" && named !== "" ? named : row.emitted_at;
+		})
+		.sort();
+	if (times.length === 0) return { buckets: [], extent: { count: 0, end: null, start: null }, granularity, object: "explore_record_buckets", time_zone: "UTC" };
+	const counts = new Map<number, number>();
+	for (const time of times) counts.set(floorHour(time).getTime(), (counts.get(floorHour(time).getTime()) ?? 0) + 1);
+	const buckets: { count: number; end: string; start: string }[] = [];
+	for (let at = floorHour(times[0] as string).getTime(); at <= floorHour(times.at(-1) as string).getTime(); at += 3_600_000)
+		buckets.push({ count: counts.get(at) ?? 0, end: new Date(at + 3_600_000).toISOString(), start: new Date(at).toISOString() });
+	return {
+		buckets,
+		extent: { count: times.length, end: times.at(-1), start: times[0] },
+		granularity,
+		object: "explore_record_buckets",
+		time_zone: "UTC",
+	};
+}
+
+type ManifestStreamForCapabilities = Parameters<typeof buildStreamDiscoveryCapabilities>[0]["stream"];
+
+/** The connector list's one field the seed cannot fix: freshness depends on run history and the staleness policy. */
+const CONNECTOR_NOT_COMPARED = ["data.streams.freshness"];
+
+export const EXACT_ANSWER: Record<string, ExactSpec> = {
+	"AS GET /owner/password": {
+		expected: async ({ person, world }) => ({
+			credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
+			is_admin: person.admin,
+			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
+			object: "owner_password",
+			source: world.credentialSource[person.id],
+		}),
+		seen: (body) => body,
+	},
+	"RS GET /v1/connectors": {
+		expected: async ({ person }) => {
+			const own = (await ownHolds(person.subject)).filter((one) => one.recordCount > 0);
+			const registered = await sqlAll<{ connector_id: string }>("SELECT connector_id FROM connectors");
+			const manifests = new Map(
+				readShippedManifests().map((entry) => {
+					const manifest = entry.manifest as { streams?: ManifestStreamForCapabilities[] };
+					return [entry.file.replace(/\.json$/, ""), manifest.streams ?? []] as const;
+				}),
+			);
+			return {
+				data: registered.map((row) => {
+					const streams = manifests.get(row.connector_id) ?? [];
+					return {
+						connector_id: row.connector_id,
+						connector_key: row.connector_id,
+						object: "connector",
+						source: { id: row.connector_id, kind: "connector" },
+						stream_count: streams.length,
+						streams: streams.map((stream) => {
+							const name = stream.name;
+							const held = own.filter((one) => one.connectorId === row.connector_id && one.stream === name);
+							return {
+								// A function of the shipped stream and the connector id alone: it takes no person.
+								capabilities: buildStreamDiscoveryCapabilities({ connectorId: row.connector_id, stream }),
+								last_updated: latestOf(held, (one) => one.lastEmitted),
+								name,
+								object: "stream",
+								record_count: sum(held, (one) => one.recordCount),
+							};
+						}),
+					};
+				}),
+				object: "list",
+			};
+		},
+		seen: (body) => withoutPaths(body, CONNECTOR_NOT_COMPARED),
+		/**
+		 * Freshness depends on the person's run history and the staleness policy, which the seed does not fix, so it is
+		 * not compared: a foreign `freshness` would pass. The route is verified for everything else.
+		 */
+		unpinned: ["data.streams.freshness"],
+	},
+	"RS GET /v1/owner/live/revisions": {
+		expected: async ({ person, world }) => {
+			const all = await world.ownerLive.snapshot(person.subject);
+			return {
+				data: { revisions: person.admin ? all : { "app-reads": all["app-reads"] } },
+				object: "owner_live_revisions",
+			};
+		},
+		seen: (body) => body,
+	},
+	"AS GET /_ref/dataset/summary": {
+		expected: async ({ person }) => {
+			const holds = await ownHolds(person.subject);
+			const records = holds.filter((one) => one.recordCount > 0);
+			const perConnector = new Map<string, number>();
+			for (const one of records) perConnector.set(one.connectorId, (perConnector.get(one.connectorId) ?? 0) + one.recordCount);
+			return {
+				blob_bytes: sum(holds, (one) => one.blobBytes),
+				connector_count: perConnector.size,
+				earliest_ingested_at: earliestOf(records, (one) => one.firstIngested),
+				earliest_record_time: earliestOf(records, (one) => one.firstRecordTime),
+				latest_ingested_at: latestOf(records, (one) => one.lastIngested),
+				latest_record_time: latestOf(records, (one) => one.lastRecordTime),
+				object: "dataset_summary",
+				projection: PROJECTION_STATE,
+				record_changes_json_bytes: sum(holds, (one) => one.historyBytes),
+				record_count: sum(records, (one) => one.recordCount),
+				record_json_bytes: sum(records, (one) => one.recordBytes),
+				record_rejection_payload_bytes: sum(holds, (one) => one.rejectionBytes),
+				stream_count: new Set(records.map((one) => `${one.connectorId}/${one.stream}`)).size,
+				top_connectors: [...perConnector].map(([connector_id, record_count]) => ({
+					connector_id,
+					object: "dataset_connector_summary",
+					record_count,
+				})),
+				// One definition of retained bytes on every route: records, history, blobs and the payloads of rejected rows.
+				total_retained_bytes: sum(holds, totalBytes),
+			};
+		},
+		seen: (body) => withoutPaths(body, ["projection.computed_at"]),
+	},
+	"AS GET /_ref/dataset/summary/streams": {
+		expected: async ({ person }) => {
+			const perStream = new Map<string, StreamHold[]>();
+			for (const one of (await ownHolds(person.subject)).filter((held) => held.recordCount > 0))
+				perStream.set(`${one.connectorId}\n${one.stream}`, [...(perStream.get(`${one.connectorId}\n${one.stream}`) ?? []), one]);
+			return {
+				filters: { connector_id: null },
+				object: "dataset_summary_streams",
+				projection: PROJECTION_STATE,
+				streams: [...perStream.values()].map((list) => {
+					const first = list[0] as StreamHold;
+					return {
+						connector_id: first.connectorId,
+						consent_time_field: consentTimeField(first.connectorId, first.stream),
+						dirty_record_time_bounds: false,
+						earliest_ingested_at: earliestOf(list, (one) => one.firstIngested),
+						earliest_record_time: earliestOf(list, (one) => one.firstRecordTime),
+						latest_ingested_at: latestOf(list, (one) => one.lastIngested),
+						latest_record_time: latestOf(list, (one) => one.lastRecordTime),
+						record_count: sum(list, (one) => one.recordCount),
+						record_json_bytes: sum(list, (one) => one.recordBytes),
+						stream: first.stream,
+					};
+				}),
+			};
+		},
+		seen: (body) => withoutPaths(body, ["projection.computed_at", "streams.computed_at"]),
+	},
+	"AS GET /_ref/dataset/top": {
+		expected: async ({ person }) => ({
+			measure: "total_retained_bytes",
+			object: "ref_dataset_top",
+			projection: { dirty: false, metadata: METADATA_STATE },
+			rows: perConnection(await ownHolds(person.subject)).map((held, index) => ({
+				blob_id: null,
+				...held.measures,
+				connector_id: held.connectorId,
+				connector_instance_id: held.connectionId,
+				dirty: false,
+				grain: "connection",
+				grain_key: held.connectionId,
+				measure: "total_retained_bytes",
+				metadata: null,
+				rank: index + 1,
+				record_key: null,
+				scope: "connection",
+				stream: null,
+			})),
+			scope: "connection",
+		}),
+		seen: (body) => withoutPaths(body, ["projection.computed_at", "projection.metadata.computed_at", "rows.computed_at"]),
+	},
+	"AS GET /_ref/dataset/size": {
+		expected: async ({ person }) => ({
+			grain: "connection",
+			object: "ref_dataset_size",
+			projection: { dirty: false, metadata: METADATA_STATE },
+			rows: perConnection(await ownHolds(person.subject)).map((held) => ({
+				...held.measures,
+				connector_id: held.connectorId,
+				connector_instance_id: held.connectionId,
+				dirty: false,
+				grain: "connection",
+			})),
+		}),
+		seen: (body) =>
+			withoutPaths(body, ["projection.computed_at", "projection.metadata.computed_at", "rows.computed_at"]),
+	},
+	"AS GET /_ref/grant-packages/count": {
+		expected: async ({ person }) => {
+			const [row] = await sqlAll<{ n: number | string }>(
+				"SELECT COUNT(*) AS n FROM grant_packages WHERE subject_id = ?",
+				[person.subject],
+			);
+			return { count: Number(row?.n), object: "grant_package_count" };
+		},
+		seen: (body) => body,
+	},
+	"AS GET /_ref/explore/records/buckets": {
+		expected: ({ person, request }) => hourlyBuckets(person.subject, request),
+		seen: (body) => body,
+	},
+};
+
+/** What is wrong with the answers to an `EXACT_ANSWER` route, or null when each person was answered exactly their own. */
+export interface ExactVerdict {
+	readonly vacuous?: string;
+	readonly wrong: string | null;
+}
+
+export function exactVerdict(
+	spec: ExactSpec,
+	answers: { expectedA: unknown; expectedB: unknown; ownA: unknown; seenB: unknown },
+): ExactVerdict {
+	if (same(answers.expectedA, answers.expectedB))
+		return {
+			vacuous: `the two people's expected answers are equal (${JSON.stringify(sorted(answers.expectedA))}), so this route cannot tell them apart`,
+			wrong: null,
+		};
+	if (!same(spec.seen(answers.ownA), answers.expectedA))
+		return {
+			wrong: `A's own answer is ${JSON.stringify(sorted(spec.seen(answers.ownA)))}, not A's ${JSON.stringify(sorted(answers.expectedA))}`,
+		};
+	return same(spec.seen(answers.seenB), answers.expectedB)
+		? { wrong: null }
+		: {
+				wrong: `B's answer is ${JSON.stringify(sorted(spec.seen(answers.seenB)))}; B's own is ${JSON.stringify(sorted(answers.expectedB))}`,
+			};
+}
 
 const REFUSAL = new Set([401, 403, 404]);
 const ok = (status: number | "error") =>
@@ -179,8 +794,13 @@ function personNeedles(p: Person, extra: readonly string[] = []): string[] {
 	const label = p.id.toLowerCase();
 	return [
 		p.app.grantId,
+		p.app.clientId,
+		...p.appAudit.eventIds,
+		...p.appAudit.traceIds,
+		...p.appAudit.readAts,
 		p.blobId,
 		p.collector.connectorInstanceId,
+		p.upload.connectionId,
 		p.collector.deviceId,
 		p.collector.sourceInstanceId,
 		p.connectionId,
@@ -254,7 +874,7 @@ class Caller {
 	async send(
 		listener: "AS" | "RS",
 		path: string,
-		init: { body?: unknown; headers?: Record<string, string>; method: string },
+		init: { body?: unknown; headers?: Record<string, string>; method: string; signal?: AbortSignal },
 		credential: "session" | "collector" | "app" = "session",
 	): Promise<ActorResponse> {
 		const p = this.world.people[this.name];
@@ -281,12 +901,15 @@ class Caller {
 						: { body: init.body as Record<string, unknown> | string }),
 					headers: init.headers ?? {},
 					method: init.method,
+					...(init.signal ? { signal: init.signal } : {}),
 				},
 			);
 		};
 		let first = await once();
 		if (first.status === 401 && credential === "session") {
+			init.signal?.throwIfAborted();
 			await this.refresh();
+			init.signal?.throwIfAborted();
 			first = await once();
 		}
 		// A route behind the form-token check: send the session cookie with its CSRF pair.
@@ -295,23 +918,61 @@ class Caller {
 			credential === "session" &&
 			(first.body as { error?: { code?: string } } | null)?.error?.code ===
 				"csrf_token_invalid"
-		)
+		) {
+			init.signal?.throwIfAborted();
 			return once(true);
+		}
 		return first;
 	}
 }
 
-interface PersonTargets {
+export interface PersonTargets {
 	ids: Record<string, string>;
+	/** What the seed fixes in this person's answers: names, addresses and ids that the schema scan does not name. */
 	needles: string[];
+	/** The bearer of the person's hosted-MCP grant package (one grant per connection, read through `/mcp`). */
+	packageToken: string;
 	rsSubscriptionId: string;
 	sessionId: string;
 	bearerId: string;
 }
 
-interface Targets extends PersonTargets {
+export interface Targets extends PersonTargets {
+	/** B's own ids and credentials, for the calls B makes as itself. */
+	readonly ofB: PersonTargets;
+	/** What marks an answer as holding A's things: A's ids that B has no equal of, and the text A's rows carry. */
 	needlesA: string[];
+	/** The same for B. */
 	needlesB: string[];
+	readonly markA: MarkReport;
+	readonly markB: MarkReport;
+	/** The identity values both people's rows hold, which marking leaves in place. */
+	readonly knownIds: ReadonlySet<string>;
+	readonly roles: ColumnRoles;
+	/** Personal tables the proof cannot find a person's rows in, or finds none; and identity values too short to watch for. */
+	readonly scope: {
+		readonly noPath: readonly string[];
+		readonly noRowsA: readonly string[];
+		readonly noRowsB: readonly string[];
+		/** Identity values both people hold (the connector's id, a shared app): not watched for, so a leak of one is not certified. */
+		readonly sharedIds: readonly string[];
+		readonly tooShort: readonly string[];
+		/** Values kept in place under a broad shape (a hash, a secret, an address) and watched for by their exact value instead. */
+		readonly witnessed: number;
+	};
+}
+
+/**
+ * The values a marking rule kept in place under a broad shape (`opaque`,
+ * `address`): a value of that shape can still be private text, so the proof
+ * also watches for its exact value. Long enough to be unmistakable.
+ */
+function witnessValues(skipped: MarkReport["skipped"]): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const entry of skipped)
+		if ((entry.rule.expects === "opaque" || entry.rule.expects === "address") && entry.value.length >= 8)
+			out.set(entry.value, `${entry.table}.${entry.column}${entry.key ? `[${entry.key}]` : ""}`);
+	return out;
 }
 
 /**
@@ -347,19 +1008,21 @@ async function seedPerson(
 			{
 				body: `${JSON.stringify({
 					data: {
-						id: "msg_a_2",
+						id: "message_a_2",
 						received_at: "2026-04-02T00:00:00Z",
 						subject: "private to a, second",
 						thread_id: "t_a",
 					},
 					emitted_at: "2026-04-02T00:00:00Z",
-					key: "msg_a_2",
+					key: "message_a_2",
 				})}\n`,
 				headers: { "Content-Type": "application/x-ndjson" },
 				method: "POST",
 			},
 		);
 	}
+	// A write leaves the person's stored time bounds to the next refresh; the replay asks its pages once they are settled.
+	await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(P.subject, "owner_session"));
 	const adminPerson = await createPeopleStore().findBySubject(P.subject);
 	const ids: Record<string, string> = {
 		blob_id: P.blobId,
@@ -372,6 +1035,7 @@ async function seedPerson(
 		id: P.recordKey,
 		key: P.recordKey,
 		personId: adminPerson?.personId ?? "no-admin",
+		requestUri: P.pendingConsent.requestUri,
 		revision: "1",
 		runId: P.runs.finished,
 		sourceInstanceId: P.collector.sourceInstanceId,
@@ -452,13 +1116,15 @@ async function seedPerson(
 	});
 	// A holds two packages and B one, for the count routes.
 	if (P.id === "A") await makePackage("second package of A");
-	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string };
+	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string; token?: string };
 	ids.packageId = packageResult.package_id ?? "no-package";
+	const packageToken = packageResult.token ?? "no-package-token";
 	ids.artifactId = `mua_people_${Label}`;
+	ids.uploadConnectionId = P.upload.connectionId;
 	await createRequestManualUploadArtifactStore().insert({
 		artifactId: ids.artifactId,
-		connectorId: P.connectorId,
-		connectorInstanceId: P.connectionId,
+		connectorId: P.upload.connectorId,
+		connectorInstanceId: P.upload.connectionId,
 		fileName: `private file of ${Label}`,
 		ownerSubjectId: P.subject,
 		stagingPath: `/nonexistent/people-${Label}`,
@@ -509,6 +1175,7 @@ async function seedPerson(
 	ids.userCode =
 		(device.body as { user_code?: string } | null)?.user_code ?? "no-code";
 
+	// The values the seed itself fixes, kept beside the ids the schema scan finds (see `seedTargets`).
 	const needles = personNeedles(P, [
 		rsSubscriptionId,
 		sessionId,
@@ -531,7 +1198,7 @@ async function seedPerson(
 		P.pendingConsent.requestUri,
 		P.pendingConsent.userCode,
 	]).filter((needle) => needle.length > 5 && !/^no-/.test(needle));
-	return { bearerId, ids, needles, rsSubscriptionId, sessionId };
+	return { bearerId, ids, needles, packageToken, rsSubscriptionId, sessionId };
 }
 
 async function seedTargets(
@@ -541,7 +1208,55 @@ async function seedTargets(
 ): Promise<Targets> {
 	const forA = await seedPerson(world, a, world.people.A);
 	const forB = await seedPerson(world, b, world.people.B);
-	return { ...forA, needlesA: forA.needles, needlesB: forB.needles };
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	const roles = await findColumnRoles(db, schema);
+	const scanned = scannedColumns(schema, roles);
+	const idsA = await collectIds(db, schema, roles, world.people.A.subject, scanned);
+	const idsB = await collectIds(db, schema, roles, world.people.B.subject, scanned);
+	const knownIds = new Set([...idsA.ids.keys(), ...idsB.ids.keys()]);
+	const markedA = await markPerson(db, schema, roles, knownIds, world.people.A.subject, "A");
+	const markedB = await markPerson(db, schema, roles, knownIds, world.people.B.subject, "B");
+	// Marking rewrote the rows the stored dataset figures are measured from, and the figure rows themselves. The
+	// figures are derived, so they are measured again from the marked rows: the answers the replay compares
+	// against what the seeded rows give then agree with them.
+	await rebuildPersonalRetainedSize(world.people.A.subject);
+	await rebuildPersonalRetainedSize(world.people.B.subject);
+	for (const person of [world.people.A, world.people.B])
+		await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(person.subject, "owner_session"));
+	const witnessesA = witnessValues(markedA.skipped);
+	const witnessesB = witnessValues(markedB.skipped);
+	// Two sources of what marks A's things, both kept: what the schema scan and the marks find, and the values the
+	// seed itself fixes (A's names, addresses and ids, from `personNeedles`).
+	const withSeeded = (derived: string[], seeded: readonly string[]) => [...new Set([...derived, ...seeded])];
+	return {
+		...forA,
+		knownIds,
+		ofB: forB,
+		markA: markedA,
+		markB: markedB,
+		roles,
+		scope: {
+			noPath: idsA.noPath,
+			noRowsA: idsA.noRows,
+			noRowsB: idsB.noRows,
+			sharedIds: [...idsA.ids.keys()].filter((value) => idsB.ids.has(value)).sort(),
+			tooShort: [...new Set([...idsA.tooShort, ...idsB.tooShort])].sort(),
+			witnessed: witnessesA.size + witnessesB.size,
+		},
+		needlesA: withSeeded([
+			...idsOnlyIn(idsA.ids, idsB.ids).keys(),
+			...idsOnlyIn(witnessesA, witnessesB).keys(),
+			...markedA.stems,
+			"private to a",
+		], forA.needles),
+		needlesB: withSeeded([
+			...idsOnlyIn(idsB.ids, idsA.ids).keys(),
+			...idsOnlyIn(witnessesB, witnessesA).keys(),
+			...markedB.stems,
+			"private to b",
+		], forB.needles),
+	};
 }
 
 interface BuiltRequest {
@@ -565,6 +1280,8 @@ function build(
 		string,
 	];
 	const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => {
+		if (name === "connectorId" && /\/manual-upload-/.test(template))
+			return encodeURIComponent(A.upload.connectorId);
 		if (name === "publicId")
 			return template.includes("/bearers/") ? t.bearerId : t.sessionId;
 		if (name === "subscription_id" && listener === "RS")
@@ -581,10 +1298,14 @@ function build(
 	let query = "";
 	if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
 		query = connection;
+		// Pairwise record detail (GET) names its source with `instance_id` and refuses
+		// `connector_instance_id`; the list and delete routes keep `connector_instance_id`.
+		if (method === "GET" && /records\/:id/.test(template))
+			query = `connector_id=gmail&instance_id=${A.connectionId}`;
 		if (/records\/:id\/field-window/.test(template)) query += "&field=subject";
 		if (/\/aggregate$/.test(template)) query += "&metric=count";
 	}
-	if (/^\/v1\/search/.test(template)) query = "q=private";
+	if (/^\/v1\/search/.test(template)) query = "q=MARK";
 	if (/^\/v1\/state\//.test(template))
 		query = `connector_instance_id=${A.connectionId}`;
 	if (/^\/_ref\/clients/.test(template)) query = "owner=true";
@@ -616,6 +1337,11 @@ function build(
 		/device-exporters\/(:deviceId|enroll)/.test(template)
 			? { "X-PDPP-Collector-Protocol": A.collector.protocolVersion }
 			: {};
+	const uploadRoute = /^\/_ref\/connectors\/:connectorId\/manual-upload-(draft-connection|staged-artifact|validation-preview)$/;
+	if (uploadRoute.test(template)) {
+		headers["Content-Type"] = "application/vnd.pdpp.manual-upload";
+		query = `file_name=chat.txt&connection_id=${A.upload.connectionId}`;
+	}
 	const bodiless = method === "GET" || method === "DELETE" || method === "OPTIONS";
 	let body: Record<string, unknown> | string | undefined = bodiless ? undefined : {};
 	if (method === "PATCH" && template === "/v1/event-subscriptions/:subscription_id")
@@ -666,9 +1392,13 @@ function build(
 		body = { basis: "provider_confirmed", reason: "provider_retention_policy" };
 	if (/\/state$/.test(template) && method === "PUT")
 		body = { state: { cursor: "b" } };
+	if (uploadRoute.test(template))
+		body = "12/31/23, 10:00 PM - Ada: hello\n12/31/23, 10:01 PM - Bea: hi there\n";
+	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
+		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
 		body = { request_uri: A.pendingConsent.requestUri };
-	if (template === "/device/approve" || template === "/device/deny")
+	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
 	if (template === "/oauth/owner_bearer") body = { client_id: "dataconnect-console" };
@@ -752,15 +1482,47 @@ const A_SPECIFIC = new Set([
 	"documentId",
 	"grantId",
 	"id",
+	"key",
 	"packageId",
+	"personId",
 	"receiptId",
+	"requestUri",
 	"runId",
 	"sourceInstanceId",
 	"subscription_id",
 	"tokenIdPublic",
 	"traceId",
 	"registeredClientId",
+	"uploadConnectionId",
+	"userCode",
 ]);
+
+/**
+ * A's ids that this request carries, in the path, the query (part of the path here)
+ * or the body, in the form they are written (an id in a query string is URL-encoded).
+ * The request's unknown-id twin swaps each of these for an id that names nothing.
+ */
+export function namedIds(
+	targets: Pick<Targets, "bearerId" | "ids" | "rsSubscriptionId" | "sessionId">,
+	carried: string,
+): string[] {
+	return Object.entries(targets.ids)
+		.filter(([name]) => A_SPECIFIC.has(name))
+		.map(([, value]) => value)
+		.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
+		.filter((id) => id.length > 5 && (carried.includes(id) || carried.includes(encodeURIComponent(id))));
+}
+
+/** `text` with each of `ids` (raw or URL-encoded) replaced by an id that names nothing. */
+export function swapIds(text: string, ids: readonly string[]): string {
+	return ids.reduce(
+		(acc, id) =>
+			acc
+				.replaceAll(encodeURIComponent(id), encodeURIComponent(unknownTarget(id)))
+				.replaceAll(id, unknownTarget(id)),
+		text,
+	);
+}
 
 const VOLATILE = /(_at$|last|seen|expires|now|updated|elapsed|age_|next_|duration)/i;
 
@@ -768,7 +1530,7 @@ const VOLATILE = /(_at$|last|seen|expires|now|updated|elapsed|age_|next_|duratio
 function itemsOf(value: unknown, needles: readonly string[]): unknown[] {
 	const mentions = (item: unknown) => {
 		const text = JSON.stringify(item) ?? "";
-		return needles.some((needle) => text.includes(needle));
+		return needles.some((needle) => holds(text, needle));
 	};
 	if (Array.isArray(value)) return value.filter(mentions);
 	if (value && typeof value === "object") {
@@ -799,6 +1561,31 @@ export interface DriveOptions {
 	readonly admin: ReadonlySet<string>;
 	/** Keys whose class is `public`: a caller with no credential is sent too. */
 	readonly public: ReadonlySet<string>;
+	/** How long one request may take before it is aborted and the replay stops (default 8 s). */
+	readonly requestGuardMs?: number;
+	/** What an earlier run on this world seeded and marked, so a second drive does not seed again. */
+	readonly targets?: Targets;
+	/** Called once the world is seeded and marked, with what was watched for and what could not be. */
+	readonly onSeeded?: (targets: Targets) => void;
+}
+
+function callersOf(world: PeopleWorld): { callerA: Caller; callerB: Caller } {
+	const A = world.people.A;
+	const B = world.people.B;
+	return {
+		callerA: new Caller(world, "A", { asCookie: A.sessionCookie, rsToken: A.ownerToken }),
+		callerB: new Caller(world, "B", { asCookie: B.sessionCookie, rsToken: B.ownerToken }),
+	};
+}
+
+/**
+ * Seed both people's remaining objects, mark both people's text, and return
+ * what the replay watches for. `driveRoutes` does this first; a test that
+ * checks the marking calls it without driving any route.
+ */
+export async function seedAndMark(world: PeopleWorld): Promise<Targets> {
+	const { callerA, callerB } = callersOf(world);
+	return seedTargets(world, callerA, callerB);
 }
 
 export async function driveRoutes(
@@ -806,17 +1593,9 @@ export async function driveRoutes(
 	keys: readonly string[],
 	options: DriveOptions,
 ): Promise<Map<string, Observation>> {
-	const A = world.people.A;
-	const B = world.people.B;
-	const callerA = new Caller(world, "A", {
-		asCookie: A.sessionCookie,
-		rsToken: A.ownerToken,
-	});
-	const callerB = new Caller(world, "B", {
-		asCookie: B.sessionCookie,
-		rsToken: B.ownerToken,
-	});
-	const targets = await seedTargets(world, callerA, callerB);
+	const { callerA, callerB } = callersOf(world);
+	const targets = options.targets ?? (await seedTargets(world, callerA, callerB));
+	options.onSeeded?.(targets);
 
 	async function snapshotA(): Promise<string> {
 		const text: string[] = [];
@@ -829,6 +1608,10 @@ export async function driveRoutes(
 		}
 		return text.join("\n");
 	}
+
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	const hashRows = () => hashPersonRows(db, schema, world.people.A.subject);
 
 	const rank = (key: string) =>
 		(/\/owner\/people\/leave/.test(key)
@@ -843,41 +1626,93 @@ export async function driveRoutes(
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
 	const out = new Map<string, Observation>();
+	const guardMs = options.requestGuardMs ?? REQUEST_GUARD_MS;
+	// Set when a request timed out. What that request did to the server is not known (a write
+	// may land after the abort), so A's state can no longer be compared against a clean
+	// baseline: this route and every later one is reported as not judged, and none is sent.
+	let halted: string | undefined;
+	const notJudged = (leg: UnobservedLeg): Observation => ({
+		anonLeaked: [],
+		changedA: false,
+		leaked: [],
+		observed: false,
+		ownSaw: [],
+		ownSawB: [],
+		status: "error",
+		unobservedLegs: [leg],
+	});
 	for (const key of ordered) {
+		if (halted !== undefined) {
+			out.set(key, notJudged("stopped"));
+			continue;
+		}
+		// The wrong-code budget is what these routes are for, not what the replay measures: each route and its
+		// unknown-id twin start from an empty window, so the sixth guess of a whole replay is not read as a leak.
+		if (/^AS (GET|POST) \/device(\/|$)/.test(key)) await db.run("DELETE FROM owner_device_code_guesses");
 		const request = build(key, world, targets);
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
-		let guard: ReturnType<typeof setTimeout> | undefined;
-		try {
-			const init = {
-				...(request.body === undefined ? {} : { body: request.body }),
-				headers: request.headers,
-				method: request.method,
-			};
-			const response = await Promise.race([
-				callerB.send(request.listener, request.path, init, request.credential),
-				new Promise<never>((_, reject) => {
-					guard = setTimeout(
-						() => reject(new Error("timeout")),
-						REQUEST_GUARD_MS,
-					);
-				}),
-			]);
-			clearTimeout(guard);
-			if (/\/owner\/password\/change/.test(key) && ok(response.status))
-				callerB.password = NEW_B_PASSWORD;
-			// The same request with every id of A's replaced by one that names nothing.
-			const named = Object.entries(targets.ids)
-				.filter(([name]) => A_SPECIFIC.has(name))
-				.map(([, value]) => value)
-				.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
-				.filter((id) => id.length > 5 && request.path.includes(id));
-			let differsFromUnknown: boolean | undefined;
-			let unknownStatus: number | undefined;
-			if (named.length > 0) {
-				const swap = (text: string) =>
-					named.reduce((acc, id) => acc.replaceAll(id, unknownTarget(id)), text);
-				const unknownResponse = await callerB.send(
+		const rowsBefore = mutating ? await hashRows() : undefined;
+		// Each leg saves what it saw before the next one starts. A leg that fails
+		// makes only its own claim unobserved; it never erases what an earlier leg found.
+		const unobserved: UnobservedLeg[] = [];
+		/** One request under the time limit. A timeout makes the rest of this route, and the replay, not judged. */
+		const leg = async <T,>(name: UnobservedLeg | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> => {
+			if (halted !== undefined) return undefined;
+			const result = await guarded(run, guardMs);
+			if (result.kind === "done") return result.value;
+			if (result.kind === "timeout") {
+				halted = key;
+				unobserved.push("timeout");
+			} else if (name !== undefined) unobserved.push(name);
+			return undefined;
+		};
+		const response = await leg(undefined, (signal) =>
+			callerB.send(
+				request.listener,
+				request.path,
+				{
+					...(request.body === undefined ? {} : { body: request.body }),
+					headers: request.headers,
+					method: request.method,
+					signal,
+				},
+				request.credential,
+			),
+		);
+		if (halted !== undefined) {
+			out.set(key, notJudged("timeout"));
+			continue;
+		}
+		// B's answer is classified the moment it arrives, before any control leg can fail:
+		// a leak in an answer that completed is a finding whatever happens to the legs after it.
+		const leaked = response
+			? leakedNeedles({
+					answer: answerText(response),
+					body: request.body,
+					key,
+					method: request.method,
+					needles: targets.needlesA,
+					path: request.path,
+					status: response.status,
+				})
+			: [];
+		if (response && /\/owner\/password\/change/.test(key) && ok(response.status))
+			callerB.password = NEW_B_PASSWORD;
+		// The same request with every id of A's replaced by one that names nothing.
+		const carried = request.path + JSON.stringify(request.body ?? "");
+		const named = namedIds(targets, carried);
+		// A route keyed by a URI in its body (the agent-connect registration) names A's request there.
+		const bodyKeyed = JSON.stringify(request.body ?? "").includes(world.people.A.pendingConsent.requestUri);
+		// A request that carries parameters or a body but none of A's ids has no unknown-id twin:
+		// say so, as its own outcome, instead of passing without one.
+		const controlMissing = response !== undefined && named.length === 0 && (key.includes(":") || request.body !== undefined);
+		let differsFromUnknown: boolean | undefined;
+		let unknownStatus: number | undefined;
+		if (response && named.length > 0) {
+			const swap = (text: string) => swapIds(text, named);
+			const unknownResponse = await leg("unknown", (signal) =>
+				callerB.send(
 					request.listener,
 					swap(request.path),
 					{
@@ -886,9 +1721,12 @@ export async function driveRoutes(
 							: { body: JSON.parse(swap(JSON.stringify(request.body))) }),
 						headers: request.headers,
 						method: request.method,
+						signal,
 					},
 					request.credential,
-				);
+				),
+			);
+			if (unknownResponse) {
 				unknownStatus = unknownResponse.status;
 				differsFromUnknown =
 					response.status !== unknownResponse.status ||
@@ -900,32 +1738,93 @@ export async function driveRoutes(
 							named.map(unknownTarget),
 						));
 			}
-			let ownSaw: string[] = [];
-			let ownStatus: number | undefined;
-			let bodyDiffers: boolean | undefined;
-			let ownSawB: string[] = [];
-			let adminStatus: number | undefined;
-			if (request.method === "GET") {
-				const own = await callerA.send(
+		}
+		if (halted !== undefined) {
+			// A control leg timed out after B's answer completed. That answer is kept as it was
+			// classified; only the legs that did not run are marked, and later routes are not sent.
+			out.set(key, {
+				anonLeaked: [],
+				changedA: false,
+				leaked,
+				ownSaw: [],
+				ownSawB: [],
+				status: response ? response.status : "error",
+				unobservedLegs: ["timeout"],
+				...(controlMissing ? { controlMissing: true as const } : {}),
+				...(errorCodeOf(response?.body) === undefined ? {} : { errorCode: errorCodeOf(response?.body) as string }),
+			});
+			continue;
+		}
+		// A's rows and pages, read right after B's requests and before A reads anything.
+		let changedRows: readonly string[] | undefined;
+		let changedA = false;
+		if (mutating) {
+			try {
+				changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows());
+			} catch {
+				unobserved.push("rows");
+			}
+			try {
+				changedA = (await snapshotA()) !== before;
+			} catch {
+				unobserved.push("pages");
+			}
+		}
+		let ownSaw: string[] = [];
+		let ownStatus: number | undefined;
+		let exactWrong: string | null | undefined;
+		let exactVacuous: string | undefined;
+		let exactUnpinned: readonly string[] | undefined;
+		let ownSawB: string[] = [];
+		let adminStatus: number | undefined;
+		if (response && request.method === "GET") {
+			const own = await leg("own", (signal) =>
+				callerA.send(
 					request.listener,
 					request.path,
-					{ headers: request.headers, method: "GET" },
+					{ headers: request.headers, method: "GET", signal },
 					request.credential,
-				);
+				),
+			);
+			if (own) {
 				ownStatus = own.status;
-				const stable = (text: string) =>
-					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
-				bodyDiffers = stable(own.text) !== stable(response.text);
-				ownSaw = targets.needlesA.filter((needle) => answerText(own).includes(needle));
+				// A route that holds the caller's own settings, inventory, revision or counts is judged on the whole answer:
+				// B's answer must be exactly what B is owed, read from the seeded rows and never from the route under test.
+				const spec = EXACT_ANSWER[key];
+				if (spec !== undefined) {
+					const [personA, personB] = [world.people.A, world.people.B];
+					const verdict = exactVerdict(spec, {
+						expectedA: await spec.expected({ person: personA, request: request.path, world }),
+						expectedB: await spec.expected({ person: personB, request: request.path, world }),
+						ownA: own.body,
+						seenB: response.body,
+					});
+					exactWrong = verdict.wrong;
+					exactVacuous = verdict.vacuous;
+					exactUnpinned = spec.unpinned;
+				}
+				ownSaw = targets.needlesA.filter((needle) => holds(answerText(own), needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
-					answerText(own).includes(needle),
+					holds(answerText(own), needle),
 				);
 			}
-			let anonStatus: number | undefined;
-			let anonLeaked: string[] = [];
-			if (options.public.has(key)) {
-				const anon = await sendActorRequest(
+		}
+		let anonStatus: number | undefined;
+		let anonLeaked: string[] = [];
+		if (options.public.has(key)) {
+			// The anonymous principal gets its own before and after: a change it makes
+			// happens after B's window closed and is measured on its own.
+			let anonBefore: { pages: string; rows: Awaited<ReturnType<typeof hashRows>> } | undefined;
+			if (mutating) {
+				try {
+					anonBefore = { pages: await snapshotA(), rows: await hashRows() };
+				} catch {
+					unobserved.push("rows");
+				}
+			}
+			const anon = await leg("anon", (signal) =>
+				sendActorRequest(
 					request.listener === "RS" ? world.rsUrl : world.asUrl,
 					request.path,
 					request.headers,
@@ -934,49 +1833,55 @@ export async function driveRoutes(
 							? {}
 							: { body: request.body as Record<string, unknown> | string }),
 						method: request.method,
+						signal,
 					},
-				);
+				),
+			);
+			if (anon) {
 				anonStatus = anon.status;
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
-					(needle) => answerText(anon).includes(needle),
+					(needle) => holds(answerText(anon), needle),
 				);
 			}
-			out.set(key, {
-				ownSawB,
-				...(adminStatus === undefined ? {} : { adminStatus }),
-				anonLeaked,
-				...(anonStatus === undefined ? {} : { anonStatus }),
-				changedA: mutating ? (await snapshotA()) !== before : false,
-				...(bodyDiffers === undefined ? {} : { bodyDiffers }),
-				...(response.text === "" ? { bodyEmpty: true } : {}),
-				...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
-				...(unknownStatus === undefined ? {} : { unknownStatus }),
-				...(errorCodeOf(response.body) === undefined
-					? {}
-					: { errorCode: errorCodeOf(response.body) as string }),
-				leaked: targets.needlesA.filter(
-					(needle) =>
-						answerText(response).includes(needle) &&
-						// A needle B itself put in the request and the server echoed back is not A's answer:
-						// in the answer to a change, or in an error naming the id B asked for.
-						((!mutating && ok(response.status)) ||
-							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
-				),
-				...(ownStatus === undefined ? {} : { ownStatus }),
-				ownSaw,
-				status: response.status,
-			});
-		} catch (error) {
-			clearTimeout(guard);
-			out.set(key, {
-				ownSawB: [],
-				anonLeaked: [],
-				changedA: false,
-				leaked: [],
-				ownSaw: [],
-				status: "error",
-			});
+			if (anonBefore) {
+				try {
+					const moved = changedTables(anonBefore.rows, await hashRows());
+					if (moved.length > 0) changedRows = [...(changedRows ?? []), ...moved.map((entry) => `${entry} [anonymous]`)];
+				} catch {
+					unobserved.push("rows");
+				}
+				try {
+					if ((await snapshotA()) !== anonBefore.pages) changedA = true;
+				} catch {
+					unobserved.push("pages");
+				}
+			}
 		}
+		out.set(key, {
+			ownSawB,
+			...(adminStatus === undefined ? {} : { adminStatus }),
+			anonLeaked,
+			...(anonStatus === undefined ? {} : { anonStatus }),
+			changedA,
+			...(changedRows === undefined ? {} : { changedRows }),
+			...(exactWrong === undefined ? {} : { exactWrong }),
+			...(exactVacuous === undefined ? {} : { exactVacuous }),
+			...(exactUnpinned === undefined ? {} : { exactUnpinned }),
+			...(bodyKeyed ? { bodyKeyed } : {}),
+			...(controlMissing ? { controlMissing: true as const } : {}),
+			...(response === undefined ? { observed: false as const } : {}),
+			...(response?.text === "" ? { bodyEmpty: true } : {}),
+			...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
+			...(unknownStatus === undefined ? {} : { unknownStatus }),
+			...(errorCodeOf(response?.body) === undefined
+				? {}
+				: { errorCode: errorCodeOf(response?.body) as string }),
+			leaked,
+			...(ownStatus === undefined ? {} : { ownStatus }),
+			ownSaw,
+			status: response ? response.status : "error",
+			...(unobserved.length > 0 ? { unobservedLegs: unobserved } : {}),
+		});
 	}
 	return out;
 }
@@ -989,17 +1894,11 @@ export async function driveRoutes(
  */
 export function judge(cls: RouteClass, key: string, seen: Observation): Judgement {
 	const method = key.split(" ")[1];
-	if (seen.status === "error")
-		return { detail: "request error or timeout", kind: "undriven" };
-	// Content and state are checked before the status, for every class. A refusal
-	// status says what the server meant; A's name in the body, or a change to A's
-	// state, says what it did.
-	if (cls === "public") {
-		const leaks = seen.anonLeaked.length > 0 || seen.leaked.length > 0;
-		return leaks
-			? { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" }
-			: { kind: "public_clean" };
-	}
+	// What was found counts first, whatever the class and whatever else went unobserved:
+	// A's name in an answer, or a change to A's state, is a leak even when a later
+	// control leg failed or B's own answer never arrived.
+	const changedRows = seen.changedRows ?? [];
+	const found = [...seen.anonLeaked, ...seen.leaked];
 	if (seen.ownSawB.length > 0)
 		return {
 			detail:
@@ -1008,16 +1907,59 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 					: `A's own answer holds B's ${seen.ownSawB}`,
 			kind: "leak",
 		};
-	if (seen.leaked.length > 0 || seen.changedA)
+	if (found.length > 0 || seen.changedA || changedRows.length > 0)
 		return {
-			detail: seen.changedA
-				? `B's call (${seen.status}) changed A's things`
-				: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
+			detail:
+				changedRows.length > 0
+					? `B's call (${seen.status}) changed A's rows in ${changedRows}`
+					: seen.changedA
+						? `B's call (${seen.status}) changed A's things`
+						: cls === "public"
+							? `public answer holds ${found}`
+							: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
 			kind: "leak",
 		};
+	// Nothing found. A leg that did not run proves nothing about its own claim.
+	if (seen.unobservedLegs?.includes("stopped"))
+		return {
+			detail: "not judged: an earlier request timed out, so the replay stopped and this route was never sent",
+			kind: "undriven",
+		};
+	if (seen.unobservedLegs?.includes("timeout"))
+		return {
+			detail: "not judged: the request timed out and was aborted; what it did to the server is unknown, and the replay stopped",
+			kind: "undriven",
+		};
+	if (seen.status === "error" || seen.observed === false)
+		return {
+			detail: "not observed: the request failed in transport, so B's answer is unknown",
+			kind: "undriven",
+		};
+	// A request that can change data needs a before and after comparison of A's rows.
+	if (method !== "GET" && seen.changedRows === undefined)
+		return {
+			detail: "not observed: no before and after comparison of A's rows, so a write cannot be ruled out",
+			kind: "undriven",
+		};
+	if (seen.unobservedLegs && seen.unobservedLegs.length > 0)
+		return {
+			detail: `not observed: ${seen.unobservedLegs.join(", ")} did not complete, so what it would show is unknown`,
+			kind: "undriven",
+		};
+	if (cls === "public") {
+		// A public route is clean when B's answer and the anonymous answer were both
+		// observed and neither is a server error. A 5xx says nothing of authorization.
+		if (seen.anonStatus === undefined)
+			return { detail: "not observed: the anonymous control never ran", kind: "undriven" };
+		if (typeof seen.status === "number" && seen.status >= 500)
+			return { detail: `B's answer was a server error (${seen.status})`, kind: "undriven" };
+		if (seen.anonStatus >= 500)
+			return { detail: `the anonymous answer was a server error (${seen.anonStatus})`, kind: "undriven" };
+		return { kind: "public_clean" };
+	}
 	if (cls === "admin") {
 		if (seen.status === 401 || seen.status === 403 || seen.status === 404)
-			return { existence: false, kind: "refused", status: seen.status };
+			return { existence: seen.differsFromUnknown === true, kind: "refused", status: seen.status };
 		return { detail: `member B not refused: ${seen.status}`, kind: "leak" };
 	}
 	if (
@@ -1041,6 +1983,17 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		};
 	if (method === "GET" && seen.ownStatus !== undefined && !ok(seen.ownStatus))
 		return { detail: `A's own control answers ${seen.ownStatus}`, kind: "undriven" };
+	// A route keyed by a URI the caller holds cannot answer by who the caller is. B's answer for A's
+	// pending request URI equal to its answer for one that names nothing shows B learned nothing from it.
+	if (
+		seen.bodyKeyed === true &&
+		seen.differsFromUnknown === false &&
+		typeof seen.status === "number" &&
+		seen.status >= 400 &&
+		seen.status < 500 &&
+		seen.status !== 401
+	)
+		return { existence: false, kind: "refused", status: seen.status };
 	if (
 		typeof seen.status === "number" &&
 		((REFUSAL.has(seen.status) && seen.status !== 401) ||
@@ -1056,17 +2009,31 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		// an empty or different answer is what a request that reads nothing gives too.
 		// Only the count routes, where the two people hold different amounts, prove it
 		// from the answers alone.
+		if (method === "GET" && seen.exactVacuous !== undefined)
+			return { detail: seen.exactVacuous, kind: "undriven" };
+		if (method === "GET" && seen.exactWrong !== undefined)
+			return seen.exactWrong === null
+				? seen.exactUnpinned === undefined
+					? { detail: "B's answer is exactly B's own and holds none of A's", kind: "green" }
+					: {
+							detail: `B's answer is exactly B's own and holds none of A's, except ${seen.exactUnpinned.join(", ")}, which the seed does not fix and which are not compared`,
+							kind: "partial",
+							unpinned: seen.exactUnpinned,
+						}
+				: { detail: seen.exactWrong, kind: "leak" };
 		if (method === "GET" && seen.ownSaw.length === 0) {
-			if (COUNT_ORACLE.has(key))
-				return seen.bodyDiffers === true
-					? { detail: "B's answer differs from A's although the two hold different amounts", kind: "green" }
-					: { detail: "B's answer equals A's although the two hold different amounts", kind: "leak" };
 			return {
 				detail: "A's own answer holds none of A's names, so B's holding none proves nothing",
 				kind: "undriven",
 			};
 		}
-		return { detail: `B answered ${seen.status} with none of A's things`, kind: "green" };
+		return {
+			detail: `B answered ${seen.status} with none of A's things`,
+			kind: "green",
+			// A change with no id of A's in it: A's rows hashing the same shows B's call did not touch them,
+			// but not that the route would have refused an id of A's. A read is backed by A's own control.
+			...(seen.controlMissing && method !== "GET" ? { noTwin: true as const } : {}),
+		};
 	}
 	return { detail: `B answered ${seen.status}, which is not an authorization answer`, kind: "undriven" };
 }
@@ -1076,23 +2043,26 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
  * leak is still not a pass while a route was undriven (`cannot_drive`) or is
  * known to leak (`known_red`): both are open work, and `complete` says so.
  */
-export function openWork(entries: Record<string, { result: string }>): {
+export function openWork(entries: Record<string, { partial?: readonly string[]; result: string }>): {
 	readonly cannotDrive: number;
 	readonly complete: boolean;
 	readonly knownRed: number;
+	readonly partial: number;
 	readonly summary: string;
 } {
 	const count = (result: string) =>
 		Object.values(entries).filter((entry) => entry.result === result).length;
 	const cannotDrive = count("cannot_drive");
 	const knownRed = count("known_red");
-	const complete = cannotDrive === 0 && knownRed === 0;
+	const partial = Object.values(entries).filter((entry) => (entry.partial?.length ?? 0) > 0).length;
+	const complete = cannotDrive === 0 && knownRed === 0 && partial === 0;
 	return {
 		cannotDrive,
 		complete,
 		knownRed,
+		partial,
 		summary: complete
-			? "every route driven and none leaks"
-			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed)`,
+			? "every route driven, fully compared, and none leaks"
+			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed), ${partial} partial (clean, but part of the answer is not compared)`,
 	};
 }

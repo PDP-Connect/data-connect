@@ -12,6 +12,7 @@
     "AS GET /_ref/connectors/:connectorId/static-secret-setup": "Setup schema comes from the shared connector manifest. It does not return A's connection or credential.",
     "AS GET /_ref/dataset/summary/streams": "The fixture uses the same connector and stream names for both people. The response cannot identify A's stream by name.",
     "AS GET /_ref/deployment": "Install-wide deployment metadata has no person-owned object.",
+    "AS GET /_ref/server-address": "The server's own address, the same for every signed-in person; the one person-specific field says whether the caller runs the server, and holds no person-owned object.",
     "AS GET /_ref/grant-packages/count": "The count response has no package identity and the per-route fixture cannot use it to prove one person's package was selected.",
     "AS GET /_ref/inbox/:runId": "A's finished run has no pending interaction. This probe covers only the missing-interaction response.",
     "AS GET /_ref/inbox/:runId.json": "A's finished run has no pending interaction. This probe covers only the missing-interaction response.",

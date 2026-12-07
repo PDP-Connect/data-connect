@@ -15,6 +15,7 @@ import { createReachabilityService } from "./factory.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
+import type { RecoveryRetry } from "./service.ts";
 
 function known<T>(value: T) {
   return { known: true as const, value };
@@ -78,6 +79,8 @@ export async function startDesktopReachability(input: {
   bindHost: string;
   owner: string;
   passwordConfigured: boolean;
+  /** Test seam; when omitted the service keeps its production recovery policy. */
+  recoveryRetry?: Partial<RecoveryRetry>;
 }): Promise<Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "usage"> | undefined> {
   const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
@@ -134,6 +137,7 @@ export async function startDesktopReachability(input: {
       requirements: { reach: "this-device", transport: "any", payloadAccess: "allow-provider", address: "any", setup: "allow", protocols: [] },
       target: "",
     },
+    ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
     prepare: async () => {
       requireUsableSocketHome(home);
       if (!await passwordReady()) throw new ReachabilityError("owner_password_required");
