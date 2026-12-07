@@ -27,9 +27,17 @@ const SHA_PATTERN = /^[0-9a-f]{40}$/
 // immutable manifest digest and verifies its Sigstore signature before reading the
 // catalog; this is the same reader the app's installer uses. Every manifest byte is
 // still read from the catalog's source commit and bound by sha256 in provenance.json.
+async function loadCatalogReader() {
+  try {
+    return (await import("@opendatalabs/data-connectors-tools/installer-core")).fetchCatalog
+  } catch (error) {
+    // A missing verifier is a broken setup, never a skipped check.
+    throw new Error(`cannot load the catalog verifier (@opendatalabs/data-connectors-tools); install dependencies first: ${error.message}`)
+  }
+}
+
 async function fetchPublishedCatalog() {
-  const { fetchCatalog } = await import("@opendatalabs/data-connectors-tools/installer-core")
-  return fetchCatalog()
+  return (await loadCatalogReader())()
 }
 
 // Catalog keys use hyphens; connector directories use underscores.
@@ -94,7 +102,7 @@ function snapshotDigests(snapshotDir) {
   return Object.fromEntries(Object.entries(digests).sort(([left], [right]) => left.localeCompare(right)))
 }
 
-async function checkSnapshot(snapshotDir = SNAPSHOT_DIR) {
+async function checkSnapshot(snapshotDir = SNAPSHOT_DIR, { allowLocalOverride = process.argv.includes("--allow-local-override") } = {}) {
   const provenance = JSON.parse(readFileSync(join(snapshotDir, "provenance.json"), "utf8"))
   if (!SHA_PATTERN.test(provenance.commit ?? "")) throw new Error("provenance commit must be a full 40-character SHA")
   const actual = snapshotDigests(snapshotDir)
@@ -112,6 +120,18 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR) {
     )
   }
 
+  const catalogRecord = provenance.release?.catalog
+  const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
+  if (typeof catalogRecord?.generated_at !== "string" || !isoTimestamp.test(catalogRecord.generated_at)) {
+    throw new Error("provenance.json release.catalog needs a generated_at timestamp; regenerate with --release")
+  }
+  if (catalogRecord.source === "local-override") {
+    if (!allowLocalOverride) {
+      throw new Error("provenance.json release.catalog is a local override; regenerate from the registry with --release (scratch only: --allow-local-override)")
+    }
+  } else if (catalogRecord.source !== "registry" || !/^sha256:[0-9a-f]{64}$/.test(catalogRecord.digest ?? "")) {
+    throw new Error('provenance.json release.catalog must be source "registry" with a sha256 digest; regenerate with --release')
+  }
   const released = provenance.release?.versions
   const unpublished = provenance.release?.unpublished
   if (!released || Object.keys(released).length === 0 || !Array.isArray(unpublished)) {
@@ -149,8 +169,11 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR) {
   }
 
   if (process.argv.includes("--freshness")) {
+    // Load the verifier outside the try: a missing verifier fails; only registry
+    // or network trouble below is a warning.
+    const fetchCatalog = await loadCatalogReader()
     try {
-      const live = catalogVersions((await fetchPublishedCatalog()).catalog)
+      const live = catalogVersions((await fetchCatalog()).catalog)
       for (const [connector, version] of Object.entries(live)) {
         if (!(connector in released)) {
           console.warn(`[shipped-manifests] ${connector}: in the published catalog (${version}) but not in provenance release.versions; regenerate with --release.`)
@@ -224,7 +247,7 @@ async function syncSnapshot(catalogFile) {
       join(staging, "provenance.json"),
       `${JSON.stringify({ repository: "PDP-Connect/data-connectors", commit, release: { catalog: { ...catalogIdentity, generated_at: catalog.generated_at }, versions: Object.fromEntries(Object.entries(versions).sort(([a], [b]) => a.localeCompare(b))), unpublished: Object.keys(unpublishedSet).sort() }, files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) }, null, 2)}\n`
     )
-    await checkSnapshot(staging)
+    await checkSnapshot(staging, { allowLocalOverride: catalogIdentity.source === "local-override" })
     const previous = `${staging}-previous`
     renameSync(SNAPSHOT_DIR, previous)
     try {
@@ -245,4 +268,4 @@ if (releaseIndex !== -1) {
   const file = process.argv[releaseIndex + 1]
   await syncSnapshot(file?.startsWith("--") ? undefined : file)
 } else if (process.argv.length === 2 || process.argv[2] === "--check") await checkSnapshot()
-else throw new Error("usage: sync-shipped-manifests.mjs [--check [--freshness] | --release [catalog.json]]")
+else throw new Error("usage: sync-shipped-manifests.mjs [--check [--freshness] [--allow-local-override] | --release [catalog.json]]")

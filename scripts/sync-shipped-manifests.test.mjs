@@ -17,7 +17,7 @@ function fixture(run) {
     mkdirSync(join(snapshot, "connectors/example"), { recursive: true });
     const bytes = JSON.stringify({ version: "1.2.3", source: { id: "https://example.org/source" }, streams: [], runtime_requirements: {} });
     writeFileSync(join(snapshot, "connectors/example/manifest.json"), bytes);
-    writeFileSync(join(snapshot, "provenance.json"), JSON.stringify({ commit: "a".repeat(40), release: { versions: { example: "1.2.3" }, unpublished: [] }, files: { "connectors/example/manifest.json": createHash("sha256").update(bytes).digest("hex") } }));
+    writeFileSync(join(snapshot, "provenance.json"), JSON.stringify({ commit: "a".repeat(40), release: { catalog: { source: "registry", digest: `sha256:${"b".repeat(64)}`, generated_at: "2026-12-05T00:00:00.000Z" }, versions: { example: "1.2.3" }, unpublished: [] }, files: { "connectors/example/manifest.json": createHash("sha256").update(bytes).digest("hex") } }));
     const invoke = (...args) => spawnSync(process.execPath, [join(root, "scripts/sync-shipped-manifests.mjs"), ...args], {
       env: { ...process.env, DATA_CONNECTORS_REMOTE: join(root, "missing-remote"), DATA_CONNECTORS_REPO: root }, encoding: "utf8", timeout: 15000,
     });
@@ -77,14 +77,44 @@ test("check requires a recorded release", () => fixture(({ snapshot, invoke }) =
   writeFileSync(provenancePath, JSON.stringify(provenance));
   const result = invoke("--check");
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /no release\.versions/);
+  assert.match(result.stderr, /release\.catalog needs a generated_at/);
 }));
 
-test("freshness lookup failure warns without failing correct integrity", () => fixture(({ invoke }) => {
+const stubVerifier = (root, body) => {
+  const dir = join(root, "node_modules/@opendatalabs/data-connectors-tools");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@opendatalabs/data-connectors-tools", type: "module", exports: { "./installer-core": "./core.mjs" } }));
+  writeFileSync(join(dir, "core.mjs"), body);
+};
+
+test("registry unavailability warns without failing correct integrity", () => fixture(({ root, invoke }) => {
+  stubVerifier(root, 'export const fetchCatalog = async () => { throw new Error("registry unreachable"); };');
   const result = invoke("--check", "--freshness");
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /freshness lookup failed/);
+  assert.match(result.stderr, /catalog freshness lookup failed.*registry unreachable/);
 }));
+
+test("freshness fails when the catalog verifier cannot be loaded", () => fixture(({ invoke }) => {
+  const result = invoke("--check", "--freshness");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /cannot load the catalog verifier/);
+}));
+
+test("check requires a registry catalog identity with a digest and timestamp", () => fixture(({ snapshot, invoke }) => {
+  for (const catalog of [undefined, { source: "registry", digest: null, generated_at: "2026-12-05T00:00:00Z" }, { source: "registry", digest: "sha256:abc", generated_at: "2026-12-05T00:00:00Z" }, { source: "registry", digest: `sha256:${"b".repeat(64)}` }]) {
+    rewriteRelease(snapshot, (release) => { if (catalog === undefined) delete release.catalog; else release.catalog = catalog; });
+    assert.notEqual(invoke("--check").status, 0, JSON.stringify(catalog));
+  }
+}));
+
+test("check rejects a local override unless scratch use is explicit", () => fixture(({ snapshot, invoke }) => {
+  rewriteRelease(snapshot, (release) => { release.catalog = { source: "local-override", digest: null, generated_at: "2026-12-05T00:00:00Z" }; });
+  const refused = invoke("--check");
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /local override/);
+  assert.equal(invoke("--check", "--allow-local-override").status, 0);
+}));
+
 
 test("invalid upstream regeneration preserves the complete previous snapshot", () => fixture(({ root, snapshot, invoke }) => {
   const before = ["provenance.json", "connectors/example/manifest.json"].map((path) => readFileSync(join(snapshot, path)));
