@@ -25,15 +25,15 @@ const SERVICE_WORKER_CLIENTS_CLAIM_PATTERN = /self\.clients\.claim\(\)/;
 // prefixes at segment boundaries.
 const SERVICE_WORKER_DASHBOARD_URL_ALLOWLIST_PATTERN =
   /path !== "\/"[\s\S]*!PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => path === prefix \|\| path\.startsWith\(`\$\{prefix\}\/`\)\)/;
-const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/sources"/;
-const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/syncs"/;
+const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/data-sources"/;
+const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/sync-history"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_NOTIFICATIONS = /"\/notifications"/;
 const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppAllowedDashboardUrl\(rawUrl\)/;
 const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /path\.startsWith\(prefix\)/;
 const SERVICE_WORKER_UNIQUE_TEST_TAG_PATTERN = /pdpp-test-notification-\$\{suffix\}/;
 const SERVICE_WORKER_TEST_RENOTIFY_PATTERN = /renotify:\s*isTestNotification/;
 const SERVICE_WORKER_MATCH_CLIENTS_PATTERN = /clients\.matchAll/;
-const SERVICE_WORKER_OPEN_WINDOW_PATTERN = /clients\.openWindow\(url\)/;
+const SERVICE_WORKER_OPEN_WINDOW_PATTERN = /clients\.openWindow\(url\.href\)/;
 const SENSITIVE_WORD_PATTERN = /password|cookie|token|otp|answer/i;
 const SERVICE_WORKER_REGISTER_PATTERN = /navigator\.serviceWorker\.register\("\/pdpp-dashboard-sw\.js"\)/;
 const SERVICE_WORKER_LOOKUP_PATTERN = /navigator\.serviceWorker\.getRegistration\("\/"\)/;

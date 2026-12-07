@@ -9,7 +9,7 @@
 	},
 	"connector_key": "google-contacts",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-contacts",
-	"version": "0.1.25",
+	"version": "0.1.30",
 	"display_name": "Google Contacts",
 	"brand": {
 		"icon": "icon.svg",

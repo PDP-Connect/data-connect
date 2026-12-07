@@ -3,7 +3,7 @@
 
 import { defineScene } from "../scene-types.ts"
 
-const collectorPage = "/sources/add/codex"
+const collectorPage = "/data-sources/add/codex"
 const localSetup = [{ role: "button", name: "Set up on this computer" }] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
@@ -33,8 +33,8 @@ export const desktopWalkScenes = [
     pages: [
       { actions: localSetup, enrollCollector: { as: "a", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
-      { expect: "Not synced yet", path: "/sources" },
-      { expect: "Not synced yet", path: "/sources/{conn:a}" },
+      { expect: "Not synced yet", path: "/data-sources" },
+      { expect: "Not synced yet", path: "/data-sources/{conn:a}" },
     ],
   }),
   defineScene({
@@ -57,9 +57,9 @@ export const desktopWalkScenes = [
       },
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
-      { expect: "Synced ", path: "/sources" },
-      { expect: "Synced ", path: "/sources/{conn:a}" },
-      { expect: "1 older record of a kind this source no longer provides", path: "/sources/{conn:a}/technical" },
+      { expect: "Synced ", path: "/data-sources" },
+      { expect: "Synced ", path: "/data-sources/{conn:a}" },
+      { expect: "1 older record of a kind this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
   }),
@@ -71,7 +71,7 @@ export const desktopWalkScenes = [
     steps: [],
     pages: [
       { expect: "No password yet", path: "/settings" },
-      { expect: "Set a password", path: "/settings/sign-in" },
+      { expect: "Set a password", path: "/settings/password-and-sign-in" },
     ],
   }),
   defineScene({
@@ -82,7 +82,7 @@ export const desktopWalkScenes = [
     steps: [],
     pages: [
       { expect: "Password set", path: "/settings" },
-      { expect: "Change password", path: "/settings/sign-in" },
+      { expect: "Change password", path: "/settings/password-and-sign-in" },
     ],
   }),
 ] as const

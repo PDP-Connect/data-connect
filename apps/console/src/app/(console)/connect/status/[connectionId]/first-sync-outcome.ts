@@ -7,6 +7,7 @@
  */
 
 import type { StreamManifestEntry } from "@pdpp/display";
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
@@ -15,6 +16,7 @@ import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { isRetryableAttempt } from "./connect-status-poll.ts";
 
 interface CollectedKind {
   readonly count: number;
@@ -44,6 +46,7 @@ export interface FirstSyncFacts {
   /** The run's structured connector error, the same evidence the list row gives the cause resolver. */
   readonly connectorError?: unknown;
   readonly runStatus?: RunHandleStatus | "succeeded_with_gaps" | null;
+  readonly timelineTerminalStatus?: string | null;
   readonly signedIn?: boolean;
   readonly pendingSignIn?: "browser" | "credentials" | null;
   readonly copyingStarted?: boolean;
@@ -92,9 +95,9 @@ export interface FirstSyncOutcome {
   readonly collectedLabel?: string;
 }
 
-const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother, quiet: true };
-const CONNECT_APP: OutcomeLink = { href: "/connect", label: words.connectApp };
-const DATA_SOURCES: OutcomeLink = { href: "/sources", label: words.dataSources };
+const ADD_ANOTHER: OutcomeLink = { href: dashboardRoutes.section.addSource, label: words.addAnother, quiet: true };
+const CONNECT_APP: OutcomeLink = { href: dashboardRoutes.section.connect, label: words.connectApp };
+const DATA_SOURCES: OutcomeLink = { href: dashboardRoutes.section.records, label: words.dataSources };
 const KEY_REJECTION_END = /the sign-in\.$/;
 const GENERIC_SERVICE_SUBJECT = /^the service/;
 const TERMINAL_FAILURES = new Set(["failed", "cancelled", "canceled", "abandoned", "expired", "surface_failed", "timed_out"]);
@@ -126,6 +129,11 @@ export function scheduleReadApplies(status: Pick<ConnectionSetupStatus, "status"
 /** The browser may need more than one interaction before sign-in finishes. */
 export function awaitsBrowserLogin(setupState: string | null | undefined): boolean {
   return setupState === "awaiting_browser_login";
+}
+
+/** A heading is not a sentence: it carries no full stop. */
+export function headingWords(title: string): string {
+  return title.endsWith(".") && !title.endsWith("..") ? title.slice(0, -1) : title;
 }
 
 function serviceName(name: string | null | undefined): string | null {
@@ -352,7 +360,7 @@ function failurePresentation(
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
   const runId = status.run?.run_id;
   const suffix = needsCredentials ? "?return_to=status#sign-in-details" : "/stream";
-  const href = runId ? `/syncs/${encodeURIComponent(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
+  const href = runId ? `${dashboardRoutes.run(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
   return {
     kind: "needs-you",
     step: status.setup_kind === "browser_session" && !needsCredentials ? words.signInStep : undefined,
@@ -379,20 +387,41 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
   const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
   const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
+  // A file import reads one file you gave it: it imports, it does not sync.
+  const importing = status.setup_kind === "manual_upload";
   return {
     kind: "running",
-    title: copying ? words.copying(name) : words.queued(name),
+    title: importing
+      ? (copying ? words.importing(name) : words.importQueued(name))
+      : (copying ? words.copying(name) : words.queued(name)),
     // No run yet means no sign-in can be waiting; an unread timeline stays silent.
-    note: !runId || facts.pendingSignIn === null ? words.leave : null,
+    note: !runId || facts.pendingSignIn === null ? (importing ? words.leaveImport : words.leave) : null,
     primary: null,
     secondary: DATA_SOURCES,
     collected: arrived.length ? arrived : undefined,
     collectedLabel: words.soFar,
     progress: {
       runId: copying ? runId : null,
-      label: copying ? words.copyingProgress : words.queuedProgress,
+      label: copying ? (importing ? words.importingProgress : words.copyingProgress) : words.queuedProgress,
       signedIn: copying && facts.signedIn === true,
       startedAt: facts.startedAt ?? status.run?.started_at ?? null,
+    },
+  };
+}
+
+function waitingForRun(status: ConnectionSetupStatus, name: string | null, browserBusy = false): FirstSyncOutcome {
+  const importing = status.setup_kind === "manual_upload";
+  return {
+    kind: "running",
+    title: importing ? words.importQueued(name) : words.queued(name),
+    note: browserBusy ? words.browserBusy : importing ? words.leaveImport : words.leave,
+    primary: null,
+    secondary: DATA_SOURCES,
+    progress: {
+      runId: null,
+      label: words.queuedProgress,
+      signedIn: false,
+      startedAt: null,
     },
   };
 }
@@ -436,7 +465,7 @@ export function firstSyncOutcome(
   const retained = open ?? (facts.hasRetainedRecords ? records : undefined);
   const view = { href: sourceDetailHref(status), label: words.viewSource };
   const runId = status.run?.run_id ?? null;
-  const technical = runId ? { href: `/syncs/${encodeURIComponent(runId)}/technical`, label: "Technical details" } : undefined;
+  const technical = runId ? { href: `${dashboardRoutes.run(runId)}/technical`, label: "Technical details" } : undefined;
   const checkHref = resultHref(status.connection_id, requestedRunId);
 
   const saved = savedConnectionOutcome(status, name, retained ?? view);
@@ -445,6 +474,14 @@ export function firstSyncOutcome(
   }
   if (facts.resultUnavailable) {
     return unavailableResult(checkHref, retained, name);
+  }
+
+  if (requestedRunId && requestedRunId !== runId) {
+    return waitingForRun(status, name);
+  }
+  const attemptStatuses = [facts.runStatus, status.run?.status, facts.timelineTerminalStatus];
+  if ((status.pending || status.running) && attemptStatuses.some(isRetryableAttempt)) {
+    return waitingForRun(status, name, attemptStatuses.includes("deferred"));
   }
 
   const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));

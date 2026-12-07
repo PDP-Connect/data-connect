@@ -7,7 +7,7 @@ import { steam, steamRun } from "./kit.ts"
 
 // This is a reverse proxy address forwarded by the browser, not a running tunnel.
 const publicOrigin = "https://data.scene.example"
-const assistantPath = "/connect?app=chatgpt"
+const assistantPath = "/connect-an-app?app=chatgpt"
 const assistantPage = (expect: string) => [{ path: assistantPath, expect }]
 
 export const redesignScenes = [
@@ -16,19 +16,19 @@ export const redesignScenes = [
     title: "Connect ChatGPT: the address works only on this computer",
     steps: [],
     pages: [{
-      path: "/connect?app=chatgpt",
+      path: "/connect-an-app?app=chatgpt",
       expect: "Get an address ChatGPT can reach",
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
     }],
   }),
   defineScene({
     id: "assistant-address-unchecked",
-    title: "Connect ChatGPT: the server address diagnostics could not be read",
+    title: "Connect ChatGPT: the server address, and whether you run the server, could not be read",
     steps: [],
     pages: [{
       path: assistantPath,
-      expect: "Connect ChatGPT",
-      failRead: "^/_ref/deployment$",
+      expect: "check how this server is reached",
+      failRead: "^/_ref/server-address$",
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
     }],
   }),
@@ -47,7 +47,7 @@ export const redesignScenes = [
     steps: [],
     pages: [
       { path: assistantPath, expect: `${publicOrigin}/mcp` },
-      { path: "/connect/technical", expect: `${publicOrigin}/mcp` },
+      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
     ],
   }),
   defineScene({
@@ -69,7 +69,7 @@ export const redesignScenes = [
     // Refused and expired only set the status: no grant exists for them.
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } },
       ...(status === "approved" ? [] : [{ store: "outcome", why: "Show the outcome of the scene's only request after its decision", sql: [`UPDATE pending_consents SET status = '${status}'`] }])],
-    pages: [{ path: "/connect?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
+    pages: [{ path: "/connect-an-app?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
   })),
   defineScene({
     id: "app-request-on-apps",

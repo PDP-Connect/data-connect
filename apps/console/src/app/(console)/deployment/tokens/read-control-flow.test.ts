@@ -11,6 +11,6 @@ mock.module(new URL("./actions.ts", import.meta.url).href, { namedExports: { iss
 mock.module(new URL("../../settings/owner-sessions-actions.ts", import.meta.url).href, { namedExports: { revokeOwnerBearerAction: async () => ({ ok: true }) } });
 mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("main", null, children) } });
 test("an expired sign-in redirects rather than being converted to an inventory failure", async () => {
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../../server-checks/access-for-scripts-and-tools/page.tsx");
   await assert.rejects(Page({ searchParams: Promise.resolve({}) }), (error: unknown) => Boolean(error && typeof error === "object" && "digest" in error && String(error.digest).startsWith("NEXT_REDIRECT")));
 });

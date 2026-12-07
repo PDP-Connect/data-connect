@@ -15,7 +15,7 @@ test("developer tool is hidden until Developer mode is on and links to its setti
   const html = renderToStaticMarkup(React.createElement(DeveloperModeGate, null, React.createElement("span", null, "Developer controls")));
   // RAISE-RULES 1: the request tool is available only behind Developer mode.
   assert.match(html, /This page is for developers/);
-  assert.match(html, /href="\/settings\/developers#developer-mode"/);
+  assert.match(html, /href="\/settings\/for-developers#developer-mode"/);
   assert.doesNotMatch(html, /Developer controls/);
 });
 
@@ -42,7 +42,7 @@ test("developer request errors keep raw details folded", async () => {
 test("the gate's link target exists: the page it points to draws the anchor it names", async () => {
   const { DEVELOPER_MODE_HREF } = await import("../settings/developer-mode-target.ts");
   const [path, anchor] = DEVELOPER_MODE_HREF.split("#");
-  assert.equal(path, "/settings/developers");
+  assert.equal(path, "/settings/for-developers");
   const page = await readFile(`${HERE}..${path}/page.tsx`, "utf8");
   assert.match(page, /<DeveloperModeSetting \/>/);
   const { DeveloperModeSetting } = await import("../settings/developer-mode-setting.tsx");

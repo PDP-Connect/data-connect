@@ -41,6 +41,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { ingestRecord, ingestRecords } from "../server/records.ts";
 import { reconcileDirtyRetainedSize } from "../server/retained-size-read-model.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { killChildAt, runCrashChild } from "./helpers/crash-harness.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -150,19 +151,6 @@ async function snapshot(backend: Backend, connectorId: string): Promise<Snapshot
       : null,
   };
 }
-
-/**
- * Postgres applies the retained-size delta AFTER the ingest commit, in a
- * separate transaction (records.ts `ingestPostgresRecord`). A kill in between
- * leaves that projection stale with no dirty mark and nothing repairs it, so
- * the matrix does not compare it there. The gap is pinned by the "known gap" test
- * below. SQLite applies the delta inside the ingest transaction.
- */
-function isRetainedSizeCommitGap(backend: Backend, point: string): boolean {
-  return backend.name === "postgres" && point === "ingest:after-commit-before-ack";
-}
-
-const withoutRetained = (snap: Snapshot | undefined): Snapshot | undefined => snap && { ...snap, retained: null };
 
 /** Invariants that must hold in every reopened state, killed or not. */
 function assertConsistent(snap: Snapshot, label: string, checkRetained = true): void {
@@ -290,13 +278,11 @@ async function runKillMatrix(backend: Backend): Promise<void> {
     await killChildAt(CHILD, kill.point, { args, env });
 
     await backend.open();
-    const gap = isRetainedSizeCommitGap(backend, kill.point);
-    const strip = (snap: Snapshot | undefined) => (gap ? withoutRetained(snap) : snap);
     const after = await snapshot(backend, connectorId);
-    assertConsistent(after, label, !gap);
+    assertConsistent(after, label);
     const expected =
       kill.expect === "absent" ? before : controls.get(kill.expect === "partial" ? "upsert" : kill.scenario);
-    assert.deepEqual(strip(after), strip(expected), `${label}: reopened state must be ${kill.expect}`);
+    assert.deepEqual(after, expected, `${label}: reopened state must be ${kill.expect}`);
     if (backend.name === "sqlite") {
       assert.deepEqual(await backend.query("PRAGMA integrity_check", []), [{ integrity_check: "ok" }], label);
     }
@@ -305,10 +291,10 @@ async function runKillMatrix(backend: Backend): Promise<void> {
     // committed part is a no-op, the lost part is applied once.
     await replay(connectorId, kill.scenario);
     const retried = await snapshot(backend, connectorId);
-    assertConsistent(retried, `${label} + retry`, !gap);
+    assertConsistent(retried, `${label} + retry`);
     assert.deepEqual(
-      strip(retried),
-      strip(controls.get(kill.scenario)),
+      retried,
+      controls.get(kill.scenario),
       `${label}: retry must converge on the control state`
     );
 
@@ -316,7 +302,7 @@ async function runKillMatrix(backend: Backend): Promise<void> {
     const maxBefore = Math.max(...retried.changes.map((row) => row.version));
     await ingestRecord(connectorId, upsert("c", 1), { deferIndexes: true });
     const next = await snapshot(backend, connectorId);
-    assertConsistent(next, `${label} + next ingest`, !gap);
+    assertConsistent(next, `${label} + next ingest`);
     assert.equal(
       next.changes.find((row) => row.key === "c")?.version,
       maxBefore + 1,
@@ -353,15 +339,9 @@ if (POSTGRES_URL) {
 }
 
 if (POSTGRES_URL) {
-  // Known gap pin, not desired behaviour: Postgres applies the retained-size delta
-  // after the ingest commit, so a kill in between leaves the projection one row
-  // behind and unmarked, and reconcile (dirty rows only) never repairs it. The fix
-  // is a pending design decision: https://github.com/PDP-Connect/data-connect/issues/528
-  // This test asserts the gap exactly; when the
-  // delta becomes crash-safe it fails, and should become a plain consistency check.
-  // (The RI accounting counts a failing `todo` as a failure, so the gap cannot be
-  // pinned with `todo`.)
-  test("[postgres] known gap: a kill between the ingest commit and its retained-size delta leaves the projection one history row behind after reconcile", async () => {
+  // Postgres applies the retained-size delta in the ingest's own transaction, so a kill between the commit and
+  // the acknowledgement leaves the projection exactly as far along as the records and history.
+  test("[postgres] a kill after the ingest commit leaves the retained-size projection consistent with the history", async () => {
     // The matrix test above left rows behind; admission needs `records` empty.
     const admin = new Client({ connectionString: POSTGRES_URL });
     await admin.connect();
@@ -379,16 +359,11 @@ if (POSTGRES_URL) {
       await seed(connectorId);
       await killChildAt(CHILD, "ingest:after-commit-before-ack", { args, env });
       // The recovery production runs: read-time reconcile of dirty rows.
-      await reconcileDirtyRetainedSize();
+      await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
       const snap = await snapshot(backend, connectorId);
-      // Records, history and counter are consistent; only the projection lags.
-      assertConsistent(snap, "postgres after commit-gap kill + reconcile", false);
+      assertConsistent(snap, "postgres after commit-gap kill + reconcile");
       assert.ok(snap.retained, "postgres keeps a retained-size projection");
-      assert.equal(
-        snap.retained.historyCount,
-        snap.changes.length - 1,
-        "known gap #528 (https://github.com/PDP-Connect/data-connect/issues/528): the projection misses exactly the killed write's history row (fixed? turn this into assertConsistent)"
-      );
+      assert.equal(snap.retained.historyCount, snap.changes.length);
     } finally {
       await closePostgresStorage();
       closeDb();

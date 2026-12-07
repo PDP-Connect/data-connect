@@ -92,6 +92,6 @@ test("the product surface is fixed to DataConnect with PDPP attribution", async 
   assert.match(identity, /return DATACONNECT_PRODUCT_IDENTITY/)
   assert.doesNotMatch(identity, /process\.env|PRODUCT_IDENTITY_ENV/)
   assert.match(manifest, /\/brand\/dataconnect-mark\.svg/)
-  assert.match(manifest, /name: `\$\{identity\.name\} Owner Console`/)
+  assert.match(manifest, /name: identity\.name,/)
   assert.doesNotMatch(manifest, /pdpp-favicon/)
 })

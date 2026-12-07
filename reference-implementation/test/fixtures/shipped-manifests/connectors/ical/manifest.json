@@ -9,7 +9,7 @@
 	},
 	"connector_key": "ical",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/ical",
-	"version": "0.1.26",
+	"version": "0.1.32",
 	"display_name": "Calendar (iCal)",
 	"brand": {
 		"icon": "icon.svg",
@@ -40,6 +40,7 @@
 	"streams": [
 		{
 			"name": "events",
+			"required": true,
 			"description": "Calendar events from .ics files.",
 			"display": {
 				"label": "Your calendar events",
@@ -71,7 +72,13 @@
 						"format": "date-time",
 						"x_pdpp_role": "event-time"
 					},
+					"start_tzid": {
+						"type": ["string", "null"]
+					},
 					"end": {
+						"type": ["string", "null"]
+					},
+					"end_tzid": {
 						"type": ["string", "null"]
 					},
 					"all_day": {

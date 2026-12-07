@@ -30,6 +30,7 @@ import { __testOnlySetRunListHydrationHook } from "../lib/postgres-spine.ts";
 import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
 import { executeRefSpineCorrelationsList } from "../operations/ref-spine-correlations-list/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -45,12 +46,29 @@ interface Backend {
   readonly open: () => Promise<void>;
 }
 
+// A lease counts for a person only when its connection is theirs, so each leased run gets a connection row.
+async function ownConnection(instanceId: string): Promise<void> {
+  const now = new Date().toISOString();
+  await createRequestConnectorInstanceStore().upsert({
+    connectorId: SOURCE,
+    connectorInstanceId: instanceId,
+    createdAt: now,
+    displayName: instanceId,
+    ownerSubjectId: "owner_local",
+    sourceBinding: { fixture: "pagination" },
+    sourceBindingKey: instanceId,
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  });
+}
+
 const LEASE_ARGS = (runId: string, instanceId: string) => [instanceId, SOURCE, runId, "trace", "scn", stamp(0)];
 
 const BACKENDS: readonly Backend[] = [
   {
     close: async () => closeDb(),
-    lease: (runId, instanceId) => {
+    lease: async (runId, instanceId) => {
       // A run is live for a person only while its lease's connection is theirs.
       getDb()
         .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)")
@@ -69,7 +87,6 @@ const BACKENDS: readonly Backend[] = [
            VALUES (?, ?, ?, ?, ?, ?)`
         )
         .run(...LEASE_ARGS(runId, instanceId));
-      return Promise.resolve();
     },
     name: "sqlite",
     open: async () => {
@@ -84,9 +101,12 @@ const BACKENDS: readonly Backend[] = [
       );
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [SOURCE]).catch(() => undefined);
       await postgresQuery("DELETE FROM spine_events WHERE source_id = $1", [SOURCE]).catch(() => undefined);
+      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [SOURCE]).catch(() => undefined);
+      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [SOURCE]).catch(() => undefined);
       await closePostgresStorage();
     },
     lease: async (runId, instanceId) => {
+      await ownConnection(instanceId);
       await postgresQuery(
         `INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}'::jsonb, $2) ON CONFLICT DO NOTHING`,
         [SOURCE, stamp(0)]
@@ -113,6 +133,7 @@ const BACKENDS: readonly Backend[] = [
       await postgresQuery("DELETE FROM controller_active_runs WHERE connector_id = $1", [SOURCE]);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [SOURCE]);
       await postgresQuery("DELETE FROM spine_events WHERE source_id = $1", [SOURCE]);
+      await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES ($1, '{}') ON CONFLICT DO NOTHING", [SOURCE]);
     },
   },
 ];

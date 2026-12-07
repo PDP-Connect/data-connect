@@ -743,10 +743,11 @@ test("finding 4 — behavioral: distinct reason code paths still surface their c
 	);
 });
 
-test("finding 2 — the chat-scan-limit reason has vetted display copy declared in this connector's own manifest, not in RI", async () => {
-	const manifestModule = await import("../../manifests/google-messages.json", {
-		with: { type: "json" },
-	});
+test("finding 2 — the shipped connector manifest declares display copy for both scan limits", async () => {
+	const manifestModule = await import(
+		"../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/google_messages/manifest.json",
+		{ with: { type: "json" } }
+	);
 	const manifest = manifestModule.default as {
 		reason_display_messages?: Record<string, string>;
 	};

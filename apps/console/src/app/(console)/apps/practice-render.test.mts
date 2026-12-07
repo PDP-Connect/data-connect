@@ -14,6 +14,7 @@ import { buildConsentDemoModel } from "../../../components/consent-screen/consen
 import { ConnectView } from "../connect/connect-page.tsx";
 import { AppAccessList } from "./app-access-list.tsx";
 import { APP_PRACTICE_STATES, buildAppPractice } from "./app-practice.ts";
+import { guardTechnicalDetails } from "../history/technical-details-guard.ts";
 
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }) } });
 mock.module("./remove-app-action.ts", { namedExports: { removeAppAction: async () => ({ ok: true, message: null }) } });
@@ -24,6 +25,8 @@ Object.assign(globalThis, { React });
 const action = async () => ({ ok: true as const, redirectUrl: "" });
 function plain(element: React.ReactElement) {
   const dom = new JSDOM(renderToStaticMarkup(element));
+  // Check "Technical details" on the intact page first, so nothing removed below can hide a bad use.
+  guardTechnicalDetails(dom.window.document);
   for (const node of dom.window.document.querySelectorAll("details")) {
     if (node.querySelector("summary")?.textContent === "Technical details") {
       node.remove();
@@ -32,8 +35,8 @@ function plain(element: React.ReactElement) {
   for (const command of dom.window.document.querySelectorAll("code")) {
     command.remove();
   }
-  const text = dom.window.document.body.textContent
-    ?.replaceAll("Technical details", "")
+  const kept = guardTechnicalDetails(dom.window.document);
+  const text = kept
     .replaceAll("Add custom MCP server", "")
     .replaceAll("Add custom connector", "")
     .replaceAll("“/mcp”", "")
@@ -176,4 +179,100 @@ test("app and history practice authorize the same sources and reading clocks",as
  assert.match(html, /href="\/activity\/day\?/);
  assert.ok(list.includes("Read "));
  assert.ok(html.includes("What it has read lately"));
+});
+
+test("a verified app's page says where it connected through and does not lead with Remove access", () => {
+  const app = { ...buildAppPractice("one").apps[0]!, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const };
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
+  assert.match(html, /Connected through chatgpt\.com\./);
+  assert.doesNotMatch(html, /couldn.t confirm|verified/i);
+  assert.ok(html.indexOf("Connected through") < html.indexOf("What it can read"));
+  assert.ok(html.indexOf("What it can read") < html.indexOf("Remove access"), "Remove access is not the first thing under the title");
+});
+
+test("an app with nothing verifiable keeps the warning with Remove access right under it", () => {
+  const app = { ...buildAppPractice("app-unverified").apps[0]!, state: "reading" as const };
+  assert.equal(app.verified, false);
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
+  assert.match(html, /DataConnect couldn.t confirm who runs this app/);
+  assert.doesNotMatch(html, /Connected through/);
+  assert.ok(html.indexOf("couldn") < html.indexOf("Remove access"));
+  assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
+});
+
+test("a bare Technical details label fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("h2", { id: "technical" }, "Technical details"))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a Technical details heading ending in a period fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("h2", null, "Technical details."))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a bare Technical details sentence fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "Technical details."))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("the shared Technical details link passes the plain-words guard", () => {
+  const text = plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, "Technical details")));
+  assert.doesNotMatch(text, /details/i);
+});
+test("the folded section label passes the plain-words guard", () => {
+  const text = plain(React.createElement("div", null, React.createElement("summary", null, "Technical details")));
+  assert.doesNotMatch(text, /details/i);
+});
+test("a link with extra words fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, "Open Technical details"))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("valid prose split by inline markup fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "See ", React.createElement("strong", null, "Technical details"), " for the ids."))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a sentence pointing to Technical details fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "See Technical details for the ids."))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a link split by inline markup fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, React.createElement("span", null, "Technical"), " details"))),
+    /split across elements/
+  );
+});
+test("Technical details split across two blocks fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "Technical "), React.createElement("p", null, "details"))),
+    /split across elements/
+  );
+});
+test("a misused Technical details inside a folded section still fails the plain-words guard", () => {
+  const fold = React.createElement("details", null, React.createElement("summary", null, "Technical details"), React.createElement("h2", null, "Technical details"));
+  assert.throws(() => plain(React.createElement("div", null, fold)), /outside a link or a sentence pointing to it/);
+});
+test("a sentence ending under Technical details passes the plain-words guard", () => {
+  assert.match(plain(React.createElement("p", null, "What it recorded is under Technical details.")), /What it recorded is under \./);
+  assert.throws(() => plain(React.createElement("h2", null, "Under Technical details.")), /outside a link or a sentence pointing to it/);
+});
+test("an app's page lists its approvals inside it and folds the older ones", () => {
+  const base = buildAppPractice("one").apps[0]!;
+  const row = (id: string, issued: string) => ({ ...base.sourceAccess[0]!, source: { ...base.sourceAccess[0]!.source, connection_id: id }, first_issued_at: issued });
+  const app = {
+    ...base, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const, offset: 0,
+    sourceAccess: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z"), row("d", "2026-10-02T09:00:00Z")],
+  };
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
+  assert.match(html, /Allowed 4 Dec( 2026)?, 2 data sources/);
+  assert.doesNotMatch(html, /Allowed 20 Nov|Allowed 2 Oct/);
+  assert.match(html, /2 earlier approvals/);
 });

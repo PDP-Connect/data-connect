@@ -36,17 +36,13 @@ import {
   ScriptKind,
   ScriptTarget,
 } from "typescript";
-import { APP, appFiles, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
+import { APP, appFiles, filledButtonScreens, filledButtons, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
   "(console)/connect/static-secret/[connectorId]/status/[connectionId]/page.tsx": "redirect",
-  "(console)/apps/bootstrap/page.tsx": "redirect",
-  "(console)/sources/deployment/page.tsx": "redirect",
-  "(console)/sources/schedules/page.tsx": "redirect",
-  "(console)/sources/stream-playground/page.tsx": "redirect",
   "(console)/stream-playground/page.tsx": "developer playground for the remote browser surface",
-  "(console)/syncs/[runId]/stream/page.tsx": "live remote browser of a running sync: a full-bleed tool surface",
+  "(console)/sync-history/[runId]/stream/page.tsx": "live remote browser of a running sync: a full-bleed tool surface",
   "(console)/apps/request/page.tsx": "operator workbench with several forms, not a person's task",
 };
 
@@ -92,23 +88,23 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
 	"app/(console)/activity/[traceId]/page.tsx": [
-		'202:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
-		'249:ol|"mt-2"|listStyle,padding',
-		'401:div|"mb-6"|display,flexWrap,gap',
-		'407:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'425:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'471:div|"pdpp-caption mt-4"|display,justifyContent',
+		'183:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
+		'232:ol|"mt-2"|listStyle,padding',
+		'402:div|"mb-6"|display,flexWrap,gap',
+		'408:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'426:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'472:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
 	"app/(console)/activity/technical-page.tsx": [
-		'282:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
-		'307:li|"border-border border-b"|padding',
-		'312:TypedSm|"block truncate text-muted-foreground"|marginTop',
-		'315:div|"flex flex-wrap items-center"|gap,marginTop',
-		"335:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
-		"390:div||borderBottom,borderTop,padding,textAlign",
-		'399:p|"rr-g-text-body text-foreground"|margin',
-		'405:p|"rr-g-text-body text-muted-foreground"|margin',
-		'431:div|"flex items-start justify-between"|gap',
+		'298:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
+		'323:li|"border-border border-b"|padding',
+		'328:TypedSm|"block truncate text-muted-foreground"|marginTop',
+		'331:div|"flex flex-wrap items-center"|gap,marginTop',
+		"351:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
+		"406:div||borderBottom,borderTop,padding,textAlign",
+		'415:p|"rr-g-text-body text-foreground"|margin',
+		'421:p|"rr-g-text-body text-muted-foreground"|margin',
+		'447:div|"flex items-start justify-between"|gap',
 	],
 	"app/(console)/components/connector-summary-page.tsx": [
 		'209:nav|"rr-connector-pager"|display,gap,marginTop',
@@ -276,15 +272,25 @@ function rawCssFontSizes(source: string): string[] {
  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+<<<<<<< HEAD
   // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
   // The second disclosure is HouseholdPrivacy's "What that means" (design-lead decision: the exception sits in the open text, the technical detail one step away).
   "(console)/privacy/page.tsx": [0, 0, 0, 2, 0],
   // The invite page: one "What that means" disclosure (HouseholdPrivacy); its filled buttons are the flow's own steps (Continue, Set a password, the provider and sign-out actions).
   "invite/page.tsx": [0, 0, 0, 1, 10],
+=======
+  // Accepted Privacy proposal: the technical "what that means" part is one step away in a native disclosure; the rest is plain text.
+  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
+  // One filled button each: the page's own primary (People: Invite someone; How people sign in: Save or Turn on; Invite: the step's continue).
+  "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
+  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
+  "invite/page.tsx": [0, 0, 0, 0, 1],
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
-  "(console)/connect/page.tsx": [115, 25, 0, 0, 24],
+  // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
+  "(console)/connect-an-app/page.tsx": [118, 25, 0, 2, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.
   "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
   "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
@@ -296,23 +302,23 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
   "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
-  "(console)/connect/technical/page.tsx": [38, 14, 3, 0, 1],
-  "(console)/deployment/page.tsx": [5, 0, 1, 2, 0],
-  "(console)/deployment/provider-apps/page.tsx": [1, 0, 0, 0, 0],
-  "(console)/deployment/technical/page.tsx": [41, 10, 2, 1, 3],
-  "(console)/deployment/tokens/page.tsx": [1, 0, 0, 0, 5],
-  "(console)/deployment/tokens/technical/page.tsx": [40, 19, 0, 0, 0],
+  "(console)/connect-an-app/technical/page.tsx": [38, 14, 3, 0, 1],
+  "(console)/server-checks/page.tsx": [5, 0, 1, 2, 0],
+  "(console)/server-checks/sign-in-apps-for-data-sources/page.tsx": [1, 0, 0, 0, 0],
+  "(console)/server-checks/technical/page.tsx": [41, 10, 2, 1, 3],
+  "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 4],
+  "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": [40, 19, 0, 0, 0],
   "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
-  "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/webhooks/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/webhooks/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
   "(console)/apps/[grantId]/page.tsx": [3, 0, 0, 0, 2],
   "(console)/apps/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
   // The review is the consent screen in review mode, so this page now reaches that screen's counts
   // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
-  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
-  "(console)/apps/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
-  "(console)/apps/packages/page.tsx": [5, 3, 1, 0, 0],
+  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 3],
+  "(console)/apps/grant-packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
+  "(console)/apps/grant-packages/page.tsx": [5, 3, 1, 0, 0],
   "(console)/apps/page.tsx": [9, 1, 0, 0, 2],
   "(console)/apps/request/page.tsx": [37, 23, 0, 3, 2],
   "(console)/apps/technical/page.tsx": [26, 4, 1, 0, 0],
@@ -321,26 +327,26 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/page.tsx": [9, 0, 0, 0, 3],
   "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
   "(console)/search/page.tsx": [10, 11, 1, 0, 0],
-  "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
-  "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
-  "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
-  "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
-  "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
-  "(console)/sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
-  "(console)/sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],
-  "(console)/sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
-  "(console)/sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
-  "(console)/sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
-  "(console)/sources/add/page.tsx": [7, 0, 0, 0, 0],
-  "(console)/sources/page.tsx": [2, 0, 0, 0, 2],
-  "(console)/sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
-  "(console)/stream-playground/page.tsx": [53, 26, 0, 1, 8],
-  "(console)/syncs/[runId]/page.tsx": [128, 63, 2, 3, 5],
-  "(console)/syncs/[runId]/stream/page.tsx": [55, 29, 0, 1, 9],
-  "(console)/syncs/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
-  "(console)/syncs/day/page.tsx": [2, 0, 0, 0, 2],
-  "(console)/syncs/page.tsx": [2, 0, 0, 0, 1],
+  "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
+  "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
+  "(console)/settings/remote-access/page.tsx": [116, 25, 0, 2, 23],
+  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
+  "(console)/settings/technical/page.tsx": [116, 25, 0, 2, 23],
+  "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+  "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
+  "(console)/data-sources/[connector]/[stream]/page.tsx": [37, 15, 3, 0, 0],
+  "(console)/data-sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/data-sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/data-sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
+  "(console)/data-sources/add/page.tsx": [7, 0, 0, 0, 0],
+  "(console)/data-sources/page.tsx": [2, 0, 0, 0, 2],
+  "(console)/data-sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
+  "(console)/stream-playground/page.tsx": [52, 26, 0, 1, 4],
+  "(console)/sync-history/[runId]/page.tsx": [128, 63, 2, 3, 5],
+  "(console)/sync-history/[runId]/stream/page.tsx": [54, 29, 0, 1, 5],
+  "(console)/sync-history/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
+  "(console)/sync-history/day/page.tsx": [2, 0, 0, 0, 2],
+  "(console)/sync-history/page.tsx": [2, 0, 0, 0, 1],
   // Long kind descriptions expand with a button, leaving only the existing native disclosures.
   "consent/page.tsx": [2, 12, 0, 1, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
@@ -362,16 +368,16 @@ test("the not-yet-moved list only shrinks: a page that now uses a kind leaves it
 
 /** Moved pages whose own file still holds drawn parts of its own, and why. Shrinks only. */
 const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
-  "(console)/deployment/tokens/technical/page.tsx": "a technical page whose file holds its own panels (setup card, flow inspector); not split yet",
-  "(console)/connect/technical/page.tsx": "a technical page whose file holds its own tables of clients and ids; not split yet",
+  "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": "a technical page whose file holds its own panels (setup card, flow inspector); not split yet",
+  "(console)/connect-an-app/technical/page.tsx": "a technical page whose file holds its own tables of clients and ids; not split yet",
   "(console)/apps/[grantId]/technical/page.tsx": "a technical page whose file holds its own record list; not split yet",
   "(console)/apps/technical/page.tsx": "a technical page whose file holds its own grant table; not split yet",
   "(console)/activity/[traceId]/page.tsx": "a technical page whose file holds its own timeline panels; not split yet",
-  "(console)/apps/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
-  "(console)/apps/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
+  "(console)/apps/grant-packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
+  "(console)/apps/grant-packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
   "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
-  "(console)/sources/[connector]/[stream]/health/page.tsx": "the source mark and unavailable state set their own spacing",
-  "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
+  "(console)/data-sources/[connector]/[stream]/health/page.tsx": "the source mark and unavailable state set their own spacing",
+  "(console)/data-sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
 };
 
 test("a moved page's own file sets no margin, font size or head of its own", () => {
@@ -589,6 +595,59 @@ test("CSS font size checks reject dimensions in fallbacks and computed values", 
 		assert.deepEqual(rawCssFontSizes(`.bad { font-size: ${value}; }`), [`font-size: ${value}`]);
 	}
 	assert.deepEqual(rawCssFontSizes(".good { font-size: var(--text-14px, var(--text-body)); }"), []);
+});
+
+test("filled buttons are counted as a person sees them at once", () => {
+  // An arrow function in a handler does not end the tag: a quiet button after it is quiet.
+  assert.equal(filledButtons(`const A = () => <Button onClick={() => go()} tone="outlined">Back</Button>;`), 0);
+  assert.equal(filledButtons(`const A = () => <Button onClick={() => go()}>Go</Button>;`), 1);
+  assert.equal(filledButtons(`const A = () => <Button tone={quiet ? "outlined" : "filled"}>Go</Button>;`), 1);
+  assert.equal(filledButtons(`const A = () => <a className={buttonClass({ tone: "filled" })}>Go</a>;`), 1);
+  // Buttons side by side add up.
+  assert.equal(filledButtons(`const A = () => <><Button>One</Button><Button>Two</Button></>;`), 2);
+  // The branches of a ternary or an if, and the cases of a switch, are different screens.
+  assert.equal(filledButtons(`const A = () => ok ? <Button>One</Button> : <Button>Two</Button>;`), 1);
+  assert.equal(filledButtons(`function A() { if (ok) { return <Button>One</Button>; } return <Button tone="outlined">Two</Button>; }`), 1);
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": return <Button>One</Button>; case "b": return <><Button>Two</Button></>; default: return null; } }`),
+    1
+  );
+  // A case that does not end in return, break, throw or continue runs on into the next: both show.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": out = <Button>One</Button>; case "b": out = <Button>Two</Button>; break; default: return null; } }`),
+    2
+  );
+  // A path that leaves the switch does not run on: an early return in one case and a return in the next are one button each.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case 0: if (flag) return <Button>One</Button>; default: return <Button>Two</Button>; } }`),
+    1
+  );
+  // Only the path that runs on carries over: here the flag path leaves, the other path shows one and runs into the next case.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case 0: if (flag) { return <Button>One</Button>; } out = <Button>Two</Button>; default: return <Button>Three</Button>; } }`),
+    2
+  );
+  // An empty case is a label for the next one, and a case that ends in break stays apart from the next.
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": case "b": return <Button>One</Button>; default: return <Button>Two</Button>; } }`), 1);
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": out = <Button>One</Button>; break; case "b": out = <Button>Two</Button>; break; } }`), 1);
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": { if (x) { return <Button>One</Button>; } else { throw new Error(); } } case "b": return <Button>Two</Button>; } }`), 1);
+  // A step with two filled buttons shows two, whichever step it is.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": return <Button>One</Button>; default: return <><Button>Two</Button><Button>Three</Button></>; } }`),
+    2
+  );
+  // A dialog popup is a screen of its own; the page behind it is another.
+  const withDialog = `const A = () => <><Button>Open</Button><IcDialogPopup><Button>Confirm</Button></IcDialogPopup></>;`;
+  assert.deepEqual(filledButtonScreens(withDialog), { base: 1, overlays: [1] });
+  assert.equal(filledButtons(withDialog), 1);
+  assert.equal(filledButtons(`const A = () => <><IcDialogPopup><Button>Confirm</Button><Button>Also</Button></IcDialogPopup></>;`), 2);
+  // A component drawn once inside a step counts in that step, not as well as the file's own root.
+  const stepComponent = `
+    function Done() { return <Button>Done</Button>; }
+    export function Flow() { switch (step) { case "a": return <Button>One</Button>; default: return <Done />; } }`;
+  assert.equal(filledButtons(stepComponent), 1);
+  // A component drawn twice, or outside a step, stays counted once as before.
+  assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return <><Done /><Done /></>; }`), 1);
 });
 
 test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {

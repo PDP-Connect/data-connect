@@ -10,7 +10,7 @@ import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { RefRequestError, setProviderAppConfig } from "../../lib/ref-client.ts";
 import { type OwnerFacingSaveError, ownerErrorCopy } from "./owner-error-copy.ts";
 
-const PAGE_PATH = "/deployment/provider-apps";
+const PAGE_PATH = "/server-checks/sign-in-apps-for-data-sources";
 const FIELD_PREFIX = "field_";
 
 function asString(value: FormDataEntryValue | null): string {

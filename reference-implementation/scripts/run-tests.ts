@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import { provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
+import { resolveReferenceRevision } from "../server/reference-revision.ts";
 import {
   dedicatedPostgresTestUrl,
   isDedicatedPostgresTestDatabaseName,
@@ -36,8 +37,14 @@ import {
 } from "./postgres-test-template.ts";
 import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-tests-db-requirements.ts";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
-import { readShardTimings, selectTestShard, withoutShardEnvironment } from "./run-tests-shard.ts";
-import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import {
+  readShardTimings,
+  selectTestShard,
+  shardSetupForProfile,
+  withoutShardEnvironment,
+} from "./run-tests-shard.ts";
+import { containedPath, RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import { namedSkipRowsOwedBy } from "./test-accounting/named-skip-files.ts";
 import { type StructuredSummary, StructuredSummaryError } from "./test-accounting/receipt.ts";
 import {
   accountingResultLine,
@@ -185,6 +192,11 @@ const testHarnessEnv: NodeJS.ProcessEnv = {
   PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1",
   ...process.env,
 };
+// Test files run in separate processes; resolve their identical default once
+// here so each first server start avoids spawning Git twice.
+if (!testHarnessEnv.PDPP_TEST_REFERENCE_REVISION?.trim()) {
+  testHarnessEnv.PDPP_TEST_REFERENCE_REVISION = resolveReferenceRevision();
+}
 const scrubbedBaseEnv = storageProfileEnvironment(selectedProfile, buildScrubbedTestEnv(testHarnessEnv));
 const configuredPostgresTestUrl = scrubbedBaseEnv.PDPP_TEST_POSTGRES_URL;
 const configuredPostgresRestoreUrl = scrubbedBaseEnv.PDPP_TEST_POSTGRES_RESTORE_URL;
@@ -219,6 +231,10 @@ const testTimingRunId = randomBytes(8).toString("hex");
 // is part of that test's behavior, so only the top-level CI runner reports
 // runner-boundary timings.
 const reportRunnerTimings = process.env.PDPP_TEST_FILE === undefined;
+const reportChildRusage = process.env.PDPP_TEST_TIMING === "1";
+if (reportRunnerTimings && reportChildRusage) {
+  effectiveArgs.push("--import", fileURLToPath(new URL("./test-accounting/child-rusage.mjs", import.meta.url)));
+}
 // A separate, wider nonce names the run's TEMPLATE. It is not the same value
 // as `runnerId` above because the two have different jobs: `runnerId` is
 // embedded in per-file database names, whose authorization grammar
@@ -552,8 +568,21 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
 }
 
 const filesFromIndex = effectiveArgs.indexOf("--files-from");
+const privateNetworkIndex = effectiveArgs.indexOf("--private-network-files");
 let testFiles = await discoverSelectedTestFiles(repoRoot, testDir, accountingAuthority?.files);
-if (filesFromIndex !== -1) {
+if (privateNetworkIndex !== -1) {
+  // Exactly the files discovery leaves out because they need a loopback-only network. The caller supplies that
+  // network; the fixture inside each file refuses to start without it.
+  if (filesFromIndex !== -1 || accountingAuthority || process.env.PDPP_TEST_SHARD_INDEX !== undefined || process.env.PDPP_TEST_SHARD_COUNT !== undefined) {
+    throw new Error("--private-network-files runs alone: no shard, accounting authority or --files-from");
+  }
+  effectiveArgs.splice(privateNetworkIndex, 1);
+  const { PRIVATE_NETWORK_TEST_FILES } = await import("./run-tests-discovery.ts");
+  testFiles = PRIVATE_NETWORK_TEST_FILES.map((file) => {
+    containedPath(repoRoot, file, { existing: true, label: "private-network test file" });
+    return file;
+  });
+} else if (filesFromIndex !== -1) {
   const path = effectiveArgs[filesFromIndex + 1];
   if (!path) throw new Error("--files-from requires PATH");
   effectiveArgs.splice(filesFromIndex, 2);
@@ -569,7 +598,14 @@ if (shardIndex !== undefined || shardCount !== undefined) {
   if (shardIndex === undefined || shardCount === undefined || !shardReceiptPath || accountingAuthority) {
     throw new Error("sharded runs require index, count, receipt path, and no accounting authority");
   }
-  testFiles = selectTestShard(testFiles, Number(shardIndex), Number(shardCount), readShardTimings(selectedProfile));
+  const count = Number(shardCount);
+  testFiles = selectTestShard(
+    testFiles,
+    Number(shardIndex),
+    count,
+    readShardTimings(selectedProfile),
+    shardSetupForProfile(selectedProfile, count)
+  );
 } else if (shardReceiptPath !== undefined) {
   throw new Error("PDPP_TEST_SHARD_RECEIPT requires a test shard");
 }
@@ -751,9 +787,17 @@ if (
     );
   } else {
     try {
+      const configured = riConfiguredNamedSkipMappingIdentities(selectedProfile);
+      // A run of some files owes only the rows those files emit; a row nothing emits is owed by every run.
+      const { discoverTestFiles, PRIVATE_NETWORK_TEST_FILES } = await import("./run-tests-discovery.ts");
+      const sources = new Map<string, string>();
+      for (const file of [...(await discoverTestFiles(repoRoot, testDir)), ...PRIVATE_NETWORK_TEST_FILES]) {
+        sources.set(file, await readFile(join(repoRoot, file), "utf8"));
+      }
       assertNamedSkipMappingsFullyConsumed(
         consumedMappingIdentities,
-        riConfiguredNamedSkipMappingIdentities(selectedProfile)
+        configured,
+        namedSkipRowsOwedBy(configured, new Set(testFiles), sources)
       );
     } catch (error) {
       runnerErrors.push(error);

@@ -41,18 +41,19 @@ export function shouldRedirectOwnerToLogin(
 // paths are intentionally not routed or redirected.
 const OWNER_ROUTE_PREFIXES = [
   "/settings",
-  "/sources",
-  "/syncs",
+  "/data-sources",
+  "/sync-history",
   "/activity",
   "/explore",
   "/chat",
   "/apps",
+  "/connect-an-app",
   "/connect",
   "/notifications",
   "/schedules",
-  "/deployment",
+  "/server-checks",
   "/device-exporters",
-  "/event-subscriptions",
+  "/webhooks",
   "/search",
   "/stream-playground",
 ] as const;
@@ -83,7 +84,7 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
   // endpoint, not a console page, so it keeps its protocol address. The console
   // pages that used to share the `/grants` prefix now live under `/apps` and the
   // old page addresses are permanent redirects (next.config.mjs).
-  if (pathname.startsWith("/grants/") && pathname.endsWith("/revoke")) {
+  if (/^\/grants\/[^/]+\/revoke$/.test(pathname)) {
     return AS_PROXY_TARGET;
   }
   if (pathname.startsWith("/_ref/")) {
@@ -186,10 +187,10 @@ export const config = {
     // Clean owner-console sections (redesign-owner-console-product-experience §10.B).
     "/settings",
     "/settings/:path*",
-    "/sources",
-    "/sources/:path*",
-    "/syncs",
-    "/syncs/:path*",
+    "/data-sources",
+    "/data-sources/:path*",
+    "/sync-history",
+    "/sync-history/:path*",
     "/activity",
     "/activity/:path*",
     "/explore",
@@ -201,18 +202,19 @@ export const config = {
     // AS grant-revoke protocol endpoint (rewritten to the AS above). Every other
     // `/grants` address is a redirect to `/apps`, applied before the proxy.
     "/grants/:grantId/revoke",
-    "/connect",
+    "/connect-an-app",
+    "/connect-an-app/:path*",
     "/connect/:path*",
     "/notifications",
     "/notifications/:path*",
     "/schedules",
     "/schedules/:path*",
-    "/deployment",
-    "/deployment/:path*",
+    "/server-checks",
+    "/server-checks/:path*",
     "/device-exporters",
     "/device-exporters/:path*",
-    "/event-subscriptions",
-    "/event-subscriptions/:path*",
+    "/webhooks",
+    "/webhooks/:path*",
     "/search",
     "/search/:path*",
     "/stream-playground",

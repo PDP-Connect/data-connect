@@ -13,7 +13,7 @@ const FORM_FILE = fileURLToPath(new URL("./manual-upload/[connectorId]/manual-up
 
 const GET_SETUP = /getManualUploadSetup\(connectorId\)/;
 // Design "File services" (repair round 1): the form also receives the "new here" note that sits above its buttons.
-const FORM_COMPONENT = /<ManualUploadForm\s+existingSources=\{existingSources\}\s+name=\{name\}\s+note=\{<NewServiceNote[^>]*\/>\}\s+setup=\{setup\}/;
+const FORM_COMPONENT = /<ManualUploadForm\s+existingSources=\{existingSources\}\s+name=\{serviceName\}\s+note=\{<NewServiceNote[^>]*\/>\}\s+setup=\{setup\}/;
 const CLIENT_SUBMIT = /onSubmit=\{handleSubmit\}/;
 const RAW_XHR_UPLOAD = /new XMLHttpRequest\(\)/;
 const REF_UPLOAD_ENDPOINT = /\/_ref\/connectors\/.*manual-upload-staged-artifact/;

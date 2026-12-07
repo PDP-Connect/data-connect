@@ -25,11 +25,28 @@ on:
   merge_group: {}
   push:
     branches: [integration]
-  workflow_dispatch: {}
+  # Every run uploads its pictures. A manual run can also photograph every scene instead of the
+  # CI scope, in both themes, on any branch (`ref`) without adding this workflow to that branch.
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to photograph (default: the branch the run starts from)"
+        type: string
+        default: ""
+      all_scenes:
+        description: Run every scene, not only the ones in ci-scope.ts
+        type: boolean
+        default: false
+      theme:
+        description: Themes to photograph
+        type: choice
+        options: [light, dark, "light,dark"]
+        default: "light,dark"
 
 concurrency:
   # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
-  group: scene-checks-${{ github.ref == 'refs/heads/integration' && github.sha || github.ref }}
+  # A manual run is its own group: it neither cancels nor is cancelled by a CI run or another manual run.
+  group: ${{ github.event_name == 'workflow_dispatch' && format('scene-checks-manual-{0}', github.run_id) || format('scene-checks-{0}', github.ref == 'refs/heads/integration' && github.sha || github.ref) }}
   cancel-in-progress: true
 
 permissions:
@@ -105,11 +122,12 @@ jobs:
     # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
     # stay on one ABI.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.all_scenes && 120 || 25 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -146,10 +164,34 @@ jobs:
         if: steps.node-modules-cache.outputs.cache-hit == 'true'
         run: npm run postinstall
 
-      # A no-op when the cache already holds the revision. --with-deps installs the system
-      # libraries the browser needs, which the cache cannot hold.
+      # Try the pinned browser on the runner's existing libraries before asking APT.
+      # A failed smoke gets the official dependency install and must pass a fresh launch.
       - name: Install the scene browser
-        run: npm --prefix e2e exec -- playwright install --with-deps chromium-headless-shell
+        timeout-minutes: 8
+        run: |
+          npm --prefix e2e exec -- playwright install chromium-headless-shell
+
+          check_browser() {
+            (
+              cd e2e
+              node --input-type=module <<'JS'
+          import { chromium } from "playwright";
+          const browser = await chromium.launch({ timeout: 15_000 });
+          try {
+            const page = await browser.newPage();
+            await page.setContent("<title>Scene browser check</title>", { timeout: 15_000 });
+            if (await page.title() !== "Scene browser check") throw new Error("Chromium could not render a test page");
+          } finally {
+            await browser.close();
+          }
+          JS
+            )
+          }
+
+          if ! check_browser; then
+            timeout --kill-after=15s 3m npm --prefix e2e exec -- playwright install-deps chromium-headless-shell
+            check_browser
+          fi
 
       # The workspace packages the server imports, then the production console build the
       # scenes serve. `doctor` also checks that the browser and the scene ports are there.
@@ -158,10 +200,36 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix e2e run -s scenes -- doctor --build --human
 
-      # The ledger's source grounding (e2e/scenes/ledger/ground.ts) shells out to ripgrep, which
-      # the runner image does not carry.
+      # The ledger's source grounding (e2e/scenes/ledger/ground.ts) shells out to ripgrep.
       - name: Install ripgrep
-        run: sudo apt-get install --yes --no-install-recommends ripgrep
+        timeout-minutes: 8
+        run: |
+          if ! command -v rg >/dev/null; then
+            # The runner image points APT at azure.archive.ubuntu.com, which has stalled
+            # mid-download here. Use the official Ubuntu archive for this step only; the
+            # package list and APT's signature checks are unchanged.
+            # The image's lists use "mirror+file:/etc/apt/apt-mirrors.txt", so the mirror
+            # host lives in that file; rewrite it there as well as in any plain lists.
+            for list in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$list" ] || continue
+              sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
+            done
+            grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u || true
+            cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
+
+            packages=(ripgrep)
+            apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+            sudo apt-get "${apt_options[@]}" update
+            # Download and install are timed apart, so a slow mirror and a slow unpack
+            # show up as different numbers in the log.
+            started=$SECONDS
+            sudo apt-get "${apt_options[@]}" install -y --download-only "${packages[@]}"
+            echo "apt download: $((SECONDS - started)) s"
+            started=$SECONDS
+            sudo apt-get install -y --no-download "${packages[@]}"
+            echo "apt install (no download): $((SECONDS - started)) s"
+          fi
+          rg --version
 
       # The scenes' own tests: each check fires on a page made to break it, the outside-service
       # stand-ins, the port claims. The live ones need the build above and skip without it.
@@ -169,16 +237,22 @@ jobs:
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
       - name: Check the scenes
-        run: npm --prefix e2e run -s scenes -- shoot --ci --size phone,desktop --theme light --jobs 2 --out "$RUNNER_TEMP/scenes"
+        env:
+          SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
+          THEME: ${{ inputs.theme || 'light' }}
+        run: |
+          scope=(--ci)
+          if [[ "$SCOPE" == "all" ]]; then scope=(); fi
+          npm --prefix e2e run -s scenes -- shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scene-checks-output
           path: ${{ runner.temp }}/scenes
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
 
   gate:
     name: scene checks gate

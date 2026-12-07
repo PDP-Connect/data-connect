@@ -13,9 +13,68 @@ export type ShardTimings = Readonly<Record<string, number>>;
 /** Recent per-file observations stored in the shard timings file. */
 export type ShardTimingHistory = Readonly<Record<string, readonly number[]>>;
 
+export interface ShardSetup {
+  /** Non-test job time in seconds, indexed by shard. */
+  secondsByShard: readonly number[];
+  /** Files that must stay on the shard that performs the setup. */
+  requiredShardByFile: Readonly<Record<string, number>>;
+}
+
+const SHARD_PLANNING_WORKERS = 4;
+// Console setup: mean of two PR #1121 observations; PostgreSQL shard 0 includes its 19s artifact upload.
+// Shard 0 also runs steps outside the runner: memory-default 57s of staged-upload and
+// run-recovery tests plus 9s of MCP client contract (measured on PR #1187); postgres 79s of
+// PR89 receipt verification plus 1s of upload (measured on PR #1180).
+const PROFILE_SHARD_SETUP: Readonly<
+  Record<string, { count: number; secondsByShard: readonly number[]; requiredShardByFile: Record<string, number> }>
+> = {
+  "memory-default": {
+    count: 5,
+    secondsByShard: [72 + 66, 0, 0, 67, 0],
+    requiredShardByFile: {
+      "test/dashboard-proxy-redirect.test.ts": 0,
+      "test/composed-origin.test.ts": 3,
+    },
+  },
+  postgres: {
+    count: 6,
+    secondsByShard: [102 + 80, 0, 0, 0, 74, 0],
+    requiredShardByFile: {
+      "test/composed-origin.test.ts": 0,
+      "test/dashboard-proxy-redirect.test.ts": 4,
+    },
+  },
+};
+
+/** The reference CI runner resolves four file workers; overhead seconds use the same work units as test time. */
+export function shardSetupForProfile(profile: string, count: number): ShardSetup {
+  if (!Number.isSafeInteger(count) || count < 1) {
+    throw new Error("invalid test shard count");
+  }
+  const profileSetup = PROFILE_SHARD_SETUP[profile];
+  if (!profileSetup) {
+    return { secondsByShard: new Array<number>(count).fill(0), requiredShardByFile: {} };
+  }
+  if (profileSetup.count !== count) {
+    throw new Error("unexpected shard count for profile " + profile);
+  }
+  if (profileSetup.secondsByShard.length !== count) {
+    throw new Error("unexpected setup costs for profile " + profile);
+  }
+  return {
+    secondsByShard: [...profileSetup.secondsByShard],
+    requiredShardByFile: profileSetup.requiredShardByFile,
+  };
+}
+
 // A file's weight never reaches zero, so a shard that holds a file always
 // outweighs an empty one and no shard is left empty while files remain.
 const MIN_WEIGHT_SECONDS = 0.001;
+
+function shardPolicyFile(file: string): string {
+  const repositoryPrefix = "reference-implementation/";
+  return file.startsWith(repositoryPrefix) ? file.slice(repositoryPrefix.length) : file;
+}
 
 /** Median of the values; 1 for none, the weight of an untimed file when nothing is timed. */
 export function medianOf(values: readonly number[]): number {
@@ -36,19 +95,24 @@ export function medianOf(values: readonly number[]): number {
  * so a shard finishes near when the others do instead of when its unluckiest
  * file lands in it. Weights come from `timings`; a file it lacks weighs the
  * median of the recorded files, and with no timings every file weighs the same.
- * The result is a pure function of (files, count, timings): every shard and the
- * aggregate check recompute the same partition. Ties break on the path, then
- * the lower shard index. The shard's own list keeps longest-first order, which
- * is also the best order for the worker pool to start them in.
+ * Fixed per-shard job time is included in the load, and files that need the
+ * console build stay on a build shard. The result is a pure function of its inputs, so every
+ * shard and the aggregate check recompute the same partition. Ties break on
+ * the path, then the lower shard index. The shard's list keeps longest-first
+ * order, which is also the best order for the worker pool to start them in.
  */
 export function selectTestShard(
   files: readonly string[],
   index: number,
   count: number,
-  timings: ShardTimings = {}
+  timings: ShardTimings = {},
+  setup: ShardSetup = { secondsByShard: [], requiredShardByFile: {} }
 ): string[] {
   if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(index) || index < 0 || index >= count) {
     throw new Error("invalid test shard index or count");
+  }
+  if (setup.secondsByShard.length !== 0 && setup.secondsByShard.length !== count) {
+    throw new Error("shard setup count does not match shard count");
   }
   const fallback = medianOf(Object.values(timings));
   const weighted = files.map((file) => ({
@@ -56,17 +120,23 @@ export function selectTestShard(
     weight: Math.max(Object.hasOwn(timings, file) ? (timings[file] as number) : fallback, MIN_WEIGHT_SECONDS),
   }));
   weighted.sort((a, b) => b.weight - a.weight || compareStrings(a.file, b.file));
-  const totals = new Array<number>(count).fill(0);
+  const totals = Array.from({ length: count }, (_, shard) => (setup.secondsByShard[shard] ?? 0) * SHARD_PLANNING_WORKERS);
   const selected: string[] = [];
   for (const { file, weight } of weighted) {
-    let lightest = 0;
-    for (let shard = 1; shard < count; shard += 1) {
-      if ((totals[shard] as number) < (totals[lightest] as number)) {
-        lightest = shard;
+    const requiredShard = setup.requiredShardByFile[shardPolicyFile(file)];
+    let target = requiredShard ?? 0;
+    if (requiredShard === undefined) {
+      for (let shard = 1; shard < count; shard += 1) {
+        if ((totals[shard] as number) < (totals[target] as number)) {
+          target = shard;
+        }
       }
     }
-    totals[lightest] = (totals[lightest] as number) + weight;
-    if (lightest === index) {
+    if (!Number.isSafeInteger(target) || target < 0 || target >= count) {
+      throw new Error("pinned test file has invalid shard: " + file);
+    }
+    totals[target] = (totals[target] as number) + weight;
+    if (target === index) {
       selected.push(file);
     }
   }
@@ -132,11 +202,9 @@ export function readShardTimings(profile: string): ShardTimings {
 
 /** A test file may start a nested runner; it must select its own files. */
 export function withoutShardEnvironment(env: ProcessEnvLike): ProcessEnvLike {
-  const {
-    PDPP_TEST_SHARD_COUNT: _shardCount,
-    PDPP_TEST_SHARD_INDEX: _shardIndex,
-    PDPP_TEST_SHARD_RECEIPT: _shardReceipt,
-    ...childEnv
-  } = env;
+  const childEnv = { ...env };
+  delete childEnv.PDPP_TEST_SHARD_COUNT;
+  delete childEnv.PDPP_TEST_SHARD_INDEX;
+  delete childEnv.PDPP_TEST_SHARD_RECEIPT;
   return childEnv;
 }

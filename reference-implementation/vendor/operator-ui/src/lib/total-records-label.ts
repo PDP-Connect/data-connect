@@ -33,7 +33,8 @@ export function isTotalRecordsAuthoritative(totalRecordsState?: RefCountState): 
  * Non-authoritative states never render the number as a confident count:
  *   - `"stale"`: the evidence exists but is not current — the carried-over
  *     number (including a carried-over ZERO) renders as an explicitly
- *     unverified hint, never bare.
+ *     "being recounted" hint, never bare. The summary behind a stale figure is waiting for the
+ *     recount that replaces it; the words go away when the recount lands.
  *   - `"unobserved"`/`"unknown"`: no trustworthy value exists at all — the
  *     unit noun itself (not a number) is rendered as unavailable.
  *   - `"known"`/`"known_zero"`/omitted: the exact prior always-numeric
@@ -45,7 +46,7 @@ export function formatTotalRecordsLabel(
   unit: string
 ): string {
   if (totalRecordsState === "stale") {
-    return `${totalRecords.toLocaleString()} ${unit} (unverified)`;
+    return `${totalRecords.toLocaleString()} ${unit} (being recounted)`;
   }
   if (totalRecordsState === "unobserved" || totalRecordsState === "unknown") {
     return `${unit} unavailable`;

@@ -13,7 +13,7 @@ import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import { isAuthFailure } from "./lib/auth-failure.ts";
 import SettingsError from "./settings/error.tsx";
 
-function rig(t: test.TestContext, url = "http://localhost/sources/abc") {
+function rig(t: test.TestContext, url = "http://localhost/data-sources/abc") {
   const { window } = new JSDOM("<div id='root'></div>", { url });
   const globals = {
     Element: window.Element,
@@ -57,7 +57,7 @@ test("an expired session on a server read shows Sign in again at once, with no T
   const links = [...window.document.querySelectorAll("a")];
   const signIn = links.find((a) => a.textContent === "Sign in again");
   assert.ok(signIn, "Sign in again is offered");
-  assert.equal(signIn.getAttribute("href"), "/owner/login?return_to=%2Fsources%2Fabc");
+  assert.equal(signIn.getAttribute("href"), "/owner/login?return_to=%2Fdata-sources%2Fabc");
   assert.match(text(window), /You were signed out\./);
   assert.doesNotMatch(text(window), /Try again|loading/);
   await act(() => t.mock.timers.tick(60_000));

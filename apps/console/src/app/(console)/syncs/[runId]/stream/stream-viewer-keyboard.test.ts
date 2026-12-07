@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const NEKO_CLIENT_FILE = `${HERE}neko-client.ts`;
 const STREAM_VIEWER_FILE = `${HERE}stream-viewer.tsx`;
-const STREAM_PAGE_FILE = `${HERE}page.tsx`;
+const STREAM_PAGE_FILE = `${HERE}../../../sync-history/[runId]/stream/page.tsx`;
 const STREAM_PLAYGROUND_PAGE_FILE = `${HERE}../../../stream-playground/page.tsx`;
 const STREAM_CSS_FILE = `${HERE}stream.css`;
 const INTERACTIVE_WIDGET_OVERLAY_RE = /interactiveWidget:\s*"overlays-content"/;
