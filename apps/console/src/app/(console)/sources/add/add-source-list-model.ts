@@ -259,7 +259,15 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   for (const [identity, aliases] of groups) {
     // Keep a development alias from displacing a public alias in ordinary mode.
     const publicAliases = filterCatalogForDevelopmentVisibility(aliases, false);
-    const entry = selectCatalogAlias(publicAliases.length ? publicAliases : aliases, input)!;
+    const visibleAliases = publicAliases.length ? publicAliases : aliases;
+    const entry = selectCatalogAlias(visibleAliases, input)!;
+    // Setup readiness selects the actionable variant, not the service identity.
+    // A registry/bundled variant may omit metadata known by its catalog alias.
+    const serviceIds = new Set(visibleAliases.flatMap((alias) => alias.serviceId ? [alias.serviceId] : []));
+    const serviceId = entry.serviceId ?? (serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
+    const serviceName = entry.serviceName ?? visibleAliases.find(
+      (alias) => serviceId && alias.serviceId === serviceId && alias.serviceName,
+    )?.serviceName;
     const { block, card } = addSourceOffer(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable, input.keyStorage);
     const serviceAccounts = accounts.get(identity);
     const firstAccount = serviceAccounts?.entries().next().value;
@@ -281,8 +289,8 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       icon: entry.icon,
       method,
       publicTier: entry.publicTier,
-      serviceId: entry.serviceId,
-      serviceName: entry.serviceName,
+      serviceId,
+      serviceName,
       way: describeWay(entry, setupGroup(entry)),
     };
     // Keep known services visible when the catalog couldn't confirm a package.
