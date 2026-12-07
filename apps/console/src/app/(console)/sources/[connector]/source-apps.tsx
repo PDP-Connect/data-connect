@@ -75,11 +75,13 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0 }: { 
         <>
           {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
           {allowed.length > SOURCE_APPS_PREVIEW ? (
+            // The link goes to the account-wide Apps page, so the label promises that,
+            // and the second line carries this source's count.
             <Row
               href="/apps"
               label="apps"
-              name={`All ${allowed.length.toLocaleString("en-US")} apps`}
-              second="Every app that can read your data"
+              name="See all apps"
+              second={`${allowed.length.toLocaleString("en-US")} apps can read this`}
             />
           ) : null}
         </>

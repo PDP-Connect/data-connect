@@ -101,9 +101,13 @@ test("the data source page previews the three most recent apps and links to the 
   // The source page previews only the first three apps; the Apps page lists all four.
   assert.equal(read(source).length, 3);
   assert.equal(read(list).length, 4);
+  // The row's label promises the account-wide Apps page, not a filtered list:
+  // "See all apps" with this source's count as context.
   const allApps = [...source.querySelectorAll('a[href="/apps"]')];
   assert.equal(allApps.length, 1);
-  assert.match(allApps[0]?.textContent ?? "", /^All 4 apps/);
+  assert.equal(allApps[0]?.getAttribute("href"), "/apps");
+  assert.equal(allApps[0]?.textContent, "See all apps4 apps can read this");
+  assert.doesNotMatch(allApps[0]?.textContent ?? "", /All 4 apps/);
   // The preview rows are Apps rows from the same inventory, with exactly one
   // Apps row (the oldest, the lookalike) left to the full list. The two pages
   // order rows by different rules, so this is a set relation, not a prefix.
