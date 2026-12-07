@@ -894,7 +894,8 @@ export function ConnectorPageView({
   const setAsideLine = setAsideItemsSentence(
     (source.collection_report ?? []).flatMap((entry) =>
       Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
-    )
+    ),
+    { connectorId, displayName: serviceName }
   );
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;

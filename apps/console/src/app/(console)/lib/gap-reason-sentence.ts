@@ -54,6 +54,23 @@ function singularNoun(plural: string): string | null {
 }
 
 /**
+ * A kind label as it reads after a number mid-sentence: "Your USAA transactions" -> "USAA transactions",
+ * "Posts you liked on X" -> "posts you liked on X". Only a plain capitalized first word is lowered; the
+ * service's own name (in any case, or as its connector id) takes the heading's spelling; the rest keeps its case.
+ */
+function midSentenceKind(label: string | null, source?: { connectorId: string; displayName: string }): string | null {
+  const noun = label?.trim().replace(/^your\s+/i, "");
+  if (!noun) return null;
+  const [first = "", ...rest] = noun.split(" ");
+  const service = source?.displayName.trim();
+  const named = service && [service.toLowerCase(), source?.connectorId.toLowerCase()].find((name) =>
+    name && noun.toLowerCase().startsWith(`${name} `));
+  if (service && named) return `${service}${noun.slice(named.length)}`;
+  const plain = /^\p{Lu}\p{Ll}*$/u.test(first);
+  return [plain ? first.toLowerCase() : first, ...rest].join(" ");
+}
+
+/**
  * The owner's sentence for items DataConnect set aside after several failed
  * tries (gap reason `quarantined`). `streamLabels` holds one entry per item:
  * the plain-word plural for that item's kind, or null when none is known. A
@@ -61,10 +78,13 @@ function singularNoun(plural: string): string | null {
  * retriable", connector diagnosis) belongs in the folded technical details.
  * Returns null when there is no item.
  */
-export function setAsideItemsSentence(streamLabels: readonly (string | null)[]): string | null {
+export function setAsideItemsSentence(
+  streamLabels: readonly (string | null)[],
+  source?: { connectorId: string; displayName: string }
+): string | null {
   const count = streamLabels.length;
   if (count === 0) return null;
-  const labels = new Set(streamLabels.map((label) => label?.trim().replace(/^your\s+/i, "").toLowerCase() ?? null));
+  const labels = new Set(streamLabels.map((label) => midSentenceKind(label, source)));
   const kind = labels.size === 1 ? ([...labels][0] ?? null) : null;
   if (count === 1) {
     const noun = (kind && singularNoun(kind)) || "item";

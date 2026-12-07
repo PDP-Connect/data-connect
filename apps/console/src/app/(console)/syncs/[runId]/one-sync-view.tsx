@@ -29,7 +29,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
-  const setAsideSentence = setAsideItemsSentence(m.setAside ?? []);
+  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { connectorId: m.connector, displayName: m.currentSource?.serviceName ?? m.name });
   const sentence = m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
