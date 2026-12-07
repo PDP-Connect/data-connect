@@ -37,6 +37,7 @@
 
 import { resolveEnforcedOptionKind } from "../polyfill-connectors-runtime.ts";
 import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { getDb } from "../db.ts";
 import {
   getStorageBackendKind,
@@ -546,6 +547,33 @@ async function readRevisionPostgres(
   return rows[0];
 }
 
+/** PostgreSQL `lock_not_available`, raised when `lock_timeout` expires. */
+const POSTGRES_LOCK_NOT_AVAILABLE_SQLSTATE = "55P03";
+
+/**
+ * One config write on PostgreSQL: a transaction under the connector instance
+ * lock. The advisory lock's `SET LOCAL lock_timeout` also bounds the row and
+ * revision locks taken after it, and other writers (connector activation,
+ * manifest-violation evidence) can hold the `connector_instances` row without
+ * the advisory lock. A wait past the bound is the same retryable "busy"
+ * answer the advisory lock gives (HTTP 503 `connector_instance_busy`), not a
+ * raw lock-timeout 500.
+ */
+async function withConfigWriteTransaction<T>(
+  connectorInstanceId: string,
+  work: (client: PostgresTransactionClient) => Promise<T>
+): Promise<T> {
+  try {
+    return await withPostgresTransaction(work, { lockConnectorInstanceId: connectorInstanceId });
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code === POSTGRES_LOCK_NOT_AVAILABLE_SQLSTATE) {
+      // biome-ignore lint/style/useErrorCause: ConnectorInstanceAdmissionError takes no arguments, as at every other throw site.
+      throw new ConnectorInstanceAdmissionError();
+    }
+    throw err;
+  }
+}
+
 async function requireConnectorInstanceAuthorityPostgres(
   client: PostgresTransactionClient,
   connectorInstanceId: string
@@ -567,7 +595,8 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
   return {
     async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
       assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
-      return withPostgresTransaction(
+      return withConfigWriteTransaction(
+        connectorInstanceId,
         async (client) => {
           const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
           // The caller/auth boundary establishes authentication; this store binds
@@ -610,8 +639,7 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             );
           }
           return mapRevisionRow(confirmed);
-        },
-        { lockConnectorInstanceId: connectorInstanceId }
+        }
       );
     },
 
@@ -643,7 +671,8 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
     },
     async propose({ connectorInstanceId, config, provenance, baseRevision, baseEpoch, boundaryFingerprint }) {
       assertProvenanceOrThrow(provenance);
-      return withPostgresTransaction(
+      return withConfigWriteTransaction(
+        connectorInstanceId,
         async (client) => {
           const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
           // Compare the base of the active pointer while holding the instance
@@ -709,14 +738,14 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             throw new Error(`connector_instance_config: revision did not persist for ${connectorInstanceId}/${revision}`);
           }
           return mapRevisionRow(written);
-        },
-        { lockConnectorInstanceId: connectorInstanceId }
+        }
       );
     },
 
     async reject({ connectorInstanceId, revision, authenticatedOwnerSubjectId, rejectedAt }) {
       assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
-      return withPostgresTransaction(
+      return withConfigWriteTransaction(
+        connectorInstanceId,
         async (client) => {
           const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
           assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
@@ -743,8 +772,7 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             );
           }
           return mapRevisionRow(rejected);
-        },
-        { lockConnectorInstanceId: connectorInstanceId }
+        }
       );
     },
   };

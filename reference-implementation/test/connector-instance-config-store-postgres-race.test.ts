@@ -12,6 +12,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import pg from "pg";
+
+import { ConnectorInstanceAdmissionError } from "../server/connector-instance-write-coordinator.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   type ConfigProvenance,
@@ -35,7 +38,7 @@ const PROVENANCE = {
   sourceOfChange: "test: concurrent configuration writes",
 } as ConfigProvenance;
 
-async function withPostgres(callback: () => Promise<void>): Promise<void> {
+async function withPostgres(callback: (databaseUrl: string) => Promise<void>): Promise<void> {
   assert.ok(configuredPostgresTestUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   await withTemporaryPostgresDatabase(
     {
@@ -45,7 +48,7 @@ async function withPostgres(callback: () => Promise<void>): Promise<void> {
     },
     async (databaseUrl) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl });
-      await callback();
+      await callback(databaseUrl);
     }
   );
 }
@@ -87,7 +90,9 @@ async function activeState(connectorInstanceId: string): Promise<{ active: numbe
   };
 }
 
-test("concurrent confirms of two proposals leave exactly one active revision, named by the pointer", { skip: SKIP }, async () => {
+test("concurrent confirms of two proposals leave exactly one active revision, named by the pointer", {
+  skip: SKIP,
+}, async () => {
   await withPostgres(async () => {
     const store = createPostgresConnectorInstanceConfigStore();
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -123,7 +128,9 @@ test("concurrent confirms of two proposals leave exactly one active revision, na
   });
 });
 
-test("concurrent transport proposals on the same base give one success and one stale-write refusal", { skip: SKIP }, async () => {
+test("concurrent transport proposals on the same base give one success and one stale-write refusal", {
+  skip: SKIP,
+}, async () => {
   await withPostgres(async () => {
     const store = createPostgresConnectorInstanceConfigStore();
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -145,13 +152,64 @@ test("concurrent transport proposals on the same base give one success and one s
       const rejected = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
       assert.equal(fulfilled.length, 1, `round ${round}: exactly one proposal must win`);
       assert.equal(rejected.length, 1, `round ${round}: the other proposal must be refused`);
+      // A loaded database can keep the winner past the instance lock wait; then
+      // the loser is told "busy, retry" instead. Both are clean refusals.
       assert.ok(
-        rejected[0]?.reason instanceof ConfigStaleWriteError,
-        `round ${round}: the refusal must be a stale write, got ${String(rejected[0]?.reason)}`
+        rejected[0]?.reason instanceof ConfigStaleWriteError ||
+          rejected[0]?.reason instanceof ConnectorInstanceAdmissionError,
+        `round ${round}: the refusal must be a stale write or busy, got ${String(rejected[0]?.reason)}`
       );
       const state = await activeState(id);
       assert.equal(state.active.length, 1, `round ${round}: active revisions ${JSON.stringify(state.active)}`);
       assert.equal(state.pointer, state.active[0], `round ${round}: the pointer must name the active revision`);
     }
+  });
+});
+
+test("a settings write blocked by another writer's row lock answers busy, not a raw lock timeout", {
+  skip: SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    const id = "cin_row_lock_busy";
+    await seedConnection(id);
+    const store = createPostgresConnectorInstanceConfigStore();
+    const proposed = await store.propose({
+      baseEpoch: 1,
+      baseRevision: 0,
+      config: { CHANNEL_ALLOWLIST: ["C01"] },
+      connectorInstanceId: id,
+      provenance: PROVENANCE,
+    });
+
+    // Connector activation updates connector_instances rows without the
+    // instance advisory lock; hold that row lock past the instance lock wait.
+    const holder = new pg.Client({ connectionString: databaseUrl });
+    await holder.connect();
+    const previousWait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
+    process.env.PDPP_INGEST_LOCK_WAIT_MS = "200";
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [id]);
+      await assert.rejects(
+        store.confirm({
+          authenticatedOwnerSubjectId: OWNER,
+          confirmedAt: NOW,
+          connectorInstanceId: id,
+          revision: proposed.revision,
+        }),
+        (error: unknown) => error instanceof ConnectorInstanceAdmissionError
+      );
+    } finally {
+      await holder.query("ROLLBACK");
+      await holder.end();
+      if (previousWait === undefined) {
+        delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+      } else {
+        process.env.PDPP_INGEST_LOCK_WAIT_MS = previousWait;
+      }
+    }
+
+    const state = await activeState(id);
+    assert.deepEqual(state, { active: [], pointer: null }, "the refused confirm must change nothing");
   });
 });
