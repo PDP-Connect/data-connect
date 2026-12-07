@@ -21,18 +21,24 @@ export function singularNoun(plural: string): string | null {
   return null;
 }
 
+/** A word that is entirely capitals: an acronym, and never lowered. */
+const ALL_CAPS_WORD = /^(?:\p{Lu}|\d){2,}$/u;
+
 /**
  * A kind label as it reads after a number mid-sentence: "Your USAA transactions" -> "USAA transactions",
  * "The text of your emails" -> "the text of your emails", "Posts you liked on X" -> "posts you liked on X".
- * A first word that is one of the service's own name words keeps the heading's spelling; another plain
- * capitalized first word is lowered; the rest keeps its case. The one casing rule for a kind in a sentence.
+ * A leading "Your" is dropped. A first word that is one of the service's own name words or one of the
+ * connector brand names (`brands`, the display names of every connector) keeps the heading's spelling, and
+ * an all-caps acronym keeps its caps; another plain capitalized first word is lowered; the rest keeps its
+ * case. The one casing rule for a kind in a sentence.
  */
-export function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
+export function midSentenceKind(label: string | null, source?: { displayName: string }, brands?: readonly string[]): string | null {
   const noun = label?.trim().replace(/^your\s+/i, "");
   if (!noun) return null;
   const [first = "", ...rest] = noun.split(" ");
-  const own = source?.displayName.split(/\s+/u).find((word) => word.toLowerCase() === first.toLowerCase());
-  const word = own ?? (/^\p{Lu}\p{Ll}*$/u.test(first) ? first.toLowerCase() : first);
+  const names = [...(source?.displayName ?? "").split(/\s+/u), ...(brands ?? []).flatMap((brand) => brand.split(/\s+/u))];
+  const own = names.find((word) => word.length > 0 && word.toLowerCase() === first.toLowerCase());
+  const word = own ?? (ALL_CAPS_WORD.test(first) || !/^\p{Lu}\p{Ll}*$/u.test(first) ? first : first.toLowerCase());
   return [word, ...rest].join(" ");
 }
 
@@ -40,8 +46,8 @@ export function midSentenceKind(label: string | null, source?: { displayName: st
  * The same name inside a sentence ("Not copied: your Steam friends."): "your" when the label has it, the
  * rest cased by `midSentenceKind`. A label with no "your" ("The text of your emails") reads whole.
  */
-export function sourceRecordLabelInSentence(name: string, streams: readonly StreamManifestEntry[] = [], source?: { displayName: string }): string {
+export function sourceRecordLabelInSentence(name: string, streams: readonly StreamManifestEntry[] = [], source?: { displayName: string }, brands?: readonly string[]): string {
   const label = sourceRecordLabel(name, streams);
-  const kind = midSentenceKind(label, source) ?? label;
+  const kind = midSentenceKind(label, source, brands) ?? label;
   return /^your\s/i.test(label) ? `your ${kind}` : kind;
 }

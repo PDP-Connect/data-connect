@@ -255,6 +255,8 @@ export interface ConnectorPageModel {
   accountDeviceLabels: string[];
   deviceLabels: string[];
   displayName: string;
+  /** Every connector's display name, so a count never lowers a brand word ("Amazon" in "Your Amazon account"). */
+  brandNames: readonly string[];
   headerCount: string;
   /** Latest-run structured gap evidence; never derived from rendered copy. */
   latestKnownGaps: readonly unknown[] | null | undefined;
@@ -642,6 +644,12 @@ export async function loadConnectorPageModel(
   }
   const actionability = projectSourceActionability(summary);
   const collectionOwnerActionByStream = actionability.ownerActionByStream;
+  // The brand words a kind sentence must never lower: every connector's own display name, from the list
+  // the reference already serves.
+  const brandNames = manifests.flatMap((manifest) => {
+    const name = manifest.display_name?.trim() || manifest.name?.trim();
+    return name ? [name] : [];
+  });
   const displayName = formatConnectorNameForDisplay({
     connectorId,
     displayName: manifest.display_name,
@@ -696,6 +704,7 @@ export async function loadConnectorPageModel(
     accountDeviceLabels,
     deviceLabels,
     displayName,
+    brandNames,
     headerCount,
     latestKnownGaps,
     manifest,
@@ -887,12 +896,12 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest), brands: model.brandNames };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
   // Each kind is worded once: Details leaves out a count the main line above already said.
-  const gapWords = { serviceName, streams: statusOptions.streams };
+  const gapWords = { serviceName, streams: statusOptions.streams, brands: model.brandNames };
   const gapDetails = gapDetailSentences(source, { ...gapWords, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;

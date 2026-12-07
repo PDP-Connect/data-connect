@@ -16,7 +16,7 @@ const REAL_SHARE = 0.01;
 /** A try that still has not worked after this long is "not copied since", not "being tried". */
 const STALE_DAYS = 30;
 
-type Words = { readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
+export type Words = { readonly brands?: readonly string[]; readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
 const DAY_MS = 86_400_000;
 const n = (count: number) => count.toLocaleString("en-US");
 
@@ -37,19 +37,48 @@ function roughly(count: number): string {
   return `${rounded === count ? "" : "About "}${n(rounded)}`;
 }
 
+/** Every name: the service's own name plus every connector's brand name (`words.brands`). */
+function namePhrases(words: Words): readonly string[] {
+  return [...(words.serviceName ? [words.serviceName] : []), ...(words.brands ?? [])].filter(name => name.trim().length > 0);
+}
+
+/** True when the label ends with one of `phrases` whole, at two words or more ("... for Whole Foods"). */
+function endsInNamePhrase(label: string, phrases: readonly string[]): boolean {
+  const words = label.toLowerCase().split(/\s+/u);
+  return phrases.some((phrase) => {
+    const name = phrase.toLowerCase().split(/\s+/u);
+    return name.length > 1 && name.length <= words.length && name.every((word, index) => words[words.length - name.length + index] === word);
+  });
+}
+
+/**
+ * The declared singular of one stream's label: the manifest's own `singular_label`, else the display
+ * helper's singular of the label. A label that ends in a whole brand or service name ("... for Whole
+ * Foods") is not a plural at its end, so its end is never adjusted.
+ */
+function declaredSingular(entry: StreamManifestEntry, names: readonly string[]): string | null {
+  const authored = entry.singular_label?.trim();
+  if (authored) return authored;
+  const label = entry.display?.label?.trim();
+  if (!label) return null;
+  if (endsInNamePhrase(label, names)) return label;
+  return streamSingularLabel(entry) ?? null;
+}
+
 /**
  * The kind as a noun after a number. One item: the stream's declared singular label, else the display helper's
- * singular of its label, with "Your" dropped and the first word lowered (the service's own name keeps its case).
+ * singular of its label, with "Your" dropped and the first word lowered (the service's own name, any connector's
+ * brand name (`words.brands`), and an all-caps acronym keep their case).
  * Several: the plural label the same way.
  */
 export function countNoun(name: string, count: number, words: Words): string {
   const service = words.serviceName ? { displayName: words.serviceName } : undefined;
   const entry = words.streams?.find(stream => stream.name === name);
   if (count === 1 && entry) {
-    const singular = midSentenceKind(streamSingularLabel(entry) ?? null, service)?.replace(/^the\s+/i, "");
+    const singular = midSentenceKind(declaredSingular(entry, namePhrases(words)) ?? null, service, words.brands)?.replace(/^the\s+/i, "");
     if (singular) return singular;
   }
-  const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), service) ?? name).replace(/^the\s+/i, "");
+  const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), service, words.brands) ?? name).replace(/^the\s+/i, "");
   return count === 1 ? singularNoun(plural) ?? "item" : plural;
 }
 

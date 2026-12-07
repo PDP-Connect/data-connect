@@ -282,6 +282,7 @@ export function buildRecoveryDemoModel(
     accountDeviceLabels: ["workstation"],
     deviceLabels: ["workstation"],
     displayName: "Claude Code workstation",
+    brandNames: ["Claude Code"],
     headerCount: "464 records",
     latestKnownGaps: [],
     manifest: {

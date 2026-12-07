@@ -11,7 +11,7 @@ import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
-import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
+import { midSentenceKind, sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
@@ -53,7 +53,6 @@ export interface SourceStatusWords {
 }
 
 const FINAL_STOP = /\.$/;
-const POSSESSIVE_LABEL_PREFIX = /^your\s+/i;
 export const AUTOMATIC_SYNC_OFF = "Automatic sync is off";
 
 /**
@@ -96,6 +95,8 @@ export interface SourceStatusOptions {
   credentialKind?: string | null;
   /** The manifest's streams, so a record kind has the same name here as on the source page. */
   streams?: readonly StreamManifestEntry[];
+  /** Every connector's display name, so a kind sentence never lowers a brand word ("Amazon" in "Your Amazon account"). */
+  brands?: readonly string[];
 }
 
 export function connectedAccountCountWords(count: number): string {
@@ -564,9 +565,9 @@ function serviceNameOf(source: RefConnectorSummary): string {
 function notCopiedSentences(source: RefConnectorSummary, options: SourceStatusOptions): string[] {
   const { whole, share } = mainLineKinds(source);
   const service = { displayName: serviceNameOf(source) };
-  const words = { streams: options.streams, serviceName: service.displayName };
+  const words = { streams: options.streams, serviceName: service.displayName, brands: options.brands };
   return [
-    ...(whole.length > 0 ? [`Not copied: ${joinNames(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []),
+    ...(whole.length > 0 ? [`Not copied: ${joinNames(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service, options.brands)))}.`] : []),
     ...share.map(item => shareSentence(item, words)),
   ];
 }
@@ -593,7 +594,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   const asksForPerson = known?.needsPerson === true && known.action === "Sign in again";
   const service = { displayName: serviceNameOf(source) };
   const lines = asksForPerson
-    ? allGapKinds(source).length > 0 ? [`Not copied: ${joinNames(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []
+    ? allGapKinds(source).length > 0 ? [`Not copied: ${joinNames(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service, options.brands)))}.`] : []
     : notCopiedSentences(source, options);
   if (lines.length === 0) {
     return null;
@@ -626,10 +627,11 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
     }
     const nouns = exhausted.map(({ stream }) => {
       const label = options.streams?.find(entry => entry.name === stream)?.display?.label;
-      const noun = label?.trim().replace(POSSESSIVE_LABEL_PREFIX, "") ?? "";
-      return noun.charAt(0).toLowerCase() + noun.slice(1);
+      // The one casing rule for a kind in a sentence: a brand or service name and an acronym keep their case.
+      return label?.trim() ? midSentenceKind(label, { displayName: serviceNameOf(source) }, options.brands) : null;
     });
-    const noun = nouns.every(Boolean) ? joinNames([...new Set(nouns)]) : "items";
+    const named = nouns.filter((noun): noun is string => noun !== null && noun !== "");
+    const noun = named.length === nouns.length ? joinNames([...new Set(named)]) : "items";
     const words = `Some older ${noun} could not be copied.`;
     return {
       row: 16, words, tone: "plain", problem: true,
