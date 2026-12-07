@@ -60,6 +60,17 @@ const data: Record<string, unknown> = {
 };
 const body = { data: { id: "body-1", mail_id: "m-1", text: "Hello, the renewal is attached." }, emitted_at: "2026-12-04T09:00:00.000Z", id: "body-1", object: "record", stream: "mail_bodies", warnings: [] };
 let withBody = true;
+// Since a missing live role no longer erases the installed declaration, a test about one actor field
+// takes the record's other declared actors out of the data, so only the field under test can name someone.
+async function withOnlyActor<T>(field: string, run: () => Promise<T>): Promise<T> {
+  const saved = Object.fromEntries(["author_kind", "from_name"].filter(name => name !== field).map(name => [name, data[name]]));
+  for (const name of Object.keys(saved)) delete data[name];
+  try {
+    return await run();
+  } finally {
+    Object.assign(data, saved);
+  }
+}
 let actorNames = ["from_name"];
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
@@ -121,7 +132,7 @@ for (const [declared, field, value] of [["a relationship's foreign key", "sender
     withBody = true;
     actorNames = [field];
     try {
-      const html = await render();
+      const html = await withOnlyActor(field, render);
       assert.ok(!html.includes(value), "an identifier is left to the technical details page");
       // No author line is drawn for it: the text is the first thing under the title.
       assert.ok(!html.includes("rr-g-record-author"));
@@ -171,7 +182,7 @@ test("an author value the manifest does not list, or lists as a step, names nobo
   try {
     for (const value of ["robot", "tool"]) {
       data.author_kind = value;
-      assert.ok(!(await render()).includes("rr-g-record-author"), value);
+      assert.ok(!(await withOnlyActor("author_kind", render)).includes("rr-g-record-author"), value);
     }
   } finally {
     actorNames = ["from_name"];
