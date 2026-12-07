@@ -36,12 +36,14 @@ export interface WebPushPlatformInput {
   device_label?: unknown;
   platform?: unknown;
   user_agent?: unknown;
+  web_origin?: unknown;
 }
 
 interface NormalizedWebPushPlatform {
   device_label: string | null;
   platform: string | null;
   user_agent: string | null;
+  web_origin: string | null;
 }
 
 /**
@@ -296,11 +298,23 @@ function normalizeSubscription(input: WebPushSubscriptionInput | null | undefine
   return { endpoint, keys: { auth, p256dh } };
 }
 
+function normalizeWebOrigin(value: unknown): string | null {
+  const origin = nonEmptyString(value);
+  if (!origin || origin.length > 300) {
+    return null;
+  }
+  const url = URL.parse(origin);
+  // A browser sends a serialized origin, not a URL with a path, credentials,
+  // query or fragment. This is display metadata, never a navigation target.
+  return url?.origin === origin && (url.protocol === "https:" || url.protocol === "http:") ? origin : null;
+}
+
 function normalizePlatform(input: WebPushPlatformInput = {}): NormalizedWebPushPlatform {
   return {
     device_label: nonEmptyString(input.device_label) || null,
     platform: nonEmptyString(input.platform) || null,
     user_agent: nonEmptyString(input.user_agent) || null,
+    web_origin: normalizeWebOrigin(input.web_origin),
   };
 }
 
@@ -326,6 +340,7 @@ function publicRecord(
     revoked_at: record.revoked_at,
     updated_at: record.updated_at,
     user_agent: record.user_agent,
+    web_origin: record.web_origin,
   };
 }
 
@@ -437,6 +452,7 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       const existing = byEndpoint.get(recordInput.endpoint);
       const record = {
         ...recordInput,
+        web_origin: recordInput.web_origin ?? (existing?.owner_subject_id === ownerSubjectId ? existing.web_origin : null),
         created_at: existing?.created_at || recordInput.created_at,
         id: existing?.id || recordInput.id,
         keys: { auth: recordInput.auth, p256dh: recordInput.p256dh },
@@ -539,6 +555,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         record.user_agent,
         record.platform,
         record.device_label,
+        record.web_origin,
       ]);
       return publicRecord(getByEndpoint(record.endpoint));
     },
@@ -548,7 +565,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
 export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
   async function getByEndpoint(endpoint: string): Promise<WebPushSubscriptionRecord | null> {
     const result = await postgresQuery(
-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
+      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
        FROM web_push_subscriptions
        WHERE endpoint = $1`,
       [endpoint]
@@ -565,7 +582,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       { activeOnly = true, includeEndpoint = true }: WebPushListOptions = {}
     ): Promise<(PublicWebPushSubscription | null)[]> {
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
+        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
          FROM web_push_subscriptions
          WHERE owner_subject_id = $1
            AND ($2::boolean = FALSE OR revoked_at IS NULL)
@@ -580,7 +597,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
         return [];
       }
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
+        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, web_origin
          FROM web_push_subscriptions
          WHERE owner_subject_id = $1
            AND revoked_at IS NULL
@@ -660,8 +677,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       await postgresQuery(
         `INSERT INTO web_push_subscriptions(
            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
-           user_agent, platform, device_label
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10)
+           user_agent, platform, device_label, web_origin
+         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11)
          ON CONFLICT(endpoint) DO UPDATE SET
            owner_subject_id = EXCLUDED.owner_subject_id,
            p256dh = EXCLUDED.p256dh,
@@ -670,7 +687,10 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
            revoked_at = NULL,
            user_agent = EXCLUDED.user_agent,
            platform = EXCLUDED.platform,
-           device_label = EXCLUDED.device_label`,
+           device_label = EXCLUDED.device_label,
+           web_origin = COALESCE(EXCLUDED.web_origin,
+             CASE WHEN web_push_subscriptions.owner_subject_id = EXCLUDED.owner_subject_id
+               THEN web_push_subscriptions.web_origin END)`,
         [
           record.id,
           record.owner_subject_id,
@@ -682,6 +702,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           record.user_agent,
           record.platform,
           record.device_label,
+          record.web_origin,
         ]
       );
       return publicRecord(await getByEndpoint(record.endpoint));

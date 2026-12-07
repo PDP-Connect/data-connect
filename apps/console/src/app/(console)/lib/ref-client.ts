@@ -1450,6 +1450,7 @@ export type WebPushServerUnavailableCause =
   | "stored_keys_unreadable";
 
 export interface WebPushConfig {
+  current_web_origin?: string;
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
@@ -1472,6 +1473,7 @@ export interface WebPushSubscriptionSummary {
   revoked_at: string | null;
   updated_at: string;
   user_agent: string | null;
+  web_origin?: string | null;
 }
 
 class RefNotFoundError extends Error {
