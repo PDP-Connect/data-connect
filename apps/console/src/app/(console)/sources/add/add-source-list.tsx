@@ -233,7 +233,7 @@ export function AddSourceList({
               <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
             </div>
           ) : null}
-          {separateBlocked.length && !model.catalogLoading ? (
+          {separateBlocked.length && !model.catalogLoading && (searchNeedle || allServicesBlocked) ? (
             <RowGroup
               action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
               label={ADD_SOURCE_COPY.unavailable}

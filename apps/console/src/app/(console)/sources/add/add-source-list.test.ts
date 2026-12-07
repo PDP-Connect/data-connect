@@ -90,7 +90,7 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
 });
 
-test("browsing keeps a blocked-only service beside an available one", () => {
+test("browsing hides a blocked-only service until it is searched for", () => {
   const mixed = buildAddSourceList({
     catalog: [
       {
@@ -106,17 +106,20 @@ test("browsing keeps a blocked-only service beside an available one", () => {
     existingConnectionIds: { chase: ["first"] },
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const html = renderToStaticMarkup(
+  const render = (query: string) => renderToStaticMarkup(
     React.createElement(
       AppRouterContext.Provider,
       { value: { refresh: () => undefined } as never },
-      React.createElement(AddSourceList, { model: mixed, query: "" }),
+      React.createElement(AddSourceList, { model: mixed, query }),
     ),
   );
-  assert.match(html, /data-testid="add-source-row-chase"/);
-  assert.match(html, /data-testid="add-source-row-amazon"/);
-  assert.match(html, /Sign-in for Amazon needs to be set up on this server/);
-  assert.match(html, SIGN_IN_SETTINGS_LINK);
+  const browse = render("");
+  assert.match(browse, /data-testid="add-source-row-chase"/);
+  assert.doesNotMatch(browse, /data-testid="add-source-row-amazon"/);
+  const search = render("Amazon");
+  assert.match(search, /data-testid="add-source-row-amazon"/);
+  assert.match(search, /Sign-in for Amazon needs to be set up on this server/);
+  assert.match(search, SIGN_IN_SETTINGS_LINK);
 });
 
 test("a server with only computer services still draws the list, with no heading over nothing", () => {
