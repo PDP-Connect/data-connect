@@ -1864,7 +1864,7 @@ export async function listExploreTimeline(
       limit: opts.limit,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
-    })) as ExploreTimelinePage;
+    }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
   }
   const connection = opts.connectionIds?.filter((v) => typeof v === "string" && v.length > 0).join(",");
   const stream = opts.streams?.filter((v) => typeof v === "string" && v.length > 0).join(",");
@@ -1881,7 +1881,7 @@ export async function listExploreTimeline(
     upcoming_limit: opts.upcomingLimit,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
-  })) as ExploreTimelinePage;
+  }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
 }
 
 /** Max page size the reference accepts (`CONNECTOR_SUMMARY_PAGE_LIMIT_MAX`). */

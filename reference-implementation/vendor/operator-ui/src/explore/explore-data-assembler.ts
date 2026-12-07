@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { declaredRecordContentFields } from "@pdpp/display";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -2569,8 +2570,7 @@ interface ManifestMetadata {
   /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
   parentKeys: Map<string, readonly string[]>;
   /**
-   * The fields whose value is the record's own content: a declared title, secondary text or amount, a blob
-   * field, or a declared attachment list. Empty when the stream declares none, which means "cannot tell".
+   * Declared content fields and their declared blob projections. No declarations means unknown.
    */
   contentFields: Map<string, readonly string[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
@@ -2891,30 +2891,8 @@ function hasValue(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.keys(value).length > 0;
 }
 
-/**
- * The fields of a stream that make up what the record itself says: declared title, secondary text and
- * amount, any blob (a declared blob type or blob projection), and a list or flag named for one of the
- * stream's own relationships (`attachments`, `attachment_ids`, `has_attachments`). Checked against the
- * record's raw values, not against how a title would be worded.
- */
-function streamContentFields(stream: ManifestStream): string[] {
-  const fields: string[] = [];
-  const related = (stream.relationships ?? []).map((relation) => relation.name.toLowerCase());
-  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
-    const declared = (schema ?? {}) as Record<string, unknown>;
-    const role = declared.x_pdpp_role;
-    const lower = name.toLowerCase();
-    const singular = (relation: string) => relation.replace(/s$/u, "");
-    if (
-      role === "primary-title" || role === "secondary" || role === "amount" ||
-      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
-      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob")) ||
-      related.some((relation) => lower === relation || lower === `${singular(relation)}_ids` || lower === `has_${relation}`)
-    ) {
-      fields.push(name);
-    }
-  }
-  return fields;
+function streamContentFields(stream: ManifestStream): readonly string[] {
+  return declaredRecordContentFields(stream);
 }
 
 /** The manifest's facts about a stream and this record's own values, attached to each feed entry. */

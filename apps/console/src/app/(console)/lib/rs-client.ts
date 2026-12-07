@@ -216,7 +216,7 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { redirect?: RequestRedirect; signal?: AbortSignal } = {}
+  options: { browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -236,7 +236,7 @@ async function authedFetch(
   try {
     res = await fetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }) },
       ...(options.redirect ? { redirect: options.redirect } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -292,6 +292,7 @@ export async function queryRecords(
   connectorId: string,
   stream: string,
   opts: {
+    browseText?: boolean;
     connectionId?: string | null;
     connectorInstanceId?: string | null;
     cursor?: string;
@@ -326,7 +327,7 @@ export async function queryRecords(
     sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  }, opts.signal ? { signal: opts.signal } : {})) as RecordsPage;
+  }, { browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path
@@ -654,7 +655,7 @@ export async function searchRecordsLexical(
   try {
     res = await fetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, "x-dc-browse-text": "1" },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -717,7 +718,7 @@ export async function searchRecordsSemantic(
   try {
     res = await fetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, "x-dc-browse-text": "1" },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -807,7 +808,7 @@ export async function searchRecordsHybrid(
   try {
     res = await fetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, "x-dc-browse-text": "1" },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to

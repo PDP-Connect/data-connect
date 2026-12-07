@@ -27,6 +27,7 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
+import { BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL } from "../browse-content.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
   type BlobsReadDependencies,
@@ -2210,6 +2211,12 @@ function buildRecordsListDeps(
   };
 }
 
+function isTextBrowse(req: RouteRequest): boolean {
+  return req.tokenInfo.pdpp_token_kind === "owner" &&
+    req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    req.headers[BROWSE_TEXT_HEADER] === "1";
+}
+
 export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void {
   app.get(
     "/v1/streams/:stream/records",
@@ -2224,7 +2231,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
         ctx.setReferenceTraceId(res, traceId);
 
-        const requestParams = { ...req.query } as Record<string, unknown>;
+        const requestParams = { ...req.query, ...(isTextBrowse(req) && { [BROWSE_TEXT_INTERNAL]: true }) } as Record<string, unknown>;
         const rawView = req.query.view;
         const queryEventData = {
           has_changes_since: !!requestParams.changes_since,
@@ -2807,6 +2814,7 @@ async function runSearchRouteHandler(
     ctx.triggerSearchIndexDirtySelfHeal?.();
 
     const { envelope, disclosureData } = await opts.runSearch({
+      browseText: isTextBrowse(req),
       opts: ctx.opts,
       req,
       tokenInfo,

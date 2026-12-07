@@ -28,6 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields } from "./browse-content.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -140,6 +141,7 @@ interface SemanticPlanEntry extends SearchSemanticPlanEntry {
   candidateRecordKeys?: string[] | null;
   connectorInstanceId?: string | null;
   postgresCandidateFilter?: {
+    browseText?: boolean;
     compiledFilters: CompiledFilter[];
     manifestStream: SemanticManifestStream;
     streamGrant: SemanticStreamGrant;
@@ -193,6 +195,7 @@ interface SemanticResolvedGrant {
 }
 
 interface SemanticRunArgs {
+  browseText?: boolean;
   buildOwnerReadGrantForManifest: (manifest: SearchSemanticManifest) => SemanticGrant;
   getOwnerSubjectId?: () => string | null;
   opts: SemanticRunOptions;
@@ -1575,7 +1578,7 @@ function makeBlobFlatIndex({
       }
       const placeholders = scopeKeys.map(() => "?").join(",");
       const recordKeyClause = Array.isArray(recordKeys)
-        ? `AND record_key IN (${recordKeys.map(() => "?").join(",")})`
+        ? "AND record_key IN (SELECT value FROM json_each(?))"
         : "";
       // REVIEWED-DYNAMIC: SCOPE_KEY and RECORD_KEY IN-clauses have variable
       // cardinality from the grant-narrowed plan; SQL composed at call time;
@@ -1595,7 +1598,7 @@ function makeBlobFlatIndex({
           connectorId,
           ...(connectorInstanceId ? [connectorInstanceId] : []),
           ...scopeKeys,
-          ...(recordKeys || []),
+          ...(Array.isArray(recordKeys) ? [JSON.stringify(recordKeys)] : []),
         ]),
         connectorId,
         queryVector,
@@ -1967,7 +1970,7 @@ function makeSqliteVecIndex({
              FROM semantic_search_rowid
              WHERE connector_id = ?
                AND scope_key IN (${placeholders})
-               AND record_key IN (${recordKeys.map(() => "?").join(",")})
+               AND record_key IN (SELECT value FROM json_each(?))
            )`
         : "";
       const buf = Buffer.from(queryVector.buffer, queryVector.byteOffset, queryVector.byteLength);
@@ -1993,7 +1996,7 @@ function makeSqliteVecIndex({
           instanceId,
           connectorId,
           ...scopeKeys,
-          ...(recordKeys ? [connectorId, ...scopeKeys, ...recordKeys] : []),
+          ...(recordKeys ? [connectorId, ...scopeKeys, JSON.stringify(recordKeys)] : []),
           limit,
         ];
         for (const r of iterateDynamicSqlAcknowledged(sql, params)) {
@@ -4748,7 +4751,9 @@ async function buildPostgresCandidateRecordKeys({
   streamGrant,
   manifestStream,
   compiledFilters,
+  browseText,
 }: {
+  browseText?: boolean;
   connectorId: string;
   connectorInstanceId?: string | null;
   streamName: string;
@@ -4756,7 +4761,7 @@ async function buildPostgresCandidateRecordKeys({
   manifestStream: SemanticManifestStream;
   compiledFilters: CompiledFilter[];
 }): Promise<string[] | null> {
-  if (!needsCandidateRecordScan(streamGrant, compiledFilters)) {
+  if (!browseText && !needsCandidateRecordScan(streamGrant, compiledFilters)) {
     return null;
   }
 
@@ -4769,6 +4774,8 @@ async function buildPostgresCandidateRecordKeys({
     where.push(`record_key IN (${placeholders.join(", ")})`);
     binds.push(...streamGrant.resources);
   }
+
+  if (browseText) appendPostgresBrowsePredicate(where, binds, manifestStream);
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -4790,7 +4797,9 @@ function buildCandidateRecordKeys({
   streamGrant,
   manifestStream,
   compiledFilters,
+  browseText,
 }: {
+  browseText?: boolean;
   connectorId: string;
   connectorInstanceId?: string | null;
   streamName: string;
@@ -4798,7 +4807,7 @@ function buildCandidateRecordKeys({
   manifestStream: SemanticManifestStream;
   compiledFilters: CompiledFilter[];
 }): string[] | null {
-  const needsRecordScan = compiledFilters.length || hasGrantRecordConstraints(streamGrant);
+  const needsRecordScan = browseText || compiledFilters.length || hasGrantRecordConstraints(streamGrant);
   if (!needsRecordScan) {
     return null;
   }
@@ -4811,6 +4820,8 @@ function buildCandidateRecordKeys({
     where.push(`record_key IN (${streamGrant.resources.map(() => "?").join(", ")})`);
     binds.push(...streamGrant.resources);
   }
+
+  if (browseText) appendSqliteBrowsePredicate(where, binds, manifestStream);
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -4828,12 +4839,14 @@ function buildCandidateRecordKeys({
 }
 
 function buildSemanticPlanEntryForGrant({
+  browseText,
   connectorId,
   connectorInstanceId,
   compiledFilter,
   manifestStream: mStream,
   streamGrant,
 }: {
+  browseText: boolean;
   connectorId: string | null;
   connectorInstanceId: string | null;
   compiledFilter: SemanticPlanFilter | null;
@@ -4854,10 +4867,11 @@ function buildSemanticPlanEntryForGrant({
     return null;
   }
   const filters = compiledFilter?.streamName === mStream.name ? compiledFilter.filters : [];
-  const shouldScanCandidates = needsCandidateRecordScan(streamGrant, filters);
+  const shouldScanCandidates = browseText || needsCandidateRecordScan(streamGrant, filters);
   const candidateRecordKeys =
     connectorId && shouldScanCandidates && !isPostgresStorageBackend()
       ? buildCandidateRecordKeys({
+        browseText,
           compiledFilters: filters,
           connectorId,
           connectorInstanceId,
@@ -4868,7 +4882,7 @@ function buildSemanticPlanEntryForGrant({
       : null;
   const postgresCandidateFilter =
     connectorId && shouldScanCandidates && isPostgresStorageBackend()
-      ? { compiledFilters: filters, manifestStream: mStream, streamGrant }
+      ? { browseText, compiledFilters: filters, manifestStream: mStream, streamGrant }
       : null;
 
   return {
@@ -4882,6 +4896,7 @@ function buildSemanticPlanEntryForGrant({
 }
 
 export function buildSemanticSearchPlanForGrant({
+  browseText = false,
   manifest,
   grant,
   streamsFilter,
@@ -4889,6 +4904,7 @@ export function buildSemanticSearchPlanForGrant({
   connectorId = null,
   connectorInstanceId = null,
 }: {
+  browseText?: boolean;
   manifest: SemanticSearchManifest;
   grant: SemanticGrant;
   streamsFilter: string[] | null;
@@ -4911,6 +4927,7 @@ export function buildSemanticSearchPlanForGrant({
       continue;
     }
     const entry = buildSemanticPlanEntryForGrant({
+      browseText: browseText && declaredRecordContentFields(mStream).length > 0,
       compiledFilter,
       connectorId,
       connectorInstanceId,
@@ -4987,6 +5004,7 @@ function resolveSemanticRetrievalAdvertisement(opts: SemanticRunOptions): Record
  * hydration, and `record_url` formatting.
  */
 export async function runSemanticSearch({
+  browseText,
   req,
   opts,
   tokenInfo,
@@ -5051,6 +5069,7 @@ export async function runSemanticSearch({
             }
           : typedGrant;
       return buildSemanticSearchPlanForGrant({
+        browseText: browseText === true,
         compiledFilter,
         connectorId,
         connectorInstanceId,

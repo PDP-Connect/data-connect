@@ -21,6 +21,7 @@
  * triggers cannot see manifests.
  */
 
+import { appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields } from "./browse-content.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -158,6 +159,7 @@ type LexicalHit = SearchLexicalSnapshotResult & { score: number };
 type LexicalQueryPlanEntry = SearchLexicalPlanEntry & {
   candidateRecordKeys?: string[];
   postgresCandidateFilter?: {
+    browseText?: boolean;
     compiledFilters: ReturnType<typeof compileRequestFilters>;
     streamGrant: LexicalGrantStream;
     manifestStream: LexicalManifestStream;
@@ -269,6 +271,7 @@ interface SearchRunOptions {
   resolveOwnerVisibleConnectorIds: () => Promise<string[]> | string[];
 }
 type SearchRunArgs = SearchRunOptions & {
+  browseText?: boolean;
   opts?: JsonObject & {
     lexicalRetrievalCapability?: SearchLexicalAdvertisement | null;
     lexicalRetrievalSupported?: boolean;
@@ -2179,6 +2182,7 @@ function deriveLexicalSearchInvocationContext({
 // advertisement gate, mode planning, cursor format, slice math, envelope,
 // disclosure data); this adapter keeps the native backend semantics together.
 function createLexicalSearchNativeDependencies({
+  browseText,
   advertisement,
   ownerSubjectId,
   tokenInfo,
@@ -2187,8 +2191,9 @@ function createLexicalSearchNativeDependencies({
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
   resolveGrantManifest,
-}: SearchRunOptions & {
+}: Omit<SearchRunOptions, "getOwnerSubjectId"> & {
   advertisement: SearchLexicalAdvertisement | null;
+  browseText: boolean;
   ownerSubjectId: string;
   tokenInfo: SearchTokenInfo;
 }): SearchLexicalDependencies {
@@ -2221,6 +2226,7 @@ function createLexicalSearchNativeDependencies({
             }
           : typedGrant;
       return buildSearchPlanForGrant({
+        browseText,
         compiledFilter,
         connectorId: effectiveConnectorId ?? null,
         connectorInstanceId,
@@ -2370,6 +2376,7 @@ function createLexicalSearchNativeDependencies({
  *     zero hits, not an error. No public connector_id parameter.
  */
 export async function runLexicalSearch({
+  browseText,
   req,
   opts,
   tokenInfo,
@@ -2388,6 +2395,7 @@ export async function runLexicalSearch({
     tokenInfo,
   });
   const dependencies = createLexicalSearchNativeDependencies({
+    browseText: browseText === true,
     advertisement,
     buildOwnerReadGrantForManifest,
     ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,
@@ -2396,10 +2404,6 @@ export async function runLexicalSearch({
     resolveOwnerScopeForConnector,
     resolveOwnerVisibleConnectorIds,
     tokenInfo,
-  } as SearchRunOptions & {
-    advertisement: SearchLexicalAdvertisement | null;
-    ownerSubjectId: string;
-    tokenInfo: SearchTokenInfo;
   });
 
   let result: Awaited<ReturnType<typeof executeSearchLexical>>;
@@ -2567,14 +2571,16 @@ async function buildPostgresCandidateRecordKeys({
   streamGrant,
   manifestStream,
   compiledFilters,
+  browseText,
 }: {
+  browseText?: boolean;
   connectorInstanceId: string;
   streamName: string;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): Promise<string[] | null> {
-  if (!needsCandidateRecordScan(streamGrant, compiledFilters)) {
+  if (!browseText && !needsCandidateRecordScan(streamGrant, compiledFilters)) {
     return null;
   }
 
@@ -2585,6 +2591,8 @@ async function buildPostgresCandidateRecordKeys({
     where.push(`record_key IN (${placeholders.join(", ")})`);
     binds.push(...streamGrant.resources);
   }
+
+  if (browseText) appendPostgresBrowsePredicate(where, binds, manifestStream);
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -2609,14 +2617,16 @@ function buildCandidateRecordKeys({
   streamGrant,
   manifestStream,
   compiledFilters,
+  browseText,
 }: {
+  browseText?: boolean;
   connectorInstanceId: string;
   streamName: string;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): string[] | null {
-  const needsRecordScan = compiledFilters?.length || hasGrantRecordConstraints(streamGrant);
+  const needsRecordScan = browseText || compiledFilters?.length || hasGrantRecordConstraints(streamGrant);
   if (!needsRecordScan) {
     return null;
   }
@@ -2627,6 +2637,8 @@ function buildCandidateRecordKeys({
     where.push(`record_key IN (${streamGrant.resources.map(() => "?").join(", ")})`);
     binds.push(...streamGrant.resources);
   }
+
+  if (browseText) appendSqliteBrowsePredicate(where, binds, manifestStream);
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -2702,19 +2714,21 @@ function decideSearchPlanStreamEligibility({
 }
 
 function applySearchPlanCandidateScan({
+  browseText,
   planEntry,
   connectorInstanceId,
   streamGrant,
   manifestStream,
   compiledFilters,
 }: {
+  browseText: boolean;
   planEntry: LexicalQueryPlanEntry;
   connectorInstanceId: string | null;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): LexicalQueryPlanEntry {
-  const shouldScanCandidates = needsCandidateRecordScan(streamGrant, compiledFilters);
+  const shouldScanCandidates = browseText || needsCandidateRecordScan(streamGrant, compiledFilters);
   if (!(connectorInstanceId && shouldScanCandidates)) {
     return planEntry;
   }
@@ -2722,13 +2736,14 @@ function applySearchPlanCandidateScan({
   const candidateRecordKeys = isPostgresStorageBackend()
     ? null
     : buildCandidateRecordKeys({
+        browseText,
         compiledFilters,
         connectorInstanceId,
         manifestStream,
         streamGrant,
         streamName: planEntry.streamName,
       });
-  const postgresCandidateFilter = isPostgresStorageBackend() ? { compiledFilters, manifestStream, streamGrant } : null;
+  const postgresCandidateFilter = isPostgresStorageBackend() ? { browseText, compiledFilters, manifestStream, streamGrant } : null;
 
   return {
     ...planEntry,
@@ -2738,12 +2753,14 @@ function applySearchPlanCandidateScan({
 }
 
 function buildSearchPlanEntryForGrant({
+  browseText,
   manifestStream,
   grantStreams,
   streamsFilter,
   compiledFilter,
   resolvedConnectorInstanceId,
 }: {
+  browseText: boolean;
   manifestStream: LexicalManifestStream;
   grantStreams: LexicalGrantStream[];
   streamsFilter: string[] | null;
@@ -2762,6 +2779,7 @@ function buildSearchPlanEntryForGrant({
   }
 
   return applySearchPlanCandidateScan({
+    browseText,
     ...eligibility,
     connectorInstanceId: resolvedConnectorInstanceId,
     manifestStream,
@@ -2769,6 +2787,7 @@ function buildSearchPlanEntryForGrant({
 }
 
 export function buildSearchPlanForGrant({
+  browseText = false,
   manifest,
   grant,
   streamsFilter,
@@ -2776,6 +2795,7 @@ export function buildSearchPlanForGrant({
   connectorId = null,
   connectorInstanceId = null,
 }: {
+  browseText?: boolean;
   manifest: LexicalManifest;
   grant: LexicalGrant;
   streamsFilter: string[] | null;
@@ -2797,6 +2817,7 @@ export function buildSearchPlanForGrant({
   const plan: LexicalQueryPlanEntry[] = [];
   for (const manifestStream of manifest.streams) {
     const planEntry = buildSearchPlanEntryForGrant({
+      browseText,
       compiledFilter,
       grantStreams: grant.streams,
       manifestStream,
@@ -3336,7 +3357,7 @@ function querySqliteFtsPlanEntry({
   // ordering honestly rather than normalizing it.
   const snippetExpr = allowsSnippets ? `snippet(lexical_search_index, 5, '<mark>', '</mark>', '…', 48)` : "NULL";
   const recordKeyConstraint = Array.isArray(entry.candidateRecordKeys)
-    ? `AND r.record_key IN (${entry.candidateRecordKeys.map(() => "?").join(",")})`
+    ? "AND r.record_key IN (SELECT value FROM json_each(?))"
     : "";
   // REVIEWED-DYNAMIC: FTS query has conditional snippet/candidate predicates;
   // SQL composed at call time; the bounded candidate window
@@ -3370,7 +3391,7 @@ function querySqliteFtsPlanEntry({
     entry.streamName,
     field,
     ftsQuery,
-    ...(entry.candidateRecordKeys || []),
+    ...(Array.isArray(entry.candidateRecordKeys) ? [JSON.stringify(entry.candidateRecordKeys)] : []),
   ])) {
     rows.push(row);
   }
