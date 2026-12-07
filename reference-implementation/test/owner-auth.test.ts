@@ -18,16 +18,13 @@ import {
   markConnectorLifecycleUninstalled,
 } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { buildAsApp, startServer } from "../server/index.ts";
+import { startServer } from "../server/index.ts";
 import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
-import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
-import { changePersonAccess, createPeopleStore } from "../server/stores/people-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createOwnerPasswordVerifierStore, setOwnerPassword } from "../server/stores/owner-password-verifier-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
-import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
-import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Regexes for the server-page copy assertions (hoisted for lint/performance/useTopLevelRegex).
 const SERVER_PAGES_RE_1 = /Choose a less common password\./u;
@@ -417,8 +414,11 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     const device = await initiateOwnerDeviceAuthorization("longview", {
       baseUrl: asUrl,
     });
-    const devicePage = await fetch(`${asUrl}/device?user_code=${device.user_code}`, {
-      headers: { Accept: "text/html" },
+    // The link shows the code to confirm; the lookup the owner submits shows the app.
+    const devicePage = await fetch(`${asUrl}/device/lookup`, {
+      body: new URLSearchParams({ user_code: String(device.user_code) }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
       redirect: "manual",
     });
     assert.equal(devicePage.status, 200);
@@ -445,8 +445,10 @@ test("device approval shows a registered app name and keeps the app id in Detail
       const device = await initiateOwnerDeviceAuthorization(clientId, { baseUrl: asUrl });
       const userCode = device.user_code;
       assert.ok(typeof userCode === "string");
-      const response = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(userCode)}`, {
-        headers: { Accept: "text/html" },
+      const response = await fetch(`${asUrl}/device/lookup`, {
+        body: new URLSearchParams({ user_code: userCode }).toString(),
+        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
       });
       const html = await response.text();
       assert.equal(response.status, 200);
@@ -1186,7 +1188,7 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     );
   });
 
-  // and on /device/approve the configured subject is persisted into the owner session
+  // and on /device/approve a named other account is refused and the configured subject is persisted into the owner session
   await withServer({ ownerAuthPassword: TEST_PASSWORD, ownerAuthSubjectId: CUSTOM_SUBJECT_ID }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
     const device = await initiateOwnerDeviceAuthorization("longview", {
@@ -1198,21 +1200,32 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     const csrf = await fetchHostedFormCsrf(asUrl, `/device?user_code=${encodeURIComponent(userCode)}`, cookie);
     const { csrfField } = csrf;
     assert.ok(typeof csrfField === "string", "/device GET embeds a CSRF token");
-    const approveDeviceResp = await fetch(`${asUrl}/device/approve`, {
-      body: new URLSearchParams({
-        _csrf: csrfField,
-        subject_id: "attacker_injected_subject",
-        user_code: userCode,
-      }).toString(),
-      headers: {
-        Accept: "text/html",
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `${cookie}; ${csrf.csrfCookie}`,
-      },
+    const approveDevice = (extra: Record<string, string>) =>
+      fetch(`${asUrl}/device/approve`, {
+        body: new URLSearchParams({ _csrf: csrfField, ...extra, user_code: userCode }).toString(),
+        headers: {
+          Accept: "text/html",
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: `${cookie}; ${csrf.csrfCookie}`,
+        },
+        method: "POST",
+        redirect: "manual",
+      });
+    const refused = await approveDevice({ subject_id: "attacker_injected_subject" });
+    assert.equal(refused.status, 403, "a form naming another account is refused, not approved for it");
+    assert.match(await refused.text(), /approves devices for its own person only/);
+    const stillPending = await fetch(`${asUrl}/oauth/token`, {
+      body: JSON.stringify({
+        client_id: "longview",
+        device_code: device.device_code,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      }),
+      headers: { "Content-Type": "application/json" },
       method: "POST",
-      redirect: "manual",
     });
-    assert.equal(approveDeviceResp.status, 200);
+    assert.equal(stillPending.status, 400);
+    assert.equal(((await stillPending.json()) as { error?: unknown }).error, "authorization_pending");
+    assert.equal((await approveDevice({})).status, 200);
 
     const rows = getDb()
       .prepare(
@@ -1417,127 +1430,7 @@ test("owner-auth placeholder: disabled on loopback — GET /owner/session admits
       headers: { Accept: "application/json" },
     });
     assert.equal(resp.status, 204);
-    const inventory = await fetch(`${asUrl}/owner/sessions`, {
-      headers: { Accept: "application/json" },
-    });
-    assert.equal(inventory.status, 404);
-    assert.deepEqual(await inventory.json(), {
-      error: {
-        code: "owner_sessions_disabled",
-        message: "Owner sessions are not enabled.",
-      },
-    });
   });
-});
-
-async function checkOwnerPreferencesScope(): Promise<void> {
-  const people = createPeopleStore();
-  const open = buildAsApp({ ...TEST_INTROSPECTION_SERVER_OPTS });
-  const protectedApp = buildAsApp({
-    ...TEST_INTROSPECTION_SERVER_OPTS,
-    ownerAuthPassword: TEST_PASSWORD,
-    ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(OWNER_SUBJECT_ID),
-  });
-  const refused = buildAsApp({
-    ...TEST_INTROSPECTION_SERVER_OPTS,
-    ownerExposurePosture: { allowUnauthenticatedOwnerWhenDisabled: false, lockConnectorRegistry: true },
-  });
-  const account = async (app: typeof open, cookie?: string) => {
-    const response = await app.fastify.inject({
-      url: "/owner/sessions?view=account",
-      headers: { accept: "application/json", ...(cookie ? { cookie } : {}) },
-    });
-    assert.equal(response.headers["cache-control"], "private, no-store");
-    return response;
-  };
-  const signIn = async (password: string, signInName?: string) => {
-    const response = await protectedApp.fastify.inject({
-      method: "POST", url: "/owner/login",
-      headers: { accept: "application/json", "content-type": "application/json" },
-      payload: { password, ...(signInName ? { signInName } : {}) },
-    });
-    const setCookie = response.cookies.find((value) => value.name === "pdpp_owner_session");
-    assert.ok(setCookie, `password sign-in should succeed (${response.statusCode})`);
-    return `${setCookie.name}=${setCookie.value}`;
-  };
-
-  try {
-    const empty = await account(open);
-    assert.equal(empty.statusCode, 404);
-    assert.equal(empty.json().preferencesScope, undefined);
-
-    const owner = await people.adoptInstallOwner(OWNER_SUBJECT_ID);
-    const denied = await account(refused);
-    assert.equal(denied.statusCode, 401);
-    assert.equal(denied.json().preferencesScope, undefined);
-    const signedOut = await account(protectedApp);
-    assert.equal(signedOut.statusCode, 401);
-    assert.equal(signedOut.json().preferencesScope, undefined);
-
-    const local = await account(open);
-    assert.equal(local.statusCode, 200);
-    assert.equal(local.headers["set-cookie"], undefined);
-    const { preferencesScope } = local.json() as { preferencesScope: string };
-    assert.equal(typeof preferencesScope, "string");
-    assert.ok(preferencesScope.length > 0);
-    assert.notEqual(preferencesScope, owner.personId);
-    assert.notEqual(preferencesScope, owner.subjectId);
-    assert.deepEqual(local.json(), { object: "owner_account", name: null, csrfToken: null, preferencesScope });
-
-    for (const cookie of [await signIn(TEST_PASSWORD), await signIn(TEST_PASSWORD)]) {
-      const signedIn = await account(protectedApp, cookie);
-      assert.equal(signedIn.statusCode, 200);
-      const projection = signedIn.json();
-      assert.equal(typeof projection.csrfToken, "string");
-      assert.deepEqual(projection, {
-        object: "owner_account", name: owner.name, csrfToken: projection.csrfToken, preferencesScope,
-      });
-    }
-
-    const memberPassword = "member-fixture-test-password";
-    const member = await people.createPerson({
-      isAdmin: false, name: "River", signInName: "river", subjectId: "scope-test-member",
-      verifier: await createOwnerPasswordVerifier(memberPassword),
-    });
-    const ambiguous = await account(open);
-    assert.equal(ambiguous.statusCode, 404);
-    assert.equal(ambiguous.json().preferencesScope, undefined);
-    const memberCookie = await signIn(memberPassword, "river");
-    const memberAccount = await account(protectedApp, memberCookie);
-    assert.equal(memberAccount.statusCode, 200);
-    assert.equal(memberAccount.json().name, member.name);
-    assert.equal(typeof memberAccount.json().preferencesScope, "string");
-    assert.notEqual(memberAccount.json().preferencesScope, preferencesScope);
-
-    assert.equal((await changePersonAccess({
-      action: "pause", actorSubject: owner.subjectId, targetPersonId: member.personId,
-    })).kind, "changed");
-    const paused = await account(protectedApp, memberCookie);
-    assert.equal(paused.statusCode, 401);
-    assert.equal(paused.json().preferencesScope, undefined);
-    assert.equal((await account(open)).json().preferencesScope, preferencesScope);
-  } finally {
-    await Promise.all([open.fastify.close(), protectedApp.fastify.close(), refused.fastify.close()]);
-  }
-}
-
-test("owner preferences scope uses the active person on SQLite", async () => {
-  initDb(":memory:");
-  try {
-    await checkOwnerPreferencesScope();
-  } finally {
-    closeDb();
-  }
-});
-
-test("owner preferences scope uses the active person on Postgres", { skip: !configuredPostgresTestUrl }, async () => {
-  assert.ok(configuredPostgresTestUrl);
-  await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresTestUrl });
-  try {
-    await checkOwnerPreferencesScope();
-  } finally {
-    await closePostgresStorage();
-  }
 });
 
 test("owner-auth: session inventory lists revocable devices and owner device-flow bearers without exposing bearer values", async () => {

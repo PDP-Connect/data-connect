@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire, Module } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, mock, test, type TestContext } from "node:test";
 import React, { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -23,6 +23,8 @@ const marker = new Module(markerPath);
 marker.loaded = true;
 require.cache[markerPath] = marker;
 Object.assign(globalThis, { AsyncLocalStorage, React });
+// No browser zone has been reported for these renders, so the page reads the person's zone from an empty cookie store.
+mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
 
 const MANIFEST_READ_ERROR = /Connector manifest storage unavailable/;
 

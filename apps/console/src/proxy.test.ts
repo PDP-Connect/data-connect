@@ -195,7 +195,7 @@ test("POST /grants/:grantId/revoke is the AS protocol endpoint: it stays at that
   assert.ok(rewrite, "revoke must be rewritten to the authorization server")
   assert.equal(new URL(rewrite).pathname, "/grants/grant-1/revoke")
   // The old Apps page addresses are redirects, not owner pages or AS paths.
-  for (const path of ["/grants", "/grants/grant-1", "/apps/grant-1/revoke"]) {
+  for (const path of ["/grants", "/grants/grant-1", "/apps/grant-1/revoke", "/grants/a/b/revoke"]) {
     const other = await proxy(new NextRequest(`http://console.test${path}`, { headers: { host: "console.test" } }))
     assert.equal(other.headers.get("x-middleware-rewrite"), null, path)
   }

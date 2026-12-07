@@ -9,7 +9,7 @@
 	},
 	"connector_key": "wholefoods",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/wholefoods",
-	"version": "0.3.49",
+	"version": "0.3.56",
 	"display_name": "Whole Foods",
 	"brand": {
 		"icon": "icon.svg",
@@ -132,6 +132,9 @@
 						]
 					},
 					"total_cents": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": [
 							"integer",
 							"null"
@@ -186,6 +189,14 @@
 				"detail": "Product name, quantity, price."
 			},
 			"semantics": "mutable_state",
+			"relationships": [
+				{
+					"name": "order",
+					"stream": "orders",
+					"foreign_key": "order_id",
+					"cardinality": "has_one"
+				}
+			],
 			"schema": {
 				"type": "object",
 				"properties": {
@@ -222,6 +233,8 @@
 						]
 					},
 					"unit_price_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": [
 							"integer",
 							"null"
@@ -240,6 +253,8 @@
 						]
 					},
 					"line_total_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD",
 						"type": [
 							"integer",
 							"null"

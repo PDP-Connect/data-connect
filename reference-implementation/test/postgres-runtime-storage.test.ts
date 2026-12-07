@@ -64,7 +64,6 @@ import {
 } from "../server/records.ts";
 import { listPendingApprovals } from "../server/ref-control.ts";
 import {
-  getRetainedSizeGlobal,
   listRetainedSizeConnections,
   rebuildRetainedSize,
 } from "../server/retained-size-read-model.ts";
@@ -86,6 +85,7 @@ import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -1306,10 +1306,9 @@ if (POSTGRES_URL) {
       );
 
       await rebuildRetainedSize();
-      const retainedGlobal = await getRetainedSizeGlobal();
+      const retainedGlobal = await retainedTotals();
       assert.notEqual(retainedGlobal.current_record_json_bytes, 999_999);
       assert.ok(retainedGlobal.record_count >= 4);
-      assert.equal(retainedGlobal.metadata.state, "fresh");
       const retainedConnections = await listRetainedSizeConnections({
         connectorInstanceId: accountA.connector_instance_id,
       });

@@ -12,8 +12,8 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { endAppAccess, requirePersistedGrantState } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
-import { attachGrantLastReads, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
-import { readAppReadingProjection } from "../lib/app-history.ts";
+import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { readAppHistory, readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -22,6 +22,66 @@ import { scopeFor } from "./helpers/scope-for.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
+test("only a non-root https client address with no credentials names an app that gave no name", () => {
+  assert.equal(httpsIdentityHost("https://ChatGPT.com/metadata/a"), "chatgpt.com");
+  for (const id of ["https://chatgpt.com/", "http://chatgpt.com/a", "https://u:p@chatgpt.com/a", "https://chatgpt.com/a#x", "cli_abc", ""]) {
+    assert.equal(httpsIdentityHost(id), null, id);
+  }
+});
+
+test("domain control is evidenced only by a stored signal that names this exact client", () => {
+  const signal = (patch: Record<string, unknown> = {}) => JSON.stringify({ status: "domain_control_verified", subject: "https://chatgpt.com/a", ...patch });
+  assert.equal(hasDomainControlEvidence("https://chatgpt.com/a", signal()), true);
+  assert.equal(hasDomainControlEvidence("https://chatgpt.com/a", JSON.parse(signal())), true);
+  for (const value of [null, undefined, "", "not json", "[]", "{}", signal({ status: "pending" }), signal({ status: undefined }), signal({ subject: "https://chatgpt.com/b" }), signal({ subject: undefined })]) {
+    assert.equal(hasDomainControlEvidence("https://chatgpt.com/a", value), false, String(value));
+  }
+});
+
+// One table through both paths: Apps (listAppAccessSqlite) and Activity (readAppHistory) must agree on every case.
+test("Apps and Activity agree on who is verified, from stored evidence only", async () => {
+  const owner = "parity_owner";
+  const good = (id: string) => JSON.stringify({ status: "domain_control_verified", subject: id });
+  const cases: { id: string; signal: string | null; status?: string; registered?: boolean; subject?: string; verified: boolean }[] = [
+    { id: "https://chatgpt.com/oauth/positive/client.json", signal: good("https://chatgpt.com/oauth/positive/client.json"), verified: true },
+    { id: "https://chatgpt.com/oauth/negative/client.json", signal: null, verified: false },
+    { id: "https://chatgpt.com/oauth/registered/client.json", signal: null, registered: true, verified: false },
+    { id: "https://chatgpt.com/oauth/unknown/client.json", signal: JSON.stringify({ status: "something_else", subject: "https://chatgpt.com/oauth/unknown/client.json" }), verified: false },
+    { id: "https://chatgpt.com/oauth/wrong-subject/client.json", signal: good("https://elsewhere.example/client.json"), verified: false },
+    { id: "https://chatgpt.com/oauth/malformed/client.json", signal: "{not json", verified: false },
+    { id: "https://claude.ai/oauth/revoked/client.json", signal: good("https://claude.ai/oauth/revoked/client.json"), status: "revoked", verified: true },
+    { id: "https://claude.ai/oauth/other-person/client.json", signal: good("https://claude.ai/oauth/other-person/client.json"), subject: "someone_else", verified: false },
+    { id: "cli_generated_lookalike", signal: null, verified: false },
+  ];
+  initDb();
+  try {
+    const db = getDb();
+    for (const [index, entry] of cases.entries()) {
+      db.prepare(`INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, issued_at, status, trust_signal_json)
+        VALUES (?, ?, ?, '{}', 'continuous', ?, ?, ?)`).run(`parity_${index}`, entry.subject ?? owner, entry.id, ISSUED, entry.status ?? "active", entry.signal);
+      if (entry.registered) {
+        db.prepare(`INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)
+          VALUES (?, 'dynamic', 'none', '{}', ?, ?)`).run(entry.id, ISSUED, ISSUED);
+      }
+      db.prepare(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,actor_type,actor_id,subject_id,object_type,object_id,status,client_id,data_json,version)
+        VALUES (?,?, 'disclosure.served','2026-11-24T10:00:00.000Z','2026-11-24T10:00:00.000Z','test',?,'client','c',?,'query','q','succeeded',?,'{}','1')`)
+        .run(`parity_event_${index}`, 9000 + index, `parity_trace_${index}`, owner, entry.id);
+    }
+    const apps = await spine.listAppAccessSqlite(owner, NOW);
+    const history = await readAppHistory(owner, { first: "2026-11-24", last: "2026-11-25", offset: 0 }, "sqlite");
+    assert.equal(history.mode, "days");
+    if (history.mode !== "days") return;
+    for (const entry of cases) {
+      const fromApps: boolean | undefined = apps.find((app) => app.client_id === entry.id)?.domain_control_verified;
+      const fromActivity: boolean | undefined = history.identities.find((identity) => identity.client_id === entry.id)?.domain_control_verified;
+      assert.equal(fromActivity, entry.verified, `Activity: ${entry.id}`);
+      // A grant that belongs to someone else is not this person's app at all, in Apps.
+      assert.equal(fromApps ?? false, entry.verified, `Apps: ${entry.id}`);
+    }
+  } finally {
+    closeDb();
+  }
+});
 test("app access aggregates events without a per-grant lateral subquery", () => {
   assert.doesNotMatch(APP_ACCESS_EVENTS_SQL, /\bLATERAL\b/i);
 });
@@ -129,9 +189,10 @@ async function checkWebAddressNames(write: Write, list: () => Promise<AppAccess[
   assert.deepEqual(
     apps.map((a) => [a.client_name, a.return_host, a.domain_control_verified, a.returns_to_this_computer]),
     [
-      ["ChatGPT", "chatgpt.com", true, false],
-      ["Codex", "chatgpt.com", true, false],
-      ["tools.example", "www.tools.example", true, false],
+      // These grants carry no stored trust signal: an https-shaped client ID is not evidence.
+      ["ChatGPT", "chatgpt.com", false, false],
+      ["Codex", "chatgpt.com", false, false],
+      ["tools.example", "www.tools.example", false, false],
       ["", null, false, false],
     ]
   );
@@ -232,7 +293,7 @@ export async function seedAppAccess(write: Write): Promise<void> {
           streams: [{ name: kind, instance_ids: [connection], fields: ["id"] }],
         }),
         JSON.stringify({ connector_id: "mail" }),
-        JSON.stringify({ status: "domain_control_verified" }),
+        JSON.stringify({ status: "domain_control_verified", subject: client }),
         status,
         ISSUED,
         expiry,
@@ -842,5 +903,71 @@ test("app removal stops before any write when a package cannot be looked up or i
       failure,
     );
     assert.deepEqual(writes, [], "no grant or package was touched");
+  }
+});
+
+test("an app's return host says whether it came from a registered redirect, a custom-scheme redirect or the client id", () => {
+  const grant = (clientId: string, metadata: unknown) => ({
+    grant_id: `g-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    storage_binding_json: { connector_id: "mail" },
+    trust_signal_json: null,
+    metadata_json: metadata,
+  });
+  const projected = projectAppAccess(
+    [
+      grant("cli_web", { client_name: "Web", redirect_uris: ["https://App.Example.com/callback"] }),
+      grant("cli_native", { client_name: "Native", redirect_uris: ["myapp://app.example.com/callback"] }),
+      grant("cli_bare", { client_name: "Bare", redirect_uris: [] }),
+      // Registered before redirects were kept: only the client id says anything, and anyone can write a client id.
+      grant("https://old.example/client.json", null),
+    ],
+    [],
+    [],
+    [],
+    NOW
+  );
+  const [registered, native, bare, fallback] = ["cli_web", "cli_native", "cli_bare", "https://old.example/client.json"].map((id) =>
+    projected.find((app) => app.client_id === id)
+  );
+  assert.deepEqual([registered?.return_host, registered?.return_host_from], ["app.example.com", "web_redirect"]);
+  // Still shown, as before: it is the label the sign-in screens print. It is only never evidence.
+  assert.deepEqual([native?.return_host, native?.return_host_from], ["app.example.com", "other_redirect"]);
+  assert.deepEqual([bare?.return_host, bare?.return_host_from], [null, null]);
+  assert.deepEqual([fallback?.return_host, fallback?.return_host_from], ["old.example", "client_id"]);
+});
+
+test("a registration vouches only if every redirect it registered is a web redirect on one host, whatever the order", () => {
+  const grant = (clientId: string, redirectUris: string[]) => ({
+    grant_id: `g-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    storage_binding_json: { connector_id: "mail" },
+    trust_signal_json: null,
+    metadata_json: { client_name: clientId, redirect_uris: redirectUris },
+  });
+  const cases: [string, string[], string | null][] = [
+    ["web-only", ["https://claude.ai/cb"], "web_redirect"],
+    ["web-twice-same-host", ["https://claude.ai/cb", "https://CLAUDE.ai/other"], "web_redirect"],
+    // The same two redirects in both orders: the label must not depend on which is listed first.
+    ["web-then-native", ["https://claude.ai/cb", "myapp://claude.ai/cb"], "other_redirect"],
+    ["native-then-web", ["myapp://claude.ai/cb", "https://claude.ai/cb"], "other_redirect"],
+    ["web-then-hostless-native", ["https://claude.ai/cb", "com.example.app:/cb"], "other_redirect"],
+    ["hostless-native-then-web", ["com.example.app:/cb", "https://claude.ai/cb"], "other_redirect"],
+    // Two web redirects at different hosts: the sign-in may go to either, so neither host is the app's place.
+    ["web-two-hosts", ["https://claude.ai/cb", "https://elsewhere.example/cb"], "other_redirect"],
+    ["web-two-hosts-reversed", ["https://elsewhere.example/cb", "https://claude.ai/cb"], "other_redirect"],
+    ["web-and-a-non-address", ["https://claude.ai/cb", 7 as unknown as string], "other_redirect"],
+  ];
+  const projected = projectAppAccess(cases.map(([id, uris]) => grant(id, uris)), [], [], [], NOW);
+  for (const [id, , expected] of cases) {
+    assert.equal(projected.find((app) => app.client_id === id)?.return_host_from, expected, id);
   }
 });

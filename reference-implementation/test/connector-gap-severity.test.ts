@@ -67,7 +67,7 @@ async function fetchJson<T = Record<string, unknown>>(
   return { body: text ? (JSON.parse(text) as T) : null, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: device } = await fetchJson<{ device_code: string; user_code: string }>(
     `${asUrl}/oauth/device_authorization`,
@@ -83,7 +83,6 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
 
   const approveResp = await fetch(`${asUrl}/device/approve`, {
     body: new URLSearchParams({
-      subject_id: subjectId,
       user_code: device.user_code,
     }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -230,7 +229,7 @@ async function withRuntimeHarness(fn: (harness: RuntimeHarness) => Promise<void>
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-    const ownerToken = await issueOwnerToken(asUrl, "gap_severity_user");
+    const ownerToken = await issueOwnerToken(asUrl);
     await fn({ manifest, ownerToken, rsUrl });
   } finally {
     await closeServer(server);

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "fitbit",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/fitbit",
-	"version": "0.1.11",
+	"version": "0.1.17",
 	"display_name": "Fitbit",
 	"brand": {
 		"icon": "icon.svg",
@@ -277,8 +277,7 @@
 					},
 					"sleep_score": {
 						"type": ["number", "null"],
-						"description": "Fitbit's overall sleep score for the log, 0 to 100, from the export's sleep score file. Null when Fitbit gave the log no score, and when the uploaded files include no sleep score file; the run's coverage diagnostic then names sleep_score in fields_unavailable, when the rest of the sleep files were read in full. Also null when the score, or part of the sleep score file, could not be read; the report then names sleep_score in fields_unreadable.",
-						"x_pdpp_role": "amount"
+						"description": "Fitbit's overall sleep score for the log, 0 to 100, from the export's sleep score file. Null when Fitbit gave the log no score, and when the uploaded files include no sleep score file; the run's coverage diagnostic then names sleep_score in fields_unavailable, when the rest of the sleep files were read in full. Also null when the score, or part of the sleep score file, could not be read; the report then names sleep_score in fields_unreadable."
 					},
 					"asleep_duration_s": {
 						"type": ["number", "null"],

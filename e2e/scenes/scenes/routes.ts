@@ -55,7 +55,7 @@ export const routeScenes = [
     id: "routes-setup-pages",
     pages: [
       { expect: "Connect Steam", name: "static-secret", path: "/connect/static-secret/steam" },
-      { expect: "Steam records were copied.", name: "static-secret-status", path: "/connect/static-secret/steam/status/{conn:a}" },
+      { expect: "Steam records were copied", name: "static-secret-status", path: "/connect/static-secret/steam/status/{conn:a}" },
       { expect: "Connect Strava", name: "manual-upload", path: "/connect/manual-upload/strava" },
       { expect: "Connect Amazon", name: "browser-session", path: "/connect/browser-session/amazon" },
       { expect: "Amazon", name: "browser-session-launch", path: "/connect/browser-session/amazon/launch?connection_id={conn:b}" },

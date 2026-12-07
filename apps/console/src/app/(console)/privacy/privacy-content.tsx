@@ -12,7 +12,7 @@ const overview = [
 const sections = [
   {
     id: "storage",
-    title: "Storage and deletion details",
+    title: "Storage and deletion",
     paragraphs: [
       "DataConnect stores synced records, source connections, app approvals, and sign-in and access history.",
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
@@ -42,7 +42,16 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
           <p key={line}>{line}</p>
         ))}
       </div>
-      <HouseholdPrivacy />
+      <HouseholdPrivacy>
+        <details className="rr-g-stack">
+          <summary>What that means</summary>
+          <p>Someone who controls the server could get at what it stores.</p>
+          <p>
+            The server backup key can unlock everyone’s saved sign-ins for their data sources.
+            A backup kit can also include the key that opens a copy of an encrypted database file.
+          </p>
+        </details>
+      </HouseholdPrivacy>
       <section className="rr-g-prose" id="shared-devices">
         <h2>Shared devices</h2>
         <p>On a shared phone or tablet, sign out when you’re done. Anyone using a device where you’re signed in can see your data.</p>
@@ -96,12 +105,12 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         <p>DataConnect contacts the services you choose to sync your records. The software and websites it uses can also contact other services.</p>
       </section>
       {sections.map((section) => (
-        <details className="rr-g-prose" id={section.id} key={section.id}>
-          <summary>{section.title}</summary>
+        <section className="rr-g-prose" id={section.id} key={section.id}>
+          <h2>{section.title}</h2>
           {section.paragraphs.map((paragraph) => (
             <p key={paragraph}>{paragraph}</p>
           ))}
-        </details>
+        </section>
       ))}
     </>
   );

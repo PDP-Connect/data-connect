@@ -18,12 +18,13 @@ export function useAppRemoval(
   );
   const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  async function remove(key: string, source?: AppAccessSourceIdentity) {
+  /** `only` narrows the removal to some of this app's registrations; without it every registration of the app goes. */
+  async function remove(key: string, source?: AppAccessSourceIdentity, only?: string[]) {
     setBusy(true);
     setError(null);
     const result = practice
       ? { ok: true, message: null }
-      : await removeAppAction({ client_ids: clientIds, ...(source ? { source } : {}) }).catch(() => ({
+      : await removeAppAction({ client_ids: only ?? clientIds, ...(source ? { source } : {}) }).catch(() => ({
           ok: false,
           message: "Access could not be removed. Try again.",
         }));
