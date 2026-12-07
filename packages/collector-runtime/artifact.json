@@ -3,11 +3,11 @@
   "artifact_sha1": "27f5aa6ac5a4ce61ef01fff4e72cbacb1df62a82",
   "artifact_sha256": "8a81dc8787a272b311796782a66f05e86cf2c247608edb09c528742b154b2469",
   "artifact_sha512": "0d510fc495661437fbe4938ceae0819e5bb4b21a0ee6d982e1838b353950eba218a86b710e1568e9aec207a056c6de9899b2e080d79c45a299bd894f27e8c531",
-  "connector_protocol_declarations_sha256": "4f095e798a3b75b0af6c4f638270e5ed2cf31350840d45bae55a0bf3456cacc6",
-  "connector_protocol_source_inputs_sha256": "5dab12a11c9fc5b5d4b82d4498f4ed0b48182923237e09b1da8fb133b536193e",
+  "connector_protocol_declarations_sha256": "e32a0dd23d347119ba4dc77265603dbf25607e0114aae67a26da41a6c00d7669",
+  "connector_protocol_source_inputs_sha256": "2480275c0d28080b3a1cdf35df13bfd0b508409ac598cfa198e454e6e9191055",
   "declarations_sha256": "61462d34d80090dcd575d781cbc50eb16119e5ed99d5ae5f652c043beb5ac0ee",
   "metadata_version": 1,
   "package_name": "@pdpp/collector-runtime",
   "package_version": "0.0.1",
-  "source_inputs_sha256": "9a6b14a144c57de6e2f403138cb27d1f2744e3624023a19fcb9dfa76c98c187b"
+  "source_inputs_sha256": "36f94b67b49404aa4a6060dd6e937e0c68155982569c781a089f21eb8cf0b82d"
 }
