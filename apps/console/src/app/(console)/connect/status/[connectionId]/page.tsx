@@ -4,7 +4,6 @@
 import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
-import { LivePoller } from "../../../components/live-poller.tsx";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import {
   getConnectionSetupStatus,
@@ -30,7 +29,8 @@ import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../.
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
-import { shouldPollConnectionSetup } from "./connect-status-poll.ts";
+import { resolveConnectionSetupPolling } from "./connect-status-poll.ts";
+import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { noAppConnected } from "./no-app-connected.ts";
@@ -70,7 +70,10 @@ async function readRegistrations() {
 
 async function readFacts(
   status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
-): Promise<FirstSyncFacts & { scheduleUnavailable: boolean; terminalRun: boolean }> {
+): Promise<FirstSyncFacts & {
+  scheduleUnavailable: boolean;
+  pollEvidence: Parameters<typeof resolveConnectionSetupPolling>[0];
+}> {
   const runId = status.run?.run_id;
   // The schedule endpoint only accepts active connections. A draft can already be syncing.
   const scheduleReadPromise = scheduleReadApplies(status)
@@ -84,9 +87,9 @@ async function readFacts(
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
-    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
+    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null), (error) => error.status === 404),
     scheduleReadPromise,
-    readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
+    readResult(runId ? getRunStatus(runId) : Promise.resolve(null), (error) => error.status === 404),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
   const runStatus = runStatusRead.available ? runStatusRead.data : null;
@@ -127,10 +130,16 @@ async function readFacts(
       ? terminal.data.records_emitted
       : null,
     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
-    terminalRun: Boolean(
-      terminal || timeline?.terminal_status || runStatus?.completed_at ||
-      mapRunHandleStatusToDisplay(runStatus?.status ?? null)
-    ),
+    pollEvidence: {
+      setupRunId: runId,
+      snapshotStatus: runStatus?.status ?? status.run?.status,
+      snapshotFinished: Boolean(runStatus?.completed_at || status.run?.finished_at ||
+        mapRunHandleStatusToDisplay(runStatus?.status ?? null)),
+      timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
+      hasTerminalEvent: Boolean(terminal),
+      truncated: Boolean(timeline?.truncated || timeline?.next_cursor),
+      runReadsUnavailable: !timelineRead.available || !runStatusRead.available,
+    },
     timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
@@ -175,6 +184,7 @@ export default async function ConnectionSetupStatusPage({
       : undefined;
     return (
       <RecordroomShellWithPalette>
+        <ConnectionStatusPoller key={runId ?? connectionId} decision={{ enabled: true, ended: false, unavailable: true }} />
         <FirstSyncBody
           connectionId={connectionId}
           name={NO_NAME_FALLBACK}
@@ -204,9 +214,7 @@ export default async function ConnectionSetupStatusPage({
     noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
-  // Do not stop watching a new run based on a previous run's result.
-  const selectedRunEnded =
-    Boolean(runId && runId === status.run?.run_id && (facts.terminalRun || status.run?.finished_at));
+  const decision = resolveConnectionSetupPolling({ ...facts.pollEvidence, requestedRunId: runId }, outcome.kind, status);
   const { connection_id: accountId, connector_id: connectorId } = status;
   async function retryAction() {
     "use server";
@@ -224,10 +232,10 @@ export default async function ConnectionSetupStatusPage({
 
   return (
     <RecordroomShellWithPalette>
+      <ConnectionStatusPoller key={runId ?? connectionId} decision={decision} />
       {facts.scheduleUnavailable && !facts.resultUnavailable ? (
         <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
       ) : null}
-      <LivePoller enabled={shouldPollConnectionSetup(selectedRunEnded, outcome.kind, status)} />
       <FirstSyncBody
         connectionId={accountId}
         connectorId={connectorId}
