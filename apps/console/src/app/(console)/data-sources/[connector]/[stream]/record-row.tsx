@@ -4,6 +4,7 @@
 import type { RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
 import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
+import { declaredRecordDateTime } from "../../../explore/record-calendar-day.ts";
 import type { PersonZone } from "../../../history/day-cut.ts";
 
 /**
@@ -35,6 +36,7 @@ export function StreamRecordRow({
   zone: PersonZone;
 }) {
   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone);
+  const eventTime = declaredRecordDateTime(preview?.eventAt, zone);
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row
@@ -46,7 +48,7 @@ export function StreamRecordRow({
       time={
         <span>
           {preview?.amount ? <span className="rr-g-record-figure">{preview.amount}</span> : null}
-          {row.time}
+          {eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : row.time}
         </span>
       }
     />

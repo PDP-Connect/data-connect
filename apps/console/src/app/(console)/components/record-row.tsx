@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
+import { declaredRecordDateTime, recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
@@ -31,6 +31,7 @@ export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
   const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
+  const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone);
   const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = detail === undefined ? recordLead(entry) : undefined;
   return (
@@ -43,7 +44,7 @@ export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {timeLabel === undefined ? time : timeLabel}
+          {timeLabel !== undefined ? timeLabel : eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : time}
         </span>
       }
     />

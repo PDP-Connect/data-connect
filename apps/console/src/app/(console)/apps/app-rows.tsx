@@ -55,6 +55,15 @@ export function appRowData(
   options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
 ): ListRowData {
   const { clock, demo, now, stopped = false, presentation } = options;
+  const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+  if (app.localSignIns && app.state === "reading" && !stopped) {
+    const count = appActiveConnections(app).length;
+    return {
+      id: app.hrefId, title: `${app.name} on this computer`,
+      second: `${count.toLocaleString("en-US")} sign-in${count === 1 ? "" : "s"} · not confirmed`,
+      href, label: "app",
+    };
+  }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
   const detail = [
@@ -66,6 +75,5 @@ export function appRowData(
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
     : appSecondLine(app, detail);
-  const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }
