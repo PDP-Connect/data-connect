@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ExploreTimelineRecord, TimelineParentFacts } from "../operations/rs-explore-timeline/index.ts";
+import { type PersonScope, postgresPersonConnectionFilter, sqlitePersonConnectionFilter } from "./person-scope.ts";
 
 export function parentFactsJson(entries: readonly ExploreTimelineRecord[]): string {
   return JSON.stringify(entries.flatMap((entry, item) =>
@@ -9,8 +10,11 @@ export function parentFactsJson(entries: readonly ExploreTimelineRecord[]): stri
       : []));
 }
 
-export function parentFactsQuery(dialect: "sqlite" | "postgres", personFilter: string): string {
+export function parentFactsQuery(dialect: "sqlite" | "postgres", person: PersonScope, entriesJson: string, snapshotSeq: number) {
   const pg = dialect === "postgres";
+  const personFilter = pg
+    ? postgresPersonConnectionFilter(person, 3, "p.connector_instance_id")
+    : sqlitePersonConnectionFilter(person, "p.connector_instance_id");
   const json = (obj: string, field: string) => pg ? `${obj}->'${field}'` : `json_extract(${obj}, '$.${field}')`;
   const scalar = (obj: string, field: string) => pg ? `${obj}->>'${field}'` : json(obj, field);
   const unpack = (expr: string, alias: string) => pg
@@ -34,7 +38,7 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", personFilter: s
      WHERE ${scalar("child.value", "name")} = ${scalar("req.value", "stream")}
        AND ${scalar("rel.value", "cardinality")} = 'has_one'
        AND ${scalar("kind.value", "name")} = ${scalar("rel.value", "stream")}`;
-  return `WITH targets AS (${targets}), boundary(max_id) AS (SELECT ${param(2)}),
+  const sql = `WITH targets AS (${targets}), boundary(max_id) AS (SELECT ${param(2)}),
     unique_targets AS (
       SELECT DISTINCT connector, connection, parent_stream, parent_key FROM targets WHERE parent_key <> ''
     ),
@@ -64,7 +68,9 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", personFilter: s
        AND p.deleted = ${pg ? "FALSE" : "0"} AND p.id <= (SELECT max_id FROM boundary)
       JOIN counts ON counts.connection = t.connection
        AND counts.parent_stream = t.parent_stream AND counts.parent_key = t.parent_key
-     WHERE t.parent_key <> '' AND (${personFilter})`;
+     WHERE t.parent_key <> '' AND (${personFilter.sql})`;
+  const params = [entriesJson, snapshotSeq, "param" in personFilter ? personFilter.param : personFilter.binds[0]];
+  return { sql, params };
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {

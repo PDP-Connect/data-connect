@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { parentFactsJson, parentFactsQuery, projectParentFacts } from "../server/explore-parent-facts.ts";
-import { personScopeFromOwnerSession, postgresPersonConnectionFilter, sqlitePersonConnectionFilter } from "../server/person-scope.ts";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
+import { configuredPostgresTestUrl as testUrl } from "./helpers/postgres-test-urls.ts";
 
 const owner = personScopeFromOwnerSession({ ownerSession: { sub: "owner-a" } }, null);
 const snapshot = 20;
@@ -48,8 +49,10 @@ function assertProjection(rows: readonly unknown[]) {
 }
 
 test("the PostgreSQL projection binds entries, snapshot and owner in that order", () => {
-  const filter = postgresPersonConnectionFilter(owner, 3, "p.connector_instance_id");
-  assert.deepEqual([...new Set(parentFactsQuery("postgres", filter.sql).match(/\$\d+/gu))], ["$1", "$2", "$3"]);
+  const input = parentFactsJson(entries);
+  const query = parentFactsQuery("postgres", owner, input, snapshot);
+  assert.deepEqual([...new Set(query.sql.match(/\$\d+/gu))], ["$1", "$2", "$3"]);
+  assert.deepEqual(query.params, [input, snapshot, "owner-a"]);
 });
 
 test("SQLite counts distinct children across declared relationships without mixing connections", () => {
@@ -62,16 +65,13 @@ test("SQLite counts distinct children across declared relationships without mixi
     for (const [id, connection, stream, key, data, deleted] of stored) {
       insert.run(id, connection, stream, key, JSON.stringify(data), Number(deleted));
     }
-    const filter = sqlitePersonConnectionFilter(owner, "p.connector_instance_id");
-    assertProjection(db.prepare(parentFactsQuery("sqlite", filter.sql)).all(parentFactsJson(entries), snapshot, ...filter.binds));
+    const query = parentFactsQuery("sqlite", owner, parentFactsJson(entries), snapshot);
+    assertProjection(db.prepare(query.sql).all(...query.params));
   } finally {
     db.close();
   }
 });
 
-const testUrl = process.env.PDPP_TEST_POSTGRES_URL
-  ? (await import("./helpers/postgres-test-urls.ts")).configuredPostgresTestUrl
-  : undefined;
 test("PostgreSQL honors the snapshot and isolates owners and connections while counting all children", {
   skip: testUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
 }, async () => {
@@ -88,8 +88,8 @@ test("PostgreSQL honors the snapshot and isolates owners and connections while c
       // biome-ignore lint/performance/noAwaitInLoops: one connection owns the temporary tables.
       await client.query("INSERT INTO records VALUES ($1,$2,$3,$4,$5,$6)", [id, connection, stream, key, JSON.stringify(data), deleted]);
     }
-    const filter = postgresPersonConnectionFilter(owner, 3, "p.connector_instance_id");
-    const result = await client.query(parentFactsQuery("postgres", filter.sql), [parentFactsJson(entries), snapshot, filter.param]);
+    const query = parentFactsQuery("postgres", owner, parentFactsJson(entries), snapshot);
+    const result = await client.query(query.sql, query.params);
     assertProjection(result.rows);
   } finally {
     await client.end();

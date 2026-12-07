@@ -780,8 +780,8 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope): ExploreTimel
     projectParentFacts(entries, snapshotSeq) {
       const json = parentFactsJson(entries);
       if (json === "[]") return Promise.resolve(entries);
-      const filter = sqlitePersonConnectionFilter(person, "p.connector_instance_id");
-      const rows = [...iterateDynamicSqlAcknowledged(parentFactsQuery("sqlite", filter.sql), [json, snapshotSeq, ...filter.binds])];
+      const query = parentFactsQuery("sqlite", person, json, snapshotSeq);
+      const rows = [...iterateDynamicSqlAcknowledged(query.sql, query.params)];
       return Promise.resolve(projectParentFacts(entries, rows));
     },
     countNewSinceSnapshot(input) {
@@ -1186,8 +1186,8 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope): ExploreTim
     async projectParentFacts(entries, snapshotSeq) {
       const json = parentFactsJson(entries);
       if (json === "[]") return entries;
-      const filter = postgresPersonConnectionFilter(person, 3, "p.connector_instance_id");
-      const rows = await postgresQuery(parentFactsQuery("postgres", filter.sql), [json, snapshotSeq, filter.param]);
+      const query = parentFactsQuery("postgres", person, json, snapshotSeq);
+      const rows = await postgresQuery(query.sql, query.params);
       return projectParentFacts(entries, rows.rows);
     },
     countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person),
