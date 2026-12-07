@@ -32,6 +32,7 @@ interface WebPushUpsertMetadata {
   readonly device_label: string | null;
   readonly platform: string | null;
   readonly user_agent: string | null;
+  readonly web_origin: string | null;
 }
 
 interface WebPushStore {
@@ -146,6 +147,8 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
         device_label: deviceLabel,
         platform,
         user_agent: req.get("user-agent") || null,
+        // Use the browser-supplied page origin, never the push service endpoint or configured base.
+        web_origin: req.get("origin") || null,
       });
       res.status(201).json({ object: "web_push_subscription", subscription: record });
     } catch (err) {
