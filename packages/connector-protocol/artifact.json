@@ -1,11 +1,11 @@
 {
   "artifact_filename": "pdpp-connector-protocol-0.0.1.tgz",
-  "artifact_sha1": "1efe545daed7d7bba539b4581b0fd2a068b02acc",
-  "artifact_sha256": "86477df02a1979e5725d7b7a0a073d4e070a9c45c0d05350de6c728d10d9dbc8",
-  "artifact_sha512": "6dfea14359e8c6e9ba6fd2fc0cfe4cf36635b3fdce0844062c65515e573f9be019e5bd8d7d14183ce67cf10fbc514d14b862cefc75c33261d5c747203858342c",
-  "declarations_sha256": "4f095e798a3b75b0af6c4f638270e5ed2cf31350840d45bae55a0bf3456cacc6",
+  "artifact_sha1": "adb3dd6e1546a53d33b7077921777f66c096c435",
+  "artifact_sha256": "9c4949a4ac134d5ffc0cbb338f98f8cbb66079262312ca1713ca513dfe43cb04",
+  "artifact_sha512": "1c8a78bc27adfdd2a2993645dd85ceff3e140d9766b55496144451a52726315d6a3a7aff04918950476951b56eea5f40ea4de5a9366f9ce0a9d714abd37b2b77",
+  "declarations_sha256": "e32a0dd23d347119ba4dc77265603dbf25607e0114aae67a26da41a6c00d7669",
   "metadata_version": 1,
   "package_name": "@pdpp/connector-protocol",
   "package_version": "0.0.1",
-  "source_inputs_sha256": "5dab12a11c9fc5b5d4b82d4498f4ed0b48182923237e09b1da8fb133b536193e"
+  "source_inputs_sha256": "2480275c0d28080b3a1cdf35df13bfd0b508409ac598cfa198e454e6e9191055"
 }
