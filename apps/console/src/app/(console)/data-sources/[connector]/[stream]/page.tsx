@@ -33,7 +33,6 @@ import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
 import { readPersonZone } from "../../../history/server-day.ts";
-import { exploreRecordRow, exploreRecordSecond } from "../../../explore/explore-presentation.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -61,6 +60,7 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
@@ -404,32 +404,17 @@ export default async function StreamPage({
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
           const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number]) => {
-            const row = exploreRecordRow({
-              connectionDisplayName: sourceLabel,
-              displayAt: timestamp.value,
-              preview: preview ?? undefined,
-              stream: streamName,
-            }, Date.now(), zone);
             return (
               <li className="py-2" key={r.id}>
-                <Link
-                  aria-label={`Open ${row.title} · ${row.kind} · ${row.source}`}
-                  className="rr-x-row"
+                <StreamRecordRow
+                  connectionDisplayName={sourceLabel}
+                  displayAt={timestamp.value}
                   href={recordHref(r.id)}
-                >
-                  <span className="rr-x-row__body">
-                    <span className="rr-x-row__title rr-g-text-body">{row.title}</span>
-                    <span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">
-                      {exploreRecordSecond({ connectionDisplayName: sourceLabel, preview: preview ?? undefined, stream: streamName }, { hideKind: true })}
-                    </span>
-                  </span>
-                  <span className="ml-auto flex shrink-0 items-center gap-4">
-                    {row.time ? <span className="rr-x-row__time rr-g-text-body">{row.time}</span> : null}
-                    {preview?.amount ? (
-                      <span className="rr-g-text-body text-foreground tabular-nums">{preview.amount}</span>
-                    ) : null}
-                  </span>
-                </Link>
+                  now={Date.now()}
+                  preview={preview ?? undefined}
+                  stream={streamName}
+                  zone={zone}
+                />
 
                 {tableView ? (
                   <div className="px-3 pb-2 pt-3">
