@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
 import * as navigation from "next/navigation";
@@ -219,6 +220,50 @@ test("connected sources show What is here only when there is a record detail or 
     assert.ok(headings(upload).includes("What is here"));
     assert.ok(upload.querySelector('a[href="/connect/manual-upload/fixture"]'));
   }
+});
+
+test("an interrupted WhatsApp chat export ends with one upload action in the notice", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const manifest = JSON.parse(readFileSync(new URL(
+    "../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/whatsapp/manifest.json",
+    import.meta.url
+  ), "utf8")) as typeof base.manifest & { connector_id: string; connector_key: string; display_name: string };
+  assert.equal(manifest.setup?.modality, "manual_or_upload");
+  const connectionId = "cin_whatsapp_export";
+  const uploadHref = `/connect/manual-upload/${manifest.connector_key}?connection_id=${connectionId}`;
+  const source = {
+    ...base.source,
+    acquisition_coverage: null,
+    connector_id: manifest.connector_id,
+    connector_display_name: manifest.display_name,
+    display_name: manifest.display_name,
+    source_kind: "manual" as const,
+    last_successful_run: null,
+    last_run: {
+      ...base.source.last_run!,
+      status: "abandoned" as const,
+      terminal_reason: "controller_terminated_before_run_finished",
+      failure_reason: null,
+      trigger_kind: "manual",
+    },
+  };
+  const model = {
+    ...base, connectionId, connectorId: manifest.connector_key,
+    connectorInstanceId: connectionId, manifest, manualUploadHref: uploadHref,
+    schedule: null, source,
+  };
+  const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
+    model, now: NOW.toISOString(), updateDemo: null,
+  }))).window.document;
+  const sentence = doc.querySelector('[data-testid="source-state-sentence"]');
+  assert.match(sentence?.textContent ?? "", /DataConnect closed while this sync was running\./);
+  assert.doesNotMatch(sentence?.textContent ?? "", /try again on its own|sync again/i);
+  const actions = [...doc.querySelectorAll('[data-testid="source-actions"] a, [data-testid="source-actions"] button')];
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0]?.textContent?.trim(), "Add an export");
+  assert.equal(actions[0]?.getAttribute("href"), uploadHref);
+  assert.equal(doc.querySelectorAll(`a[href="${uploadHref}"]`).length, 1);
 });
 
 test("technical page keeps the two acknowledgement journeys and original evidence", async () => {

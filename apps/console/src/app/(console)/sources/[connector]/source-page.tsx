@@ -897,6 +897,16 @@ export function ConnectorPageView({
     )
   );
   const pageStatusAction = sourceStatus.action;
+  const uploadLabel = source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export";
+  const lastRun = source.last_run;
+  // A file export cannot sync on its own; move its existing upload link to
+  // the interrupted run's notice instead of repeating it below the records.
+  const interruptedExportHref =
+    source.source_kind === "manual" && !archived && !revoked && !paused && !restoring && !running &&
+    sourceStatus.row === 16 && pageStatusAction === null && lastRun?.status === "abandoned" &&
+    (lastRun.failure_reason ?? lastRun.terminal_reason) === "controller_terminated_before_run_finished"
+      ? manualUploadHref
+      : null;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
   const recordTotal = sourceRecordCount(source);
@@ -904,9 +914,11 @@ export function ConnectorPageView({
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
-  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
+  const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
-  const headerActions = (
+  const headerActions = interruptedExportHref ? (
+    <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>{uploadLabel}</Link>
+  ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
             <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : <ConnectorHeaderActions
@@ -953,7 +965,7 @@ export function ConnectorPageView({
       </Suspense>
       {!neverConnected ? <SourceRecords action={browseRecords} model={model} zone={zone}>
         {manualUploadHref ? <div className="rr-g-buttons">
-          <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
+          {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </SourceRecords> : null}
