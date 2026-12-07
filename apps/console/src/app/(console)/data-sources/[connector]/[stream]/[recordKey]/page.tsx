@@ -24,7 +24,7 @@ import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx"
 import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
+import { exploreRecordCalendarDate } from "../../../../explore/explore-presentation.ts";
 import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -65,7 +65,7 @@ import { ReadingView } from "../../../../components/reading-view.tsx";
 import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
-import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
+import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -116,9 +116,8 @@ export default async function RecordDetailPage({
     const connectorInstanceId = connectorInstanceIdForConnection(connection);
     readInstanceId = connectorInstanceId;
     // Fetch the record, this stream's metadata (for parent → child relations),
-    // and the connector manifest together. The manifest is used only to prune
-    // parent metadata reads; child → parent link semantics come from live
-    // `expand_capabilities`, not fabricated manifest fields.
+    // and the connector manifest together. Its presentation roles can fill omitted
+    // live roles; child → parent link semantics still come from live capabilities.
     const [metadataResult, manifests] = await Promise.all([
       optionalServerData(getStreamMetadata(connection.connector_id, streamName, { connectionId, connectorInstanceId })),
       listConnectorManifests(),
@@ -221,15 +220,6 @@ export default async function RecordDetailPage({
       connector_id: connectorId,
     }
   ).toString()}`;
-  const fieldCapabilities = Object.entries(recordMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({
-    granted: capability.granted !== false,
-    name,
-    // Carry the declared presentation ROLE too (not just the type) so the detail
-    // page can derive the same honest display title the feed row uses — otherwise
-    // the H1 falls back to the raw record key (the live "snake_case/uuid as H1" defect).
-    role: typeof capability.role === "string" ? capability.role : undefined,
-    type: typeof capability.type === "string" ? capability.type : undefined,
-  }));
   // StreamMetadata uses [k: string]: unknown, so narrow consent_time_field /
   // cursor_field to the typed shape pickSemanticTimestamp expects. Drives both
   // the page header (below) and the inspector's authored-date row.
@@ -241,11 +231,16 @@ export default async function RecordDetailPage({
       }
     : null;
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
-  const zone = await readPersonZone();
-  const now = new Date().getTime();
-  const declaredRoles = declaredRolesFromCapabilities(fieldCapabilities);
+  const { now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
   const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
+  const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
+  const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
+  const detail = recordDetailModel(
+    record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
+    { displayAt, sourceName: sourceLabel, zone }, declaredTypes,
+  );
+  const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
   const updatedAt = <RecordDate zone={zone} value={sourceUpdatedAt} />;
   const inspectorRecord = {
@@ -267,24 +262,6 @@ export default async function RecordDetailPage({
     stream: streamName,
   };
 
-  // Honest display TITLE for the H1 — built from the SAME canonical RecordPreview the
-  // feed/peek/stream-table use, then rendered through the ONE shared RecordIdentity cell
-  // below (NOT a second inline copy of the view logic). The cell leads with the declared
-  // title when present, else the first honest generic field, else the record key rendered
-  // quiet/derived — never a raw uuid styled as an authored title.
-  const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
-  const detailKind = classifyRecordKind(streamName, record.data, declaredTypes, undefined, declaredRoles).kind;
-  const detailPreview = recordTitlePreview(
-    buildRecordPreview(detailKind, record.data, declaredTypes, declaredRoles),
-    detailKind,
-    streamName,
-    recordLabel,
-    { displayAt, sourceName: sourceLabel, zone }
-  );
-  const detailRecordLabel = recordLabel ?? sourceRecordLabel(streamName, connectorStreams as never);
-  // The reliable, server-declared image signal (declared blob field with a usable
-  // fetch_url) — the SAME signal the inspector resolves; passed to the cell so the H1
-  // shows the image mark from a reliable signal, never a preview sniff.
 
   // Parent → child relations declared on THIS (parent) stream.
   const relatedLinks = buildRelatedLinks(expandCapabilities, { connectionId, parentRecordKey: record.id });
@@ -321,7 +298,6 @@ export default async function RecordDetailPage({
   const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
 
-  const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   const renderField = ([name, value]: readonly [string, unknown]) => {
     // A true/false value reads Yes or No, under a label that does not start with "Is".
@@ -335,7 +311,7 @@ export default async function RecordDetailPage({
       </Field>
     );
   };
-  const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
+  const fieldEntries = recordFieldEntries(detail.visible, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
   // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
   // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
   // manifest names show in the open, and dates and yes/no values sit under one fold.
@@ -350,10 +326,14 @@ export default async function RecordDetailPage({
     const by = classes ? readingAuthorOf(classes, value) : null;
     return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
   };
-  const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.role === "actor").map(field => ({ label: authorOf([field.name, record.data[field.name]]), name: field.name })) : [];
+  const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
   const chosen = authors.find(candidate => candidate.label);
+  const ownBody = !reading && textPartCount === 0 ? detail.body : undefined;
+  const senderValue = ownBody && detail.senderField ? authorOf([detail.senderField, detail.visible[detail.senderField]]) : undefined;
+  const sender = senderValue && detail.sender ? senderValue : undefined;
   const author = chosen?.label;
-  const shown = fieldEntries.filter(([name]) => name !== chosen?.name).filter(entry => placed(entry) !== "technical");
+  const promoted = new Set([chosen?.name, ownBody ? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
+  const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical");
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
@@ -390,10 +370,12 @@ export default async function RecordDetailPage({
       />
       </TechnicalPage> : <RecordPage
         title={detailPreview.title ?? "Record"}
-        origin={<>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</>}
+        origin={updatedAt}
+        sender={sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
+        body={ownBody}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
-        foldFields={textPartCount > 0 || Boolean(reading)}
+        foldFields={Boolean(ownBody) || textPartCount > 0 || Boolean(reading)}
         author={author}
         named={namedRows.length ? namedRows : undefined}
         text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(body => <RecordBodyText key={body.text} {...body} />)}</RowGroup>)}</>}
@@ -426,6 +408,12 @@ export default async function RecordDetailPage({
 
     </RecordroomShellWithPalette>
   );
+}
+
+/** Supply one request clock to all of the record's date labels and related rows. */
+async function readRecordPageClock() {
+  const zone = await readPersonZone();
+  return { now: Date.now(), zone };
 }
 
 async function resolveRecordsConnection(routeId: string) {
