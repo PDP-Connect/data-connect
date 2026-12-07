@@ -40,7 +40,7 @@ const stored = [
 ] as const;
 
 function assertProjection(rows: readonly unknown[]) {
-  const facts = { record_key: "t", stream: "topics", title: "Owned topic", child_count: 2 };
+  const facts = { record_key: "t", stream: "topics", title: "Owned topic" };
   assert.deepEqual(projectParentFacts(entries, rows), [
     { ...entries[0], parent_facts: facts },
     { ...entries[1], parent_facts: facts },
@@ -55,7 +55,7 @@ test("the PostgreSQL projection binds entries, snapshot and owner in that order"
   assert.deepEqual(query.params, [input, snapshot, "owner-a"]);
 });
 
-test("SQLite counts distinct children across declared relationships without mixing connections", () => {
+test("SQLite names the declared parent without mixing connections", () => {
   const db = new DatabaseSync(":memory:");
   try {
     db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT)");
@@ -72,7 +72,7 @@ test("SQLite counts distinct children across declared relationships without mixi
   }
 });
 
-test("PostgreSQL honors the snapshot and isolates owners and connections while counting all children", {
+test("PostgreSQL honors the snapshot and isolates owners and connections", {
   skip: testUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
 }, async () => {
   assert.ok(testUrl);

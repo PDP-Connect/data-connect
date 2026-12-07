@@ -31,8 +31,18 @@ test("one batch projects only manifest-declared relations and title roles", () =
     const query = parentFactsQuery("sqlite", person, parentFactsJson(entries), 3);
     const rows = db.prepare(query.sql).all(...query.params);
     assert.deepEqual(projectParentFacts(entries, rows), [
-      {...entries[0],parent_facts:{record_key:"t",stream:"topics",title:"Trip itinerary",child_count:1}},
+      {...entries[0],parent_facts:{record_key:"t",stream:"topics",title:"Trip itinerary"}},
       entries[1],
     ]);
   } finally { db.close(); }
+});
+
+test("the parent lookup reads parent rows by key only, never scanning child streams", () => {
+  // Counting children matched a JSON field with no index and took tens of seconds on a large mailbox.
+  const person = personScopeFromOwnerSession({ ownerSession: { sub: "owner-a" } }, null);
+  for (const dialect of ["sqlite", "postgres"] as const) {
+    const { sql } = parentFactsQuery(dialect, person, "[]", 1);
+    assert.equal(sql.match(/\brecords\b/gu)?.length, 1, `${dialect}: one read of records`);
+    assert.match(sql, /p\.record_key = t\.parent_key/u);
+  }
 });

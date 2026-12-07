@@ -38,36 +38,13 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", person: PersonS
      WHERE ${scalar("child.value", "name")} = ${scalar("req.value", "stream")}
        AND ${scalar("rel.value", "cardinality")} = 'has_one'
        AND ${scalar("kind.value", "name")} = ${scalar("rel.value", "stream")}`;
-  const sql = `WITH targets AS (${targets}), boundary(max_id) AS (SELECT ${param(2)}),
-    unique_targets AS (
-      SELECT DISTINCT connector, connection, parent_stream, parent_key FROM targets WHERE parent_key <> ''
-    ),
-    child_edges AS (
-      SELECT DISTINCT t.connection, t.parent_stream, t.parent_key,
-             ${scalar("kind.value", "name")} AS stream, ${scalar("rel.value", "foreign_key")} AS foreign_key
-        FROM unique_targets t JOIN connectors AS connector ON connector.connector_id = t.connector
-        CROSS JOIN ${unpack(json("connector.manifest", "streams"), "kind")}
-        CROSS JOIN ${unpack(json("kind.value", "relationships"), "rel")}
-       WHERE ${scalar("rel.value", "cardinality")} = 'has_one'
-         AND ${scalar("rel.value", "stream")} = t.parent_stream
-    ),
-    distinct_children AS (
-      SELECT DISTINCT e.connection, e.parent_stream, e.parent_key, c.stream, c.record_key
-        FROM child_edges e JOIN records c ON c.connector_instance_id = e.connection AND c.stream = e.stream
-         AND CAST(${lookup("c.record_json", "e.foreign_key")} AS TEXT) = e.parent_key
-         AND c.deleted = ${pg ? "FALSE" : "0"} AND c.id <= (SELECT max_id FROM boundary)
-    ),
-    counts AS (
-      SELECT connection, parent_stream, parent_key, COUNT(*) AS child_count
-        FROM distinct_children
-       GROUP BY connection, parent_stream, parent_key
-    )
-    SELECT t.item, t.parent_key, t.parent_stream, t.definition, p.record_json AS parent_data, counts.child_count
+  // Only the parent's title is read, by its indexed key. Counting a parent's children matched a JSON field
+  // with no index, which scanned whole child streams on every page (tens of seconds on a large mailbox).
+  const sql = `WITH targets AS (${targets}), boundary(max_id) AS (SELECT ${param(2)})
+    SELECT t.item, t.parent_key, t.parent_stream, t.definition, p.record_json AS parent_data
       FROM targets t
       JOIN records p ON p.connector_instance_id = t.connection AND p.stream = t.parent_stream AND p.record_key = t.parent_key
        AND p.deleted = ${pg ? "FALSE" : "0"} AND p.id <= (SELECT max_id FROM boundary)
-      JOIN counts ON counts.connection = t.connection
-       AND counts.parent_stream = t.parent_stream AND counts.parent_key = t.parent_key
      WHERE t.parent_key <> '' AND (${personFilter.sql})`;
   const params = [entriesJson, snapshotSeq, "param" in personFilter ? personFilter.param : personFilter.binds[0]];
   return { sql, params };
@@ -87,8 +64,8 @@ export function projectParentFacts(
   for (const value of rows) {
     const row = object(value);
     if (!row || typeof row.parent_key !== "string" || typeof row.parent_stream !== "string") continue;
-    const item = Number(row.item), childCount = Number(row.child_count);
-    if (!Number.isSafeInteger(item) || !Number.isSafeInteger(childCount) || childCount < 1) continue;
+    const item = Number(row.item);
+    if (!Number.isSafeInteger(item)) continue;
     if (facts.has(item)) {
       facts.set(item, null); // Multiple possible declared parents: do not guess which is the container.
       continue;
@@ -97,7 +74,7 @@ export function projectParentFacts(
     const parent = object(row.parent_data);
     const titleField = Object.entries(fields ?? {}).find(([, field]) => object(field)?.x_pdpp_role === "primary-title")?.[0];
     const title = titleField && parent && Object.hasOwn(parent, titleField) ? parent[titleField] : undefined;
-    facts.set(item, { record_key: row.parent_key, stream: row.parent_stream, child_count: childCount,
+    facts.set(item, { record_key: row.parent_key, stream: row.parent_stream,
       ...(typeof title === "string" && title.trim() ? { title: title.slice(0, 512) } : {}) });
   }
   return entries.map((entry, i) => {
