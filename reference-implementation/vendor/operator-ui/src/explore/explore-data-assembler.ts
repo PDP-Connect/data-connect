@@ -806,10 +806,8 @@ function timelineParentFacts(record: ExploreTimelinePage["data"][number]): Explo
   const facts = record.parent_facts;
   if (!facts || typeof facts !== "object") return undefined;
   const value = facts as Record<string, unknown>;
-  if (typeof value.record_key !== "string" || !value.record_key || typeof value.stream !== "string" || !value.stream ||
-      typeof value.child_count !== "number" || !Number.isSafeInteger(value.child_count) || value.child_count < 1) return undefined;
-  return { recordKey: value.record_key, stream: value.stream, childCount: value.child_count,
-    ...(typeof value.title === "string" ? { title: value.title } : {}) };
+  if (typeof value.record_key !== "string" || !value.record_key || typeof value.stream !== "string" || !value.stream) return undefined;
+  return { recordKey: value.record_key, stream: value.stream, ...(typeof value.title === "string" ? { title: value.title } : {}) };
 }
 
 function timelineRecordToEntry(
