@@ -2204,9 +2204,22 @@ test("startup backfill treats records with only empty lexical field values as in
       },
     ]);
 
-    // Ingest records that the stream participates but saves no index position; only a finished backfill pass does.
-    // With no connection when the connector registered, that first pass is the first startup, so settle it once;
-    // the next startup is the one that must find the stream in sync.
+    // The ingest write path itself must not index empty fields; check it before any startup repair runs.
+    const ingestDb = getDb();
+    assert.equal(
+      ingestDb
+        .prepare("SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_id = ? AND stream = ?")
+        .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.n,
+      0,
+      "empty lexical fields should not write FTS rows at ingest"
+    );
+    // Ingest marks the stream as participating but saves no index position; only a finished backfill pass does.
+    // With no connection when the connector registered, that first pass is the first startup.
+    const positionAfterIngest = ingestDb
+      .prepare("SELECT indexed_through_version AS v FROM lexical_search_meta WHERE connector_id = ? AND stream = ?")
+      .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.v;
+    assert.equal(positionAfterIngest ?? null, null, "ingest should not publish an index position");
+
     await closeServer(server);
     closeDb();
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -2219,7 +2232,14 @@ test("startup backfill treats records with only empty lexical field values as in
         .prepare("SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_id = ? AND stream = ?")
         .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.n,
       0,
-      "empty lexical fields should not write FTS rows"
+      "first startup should not write FTS rows for empty fields"
+    );
+    assert.notEqual(
+      db
+        .prepare("SELECT indexed_through_version AS v FROM lexical_search_meta WHERE connector_id = ? AND stream = ?")
+        .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.v ?? null,
+      null,
+      "first startup should publish the index position"
     );
     originalMetaUpdatedAt =
       db
@@ -2229,7 +2249,7 @@ test("startup backfill treats records with only empty lexical field values as in
       WHERE connector_id = ? AND stream = ?
     `)
         .get(REDDITISH_MANIFEST_A.connector_id, "posts")?.updated_at ?? null;
-    assert.ok(originalMetaUpdatedAt, "registration backfill should write lexical meta");
+    assert.ok(originalMetaUpdatedAt, "first startup should write lexical meta");
 
     await closeServer(server);
     closeDb();
