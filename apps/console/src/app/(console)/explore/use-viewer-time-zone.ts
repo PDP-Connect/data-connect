@@ -9,7 +9,11 @@ import type { ViewerTimeZone } from "./record-calendar-day.ts";
 const subscribe = () => () => undefined;
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** Keep the initial render stable (the zone the server used), then use the viewer’s zone at the date of each record. */
+/** Keep the declared zone on both server and browser; use browser zone only for an offset fallback. */
 export function useViewerTimeZone(initial: ViewerTimeZone): ViewerTimeZone {
-  return useSyncExternalStore<ViewerTimeZone>(subscribe, browserZone, () => initial);
+  return useSyncExternalStore<ViewerTimeZone>(
+    subscribe,
+    typeof initial === "string" ? () => initial : browserZone,
+    () => initial,
+  );
 }
