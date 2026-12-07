@@ -3,7 +3,7 @@
 
 import type { RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
-import { exploreRecordRow, exploreRecordSecond } from "../../../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
 import { declaredRecordDateTime } from "../../../explore/record-calendar-day.ts";
 import type { PersonZone } from "../../../history/day-cut.ts";
 
@@ -19,6 +19,7 @@ export function StreamRecordRow({
   connectionDisplayName,
   displayAt,
   href,
+  lead,
   now,
   preview,
   stream,
@@ -27,6 +28,8 @@ export function StreamRecordRow({
   connectionDisplayName: string;
   displayAt: string;
   href: string;
+  /** What a record with no text of its own leads with, in place of the second line. */
+  lead?: RecordLead | undefined;
   now: number;
   preview: RecordPreview | undefined;
   stream: string;
@@ -34,14 +37,14 @@ export function StreamRecordRow({
 }) {
   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone);
   const eventTime = declaredRecordDateTime(preview?.eventAt, zone);
-  const second = exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
+  const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row
       aria-label={`Open ${row.title} · ${row.kind} · ${row.source}`}
       href={href}
       name={<span className="rr-g-record-name">{row.title}</span>}
       oneLine
-      second={second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
+      second={second === undefined ? undefined : <span className={lead?.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={second}>{second}</span>}
       time={
         <span>
           {preview?.amount ? <span className="rr-g-record-figure">{preview.amount}</span> : null}

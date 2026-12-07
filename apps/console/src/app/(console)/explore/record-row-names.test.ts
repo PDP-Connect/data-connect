@@ -25,17 +25,17 @@ const noChildLookup = { listConnectorManifests: async () => [manifestOf("chatgpt
 
 const NOW_ROW = Date.parse("2026-12-05T12:00:00Z");
 
-test("a message with no text of its own is not a row on its own, and a message with text is", async () => {
+test("the mixed feed does not drop any row-role entries it receives after paging", async () => {
   const entries = await presentTimelineRecords(chatRecords, [source], noChildLookup);
   const rows = entries.filter(entry => isMixedFeedRow(entry));
-  assert.deepEqual(rows.map(entry => entry.recordId), ["c1", "m1"]);
+  assert.deepEqual(rows.map(entry => entry.recordId), ["c1", "m0", "m1", "m2"]);
   // Choosing the kind still reaches every message: the list is the parent's complete part list.
   assert.equal(isMixedFeedRow(entries[1]!, ["messages"]), true);
 });
 
-test("only a record whose own parent key has a value and that says nothing itself is kept out of mixed lists", () => {
+test("mixed feeds use structural roles only, not the parent or record content", () => {
   const entry = (extra: Partial<ExplorerFeedEntry>) => ({ connectorId: "x", stream: "s", feedRole: "row", belongsToParent: true, hasOwnContent: false, ...extra }) as ExplorerFeedEntry;
-  assert.equal(isMixedFeedRow(entry({})), false);
+  assert.equal(isMixedFeedRow(entry({})), true, "content membership has already been decided by SQL");
   assert.equal(isMixedFeedRow(entry({ hasOwnContent: true })), true, "a Slack message with text, a transaction with an amount");
   assert.equal(isMixedFeedRow(entry({ hasOwnContent: undefined })), true, "nothing declared to judge by, or a search hit: never hidden on a guess");
   assert.equal(isMixedFeedRow(entry({ belongsToParent: false })), true, "no parent key on this record");
@@ -49,22 +49,22 @@ test("a record is judged by its own values: parent key present, content declared
     const [entry] = await presentTimelineRecords([message(data)], [source], noChildLookup);
     return { belongsToParent: entry!.belongsToParent, hasOwnContent: entry!.hasOwnContent, row: isMixedFeedRow(entry!), leaked: entry!.presentFields };
   };
-  assert.deepEqual(await rows({ conversation_id: "c1", content: "" }), { belongsToParent: true, hasOwnContent: false, leaked: undefined, row: false });
-  // Optional parent left empty: nothing contains the record, so it is not hidden.
+  assert.deepEqual(await rows({ conversation_id: "c1", content: "" }), { belongsToParent: true, hasOwnContent: false, leaked: undefined, row: true });
+  // Parent metadata does not alter membership here.
   assert.equal((await rows({ conversation_id: null, content: "" })).row, true);
   assert.equal((await rows({ content: "" })).row, true);
   // Text after a blank first line, and a file with no text, are content.
   assert.equal((await rows({ conversation_id: "c1", content: "\n\nSecond line has the words" })).row, true);
   assert.equal((await rows({ conversation_id: "c1", content: "", blob_ref: { href: "/blobs/1", size_bytes: 10 } })).row, true);
-  // Not a title: whitespace is still nothing.
-  assert.equal((await rows({ conversation_id: "c1", content: "   " })).row, false);
+  // Whitespace still has no content, and the presenter never drops a row that was paged.
+  assert.equal((await rows({ conversation_id: "c1", content: "   " })).hasOwnContent, false);
 });
 
 test("an amount counts as content", async () => {
   const manifest = { connector_id: "bank", streams: [{ name: "balances", relationships: [{ cardinality: "has_one", foreign_key: "account_id", name: "account", stream: "accounts" }], schema: { properties: { account_id: { type: "string" }, amount: { type: "number", x_pdpp_role: "amount" } } } }, { name: "accounts", schema: { properties: { id: { type: "string" } } } }] };
   const present = (data: Record<string, unknown>) => presentTimelineRecords([record("bank", "balances", "b", { account_id: "a1", ...data })], [], { listConnectorManifests: async () => [manifest] } as never);
-  assert.equal(isMixedFeedRow((await present({ amount: 0 }))[0]!), true, "zero is still a figure");
-  assert.equal(isMixedFeedRow((await present({ amount: null }))[0]!), false);
+  assert.equal((await present({ amount: 0 }))[0]!.hasOwnContent, true, "zero is still a figure");
+  assert.equal((await present({ amount: null }))[0]!.hasOwnContent, false);
 });
 
 test("a Gmail message's declared bodies are not read as a parent", async () => {

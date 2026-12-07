@@ -10,6 +10,7 @@ import {
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   humanizeFieldLabel,
+  isContentlessRecord,
   formatRecordFieldValue,
 } from "@pdpp/display";
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
@@ -98,6 +99,7 @@ export default async function RecordDetailPage({
   interface ManifestStream {
     name: string;
     query?: { expand?: Array<{ name: string }> };
+    schema?: { properties?: Record<string, unknown> };
     relationships?: Array<{ name: string; stream?: string; foreign_key?: string; cardinality?: string }>;
   }
   let childManifestStream: ManifestStream | undefined;
@@ -195,8 +197,34 @@ export default async function RecordDetailPage({
   // that does not show it. `own=1` is how a conversation that could not place a message sends it here.
   let parentLink: { href: string; name: string } | null = null;
   if (!technical) {
+    const contentless = isContentlessRecord(childManifestStream, connectorStreams, record.data);
     const parent = readingParentOf(readingStreams, streamName, record.data);
-    if (parent && (await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, { connectionId, connectorInstanceId: readInstanceId })))) {
+    const parentRecord = parent ? await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, {
+      connectionId, connectorInstanceId: readInstanceId,
+    })) : null;
+    if (contentless) {
+      const connectorHref = `/data-sources/${encodeURIComponent(connectionId)}`;
+      const ownHref = `${connectorHref}/${encodeURIComponent(streamName)}/${encodeURIComponent(record.id)}`;
+      const parentHref = parent && parentRecord
+        ? `${connectorHref}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`
+        : null;
+      const parentSchema = parent && connectorStreams.find((item) => item.name === parent.parentStream)?.schema?.properties;
+      const { zone } = await readRecordPageClock();
+      const title = parent && parentRecord
+        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, { sourceName: sourceLabel, zone }).preview.title
+        : undefined;
+      return (
+        <RecordroomShellWithPalette>
+          <ThingPage title={title ?? (parentHref ? "Conversation" : "Record")} trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel })} technical={`${ownHref}?technical=1`}>
+            <RowGroup>
+              <p>{parentHref ? "This is a behind-the-scenes step in this conversation. It has no text." : "This record has no text."}</p>
+              {parentHref ? <Row href={parentHref} name="Open the conversation" /> : null}
+            </RowGroup>
+          </ThingPage>
+        </RecordroomShellWithPalette>
+      );
+    }
+    if (parent && parentRecord) {
       const parentHref = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`;
       // A page reached by a parent redirect carries `around`; it is never sent on again, so two records that name each other cannot loop.
       if (parent.readable && query?.own !== "1" && !query?.around) {
@@ -235,7 +263,7 @@ export default async function RecordDetailPage({
   const { now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
   const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
-  const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
+  const fieldProperties = childManifestStream?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const detail = recordDetailModel(
     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
