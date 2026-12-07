@@ -53,8 +53,6 @@ const BRITTLE_REGEX = /\/\\\(404\\\)\//;
 // The trail names the kind with the shared human label, from the manifest.
 const HUMAN_KIND_RE = /sourceRecordLabel\(streamName, connectorStreams/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
-// The title comes from recordDetailModel, which applies recordTitlePreview (record-title.ts).
-const KIND_TITLE_FALLBACK_RE = /preview: detailPreview \} = detail;/;
 const OMITS_REDUNDANT_KIND_CRUMB_RE = /\.\.\.\(recordCrumb \? \[\{ label: recordCrumb \}\] : \[\]\)/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const UPDATED_TIME_RE = /Updated \{updatedAt\}/;
@@ -105,7 +103,7 @@ test("the record page humanizes the kind breadcrumb and names a record without a
   assert.ok(!src.includes("exploreRecordSecond({stream: streamName"));
   assert.ok(src.includes("connectionDisplayName: sourceLabel"));
   // DIRECTION.md, “What must stay true” #4: keep the existing detail address and align its title with the kind row.
-  assert.match(src, KIND_TITLE_FALLBACK_RE);
+  // The title the page draws is checked by rendering it: see page.record-details.behavior.test.ts.
   assert.ok(src.includes('title={detailPreview.title ?? "Record"}'));
   // Round 4 items 2 and 3: no kind glyph before the record title; one relative Updated time.
   assert.ok(!src.includes("<RecordIdentity"));

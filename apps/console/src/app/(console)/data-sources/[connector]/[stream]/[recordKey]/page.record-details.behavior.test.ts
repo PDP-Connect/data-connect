@@ -72,6 +72,9 @@ async function withOnlyActor<T>(field: string, run: () => Promise<T>): Promise<T
   }
 }
 let actorNames = ["from_name"];
+// Live field capabilities a test overrides for one field, merged over the defaults above:
+// a capability with no role, or an explicit denial, for a field the manifest declares.
+let liveOverrides: Record<string, { granted?: boolean; role?: string }> = {};
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -87,7 +90,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     getStreamMetadata: async (_c: string, stream: string) =>
       stream === "messages"
-        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" } } }
+        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" }, ...liveOverrides } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
     queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
@@ -118,6 +121,12 @@ test("a record with a body keeps plain values and dates under Details, reads yes
   assert.ok(!html.includes("x-mailer") && !html.includes("3f2c9a10") && !html.includes("body-1"), "objects, uuids and ids are not read here");
 });
 
+test("the page's title is the record's own subject, not its kind", async () => {
+  withBody = true;
+  const html = await render();
+  assert.match(html, /<h1 class="rr-g-page__title">Lease renewal<\/h1>/);
+});
+
 test("a record with no body shows its fields in the open under the same rule", async () => {
   withBody = false;
   const html = await render();
@@ -145,7 +154,34 @@ for (const [declared, field, value] of [["a relationship's foreign key", "sender
 test("an author field with no id declaration is read above the body", async () => {
   withBody = true;
   const html = await render();
-  assert.ok(html.includes("rr-g-record-author") && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"));
+  assert.match(html, /rr-g-record-author">Alex Rivera</);
+});
+
+test("a field the installed manifest declares as actor, that the live capability gives no role, still names the author", async () => {
+  withBody = true;
+  actorNames = [];
+  liveOverrides = { from_name: { granted: true } };
+  try {
+    const html = await withOnlyActor("from_name", render);
+    assert.match(html, /rr-g-record-author">Alex Rivera</);
+  } finally {
+    actorNames = ["from_name"];
+    liveOverrides = {};
+  }
+});
+
+test("a field the live capability denies never appears on the page, even where the manifest declares it as actor", async () => {
+  withBody = true;
+  actorNames = [];
+  liveOverrides = { from_name: { granted: false } };
+  try {
+    const html = await withOnlyActor("from_name", render);
+    assert.ok(!html.includes("Alex Rivera"), "a denied field's value is read nowhere");
+    assert.ok(!html.includes("rr-g-record-author"), "and it names no author");
+  } finally {
+    actorNames = ["from_name"];
+    liveOverrides = {};
+  }
 });
 
 test("the first declared author that can be shown is the one read: an identifier first does not hide a name after it", async () => {
@@ -153,7 +189,7 @@ test("the first declared author that can be shown is the one read: an identifier
   actorNames = ["sender_ref", "from_name"];
   try {
     const html = await render();
-    assert.ok(html.includes("rr-g-record-author") && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"));
+    assert.match(html, /rr-g-record-author">Alex Rivera</);
     assert.ok(!html.includes("contact-7"));
   } finally {
     actorNames = ["from_name"];
