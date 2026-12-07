@@ -15,6 +15,7 @@ const manifest = {
     { name: "topics", schema: { properties: { id: property, caption: { ...property, x_pdpp_role: "primary-title" } } } },
     { name: "remarks", schema: { properties: { id: property, topic_ref: property, own_label: { ...property, x_pdpp_role: "primary-title" } } },
       relationships: [{ cardinality: "has_one", foreign_key: "topic_ref", name: "container", stream: "topics" }] },
+    { name: "comments", relationships: [{ cardinality: "has_one", foreign_key: "owner_topic", name: "topic", stream: "topics" }] },
   ],
 };
 const dataSource = { listConnectorManifests: async () => [manifest] } as never;
@@ -43,4 +44,14 @@ test("a nameless remark uses its declared topic title without overriding its own
   };
   assert.equal(await title(), "Trip itinerary");
   assert.equal(await title("Train times"), "Train times");
+});
+
+test("two children on different declared relationships keep the topic row", async () => {
+  const comment = {
+    ...record("comments", "c1", { id: "c1", owner_topic: "t1" }),
+    parent_facts: { record_key: "t1", stream: "topics", title: "Trip itinerary", child_count: 2 },
+  };
+  const rows = await presentTimelineRecords([topic, remark(2), comment], [source], dataSource);
+  const visible = groupFeedWithBursts(rows, Date.parse(when)).flatMap(day => day.singles.map(entry => entry.recordId));
+  assert.deepEqual(visible.sort(), ["c1", "r1", "t1"]);
 });

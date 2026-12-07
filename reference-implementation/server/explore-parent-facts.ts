@@ -19,11 +19,11 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", personFilter: s
   const lookup = (doc: string, field: string) => pg
     ? `(${doc} ->> (${field}))`
     : `(SELECT value FROM json_each(${doc}) WHERE key = ${field} AND type IN ('text','integer','real'))`;
-  const param = (i: number) => pg ? `${i}::bigint` : "?";
+  const param = (i: number) => pg ? `$${i}::bigint` : "?";
   const targets = `SELECT DISTINCT ${scalar("req.value", "item")} AS item,
            ${scalar("req.value", "connection")} AS connection,
-           ${scalar("req.value", "stream")} AS child_stream, ${scalar("rel.value", "stream")} AS parent_stream,
-           ${scalar("rel.value", "foreign_key")} AS foreign_key,
+           ${scalar("req.value", "connector")} AS connector,
+           ${scalar("rel.value", "stream")} AS parent_stream,
            CAST(${lookup(json("req.value", "data"), scalar("rel.value", "foreign_key"))} AS TEXT) AS parent_key,
            kind.value AS definition
       FROM ${unpack(pg ? "$1::jsonb" : "?", "req")}
@@ -36,21 +36,34 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", personFilter: s
        AND ${scalar("kind.value", "name")} = ${scalar("rel.value", "stream")}`;
   return `WITH targets AS (${targets}), boundary(max_id) AS (SELECT ${param(2)}),
     unique_targets AS (
-      SELECT DISTINCT connection, child_stream, parent_stream, parent_key, foreign_key FROM targets
+      SELECT DISTINCT connector, connection, parent_stream, parent_key FROM targets WHERE parent_key <> ''
+    ),
+    child_edges AS (
+      SELECT DISTINCT t.connection, t.parent_stream, t.parent_key,
+             ${scalar("kind.value", "name")} AS stream, ${scalar("rel.value", "foreign_key")} AS foreign_key
+        FROM unique_targets t JOIN connectors AS connector ON connector.connector_id = t.connector
+        CROSS JOIN ${unpack(json("connector.manifest", "streams"), "kind")}
+        CROSS JOIN ${unpack(json("kind.value", "relationships"), "rel")}
+       WHERE ${scalar("rel.value", "cardinality")} = 'has_one'
+         AND ${scalar("rel.value", "stream")} = t.parent_stream
+    ),
+    distinct_children AS (
+      SELECT DISTINCT e.connection, e.parent_stream, e.parent_key, c.stream, c.record_key
+        FROM child_edges e JOIN records c ON c.connector_instance_id = e.connection AND c.stream = e.stream
+         AND CAST(${lookup("c.record_json", "e.foreign_key")} AS TEXT) = e.parent_key
+         AND c.deleted = ${pg ? "FALSE" : "0"} AND c.id <= (SELECT max_id FROM boundary)
     ),
     counts AS (
-      SELECT t.connection, t.child_stream, t.parent_stream, t.parent_key, t.foreign_key, COUNT(*) AS child_count
-        FROM unique_targets t JOIN records c ON c.connector_instance_id = t.connection AND c.stream = t.child_stream
-         AND CAST(${lookup("c.record_json", "t.foreign_key")} AS TEXT) = t.parent_key
-         AND c.deleted = ${pg ? "FALSE" : "0"} AND c.id <= (SELECT max_id FROM boundary)
-       GROUP BY t.connection, t.child_stream, t.parent_stream, t.parent_key, t.foreign_key
+      SELECT connection, parent_stream, parent_key, COUNT(*) AS child_count
+        FROM distinct_children
+       GROUP BY connection, parent_stream, parent_key
     )
     SELECT t.item, t.parent_key, t.parent_stream, t.definition, p.record_json AS parent_data, counts.child_count
       FROM targets t
       JOIN records p ON p.connector_instance_id = t.connection AND p.stream = t.parent_stream AND p.record_key = t.parent_key
        AND p.deleted = ${pg ? "FALSE" : "0"} AND p.id <= (SELECT max_id FROM boundary)
-      JOIN counts ON counts.connection = t.connection AND counts.child_stream = t.child_stream
-       AND counts.parent_stream = t.parent_stream AND counts.parent_key = t.parent_key AND counts.foreign_key = t.foreign_key
+      JOIN counts ON counts.connection = t.connection
+       AND counts.parent_stream = t.parent_stream AND counts.parent_key = t.parent_key
      WHERE t.parent_key <> '' AND (${personFilter})`;
 }
 
