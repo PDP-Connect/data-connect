@@ -87,6 +87,20 @@ test("one search filters unused, stopped and waiting apps", () => {
   assert.equal(view.queryByText("Waiting practice"), null);
   assert.equal(view.queryByText("ChatGPT"), null);
 });
+test("a group's row is found by searchable text that belongs only to another registration", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const identity = "fixture.codex";
+  const primary = { ...apps[0]!, hrefId: "codex", clientIds: ["codex"], name: "Codex", place: "chatgpt.com", presentationIdentity: identity, lastRead: at(1) };
+  const second = { ...apps[1]!, hrefId: "codex-terminal", clientIds: ["codex-terminal"], name: "Codex Terminal", place: "terminal.example", presentationIdentity: identity, lastRead: at(5) };
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [primary, second, ...apps.slice(2)] }));
+  // "terminal.example" is written only on the second registration; searching it must still find the group's one row.
+  fireEvent.change(view.getByRole("searchbox", { name: "Find an app" }), { target: { value: "terminal.example" } });
+  assert.equal(view.container.querySelectorAll('a[href="/apps/codex"]').length, 1);
+  assert.ok(view.getByText("Codex"));
+  assert.equal(view.queryByText("Codex Terminal"), null);
+});
+
 test("bulk removal starts empty and names exactly the chosen apps", async () => {
   const { apps } = buildAppPractice("forty-eight");
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
