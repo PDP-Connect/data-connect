@@ -17,7 +17,7 @@ test("Review opens one need group at a time and its source actions remain outlin
   const item = (id: string, label: string) => ({
     id,
     row: createElement(NeedListRow, {
-      children: createElement(NeedActionLink, { href: `/sources/${id}`, children: label }),
+      children: createElement(NeedActionLink, { href: `/data-sources/${id}`, children: label }),
     }),
   });
   const entries: NeedEntry[] = [

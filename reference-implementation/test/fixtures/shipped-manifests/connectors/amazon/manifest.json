@@ -9,7 +9,7 @@
 	},
 	"connector_key": "amazon",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/amazon",
-	"version": "0.2.28",
+	"version": "0.2.39",
 	"display_name": "Amazon",
 	"brand": {
 		"icon": "icon.svg",
@@ -76,13 +76,13 @@
 		{
 			"name": "orders",
 			"required": true,
-			"description": "Amazon retail orders scraped from Your Orders, on the Amazon store the account shops on (amazon.com, amazon.ca, amazon.co.uk, ...), every year the store lists.",
+			"description": "Amazon orders, including subscription charges, scraped from Your Orders, on the Amazon store the account shops on (amazon.com, amazon.ca, amazon.co.uk, ...), every year the store lists.",
 			"compaction_fingerprint": {
 				"exclude_keys": ["fetched_at"]
 			},
 			"display": {
 				"label": "Your Amazon orders",
-				"detail": "Order IDs, dates, totals, delivery status, shipping summaries, the shipping address postal code (ZIP or postal code only), payment method summary, recipient name, and the Amazon store. Per-item breakdowns live in the order_items stream."
+				"detail": "Order IDs, dates, totals, delivery status, shipping summaries, the shipping address postal code (ZIP or postal code only), payment method summary, recipient name, the Amazon store, whether the order is a subscription charge, and how many shipments were refunded, with the refund total when the order page shows one. Per-item breakdowns live in the order_items stream."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -100,10 +100,13 @@
 						"type": ["string", "null"]
 					},
 					"order_total_cents": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_type": "currency_minor_units",
 						"type": ["integer", "null"]
 					},
 					"delivery_status": {
-						"type": ["string", "null"]
+						"type": ["string", "null"],
+						"description": "The status line of the order's shipments on the Your Orders list, such as \"Delivered 27 October\". Shipments whose status says they were returned or refunded are left out when another shipment has a status (refunded_shipment_count counts them). Several different statuses are sorted and joined with \"; \". Null when no shipment shows a status."
 					},
 					"status_detail": {
 						"type": ["string", "null"],
@@ -127,7 +130,12 @@
 						"type": "boolean"
 					},
 					"digital_order": {
-						"type": "boolean"
+						"type": "boolean",
+						"description": "True for a digital order, whose order number starts with D (\"D01-...\"), such as a subscription charge."
+					},
+					"subscription_order": {
+						"type": "boolean",
+						"description": "True when Your Orders lists the order as a subscription charge (\"Subscription charged on\"), such as a monthly Prime Video channel. Its order_date is the charge date and order_total the amount charged."
 					},
 					"item_count": {
 						"type": ["integer", "null"]
@@ -135,6 +143,22 @@
 					"store": {
 						"type": ["string", "null"],
 						"description": "The Amazon store the order was placed on, such as amazon.com or amazon.ca."
+					},
+					"shipment_count": {
+						"type": ["integer", "null"],
+						"description": "Number of shipments the Your Orders list shows for the order. Null when the list shows no shipment."
+					},
+					"refunded_shipment_count": {
+						"type": ["integer", "null"],
+						"description": "Number of those shipments whose status says a refund was issued (\"Return complete\", \"Refunded\", \"Your refund has been issued\"). Equal to shipment_count when every shipment was refunded, lower for a partial return. order_total and order_total_cents still hold the original charge. Null when shipment_count is null or the store's pages are not in English."
+					},
+					"refund_total": {
+						"type": ["string", "null"],
+						"description": "Amount refunded on the order, as the order detail page's \"Refund Total\" row shows it. Null when the connector did not read the detail page (it reads one per run) or the page shows no refund. It can differ from order_total even when every item was returned, for example when shipping was not refunded."
+					},
+					"refund_total_cents": {
+						"type": ["integer", "null"],
+						"description": "refund_total in cents. Null when refund_total is null."
 					}
 				},
 				"required": ["id", "order_date"]
@@ -177,8 +201,13 @@
 						"payment_method_summary",
 						"gift_order",
 						"digital_order",
+						"subscription_order",
 						"item_count",
-						"store"
+						"store",
+						"shipment_count",
+						"refunded_shipment_count",
+						"refund_total",
+						"refund_total_cents"
 					]
 				}
 			],
@@ -253,10 +282,12 @@
 						"type": ["string", "null"]
 					},
 					"returned": {
-						"type": "boolean"
+						"type": "boolean",
+						"description": "True when refund_status says the item was returned or refunded. False does not prove the item was kept: when several products share a refunded shipment, the page does not say which of them went back, and the order's refunded_shipment_count still counts that shipment."
 					},
 					"refund_status": {
-						"type": ["string", "null"]
+						"type": ["string", "null"],
+						"description": "The item's return or refund line from the order page, or, when the item has none, the status of the refunded shipment that holds only this item (\"Return complete\", \"Refunded\")."
 					}
 				},
 				"required": ["id", "order_id", "order_date", "name"]

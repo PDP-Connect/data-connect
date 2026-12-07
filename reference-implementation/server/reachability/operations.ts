@@ -70,6 +70,7 @@ export type OperationRecord = {
 export class ReachabilityOperations {
   private readonly root: string;
   private readonly running = new Set<string>();
+  private readonly effects = new Set<Promise<void>>();
   // Tail of the write chain per record. Every read-modify-write of one record queues here,
   // so independent writers (boot pass, owner retry, shutdown) cannot interleave.
   private readonly tails = new Map<string, Promise<unknown>>();
@@ -97,16 +98,12 @@ export class ReachabilityOperations {
     });
     return run;
   }
-  /**
-   * Resolves once every serialized() write chain has settled: those queued so far, and any
-   * queued behind one while waiting. It never rejects. A failed settlement is recorded by
-   * the failure path in start(), so a failed chain only counts as finished here.
-   * Not covered: writes outside serialized() (start()'s initial intent write and the stop
-   * tombstone, both awaited by their callers), and a start whose effect has not returned,
-   * because it has not queued its settlement yet.
-   */
+  /** Resolves when every started effect and serialized() write chain has settled. */
   async idle(): Promise<void> {
-    while (this.tails.size > 0) await Promise.all(this.tails.values());
+    while (this.effects.size > 0 || this.tails.size > 0) {
+      // biome-ignore lint/performance/noAwaitInLoops: resample both queues after each completion.
+      await Promise.all([...this.effects, ...this.tails.values()]);
+    }
   }
   private async write(record: OperationRecord): Promise<void> {
     await mkdir(this.root, { mode: 0o700, recursive: true });
@@ -293,7 +290,7 @@ export class ReachabilityOperations {
       this.running.delete(operationId);
       throw error;
     }
-    void (async () => {
+    const startedEffect = (async () => {
       // Set once the effect has returned: a later settlement-write failure must
       // not drop the handle the effect already allocated.
       let allocated: Handle | null = null;
@@ -369,6 +366,8 @@ export class ReachabilityOperations {
     })().catch(() => {
       this.running.delete(operationId);
     });
+    this.effects.add(startedEffect);
+    startedEffect.then(() => this.effects.delete(startedEffect));
     return { operationId };
   }
 }

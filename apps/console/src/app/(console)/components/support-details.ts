@@ -13,16 +13,17 @@ export type SupportKind = "load_failed" | "action_failed" | "technical_details";
 
 /** Static labels. A pathname can hold record ids and account names, so only these ever leave the page. */
 const ROUTE_LABELS: readonly (readonly [string, string])[] = [
-  ["/sources", "Data sources"],
+  ["/data-sources", "Data sources"],
   ["/explore", "Explore"],
   ["/apps", "Apps"],
   ["/activity", "Activity"],
-  ["/syncs", "Sync history"],
+  ["/sync-history", "Sync history"],
   ["/schedules", "Schedules"],
   ["/settings", "Settings"],
-  ["/deployment", "Server checks"],
-  ["/event-subscriptions", "Webhooks"],
+  ["/server-checks", "Server checks"],
+  ["/webhooks", "Webhooks"],
   ["/device-exporters", "Collectors"],
+  ["/connect-an-app", "Connect an app"],
   ["/connect", "Connect an app"],
   ["/notifications", "Notifications"],
 ];

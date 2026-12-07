@@ -29,7 +29,7 @@ const TOKEN_SETUP_FOLD_RE = /<summary[^>]*>\s*Token setup and troubleshooting\s*
 const SCRIPT_ACCESS_TITLE_RE = /title=\{SCRIPT_ACCESS_LABEL\}/;
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}technical/page.tsx`;
+const PAGE_FILE = `${HERE}../../server-checks/access-for-scripts-and-tools/technical/page.tsx`;
 const TOKEN_LIST_FILE = `${HERE}token-access-list.tsx`;
 const ACTIONS_FILE = `${HERE}actions.ts`;
 
@@ -117,7 +117,7 @@ test("tokens page renders no raw bearer from the token drilldown (no-leak guard)
 });
 
 test("tokens show truthful permissions, made date and a one-time secret", async () => {
-  const [page, list] = await Promise.all([readFile(`${HERE}page.tsx`, "utf8"), readFile(`${HERE}plain-token-list.tsx`, "utf8")]);
+  const [page, list] = await Promise.all([readFile(`${HERE}../../server-checks/access-for-scripts-and-tools/page.tsx`, "utf8"), readFile(`${HERE}plain-token-list.tsx`, "utf8")]);
   assert.match(page, SCRIPT_ACCESS_TITLE_RE);
   assert.match(page, /Copy it now\. You won’t see it again\./);
   assert.match(page, /takeOwnerBootstrapFlow\(params\.flow\)/);
@@ -176,7 +176,7 @@ function fakeFlow(flowId: string, startedAt: Date, token: string | null) {
 }
 
 mock.module("server-only", { exports: {} });
-let ownerSessionCookie = "pdpp_owner_session=token-page-test";
+const ownerSessionCookie = "pdpp_owner_session=token-page-test";
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
     getAsInternalUrl: () => "http://localhost",

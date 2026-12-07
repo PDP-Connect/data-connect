@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { createCimdClientDocument, deleteCimdClientDocument } from "../lib/ref-client.ts";
 
-const CONNECT_PATH = "/connect";
+const CONNECT_PATH = "/connect-an-app";
 
 function asString(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -416,8 +417,11 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     const device = await initiateOwnerDeviceAuthorization("longview", {
       baseUrl: asUrl,
     });
-    const devicePage = await fetch(`${asUrl}/device?user_code=${device.user_code}`, {
-      headers: { Accept: "text/html" },
+    // The link shows the code to confirm; the lookup the owner submits shows the app.
+    const devicePage = await fetch(`${asUrl}/device/lookup`, {
+      body: new URLSearchParams({ user_code: String(device.user_code) }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
       redirect: "manual",
     });
     assert.equal(devicePage.status, 200);
@@ -444,8 +448,10 @@ test("device approval shows a registered app name and keeps the app id in Detail
       const device = await initiateOwnerDeviceAuthorization(clientId, { baseUrl: asUrl });
       const userCode = device.user_code;
       assert.ok(typeof userCode === "string");
-      const response = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(userCode)}`, {
-        headers: { Accept: "text/html" },
+      const response = await fetch(`${asUrl}/device/lookup`, {
+        body: new URLSearchParams({ user_code: userCode }).toString(),
+        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
       });
       const html = await response.text();
       assert.equal(response.status, 200);
@@ -1135,7 +1141,7 @@ test("owner-auth placeholder: authenticated /consent/approve issues a grant and 
       redirect: "manual",
     });
     assert.equal(approveDeviceResp.status, 200);
-    const pending = await getOwnerDeviceAuthorizationByUserCode(userCode);
+    const pending = await getOwnerDeviceAuthorizationByUserCode(userCode, scopeFor("owner_local"));
     assert.equal(pending, null, "pending row cleared after approval");
   });
 });
@@ -1185,7 +1191,7 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     );
   });
 
-  // and on /device/approve the configured subject is persisted into the owner session
+  // and on /device/approve a named other account is refused and the configured subject is persisted into the owner session
   await withServer({ ownerAuthPassword: TEST_PASSWORD, ownerAuthSubjectId: CUSTOM_SUBJECT_ID }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
     const device = await initiateOwnerDeviceAuthorization("longview", {
@@ -1197,21 +1203,32 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     const csrf = await fetchHostedFormCsrf(asUrl, `/device?user_code=${encodeURIComponent(userCode)}`, cookie);
     const { csrfField } = csrf;
     assert.ok(typeof csrfField === "string", "/device GET embeds a CSRF token");
-    const approveDeviceResp = await fetch(`${asUrl}/device/approve`, {
-      body: new URLSearchParams({
-        _csrf: csrfField,
-        subject_id: "attacker_injected_subject",
-        user_code: userCode,
-      }).toString(),
-      headers: {
-        Accept: "text/html",
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `${cookie}; ${csrf.csrfCookie}`,
-      },
+    const approveDevice = (extra: Record<string, string>) =>
+      fetch(`${asUrl}/device/approve`, {
+        body: new URLSearchParams({ _csrf: csrfField, ...extra, user_code: userCode }).toString(),
+        headers: {
+          Accept: "text/html",
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: `${cookie}; ${csrf.csrfCookie}`,
+        },
+        method: "POST",
+        redirect: "manual",
+      });
+    const refused = await approveDevice({ subject_id: "attacker_injected_subject" });
+    assert.equal(refused.status, 403, "a form naming another account is refused, not approved for it");
+    assert.match(await refused.text(), /approves devices for its own person only/);
+    const stillPending = await fetch(`${asUrl}/oauth/token`, {
+      body: JSON.stringify({
+        client_id: "longview",
+        device_code: device.device_code,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      }),
+      headers: { "Content-Type": "application/json" },
       method: "POST",
-      redirect: "manual",
     });
-    assert.equal(approveDeviceResp.status, 200);
+    assert.equal(stillPending.status, 400);
+    assert.equal(((await stillPending.json()) as { error?: unknown }).error, "authorization_pending");
+    assert.equal((await approveDevice({})).status, 200);
 
     const rows = getDb()
       .prepare(
@@ -1460,16 +1477,6 @@ test("owner-auth placeholder: disabled on loopback — GET /owner/session admits
       headers: { Accept: "application/json" },
     });
     assert.equal(resp.status, 204);
-    const inventory = await fetch(`${asUrl}/owner/sessions`, {
-      headers: { Accept: "application/json" },
-    });
-    assert.equal(inventory.status, 404);
-    assert.deepEqual(await inventory.json(), {
-      error: {
-        code: "owner_sessions_disabled",
-        message: "Owner sessions are not enabled.",
-      },
-    });
   });
 });
 

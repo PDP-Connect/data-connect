@@ -29,7 +29,7 @@
  *     unreachable", not "this stream is gone".
  *
  *   - Unknown errors (anything else) MUST still throw so the segment error
- *     boundary at `apps/console/src/app/(console)/sources/error.tsx` shows
+ *     boundary at `apps/console/src/app/(console)/data-sources/error.tsx` shows
  *     the generic "Couldn't load your connections" recovery surface.
  */
 
@@ -43,7 +43,8 @@ import type { CanonicalReadWarning } from "../../../lib/read-envelope.ts";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
+const RECORD_ROW_FILE = `${HERE}../../../data-sources/[connector]/[stream]/record-row.tsx`;
 const COLUMNS_MENU_FILE = `${HERE}columns-menu.tsx`;
 
 const IMPORTS_HTTP_ERROR =
@@ -65,13 +66,16 @@ const BULLET_RE = /•/;
 const PARTIAL_WARNING_USE_RE = /partialReadSentence\(page\.warnings\)/;
 const WARNING_DETAILS_RE = /<WarningsBanner warnings=\{page\.warnings\} \/>/;
 const PARTIAL_WARNING_BEFORE_EMPTY_STATE_RE = /partialReadMessage[\s\S]*?page\.data\.length === 0/;
-const EXPLORE_STYLE_RECORD_LINK_RE = /<Link[\s\S]*?className="rr-x-row[^"]*"[\s\S]*?href=\{recordHref\(r\.id\)\}/;
-const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{[\s\S]*?preview: preview \?\? undefined,/;
-const RECORD_TITLE_LINK_RE = /<Link\n\s+aria-label=\{`Open \$\{row\.title\}[\s\S]*?<\/Link>/;
+// The record row is the shared grid row, drawn by the shared row component in
+// the page-local `record-row.tsx`: the record name and second classes are what
+// the narrow-width record-row rules in grammar.css reach.
+const STREAM_RECORD_ROW_USE_RE = /<StreamRecordRow[\s\S]*?href=\{recordHref\(r\.id\)\}/;
+const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{ connectionDisplayName, displayAt, preview, stream \}, now, zone\)/;
+const RECORD_TITLE_LINK_RE = /aria-label=\{`Open \$\{row\.title\}[^`]*`\}/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
-const EXPLORE_ROW_TITLE_RE = /<span className="rr-x-row__title rr-g-text-body">\{row\.title\}<\/span>/;
-const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">\s*\{exploreRecordSecond\(/;
-const EXPLORE_ROW_TIME_RE = /<span className="rr-x-row__time rr-g-text-body">\{row\.time\}<\/span>/;
+const EXPLORE_ROW_TITLE_RE = /name=\{<span className="rr-g-record-name">\{row\.title\}<\/span>\}/;
+const EXPLORE_ROW_SOURCE_RE = /exploreRecordSecond\(\{ connectionDisplayName, preview, stream \}, \{ hideKind: true \}\)[\s\S]*?rr-g-record-second/;
+const EXPLORE_ROW_TIME_RE = /\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
@@ -124,7 +128,7 @@ test("the kind page uses outlined view controls and sentence-case paging copy", 
 });
 
 test("the kind page shows its title, display name and time once in the row", async () => {
-  const src = await readFile(PAGE_FILE, "utf8");
+  const src = await readFile(RECORD_ROW_FILE, "utf8");
   assert.match(src, EXPLORE_ROW_TITLE_RE);
   assert.match(src, EXPLORE_ROW_SOURCE_RE);
   assert.match(src, EXPLORE_ROW_TIME_RE);
@@ -152,7 +156,7 @@ test("rs-client.authedFetch throws the typed ResourceServerHttpError on non-OK r
   );
 });
 
-test("a kind row is titled by Explore's rule, so a record without a declared title shows its kind (round-6)", () => {
+test("a kind row is titled by Explore's rule, so a record without a declared title shows its name field (round-6)", () => {
   // Spotify declares no title role; the page builds the preview exactly as Explore does.
   const data = { followers: 98_000_000, id: "spotify:artist:0L8ExT028jH3ddEcZwqJJ5", name: "Taylor Swift", popularity: 100 };
   const { kind } = classifyRecordKind("top_artists", data, {}, undefined, {});
@@ -163,23 +167,24 @@ test("a kind row is titled by Explore's rule, so a record without a declared tit
       preview: buildRecordPreview(kind, data, {}, {}) ?? undefined,
       stream: "top_artists",
     },
-    Date.UTC(2026, 10, 25, 19)
+    Date.UTC(2026, 10, 25, 19),
+    0
   );
 
   // Data-repair brief, P1: the same calm row Explore shows (Explore titles this record "Taylor Swift").
-  assert.equal(row.title, "Top artists");
+  assert.equal(row.title, "Taylor Swift");
   // DIRECTION.md, "The look is for" 5: the row keeps its human kind, source and relative time.
   assert.equal(row.kind, "Top artists");
   assert.equal(row.source, "Spotify");
   assert.equal(row.time, "1 hour ago");
 });
 
-test("round-6: an empty title part uses the kind, with no stray bullet", () => {
+test("round-6: an empty title part uses the record's own text, with no stray bullet", () => {
   const preview: RecordPreview = { body: "Taylor Swift", kind: "generic", title: " " };
-  const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" });
+  const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" }, Date.now(), 0);
 
   // Data-repair brief, P2: an empty title part must not leave a stray bullet or hide the text.
-  assert.equal(row.title, "Top artists");
+  assert.equal(row.title, "Taylor Swift");
   assert.doesNotMatch(row.title, BULLET_RE);
 });
 
@@ -205,22 +210,23 @@ test("the page keeps warning details folded and renders Explore-style links as t
   // Data-repair brief, P2: detailed warning codes stay inside Details.
   assert.match(src, WARNING_DETAILS_RE);
   // DIRECTION.md, “The look is for” 5: render the list with the same title, context and time anatomy as Explore.
-  assert.match(src, EXPLORE_STYLE_RECORD_LINK_RE);
+  assert.match(src, STREAM_RECORD_ROW_USE_RE);
   // Data-repair brief, P1: use Explore's record title and row presentation helpers.
-  assert.match(src, EXPLORE_PRESENTATION_USE_RE);
+  const rowSrc = await readFile(RECORD_ROW_FILE, "utf8");
+  assert.match(rowSrc, EXPLORE_PRESENTATION_USE_RE);
   // Data-repair brief, P1: do not put the record identity glyph in the visible title row.
-  assert.doesNotMatch(src.match(RECORD_TITLE_LINK_RE)?.[0] ?? "", IDENTITY_IN_RECORD_LINK_RE);
+  assert.doesNotMatch(rowSrc, IDENTITY_IN_RECORD_LINK_RE);
   // Round 2 sources brief P2: each row opens the record page, where its ID stays in the folded inspector.
   assert.match(src, /href=\{recordHref\(r\.id\)\}/);
   assert.doesNotMatch(src, /RecordIdentity|recordKey=\{r\.id\}/);
   // DIRECTION.md, “Values”: row title 15px weight 500, second line and time 13px, second text colour.
   // DIRECTION.md, “The look is for” 5: the title comes from the row presentation.
-  assert.match(src, EXPLORE_ROW_TITLE_RE);
+  assert.match(rowSrc, EXPLORE_ROW_TITLE_RE);
   // Round 2 sources brief P2: source display name is shown, without repeating the kind.
-  assert.match(src, EXPLORE_ROW_SOURCE_RE);
-  assert.doesNotMatch(src, /\{row\.kind\} · \{row\.source\}/);
+  assert.match(rowSrc, EXPLORE_ROW_SOURCE_RE);
+  assert.doesNotMatch(rowSrc, /\{row\.kind\} · \{row\.source\}/);
   // DIRECTION.md, “The look is for” 5: the row carries its relative time.
-  assert.match(src, EXPLORE_ROW_TIME_RE);
+  assert.match(rowSrc, EXPLORE_ROW_TIME_RE);
 });
 
 test("an empty list is called empty only after a complete read", () => {
@@ -258,7 +264,8 @@ test("the kind page defaults to summary rows and only shows the record table in 
   assert.match(tableMode, /Record id/);
   assert.match(src, /\{tableView && allColumns\.length > 0 && \([\s\S]*?<ColumnsMenu/);
   assert.match(src, /computeDefaultColumns\(page\.data, streamManifest\)\.filter\(\(column\) => column !== "id"\)/);
-  assert.match(src, /<Link[\s\S]*?aria-label=\{`Open \$\{row\.title\}/);
+  const rowSrc = await readFile(RECORD_ROW_FILE, "utf8");
+  assert.match(rowSrc, RECORD_TITLE_LINK_RE);
 });
 
 test("the column picker names the id field Record id", async () => {

@@ -45,6 +45,7 @@ import {
   TEST_INTROSPECTION_SERVER_OPTS,
   TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./helpers/introspection-test-credentials.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const AS_PUBLIC_URL = "https://as.cimd-oracle.test";
 const CONNECTOR_SOURCE_ID = "https://registry.pdpp.dev/connectors/spotify";
@@ -181,7 +182,7 @@ async function withCimdHarness(
     const documentId = await createCimdDocument({
       clientName: "CIMD Oracle Client",
       redirectUris: [`${AS_PUBLIC_URL}/callback`],
-      subjectId: SUBJECT_ID,
+      scope: scopeFor(SUBJECT_ID),
     });
     const cimdClientId = `${AS_PUBLIC_URL}/oauth/client-metadata/${documentId}`;
 

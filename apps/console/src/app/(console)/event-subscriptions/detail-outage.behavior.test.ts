@@ -16,12 +16,12 @@ mock.module(new URL("./webhook-view.tsx", import.meta.url).href, { namedExports:
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 test("webhook detail distinguishes an outage from absence and navigation", async () => {
   const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
-  const { default: Page } = await import("./[subscriptionId]/page.tsx");
+  const { default: Page } = await import("../webhooks/[subscriptionId]/page.tsx");
   const props = { params: Promise.resolve({ subscriptionId: "sub/a" }), searchParams: Promise.resolve({}) };
   failure = new ReferenceServerUnreachableError("offline", undefined);
   const html = renderToStaticMarkup(await Page(props));
   assert.match(html, /Could not load this webhook/);
-  assert.match(html, /href="\/event-subscriptions\/sub%2Fa"/);
+  assert.match(html, /href="\/webhooks\/sub%2Fa"/);
   failure = Object.assign(Error("redirect"), { digest: "NEXT_REDIRECT;replace;/login;307;" });
   await assert.rejects(Page(props), error => error === failure);
   failure = null;

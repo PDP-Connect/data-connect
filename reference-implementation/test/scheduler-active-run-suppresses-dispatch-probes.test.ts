@@ -65,7 +65,7 @@ async function fetchJson(url: string, opts: RequestInit = {}): Promise<{ status:
   return { body, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: deviceBody } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -76,7 +76,6 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
 
   const approveResp = await fetch(`${asUrl}/device/approve`, {
     body: new URLSearchParams({
-      subject_id: subjectId,
       user_code: device.user_code,
     }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -177,7 +176,7 @@ rl.on('line', (line) => {
     });
     assert.equal(registerResp.status, 201);
 
-    const ownerToken = await issueOwnerToken(asUrl, "scheduler_active_run_probe_user");
+    const ownerToken = await issueOwnerToken(asUrl);
 
     const scheduler = createScheduler({
       admitRunConnection: fakeAdmitRunConnection(),

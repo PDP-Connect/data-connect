@@ -9,7 +9,7 @@ export function AssistantRows({ sameComputer = false }: { sameComputer?: boolean
       {assistants.map((app) => (
         <Row
           key={app.id}
-          href={`/connect?app=${app.id}`}
+          href={`/connect-an-app?app=${app.id}`}
           name={app.name}
           second={sameComputer && app.runsOn === "this-computer" ? "Works with this address" : undefined}
           mark={<ConnectorMark connectorId={app.icon} name={app.name} />}

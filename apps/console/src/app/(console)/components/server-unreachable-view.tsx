@@ -84,7 +84,7 @@ export function ServerUnreachableView({
         <>
           <Link
             className="pdpp-caption mt-3 inline-block underline underline-offset-2 hover:text-foreground"
-            href="/deployment"
+            href="/server-checks"
           >
             Server checks
           </Link>

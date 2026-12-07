@@ -9,7 +9,7 @@ import { usePasswordGate } from "../settings/password-gate.ts";
 import { ConnectView } from "./connect-page.tsx";
 
 test("failed password read can be retried and the native window keeps the Connect URL", async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect?app=claude-code" });
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect-an-app?app=claude-code" });
   const previousFetch = globalThis.fetch;
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   let reads = 0;
@@ -30,7 +30,7 @@ test("failed password read can be retried and the native window keeps the Connec
     assert.doesNotMatch(container.innerHTML, /aria-label="Command"/);
     const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Set password")!;
     await act(async () => { setPassword.click(); });
-    assert.equal(openedAt, "/connect?app=claude-code#connect-password-set");
+    assert.equal(openedAt, "/connect-an-app?app=claude-code#connect-password-set");
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = previousFetch;

@@ -10,6 +10,7 @@ import {
   parseShardTimingHistory,
   parseShardTimings,
   readShardTimings,
+  shardSetupForProfile,
   type ShardTimings,
   selectTestShard,
   withoutShardEnvironment,
@@ -48,6 +49,23 @@ test("the split does not depend on the order of the file list", () => {
       selectTestShard([...files].reverse(), index, 3, timings)
     );
   }
+});
+
+test("console build and shard-0 step time are charged to their shard and readers remain beside that build", () => {
+  const memorySetup = shardSetupForProfile("memory-default", 5);
+  assert.deepEqual(memorySetup.secondsByShard, [138, 0, 0, 67, 0]);
+  assert.deepEqual(memorySetup.requiredShardByFile, {
+    "test/dashboard-proxy-redirect.test.ts": 0,
+    "test/composed-origin.test.ts": 3,
+  });
+
+  const postgresSetup = shardSetupForProfile("postgres", 6);
+  assert.deepEqual(postgresSetup.secondsByShard, [182, 0, 0, 0, 74, 0]);
+  assert.deepEqual(postgresSetup.requiredShardByFile, {
+    "test/composed-origin.test.ts": 0,
+    "test/dashboard-proxy-redirect.test.ts": 4,
+  });
+  assert.throws(() => shardSetupForProfile("postgres", 5), /unexpected shard count/);
 });
 
 test("recorded timings balance a skewed set where the file index would not", () => {

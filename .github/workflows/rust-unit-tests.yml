@@ -112,9 +112,31 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
 
       - name: Install Linux Tauri dependencies
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb dbus
+          # The runner image points APT at azure.archive.ubuntu.com, which has stalled
+          # mid-download here. Use the official Ubuntu archive for this step only; the
+          # suite, the package list and APT's signature checks are unchanged.
+          # The image's lists use "mirror+file:/etc/apt/apt-mirrors.txt", so the mirror
+          # host lives in that file; rewrite it there as well as in any plain lists.
+          for list in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$list" ] || continue
+            sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
+          done
+          grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u || true
+          cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
+
+          packages=(libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb dbus)
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${apt_options[@]}" update
+          # Download and install are timed apart, so a slow mirror and a slow unpack
+          # show up as different numbers in the log.
+          started=$SECONDS
+          sudo apt-get "${apt_options[@]}" install -y --download-only "${packages[@]}"
+          echo "apt download: $((SECONDS - started)) s"
+          started=$SECONDS
+          sudo apt-get install -y --no-download "${packages[@]}"
+          echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Test Rust library
         working-directory: src-tauri

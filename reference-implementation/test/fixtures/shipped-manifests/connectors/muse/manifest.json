@@ -9,7 +9,7 @@
 	},
 	"connector_key": "muse",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/muse",
-	"version": "0.1.12",
+	"version": "0.1.21",
 	"display_name": "Muse (Meta)",
 	"brand": {
 		"icon": "icon.svg",

@@ -81,9 +81,9 @@ try {
   });
 
   await page.getByRole("link", { name: "Data sources", exact: true }).click();
-  await page.waitForURL("**/sources");
+  await page.waitForURL("**/data-sources");
   await page.getByRole("link", { name: /Add a data source/ }).click();
-  await page.waitForURL("**/sources/add");
+  await page.waitForURL("**/data-sources/add");
   try {
     await page.getByTestId("add-source-list").first().waitFor({ state: "visible" });
   } catch (error) {
@@ -104,9 +104,8 @@ try {
       1,
       `runtime source catalog is missing ${connector}; rows=${JSON.stringify(sourceRowIds)}; page=${(await page.locator("main").innerText()).slice(0, 900)}`
     );
-    // Opening the service installs it automatically, then shows its command.
-    // Observe the ready form and verify the durable install, not an Install
-    // button that no longer exists in the owner flow.
+    // Opening the service never installs it; the person's Add press does,
+    // then the page shows its command. Verify both, and the durable install.
     const beforeOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
       beforeOpening.status,
@@ -114,7 +113,12 @@ try {
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
     await sourceRow.getByRole("link").click();
-    await page.waitForURL(`**/sources/add/${connector}`);
+    await page.waitForURL(`**/data-sources/add/${connector}`);
+    const addButton = page.getByRole("button", { name: /^Add / });
+    await addButton.waitFor({ state: "visible", timeout: 60_000 });
+    const afterOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
+    assert.equal(afterOpening.status, "none", `${connector} must not install from opening its page; status=${afterOpening.status}`);
+    await addButton.click();
     await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
     const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
@@ -123,7 +127,7 @@ try {
       `${connector} must have a verified active install; status=${installed.status}; reason=${"reason" in installed ? installed.reason : "none"}`
     );
     await page.getByRole("link", { name: "Add a data source", exact: true }).click();
-    await page.waitForURL("**/sources/add");
+    await page.waitForURL("**/data-sources/add");
     await page.getByTestId("add-source-list").waitFor({ state: "visible" });
   }
 

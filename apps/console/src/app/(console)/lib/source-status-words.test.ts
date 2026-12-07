@@ -6,7 +6,7 @@ import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
@@ -93,13 +93,6 @@ function source(overrides: Partial<RefConnectorSummary> = {}): RefConnectorSumma
 }
 
 const healthyState = { evidence_as_of: SUCCESS, owner_of_state: "system" as const, posture: "observed" as const, resolver: "healthy" as const };
-
-test("only the up-to-date row proves currentness", () => {
-  assert.equal(isUpToDateRow(18), false);
-  assert.equal(isUpToDateRow(19), true);
-  assert.equal(isUpToDateRow(17), false);
-  assert.equal(isUpToDateRow(20), false);
-});
 
 function assertRow(row: SourceStatusRow, words: string, tone: "plain" | "attention" | "accent" | "faint", expectedAction: ReturnType<typeof sourceStatusWords>["action"] = null) {
   // DIRECTION.md, "One status table": row 2 is not a needs-you row.
@@ -670,9 +663,10 @@ test("a partial sync with a known cause gives that cause and next step, as the f
   assert.equal(result.action?.label, "Sign in again");
 });
 
-test("a partial sync with no known cause keeps the maintainers sentence", () => {
+test("a partial sync with no known cause gives no cause and does not say it stopped", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([{ kind: "skip_result", stream: "transactions", reason: "unknown_thing" }]), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
+  assert.equal(result.words, "Synced 2 hours ago.");
 });
 
 test("a partial sync with a known cause reads it when the server says only that something stopped", () => {
@@ -1125,4 +1119,170 @@ test("a run cut off by the app closing leaves any other sentence unchanged", () 
   const options = { now: NOW, name: "Example source" };
   assert.deepEqual(sourceAnswer(cut, options), sourceAnswer(source(base), options));
   assert.equal(sourceAnswer(cut, options).sentence.text, "Example source needs you to sign in again.");
+});
+
+// A source whose newest sync succeeded never says a sync stopped. Live shape (two sources on one real instance showed the
+// stop line over a succeeded newest run): the server marks one kind as permanently not collectable, so the verdict is
+// "Missing data" and a maintainer, not the person, owns the fix. Ids and names are invented.
+const STOP_WORDS = /sync stopped|know why|recognis/;
+
+function succeededRun(overrides: Partial<NonNullable<RefConnectorSummary["last_run"]>> = {}): NonNullable<RefConnectorSummary["last_run"]> {
+  return { event_count: 3, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, known_gaps: [], last_at: SUCCESS, records_accepted: 3, run_id: "run-live-shape", started_at: SUCCESS, status: "succeeded", trigger_kind: "scheduled", ...overrides };
+}
+
+function reportEntry(stream: string, coverage_condition: string): NonNullable<RefConnectorSummary["collection_report"]>[number] {
+  return { checkpoint: "committed", collected: 0, considered: 0, coverage_condition, covered: 0, forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream } as unknown as NonNullable<RefConnectorSummary["collection_report"]>[number];
+}
+
+function missingDataAfterSuccess(resolver: "blocked_maintainer" | "system_degraded", overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const maintainer = requiredAction({ affects: ["attachments"], audience: "maintainer", cta: "Coverage gap needs review", kind: "code_fix", satisfied_when: { kind: "none" }, surface: { kind: "maintainer" }, terminal: true, urgency: "soon" });
+  return source({
+    collection_report: [reportEntry("messages", "complete"), reportEntry("attachments", "terminal_gap")],
+    connection_health: health({ axes: { attention: "none", coverage: "terminal_gap", freshness: "fresh", outbox: "unknown" }, state: "degraded" }),
+    last_run: succeededRun(),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, owner_of_state: "maintainer", resolver },
+    rendered_verdict: { ...verdict("Missing data", [maintainer]), forward_statement: "Latest collection completed with known coverage gaps." },
+    source_work: "system_issue",
+    ...overrides,
+  });
+}
+
+test("a source whose newest sync succeeded with a permanent gap says what was not copied, never that a sync stopped", () => {
+  for (const resolver of ["blocked_maintainer", "system_degraded"] as const) {
+    const answer = sourceAnswer(missingDataAfterSuccess(resolver), { now: NOW });
+    assert.doesNotMatch(answer.sentence.text, STOP_WORDS, resolver);
+    assert.doesNotMatch(answer.words, STOP_WORDS, resolver);
+    assert.equal(answer.sentence.text, "Not copied: attachments. Last synced 2 hours ago.", resolver);
+    assert.equal(answer.words, answer.sentence.text, resolver);
+    assert.equal(answer.action, null, `${resolver}: the fix belongs to a maintainer, so no filled step is offered`);
+    assert.equal(answer.needsYou, false, resolver);
+  }
+});
+
+test("a source whose newest sync succeeded, with no kind named as not copied, says only when it last synced", () => {
+  const answer = sourceAnswer(missingDataAfterSuccess("blocked_maintainer", { collection_report: [] }), { now: NOW });
+  assert.equal(answer.sentence.text, "Synced 2 hours ago.");
+});
+
+test("no resolver, verdict and newest-succeeded combination ever shows a stop line", () => {
+  const resolvers = ["healthy", "needs_owner", "blocked_maintainer", "system_degraded", "refresh_due", "not_measured", "collecting"] as const;
+  const labels = ["Healthy", "Missing data", "Missing optional data", "Some records stuck", "Needs refresh", "Can't collect", "Collected, not independently checked"] as const;
+  for (const resolver of resolvers) for (const label of labels) for (const status of ["succeeded", "succeeded_with_gaps"]) {
+    const candidate = source({ ...fixture(19), last_run: succeededRun({ status }), owner_state: { ...healthyState, resolver }, rendered_verdict: verdict(label) });
+    const text = sourceAnswer(candidate, { now: NOW }).sentence.text;
+    assert.doesNotMatch(text, STOP_WORDS, `${resolver} / ${label} / ${status}`);
+  }
+});
+
+// A finished sync with a gap that names a whole-run cause (a timeout) says what was not copied, never that a sync stopped.
+// The same gap on a sync that did fail still says it stopped. Invented ids.
+const timeoutGap = { kind: "skip_result", stream: "friends", reason: "run_timed_out", message: "run_timed_out" };
+
+function timeoutGapSource(status: string): RefConnectorSummary {
+  return source({
+    connector_display_name: "Steam",
+    collection_report: [reportEntry("friends", "retryable_gap")],
+    last_run: succeededRun({ status, known_gaps: [timeoutGap] }),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, resolver: "system_degraded" },
+    rendered_verdict: verdict("Missing data"),
+  });
+}
+
+test("a finished sync with a known timeout gap says what was not copied and names no stop", () => {
+  for (const status of ["succeeded", "succeeded_with_gaps"]) {
+    const answer = sourceAnswer(timeoutGapSource(status), { now: NOW });
+    assert.match(answer.sentence.text, /^Not copied: friends\./, status);
+    assert.doesNotMatch(answer.sentence.text, /stop|took too long|did not finish|know why/i, status);
+    assert.equal(answer.words, answer.sentence.text, status);
+  }
+});
+
+test("a finished sync whose gap carries a stop code (busy, restart) still names no stop", () => {
+  for (const reason of ["ingest_endpoint_saturated", "controller_restarted", "connector_exit_without_done"]) {
+    const gap = { kind: "skip_result", stream: "friends", reason, message: reason };
+    const base = timeoutGapSource("succeeded_with_gaps");
+    const answer = sourceAnswer({ ...base, last_run: { ...base.last_run!, known_gaps: [gap] } }, { now: NOW });
+    assert.match(answer.sentence.text, /^Not copied: friends\./, reason);
+    assert.doesNotMatch(answer.sentence.text, /stop|busy|restart|before the sync finished|did not finish/i, reason);
+  }
+});
+
+test("a failed sync with the same timeout gap still says it stopped", () => {
+  const answer = sourceAnswer(timeoutGapSource("failed"), { now: NOW });
+  assert.match(answer.sentence.text, /stopped/);
+});
+
+// A finished sync is answered as finished in every part: the text, the control and the Needs-you group together. The stopped
+// row it replaces must not leave its "Try again", its problem badge or its Needs-you entry behind. Invented ids.
+test("a finished sync under an unrecognised system_degraded verdict reads Synced, offers no retry and is not under Needs you", () => {
+  for (const status of ["succeeded", "succeeded_with_gaps"]) {
+    const answer = sourceAnswer(source({
+      connector_display_name: "Steam",
+      last_run: succeededRun({ status }),
+      last_successful_run: succeededRun(),
+      owner_state: { ...healthyState, resolver: "system_degraded" },
+      rendered_verdict: verdict("Missing data"),
+    }), { now: NOW });
+    assert.equal(answer.sentence.text, "Synced 2 hours ago.", status);
+    assert.equal(answer.words, answer.sentence.text, status);
+    assert.equal(answer.action, null, `${status}: no retry for a sync that finished`);
+    assert.equal(answer.problem, false, status);
+    assert.equal(answer.needsYou, false, status);
+    assert.equal(answer.tone, "plain", status);
+  }
+});
+
+test("a finished sync keeps a gap's own sign-in step, because the gap supports it", () => {
+  const base = timeoutGapSource("succeeded_with_gaps");
+  const answer = sourceAnswer({ ...base, connector_display_name: "Venmo", collection_report: [reportEntry("transactions", "retryable_gap")], last_run: { ...base.last_run!, known_gaps: [sessionGap] } }, { now: NOW });
+  assert.equal(answer.sentence.text, "Not copied: transactions. Venmo asked for a new sign-in.");
+  assert.equal(answer.action?.label, "Sign in again");
+  assert.equal(answer.needsYou, true);
+});
+
+test("a finished sync keeps the server's own owner step: the words say it synced, the step and Needs you stay", async () => {
+  const { buildSourcesDemoSummaries } = await import("../sources/sources-demo-data.ts");
+  const owner = buildSourcesDemoSummaries("attention").find((row) => row.connector_id === "chatgpt")!;
+  assert.equal(owner.last_run?.status, "succeeded");
+  assert.equal(owner.owner_state?.resolver, "needs_owner");
+  const answer = sourceAnswer(owner, { now: NOW });
+  assert.doesNotMatch(answer.sentence.text, STOP_WORDS);
+  assert.equal(answer.needsYou, true);
+  assert.ok(answer.action, "the owner's step is still offered");
+});
+
+// A needs-owner resolver alone is not evidence of a step. A finished sync keeps an owner step only when the server's own
+// required action backs it. Invented ids.
+function finishedUnderNeedsOwner(requiredActions: ReturnType<typeof requiredAction>[], overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  return source({
+    connector_display_name: "Steam",
+    last_run: succeededRun(),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
+    rendered_verdict: verdict("Can't collect", requiredActions),
+    ...overrides,
+  });
+}
+
+test("a finished sync under a needs_owner resolver with no required action is not under Needs you and offers no retry", () => {
+  const answer = sourceAnswer(finishedUnderNeedsOwner([]), { now: NOW });
+  assert.equal(answer.sentence.text, "Synced 2 hours ago.");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+  assert.equal(answer.tone, "plain");
+});
+
+test("a finished sync keeps a real sign-in action and a local-device control", () => {
+  const signIn = sourceAnswer(finishedUnderNeedsOwner([requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]), { now: NOW });
+  assert.equal(signIn.needsYou, true);
+  assert.ok(signIn.action, "the sign-in step is still offered");
+  assert.doesNotMatch(signIn.sentence.text, STOP_WORDS);
+  const device = sourceAnswer(finishedUnderNeedsOwner([requiredAction({ surface: { kind: "local_device" } })], {
+    source_kind: "local_device",
+    local_device_progress: { device_name: "Den PC", records_pending: 7 } as RefConnectorSummary["local_device_progress"],
+  }), { now: NOW });
+  assert.equal(device.needsYou, true);
+  assert.doesNotMatch(device.sentence.text, STOP_WORDS);
 });

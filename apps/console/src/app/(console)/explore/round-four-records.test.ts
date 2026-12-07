@@ -27,18 +27,19 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
     record("steam", "profile", {steamid: "76561198000000001", personaname: "Sam Plays"}),
     record("steam", "steam_level", {steamid: "76561198000000001", player_level: 4}),
   ], [], source);
-  assert.deepEqual(entries.map(entry => exploreRecordRow(entry).title), ["User", "User stats", "Balances", "Portal", "Sam Plays", "Steam level"]);
-  // Chase declares neither currency nor a monetary presentation type; never guess dollars from the field name.
-  assert.equal(entries[2]!.preview?.amountHasCurrency, false);
-  assert.deepEqual(entries.map(entry => entry.hasNameOrAmountRole), [true, false, true, true, true, false]);
+  assert.deepEqual(entries.map(entry => exploreRecordRow(entry, Date.now(), 0).title), ["User from Nov 19, 2026", "User stat from Nov 19, 2026", "Balance from Nov 19, 2026", "Portal", "Sam Plays", "Steam level from Nov 19, 2026"]);
+  // The shipped Chase balances stream declares a currency but no amount role, so its row shows no amount figure
+  // and does not qualify by name or amount; never guess dollars from the field name.
+  assert.equal(entries[2]!.preview?.amount, undefined);
+  assert.deepEqual(entries.map(entry => entry.hasNameOrAmountRole), [true, false, false, true, true, false]);
   // This shipped Steam profile is undeclared and keeps Explore’s existing default row role.
   assert.deepEqual(homeRecordRows(entries, 0).map(row => row.entry.stream), ["user", "balances", "owned_games", "profile"]);
   const [, entry] = entries;
   assert.ok(entry);
   assert.equal(homeRecordRows([entry], 0).length, 0);
-  const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: Date.parse("2026-11-28T12:00:00Z"), underDayHeading: true}));
+  const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: Date.parse("2026-11-28T12:00:00Z"), underDayHeading: true, zone: 0}));
   assert.doesNotMatch(html, /days ago|no name|User ·/);
-  assert.match(html, />User</);
+  assert.match(html, />User from Nov 19, 2026</);
 });
 
 test("round-4: the kind-link address restricts Explore to that source and kind", async () => {
@@ -66,7 +67,7 @@ test("round-4: the kind-link address restricts Explore to that source and kind",
 test("round-4: figures require a declared monetary unit and retain tabular styling", () => {
   const entry = {connectorId: "source", connectionId: "source", connectionDisplayName: "Source", stream: "balances", recordId: "one", displayAt: "", emittedAt: "", displayIsSemantic: false};
   for (const currency of [false, true]) {
-    const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: {...entry, preview: {kind: "money", amount: "$12.34", amountHasCurrency: currency}}, now: 0}));
+    const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: {...entry, preview: {kind: "money", amount: "$12.34", amountHasCurrency: currency}}, now: 0, zone: 0}));
     assert.equal(html.includes('class="rr-g-record-figure"'), currency);
     assert.equal(html.includes("$12.34"), currency);
   }
@@ -75,8 +76,8 @@ test("round-4: figures require a declared monetary unit and retain tabular styli
 test("round-4: a manifest's singular summary noun names only its declared stream", async () => {
   const manifest = {...manifests[2], mobile: {pageshim: {summary: {stream: "owned_games", singular: "game"}}}};
   const entries = await presentTimelineRecords([record("steam", "owned_games", {id: "1"}), record("steam", "profile", {steamid: "1"})], [], {listConnectorManifests: async () => [manifest]} as unknown as DashboardDataSource);
-  assert.equal(exploreRecordRow(entries[0]!).title, "Game");
-  assert.equal(exploreRecordRow(entries[1]!).title, "Profile");
-  const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: 0}));
+  assert.equal(exploreRecordRow(entries[0]!, Date.now(), 0).title, "Game from Nov 19, 2026");
+  assert.equal(exploreRecordRow(entries[1]!, Date.now(), 0).title, "Profile from Nov 19, 2026");
+  const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: 0, zone: 0}));
   assert.doesNotMatch(html, /Owned games ·/);
 });

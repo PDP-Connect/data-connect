@@ -29,6 +29,7 @@ import {
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const TEST_OWNER = "u1";
 const NATIVE_TEST_OWNER = "employee_1";
@@ -187,10 +188,10 @@ const REGEXP_144 = /Stream 'recently_played' not in grant/;
 const REGEXP_145 = /Stream 'recently_played' not in grant/;
 const REGEXP_146 = /Stream 'saved_tracks' not in grant/;
 const REGEXP_147 = /Stream 'saved_tracks' not in grant/;
-const REGEXP_148 = /Record not found/;
-const REGEXP_149 = /Record not found/;
-const REGEXP_150 = /Record not found/;
-const REGEXP_151 = /Record not found/;
+const REGEXP_148 = /Record or source not found/;
+const REGEXP_149 = /Record or source not found/;
+const REGEXP_150 = /Record or source not found/;
+const REGEXP_151 = /Record or source not found/;
 const REGEXP_154 = /Client record reads must use explicit fields/;
 const REGEXP_155 = /Client record reads must use explicit fields/;
 const CLIENT_FILTER_ERROR = /filter\[\.\.\.\] is not supported for client-token reads/;
@@ -1422,7 +1423,7 @@ async function deleteRegisteredClient(clientId: string): Promise<void> {
   getDb().prepare("DELETE FROM oauth_clients WHERE client_id = ?").run(clientId);
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "cli_longview";
   const { body: deviceBody } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -1433,7 +1434,6 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   const device = parseDeviceAuthorizationResponse(deviceBody);
   const approveResp = await fetch(`${asUrl}/device/approve`, {
     body: new URLSearchParams({
-      subject_id: subjectId,
       user_code: device.user_code,
     }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -1880,9 +1880,10 @@ test("PDPP reference implementation integration", async (t) => {
         method: "POST",
       });
       await seedDefaultGrantInstance(spotifyManifest.connector_id, TEST_OWNER, "Spotify");
-      await seedSpotify(rsUrl, spotifyManifest, await issueOwnerToken(asUrl, TEST_OWNER));
+      await seedSpotify(rsUrl, spotifyManifest, await issueOwnerToken(asUrl));
 
       const documentId = await createCimdDocument({
+        scope: scopeFor("owner_local"),
         clientName: "Codex",
         redirectUris: ["http://localhost:1455/callback"],
       });
@@ -3223,7 +3224,6 @@ test("PDPP reference implementation integration", async (t) => {
 
         const approveResp = await fetch(`${asUrl}/device/approve`, {
           body: new URLSearchParams({
-            subject_id: "cli_owner",
             user_code: deviceBody.user_code,
           }).toString(),
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -3276,7 +3276,6 @@ test("PDPP reference implementation integration", async (t) => {
 
       const denyResp = await fetch(`${asUrl}/device/deny`, {
         body: new URLSearchParams({
-          subject_id: "cli_owner",
           user_code: deviceBody.user_code,
         }).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -3363,14 +3362,17 @@ test("PDPP reference implementation integration", async (t) => {
 
         await deleteRegisteredClient("cli_longview");
 
-        const devicePageResp = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(device.user_code)}`);
-        assert.equal(devicePageResp.status, 200);
+        const devicePageResp = await fetch(`${asUrl}/device/lookup`, {
+          body: new URLSearchParams({ user_code: device.user_code }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+        assert.equal(devicePageResp.status, 404, "a request with no usable client is not found");
         const devicePageHtml = await devicePageResp.text();
         assert.doesNotMatch(devicePageHtml, REGEXP_49);
 
         const approveResp = await fetchJson(`${asUrl}/device/approve`, {
           body: new URLSearchParams({
-            subject_id: "owner_local",
             user_code: device.user_code,
           }).toString(),
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -3408,14 +3410,17 @@ test("PDPP reference implementation integration", async (t) => {
           metadata_json: "{",
         });
 
-        const devicePageResp = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(device.user_code)}`);
-        assert.equal(devicePageResp.status, 200);
+        const devicePageResp = await fetch(`${asUrl}/device/lookup`, {
+          body: new URLSearchParams({ user_code: device.user_code }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+        assert.equal(devicePageResp.status, 404, "a request with no usable client is not found");
         const devicePageHtml = await devicePageResp.text();
         assert.doesNotMatch(devicePageHtml, REGEXP_52);
 
         const approveResp = await fetchJson(`${asUrl}/device/approve`, {
           body: new URLSearchParams({
-            subject_id: "owner_local",
             user_code: device.user_code,
           }).toString(),
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -4342,7 +4347,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("native provider hides connector registry and collection-profile routes", async () => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, NATIVE_TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
 
       const connectorsResp = await fetch(`${asUrl}/connectors`, {
         body: JSON.stringify(nativeManifest),
@@ -4819,7 +4824,7 @@ test("PDPP reference implementation integration", async (t) => {
 
       async function assertMalformedNativeClientRead(
         path: string,
-        _queryShape: string,
+        queryShape: string,
         _streamId: string | null = null,
         _requestedRecordId: string | null = null
       ) {
@@ -4833,7 +4838,8 @@ test("PDPP reference implementation integration", async (t) => {
         assert.ok(rejectedTraceId?.startsWith("trc_"));
         const rejectedBody = parseErrorResponse(await rejectedResp.json());
         assert.equal(rejectedBody.error.code, "not_found");
-        assert.match(rejectedBody.error.message, REGEXP_164);
+        // Record detail answers with fixed text that does not say whether the source or the record is missing.
+        assert.match(rejectedBody.error.message, queryShape === "record_detail" ? REGEXP_148 : REGEXP_164);
         assert.doesNotMatch(rejectedBody.error.message, REGEXP_162);
       }
 
@@ -4958,7 +4964,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
         assert.equal(registerResp.status, 201);
 
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
         const ownerRecordListResp = await fetchJson(
           `${rsUrl}/v1/streams/top_artists/records?connector_id=${encodeURIComponent(spotifyManifest.connector_id)}&limit=1`,
@@ -5830,7 +5836,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("native provider owner queries do not require public connector_id", async () => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, NATIVE_TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedNorthstar(nativeManifest);
 
       const streamsResp = await fetch(`${rsUrl}/v1/streams`, {
@@ -5984,7 +5990,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("polyfill owner reads fail connector-first when the requested connector is unknown", async () => {
     await withHarness(async ({ asUrl, rsUrl }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       const missingConnectorId = "missing_spotify_connector";
 
       const rejectedResp = await fetch(`${rsUrl}/v1/streams?connector_id=${encodeURIComponent(missingConnectorId)}`, {
@@ -6032,7 +6038,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner reads reject duplicate connector_id query params instead of normalizing them into owner scope",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -6082,7 +6088,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner stream metadata rejects duplicate connector_id query params and preserves null-source trace artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -6128,7 +6134,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner record-list rejects duplicate connector_id query params and preserves null-source trace artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -6180,7 +6186,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner reads reject malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const ownerRecordListResp = await fetchJson(
@@ -6285,7 +6291,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill state routes reject unknown connectors and manifest-unknown streams instead of creating orphaned state",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const missingConnectorId = "missing_spotify_connector";
 
         const unknownGetResp = await fetchJson(`${rsUrl}/v1/state/${encodeURIComponent(missingConnectorId)}`, {
@@ -6370,7 +6376,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill state routes reject malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
 
         getDb()
           .prepare(`
@@ -6432,7 +6438,7 @@ test("PDPP reference implementation integration", async (t) => {
           readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/github.json"), "utf8")
         );
         const githubConnectorKey = canonicalConnectorKey(githubManifest.connector_id) ?? githubManifest.connector_id;
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
 
         await fetchJson(`${asUrl}/connectors`, {
           body: JSON.stringify(githubManifest),
@@ -6521,7 +6527,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("grant-scoped polyfill state rejects malformed persisted grant bindings as invalid grants", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
@@ -6603,7 +6609,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("grant-scoped polyfill state stays limited to the grant stream set", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
@@ -6781,7 +6787,7 @@ test("PDPP reference implementation integration", async (t) => {
     "grant-scoped polyfill state admits a URL-shaped connector path against a canonically-keyed grant binding",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
@@ -6855,7 +6861,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("grant-scoped polyfill state rejects grants missing a valid stream list as invalid grants", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
@@ -6906,7 +6912,7 @@ test("PDPP reference implementation integration", async (t) => {
     "grant-scoped polyfill state rejects persisted grants whose stream contract no longer resolves against the manifest",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
@@ -6958,7 +6964,7 @@ test("PDPP reference implementation integration", async (t) => {
     "grant-scoped polyfill state rejects single_use grants because the runtime keeps state null for them",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
@@ -7018,7 +7024,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner delete routes reject unknown connectors and manifest-unknown streams instead of silently succeeding",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const missingConnectorId = "missing_spotify_connector";
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
@@ -7133,7 +7139,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("polyfill owner ingest and delete routes emit correlated mutation artifacts on success", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const ingestResp = await fetch(
@@ -7228,7 +7234,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner ingest rejects duplicate connector_id query params instead of normalizing them into mutation scope",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -7288,7 +7294,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner ingest rejects malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         getDb()
@@ -7366,7 +7372,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner delete routes reject malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const beforeRecordsResp = await fetch(
@@ -7460,7 +7466,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client stream lists respect grant resource restrictions when reporting counts and last_updated",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -7531,7 +7537,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client stream lists respect grant time_range restrictions when reporting counts and last_updated",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const since = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
@@ -7599,7 +7605,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client stream metadata rejects streams outside the grant and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -7661,7 +7667,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client record-list rejects streams outside the grant and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -7720,7 +7726,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client record-detail rejects streams outside the grant and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const ownerListResp = await fetchJson(
@@ -7789,7 +7795,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client record detail hides records outside grant resources and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -7856,7 +7862,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client record detail hides records outside grant time_range and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const since = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
@@ -7955,7 +7961,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("resource-limited client pagination reports has_more only for additional visible records", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const ownerRecordsResp = await fetch(
@@ -8029,7 +8035,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("client stream metadata preserves source fields and marks grant usability", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8073,7 +8079,7 @@ test("PDPP reference implementation integration", async (t) => {
     "field-limited client grants project record-list and record-detail disclosures to the granted field subset",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8136,7 +8142,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client grants reject exact filters before current metadata and preserve the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8217,7 +8223,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("client grants reject query-time views without interpreting current manifest definitions", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8292,7 +8298,7 @@ test("PDPP reference implementation integration", async (t) => {
     "field-limited client grants project changes_since disclosures to the granted field subset",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8404,7 +8410,7 @@ test("PDPP reference implementation integration", async (t) => {
     "field-limited client grants reject changes_since filter fields outside the grant and preserve the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8556,7 +8562,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("native owner query rejections stay correlated on owner traces", async () => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, NATIVE_TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedNorthstar(nativeManifest);
 
       const rejectedResp = await fetch(`${rsUrl}/v1/streams/not_a_stream`, {
@@ -8593,7 +8599,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("changes_since hides unauthorized-only changes and returns tombstones", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -8748,7 +8754,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("owner sparse record-list reads always include schema-required fields", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
       // spec-core §8 `fields`: "Schema-required fields are always included."
       // top_artists requires [id, name].
@@ -8816,7 +8822,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("record-list rejects malformed limit values with 400 invalid_request", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
       const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
@@ -8886,7 +8892,7 @@ test("PDPP reference implementation integration", async (t) => {
     "resource-limited changes_since pagination reports has_more only for additional visible changes",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const ownerRecordsResp = await fetch(
@@ -8970,7 +8976,7 @@ test("PDPP reference implementation integration", async (t) => {
     "changes_since still returns a record when an authorized change is followed by an unauthorized change before sync",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -9057,7 +9063,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("single_use grants issue one token but allow reuse of that token until expiry", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -9094,7 +9100,7 @@ test("PDPP reference implementation integration", async (t) => {
     // Any subsequent call to issueToken with the same grant_id MUST throw
     // with code 'grant_consumed'; the grant cannot be re-exchanged.
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       // Step 1: issue the single_use grant. First token issuance happens
@@ -9165,7 +9171,7 @@ test("PDPP reference implementation integration", async (t) => {
     // B1 control: a continuous grant must NOT be consumed after first token
     // issuance — repeated issuances must succeed until the grant is explicitly revoked.
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -9254,7 +9260,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
         assert.equal(registerResp.status, 201);
         await seedDefaultGrantInstance(cursorManifest.connector_id, TEST_OWNER, "Cursor expiry fixture");
-        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+        const ownerToken = await issueOwnerToken(asUrl);
         const initial = await fetch(
           `${rsUrl}/v1/ingest/events?connector_id=${encodeURIComponent(cursorManifest.connector_id)}`,
           {
@@ -9328,7 +9334,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("revoked grants fail with grant_revoked", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const approved = await approveGrant(asUrl, TEST_OWNER, {
@@ -9659,7 +9665,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("runtime stages STATE and only commits it when requested", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
+      const ownerToken = await issueOwnerToken(asUrl);
 
       const uncommittedRun = await runConnector({
         admitRunConnection: fakeAdmitRunConnection(),

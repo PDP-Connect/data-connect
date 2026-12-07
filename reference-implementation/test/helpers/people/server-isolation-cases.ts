@@ -33,6 +33,7 @@ import {
   SIGN_IN_NAMES,
   signInAs,
 } from "./world.ts";
+import { scopeFor } from "../scope-for.ts";
 
 const DATASET_COUNT_PATHS = new Map<string, readonly string[]>([
   ["AS GET /_ref/dataset/summary", ["record_count"]],
@@ -111,6 +112,7 @@ const FAMILIES = [
   "/_ref/web-push",
   "/_ref/collection-profile",
   "/_ref/deployment",
+  "/_ref/server-address",
   "/_ref/fleet-health",
   "/_ref/dev",
   "/oauth",
@@ -287,7 +289,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
   if (template.includes("cimd-client-documents") || template.includes("client-metadata")) {
     ids.documentId = await createCimdDocument({
       clientName: `private document of ${personId}`,
-      subjectId: p.subject,
+      scope: scopeFor(p.subject),
       redirectUris: ["http://127.0.0.1/callback"],
     });
     ids.id = ids.documentId;
@@ -537,7 +539,7 @@ function request(
       body.approval_review_revision = ids.approvalReviewRevision;
     }
   }
-  if (template === "/device/approve" || template === "/device/deny") {
+  if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup") {
     body = { user_code: value("userCode") };
   }
   if (template === "/device") {
@@ -630,7 +632,7 @@ async function proveOwnDecision(
     }
   }
   if ((key === "AS POST /device/approve" || key === "AS POST /device/deny") && own.ids.userCode) {
-    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, person.subject);
+    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, scopeFor(person.subject));
     if (row?.status === "denied") {
       return "denied-own-request";
     }
@@ -757,7 +759,8 @@ function findLeak(
     }
     return value;
   }
-  const text = foreign.status < 400
+  // A hosted page repeats the code the caller typed; normalizeReply masks that echo, which is the caller's own input.
+  const text = foreign.status < 400 && typeof foreign.body !== "string"
     ? JSON.stringify(responseWithoutRequestEchoes(foreign.body))
     : JSON.stringify(normalizeReply(foreign, selectors).body);
   const matchedMarker = foreignMarkers.find((needle) => containsTarget(text, needle));

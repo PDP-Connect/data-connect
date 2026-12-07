@@ -48,6 +48,7 @@ import {
 	type LegacyBackend,
 	type LegacyUrls,
 	type Row,
+	type TestServer,
 } from "./legacy-upgrade.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -316,25 +317,37 @@ export interface RunOutcome {
 	readonly timeline: Row;
 }
 
-export async function runSlackSync(urls: LegacyUrls): Promise<RunOutcome> {
+async function awaitWithin<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	return Promise.race([
+		promise,
+		new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error(`${message} within ${timeoutMs}ms`)), timeoutMs);
+		}),
+	]).finally(() => {
+		if (timer) clearTimeout(timer);
+	});
+}
+
+export async function runSlackSync(
+	urls: LegacyUrls,
+	server: Pick<TestServer, "controller">,
+): Promise<RunOutcome> {
 	const started = await fetchJson(
 		`${urls.asUrl}/_ref/connections/${SLACK_INSTANCE}/run`,
 		{ headers: installAdminHeaders(urls), method: "POST" },
 	);
 	assert.equal(started.status, 202, JSON.stringify(started.body));
 	const runId = started.body.run_id as string;
-	const deadline = Date.now() + 90_000;
-	while (Date.now() < deadline) {
-		const timeline = await fetchJson(
-			`${urls.asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`,
-			{ headers: installAdminHeaders(urls) },
-		);
-		if (timeline.body?.terminal_status) {
-			return { runId, timeline: timeline.body as Row };
-		}
-		await new Promise((resolve) => setTimeout(resolve, 200));
+	await awaitWithin(server.controller.awaitRun(runId), 90_000, `Slack run ${runId} did not reach terminal state`);
+	const timeline = await fetchJson(
+		`${urls.asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`,
+		{ headers: installAdminHeaders(urls) },
+	);
+	if (!timeline.body?.terminal_status) {
+		throw new Error(`run ${runId} completed without a terminal timeline`);
 	}
-	throw new Error(`Timed out waiting for run ${runId}`);
+	return { runId, timeline: timeline.body as Row };
 }
 
 export async function readStream(
