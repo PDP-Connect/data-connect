@@ -55,19 +55,17 @@ function singularNoun(plural: string): string | null {
 
 /**
  * A kind label as it reads after a number mid-sentence: "Your USAA transactions" -> "USAA transactions",
- * "Posts you liked on X" -> "posts you liked on X". Only a plain capitalized first word is lowered; the
- * service's own name (in any case, or as its connector id) takes the heading's spelling; the rest keeps its case.
+ * "Your Google photos" on Google Takeout -> "Google photos", "Posts you liked on X" -> "posts you liked on X".
+ * A first word that is one of the service's own name words keeps the heading's spelling; another plain
+ * capitalized first word is lowered; the rest keeps its case.
  */
-function midSentenceKind(label: string | null, source?: { connectorId: string; displayName: string }): string | null {
+function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
   const noun = label?.trim().replace(/^your\s+/i, "");
   if (!noun) return null;
   const [first = "", ...rest] = noun.split(" ");
-  const service = source?.displayName.trim();
-  const named = service && [service.toLowerCase(), source?.connectorId.toLowerCase()].find((name) =>
-    name && noun.toLowerCase().startsWith(`${name} `));
-  if (service && named) return `${service}${noun.slice(named.length)}`;
-  const plain = /^\p{Lu}\p{Ll}*$/u.test(first);
-  return [plain ? first.toLowerCase() : first, ...rest].join(" ");
+  const own = source?.displayName.split(/\s+/u).find((word) => word.toLowerCase() === first.toLowerCase());
+  const word = own ?? (/^\p{Lu}\p{Ll}*$/u.test(first) ? first.toLowerCase() : first);
+  return [word, ...rest].join(" ");
 }
 
 /**
@@ -80,7 +78,7 @@ function midSentenceKind(label: string | null, source?: { connectorId: string; d
  */
 export function setAsideItemsSentence(
   streamLabels: readonly (string | null)[],
-  source?: { connectorId: string; displayName: string }
+  source?: { displayName: string }
 ): string | null {
   const count = streamLabels.length;
   if (count === 0) return null;

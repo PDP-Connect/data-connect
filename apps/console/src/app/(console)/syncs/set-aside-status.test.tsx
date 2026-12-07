@@ -93,9 +93,13 @@ test("the set-aside sentence names the kind when it is known and never a raw str
 });
 
 test("a set-aside kind keeps proper nouns and the service's own spelling mid-sentence", () => {
-  const usaa = { connectorId: "usaa", displayName: "USAA" };
+  const usaa = { displayName: "USAA" };
   assert.match(setAsideItemsSentence(["Your USAA transactions"], usaa) ?? "", /^1 USAA transaction could not/);
   assert.match(setAsideItemsSentence(["usaa transactions", "usaa transactions"], usaa) ?? "", /^2 USAA transactions could not/);
   assert.match(setAsideItemsSentence(["Posts you liked on X", "Posts you liked on X"]) ?? "", /^2 posts you liked on X could not/);
   assert.match(setAsideItemsSentence(["Messages"]) ?? "", /^1 message could not/);
+  const takeout = { displayName: "Google Takeout" };
+  assert.match(setAsideItemsSentence(["Your Google photos"], takeout) ?? "", /^1 Google photo could not/);
+  assert.match(setAsideItemsSentence(["Your Google photos", "Your Google photos"], takeout) ?? "", /^2 Google photos could not/);
+  assert.match(setAsideItemsSentence(["Videos you liked on TikTok", "Videos you liked on TikTok"], { displayName: "TikTok" }) ?? "", /^2 videos you liked on TikTok could not/);
 });
