@@ -17,8 +17,23 @@ test("verified registrations of one website and name form a display row with a u
   const rows = [row("old", "2026-12-01T00:00:00Z", ["Mail"], identity), row("new", "2026-12-05T00:00:00Z", ["Files"], identity)];
   assert.deepEqual(presentAppRegistrations(rows), [{
     hrefId: "new", lastRead: "2026-12-05T00:00:00Z", sources: ["Files", "Mail"],
+    searchText: "",
     earlier: [{ hrefId: "old", lastRead: "2026-12-01T00:00:00Z" }],
   }]);
+});
+
+test("a group's search text covers every registration, so grouping never hides an app from search", () => {
+  const identity = verifiedPresentationIdentity("https://service.example", "Example", false);
+  const rows = [
+    { ...row("primary", "2026-12-05T00:00:00Z", ["Files"], identity), name: "Codex", place: "chatgpt.com" },
+    { ...row("second", "2026-12-01T00:00:00Z", ["Mail"], identity), name: "Codex Terminal", place: "terminal.example" },
+  ];
+  const [display] = presentAppRegistrations(rows);
+  assert.equal(display?.hrefId, "primary");
+  const text = (display?.searchText ?? "").toLowerCase();
+  assert.ok(text.includes("chatgpt.com"));
+  assert.ok(text.includes("terminal.example"));
+  assert.ok(text.includes("codex terminal"));
 });
 
 test("different names or verified websites stay apart; return-to-this-computer does not group", () => {
