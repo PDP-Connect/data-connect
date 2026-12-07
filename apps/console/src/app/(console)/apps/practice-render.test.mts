@@ -25,6 +25,8 @@ Object.assign(globalThis, { React });
 const action = async () => ({ ok: true as const, redirectUrl: "" });
 function plain(element: React.ReactElement) {
   const dom = new JSDOM(renderToStaticMarkup(element));
+  // Check "Technical details" on the intact page first, so nothing removed below can hide a bad use.
+  guardTechnicalDetails(dom.window.document);
   for (const node of dom.window.document.querySelectorAll("details")) {
     if (node.querySelector("summary")?.textContent === "Technical details") {
       node.remove();
@@ -33,9 +35,6 @@ function plain(element: React.ReactElement) {
   for (const command of dom.window.document.querySelectorAll("code")) {
     command.remove();
   }
-  // "Technical details" is the name of the page section. The shared guard allows it only when the
-  // whole trimmed text of its nearest link or folded-section label is exactly "Technical details",
-  // the way the shared link and TechnicalDisclosure draw it. Anything else throws here.
   const kept = guardTechnicalDetails(dom.window.document);
   const text = kept
     .replaceAll("Add custom MCP server", "")
@@ -256,6 +255,14 @@ test("Technical details split across two blocks fails the plain-words guard", ()
     () => plain(React.createElement("div", null, React.createElement("p", null, "Technical "), React.createElement("p", null, "details"))),
     /split across elements/
   );
+});
+test("a misused Technical details inside a folded section still fails the plain-words guard", () => {
+  const fold = React.createElement("details", null, React.createElement("summary", null, "Technical details"), React.createElement("h2", null, "Technical details"));
+  assert.throws(() => plain(React.createElement("div", null, fold)), /outside a link or a sentence pointing to it/);
+});
+test("a sentence ending under Technical details passes the plain-words guard", () => {
+  assert.match(plain(React.createElement("p", null, "What it recorded is under Technical details.")), /What it recorded is under \./);
+  assert.throws(() => plain(React.createElement("h2", null, "Under Technical details.")), /outside a link or a sentence pointing to it/);
 });
 test("an app's page lists its approvals inside it and folds the older ones", () => {
   const base = buildAppPractice("one").apps[0]!;

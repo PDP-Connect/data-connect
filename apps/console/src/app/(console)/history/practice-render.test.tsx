@@ -133,6 +133,11 @@ test("a link split by inline markup fails the plain-words guard", () => {
 test("Technical details split across two blocks fails the plain-words guard", () => {
   assert.throws(() => assertPlain(<div><p>Technical </p><p>details</p></div>), /split across elements/);
 });
+test("a sentence ending under Technical details passes the plain-words guard", () => {
+  const document = assertPlain(<div><p>What it recorded is under Technical details.</p></div>);
+  assert.match(document.body.textContent ?? "", /under Technical details\./);
+  assert.throws(() => assertPlain(<div><h2>Under Technical details.</h2></div>), /outside a link or a sentence pointing to it/);
+});
 test("the former exact counters and source facts remain on the technical overview",()=>{
   const document=new JSDOM(renderToStaticMarkup(<SyncsView title="Technical details for data sources" model={DEMO_SYNCS_MODEL} seeded />)).window.document;
   assert.match(document.body.textContent ?? "",/Technical details for data sources/);
