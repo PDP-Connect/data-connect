@@ -4,6 +4,8 @@
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { skippedUpdateRow, updatedOn } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
   connectorInstallRowModel,
@@ -20,6 +22,14 @@ export interface PackageRow {
   readonly canUninstall: boolean;
   readonly uninstallBlock: string | null;
   readonly canUpdate: boolean;
+  /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
+  readonly needsYou: boolean;
+  /** The held update's reason and kinds, for its sentence. */
+  readonly held: HeldUpdateView | null;
+  /** "Skipped an update from <date>: it stopped the sync." */
+  readonly skippedLine: string | null;
+  /** "Updated <date>" for the last update this computer installed. */
+  readonly updatedLine: string | null;
   readonly updateBlock: string | null;
   /** The reported version of an available update, including one blocked here. */
   readonly updateTo: string | null;
@@ -30,6 +40,10 @@ export interface PackageRow {
 export interface PackageRowsInput {
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly existingAccountsUnavailable?: boolean;
+  /** The automatic-update switch and each connector's held, skipped and dated updates; null when unknown. */
+  readonly autoUpdate?: ConnectorAutoUpdateView | null;
+  /** How a date reads in a sentence ("7 Dec"). Without it, no date line is built. */
+  readonly formatDate?: (iso: string) => string;
   readonly catalogNotFresh?: ConnectorInstallSnapshot["catalogNotFresh"] | null;
   readonly catalogTransientlyUnavailable?: boolean;
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
@@ -61,19 +75,30 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     const uninstallBlock = input.existingAccountsUnavailable
       ? packagesCopy.uninstallUnknown
       : accounts > 0 ? packagesCopy.uninstallInUse(accounts) : null;
+    const auto = autoUpdateFor(input.autoUpdate ?? null, model.connectorId, entry.connectorKey, lifecycle.installed.connector_id);
+    // A release that stopped a sync is never offered again: no Update button, no count.
+    const skipped = auto?.skipped && model.action?.digest === auto.skipped.digest ? auto.skipped : null;
+    const offered = model.action?.kind === "update" && !skipped;
+    const held = offered && auto?.held && auto.held.digest === model.action?.digest ? auto.held : null;
+    const skippedAt = auto?.skipped?.at;
+    const date = input.formatDate;
     const updateBlock = model.activationState === "update_available" && model.hostBlockReason
       ? packagesCopy.updateHostBlocked
       : !lifecycle.catalog?.latest && !input.catalogNotFresh ? packagesCopy.updateUnavailable : null;
     rows.push({
       canUninstall: uninstallBlock === null,
       uninstallBlock,
-      canUpdate: model.action?.kind === "update",
+      canUpdate: offered,
+      needsYou: offered && (input.autoUpdate?.enabled !== true || held !== null),
+      held,
+      skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt)) : null,
+      updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
       updateBlock,
       connectorId: model.connectorId,
       connectorKey: entry.connectorKey,
       displayName: entry.displayName,
       icon: entry.icon,
-      updateTo: model.activationState === "update_available" ? model.targetVersion : null,
+      updateTo: model.activationState === "update_available" && !skipped ? model.targetVersion : null,
       upToDate: catalogIsFresh && model.targetVersion !== null && model.activationState === "active",
       version: model.installedVersion,
     });
@@ -82,7 +107,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
 }
 
 export function countPackageUpdates(input: PackageRowsInput): number {
-  return buildPackageRows(input).filter((row) => row.canUpdate).length;
+  return buildPackageRows(input).filter((row) => row.needsYou).length;
 }
 
 export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">): string | null {

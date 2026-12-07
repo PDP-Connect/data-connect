@@ -115,6 +115,10 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 }
 
 const row: PackageRow = {
+  held: null,
+  needsYou: false,
+  skippedLine: null,
+  updatedLine: null,
   canUninstall: true,
   upToDate: false,
   canUpdate: false,

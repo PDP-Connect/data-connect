@@ -8,6 +8,7 @@ import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../../components/row.tsx";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
+import { SourcePackageDetails } from "../../../sources/[connector]/source-package-details.tsx";
 import {
 	loadConnectorPageModel,
 	SourceTechnicalDetails,
@@ -46,6 +47,9 @@ export default async function SourceTechnicalRoute({
 						<Row href={`/explore?connection=${encodeURIComponent(model.connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} name={sourceRecordLabel(stream.name, model.manifest.streams as StreamManifestEntry[])} />
 					))}
 				</RowGroup>
+				{process.env.NODE_ENV !== "production" && sp.demo ? null : (
+					<SourcePackageDetails connectorId={model.connectorId} sourceName={model.displayName} zone={await readPersonZone()} />
+				)}
         <SourceTechnicalDetails
 					model={model}
 					now={new Date().toISOString()}

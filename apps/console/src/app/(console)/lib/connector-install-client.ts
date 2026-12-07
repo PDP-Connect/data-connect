@@ -27,6 +27,7 @@ import {
   parseConnectorReadinessResponse,
   selectConnectorReadiness,
 } from "./connector-readiness-contract.ts";
+import { type ConnectorAutoUpdateView, parseConnectorAutoUpdate } from "./connector-auto-update-contract.ts";
 import { describeErrorText } from "./describe-error.ts";
 import {
   isConnectorInstallRouteUnavailableError,
@@ -257,6 +258,19 @@ export async function updateConnector(connectorId: string): Promise<ConnectorIns
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);
+}
+
+const AUTO_UPDATE_PATH = "/v1/owner/connector-install/auto-update";
+
+/** The owner's automatic-update switch and each connector's held, skipped and dated updates. Null when the server cannot say. */
+export async function getConnectorAutoUpdate(): Promise<ConnectorAutoUpdateView | null> {
+  return parseConnectorAutoUpdate(await connectorInstallFetch(AUTO_UPDATE_PATH));
+}
+
+export async function setConnectorAutoUpdate(enabled: boolean): Promise<ConnectorAutoUpdateView | null> {
+  return parseConnectorAutoUpdate(
+    await connectorInstallFetch(`${AUTO_UPDATE_PATH}/settings`, { body: JSON.stringify({ enabled }), method: "POST" })
+  );
 }
 
 export async function uninstallConnector(connectorKey: string): Promise<void> {

@@ -1,0 +1,91 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** Why an update waits for the person. Mirrors the reference server's classifier. */
+export type HeldUpdateReason = "sign_in" | "permissions" | "new_streams" | "removed_streams" | "unknown";
+
+export interface HeldUpdateView {
+  readonly at: string;
+  readonly digest: string;
+  /** The person-facing labels of the streams that are added or removed (server: `display.label`). */
+  readonly kinds: readonly string[];
+  readonly reason: HeldUpdateReason;
+  readonly version: string | null;
+}
+
+export interface SourceAutoUpdateView {
+  readonly held: HeldUpdateView | null;
+  /** When a failed first sync could not be undone: that update may be the cause. */
+  readonly mayBeCause: { readonly at: string } | null;
+  /** The release that stopped a sync and was rolled back. It is never offered or installed again. */
+  readonly skipped: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
+  readonly updatedAt: string | null;
+  readonly updatedVersion: string | null;
+}
+
+export interface ConnectorAutoUpdateView {
+  readonly connectors: ReadonlyMap<string, SourceAutoUpdateView>;
+  readonly enabled: boolean;
+}
+
+/**
+ * How a connector's key is compared: trimmed, and `_` read as `-` (the catalog spells keys with hyphens, manifests with
+ * either). Kept here, not borrowed from the install presentation, so the install client stays free of the setup planner.
+ */
+export function autoUpdateKey(key: string): string {
+  return key.trim().replaceAll("_", "-");
+}
+
+const REASONS: readonly HeldUpdateReason[] = ["sign_in", "permissions", "new_streams", "removed_streams", "unknown"];
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
+function readHeld(value: unknown): HeldUpdateView | null {
+  const held = record(value);
+  const at = text(held?.at);
+  const digest = text(held?.digest);
+  const reason = REASONS.find((candidate) => candidate === held?.reason);
+  if (!held || !at || !digest) return null;
+  const kinds = Array.isArray(held.kinds) ? held.kinds.filter((kind): kind is string => typeof kind === "string") : [];
+  // A reason this app does not know still holds the update: it reads as the "unknown" case.
+  return { at, digest, kinds, reason: reason ?? "unknown", version: text(held.version) };
+}
+
+/** Reads `GET /v1/owner/connector-install/auto-update`. Anything unreadable is "not known", never a guess. */
+export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateView | null {
+  const body = record(payload);
+  const data = record(body?.data);
+  if (body?.object !== "connector_auto_update" || !data || typeof data.enabled !== "boolean") return null;
+  const connectors = new Map<string, SourceAutoUpdateView>();
+  for (const [connectorId, raw] of Object.entries(record(data.connectors) ?? {})) {
+    const row = record(raw);
+    if (!row) continue;
+    const skipped = record(row.skipped);
+    const skippedAt = text(skipped?.at);
+    const skippedDigest = text(skipped?.digest);
+    const cause = text(record(row.may_be_cause)?.at);
+    connectors.set(autoUpdateKey(connectorId), {
+      held: readHeld(row.held),
+      mayBeCause: cause ? { at: cause } : null,
+      skipped: skippedAt && skippedDigest ? { at: skippedAt, digest: skippedDigest, version: text(skipped?.version) } : null,
+      updatedAt: text(row.updated_at),
+      updatedVersion: text(row.updated_version),
+    });
+  }
+  return { connectors, enabled: data.enabled };
+}
+
+/** The state of one connector, by any spelling of its key. */
+export function autoUpdateFor(view: ConnectorAutoUpdateView | null, ...keys: readonly (string | null | undefined)[]): SourceAutoUpdateView | null {
+  for (const key of keys) {
+    const found = key ? view?.connectors.get(autoUpdateKey(key)) : undefined;
+    if (found) return found;
+  }
+  return null;
+}

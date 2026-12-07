@@ -6,12 +6,16 @@
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
+import type { HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { HELD_UPDATE_BUTTON, heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
 
 export interface SourceUpdateModel {
   connectorKey: string;
   currentVersion: string;
+  /** The update waits for the person: why. Absent when updates are not automatic. */
+  held?: HeldUpdateView | null;
   otherSources: string[];
   targetVersion: string;
 }
@@ -74,7 +78,9 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   return (
     <div className="mb-6">
       <p className="pdpp-body text-muted-foreground">
-        {mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`}
+        {model.held
+          ? heldUpdateSentence(displayName, model.held)
+          : mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`}
       </p>
       {model.otherSources.length > 0 ? (
         <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
@@ -98,7 +104,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
           }}
           type="button"
         >
-          {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
+          {pending ? "Updating…" : mayFix && !model.held ? `Update ${displayName}` : HELD_UPDATE_BUTTON}
         </Button>
         {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
         {error ? (

@@ -62,6 +62,24 @@ function projectStatus(record: ConnectorInstallRecord): Record<string, unknown> 
   };
 }
 
+/** What the owner's pages may read of the automatic-update state. The history row (install paths, manifest) stays server-side. */
+function projectAutoUpdate(service: ConnectorInstallService): Record<string, unknown> {
+  const file = service.autoUpdateState?.read() ?? { connectors: {} };
+  const connectors: Record<string, unknown> = {};
+  for (const [connectorId, state] of Object.entries(file.connectors)) {
+    connectors[connectorId] = {
+      held: state.held
+        ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
+        : null,
+      may_be_cause: state.maybeCause ? { at: state.maybeCause.at } : null,
+      skipped: state.skipped ? { at: state.skipped.at, digest: state.skipped.digest, version: state.skipped.version } : null,
+      updated_at: state.updatedAt ?? null,
+      updated_version: state.updatedVersion ?? null,
+    };
+  }
+  return { connectors, enabled: file.autoInstall !== false };
+}
+
 function projectLocalSource(record: LocalConnectorSourceRecord): Record<string, unknown> {
   return {
     connector_id: record.connectorId,
@@ -171,6 +189,30 @@ export function mountOwnerConnectorInstall(
     } catch (error) {
       options.handleError(res, error);
     }
+  };
+  const autoUpdateHandler: Handler = (_req, res) => {
+    try {
+      res.json({ data: projectAutoUpdate(options.service), object: "connector_auto_update" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+    return Promise.resolve();
+  };
+  const autoUpdateSettingsHandler: Handler = (req, res) => {
+    try {
+      const enabled = req.body?.enabled;
+      if (typeof enabled !== "boolean") {
+        options.pdppError(res, 400, "invalid_request", "enabled must be true or false", "enabled");
+      } else if (!options.service.autoUpdateState) {
+        options.pdppError(res, 501, "unsupported", "Automatic updates are unavailable.", "enabled");
+      } else {
+        options.service.autoUpdateState.setEnabled(enabled);
+        res.json({ data: projectAutoUpdate(options.service), object: "connector_auto_update" });
+      }
+    } catch (error) {
+      options.handleError(res, error);
+    }
+    return Promise.resolve();
   };
   const installHandler = (mode: "add" | "pinned"): Handler => async (req, res) => {
     try {
@@ -345,6 +387,8 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/catalog", ...guarded, catalogHandler);
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
+  app.get("/v1/owner/connector-install/auto-update", ...guarded, autoUpdateHandler);
+  app.post("/v1/owner/connector-install/auto-update/settings", ...guarded, autoUpdateSettingsHandler);
   app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
   app.post("/v1/owner/connector-install/install", ...guarded, installHandler("pinned"));
   app.post("/v1/owner/connector-install/install-for-add", ...guarded, installHandler("add"));

@@ -10,10 +10,14 @@ import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from ".
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
+import type { ConnectorAutoUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { getConnectorAutoUpdate } from "../../lib/connector-install-client.ts";
 import { canBeAdded, isKeySetup, type KeyStorageReadiness, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
+  /** The automatic-update switch and held, skipped and dated updates; absent when the server could not say. */
+  readonly autoUpdate?: ConnectorAutoUpdateView | null;
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly catalogLoading?: boolean;
   readonly packageInventoryIncomplete?: boolean;
@@ -40,15 +44,18 @@ export interface AddSourceCatalogRead {
 export async function readAddSourceCatalog({
   boundedCatalog = false,
   withAccounts = true,
+  withAutoUpdate = false,
   checkKeyStorage = false,
   connectorKey,
   retryToken,
-}: { boundedCatalog?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
+}: { boundedCatalog?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; withAutoUpdate?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
-  const [manifests, templates, installSnapshot] = await Promise.all([
+  const [manifests, templates, installSnapshot, autoUpdate] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
     getConnectorInstallSnapshot({ boundedCatalog, retryToken }),
+    // A server that predates automatic updates, or one that cannot answer, reads as "not known": updates then wait for the person.
+    withAutoUpdate ? getConnectorAutoUpdate().catch((error) => { unstable_rethrow(error); return null; }) : null,
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
@@ -91,6 +98,7 @@ export async function readAddSourceCatalog({
     uncataloguedNames[source.connectorId] ??= source.displayName;
   }
   return {
+    autoUpdate,
     catalog,
     catalogLoading: installSnapshot?.catalogLoading,
     packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,

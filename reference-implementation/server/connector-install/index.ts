@@ -45,6 +45,7 @@ import {
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
 import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
+import { createAutoUpdateStateStore, type AutoUpdateStateStore } from "./auto-update-state.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1065,7 +1066,19 @@ export interface ConnectorInstallService {
   removeLocalSource?: (sourceId: string) => Promise<void>;
   selectLocalSource?: (connectorKey: string, sourceId: string | null) => Promise<void>;
   status: () => Promise<readonly ConnectorInstallRecord[]>;
-  update: (connectorId: string) => Promise<ConnectorInstallRecord>;
+  /**
+   * Installs the catalog's latest. With `expectDigest`, refuses (before any download) when the catalog's latest is a
+   * different release than the one the caller classified.
+   */
+  update: (connectorId: string, options?: { readonly expectDigest?: string }) => Promise<ConnectorInstallRecord>;
+  /** Automatic-update state: the owner's switch, the previous-install history row, held and skipped updates. */
+  readonly autoUpdateState?: AutoUpdateStateStore;
+  /**
+   * Goes back to the install the last replacement kept in `autoUpdateState` (digest, install root, manifest). It reuses
+   * the install path (`reuseExistingInstall`) behind the same locks and re-runs the derived repair. Works once per
+   * replacement: the history row is spent.
+   */
+  rollbackToPrevious?: (connectorId: string) => Promise<ConnectorInstallRecord>;
   uninstall: (connectorKey: string) => Promise<void>;
 }
 
@@ -1124,6 +1137,7 @@ export function createConnectorInstallService(options: {
   // Local sources are owner state, read by the run path from PDPP_DATA_DIR, not
   // preloaded install state: do not follow PDPP_CONNECTOR_PRELOAD_DIR here.
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
+  const autoUpdateState = createAutoUpdateStateStore(dataDir);
   const pendingRestores = new Map<string, { signal: AbortSignal | undefined }>();
   let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
   let catalogViewRefresh: Promise<ConnectorCatalogView> | undefined;
@@ -1426,6 +1440,51 @@ export function createConnectorInstallService(options: {
         }
       );
   };
+  /** Keeps the replaced install as the previous-install history row, and dates the new one. */
+  const recordReplacedInstall = (replaced: ConnectorInstallRecord, installed: ConnectorInstallRecord): void => {
+    try {
+      const state = autoUpdateState.connector(installed.connectorId);
+      const { held } = state;
+      autoUpdateState.write(installed.connectorId, {
+        ...state,
+        ...(held && held.digest === installed.digest ? { held: undefined } : {}),
+        previous: replaced,
+        updatedAt: new Date().toISOString(),
+        updatedVersion: installed.version,
+      });
+    } catch {
+      // The install itself is done. Without a history row an automatic update cannot be rolled back, so it is not offered.
+    }
+  };
+  const rollbackToPrevious = async (connectorId: string): Promise<ConnectorInstallRecord> => {
+    const lock = acquireInstallLock(dataDir);
+    const signal = AbortSignal.timeout(options.installTimeoutMs ?? connectorInstallTimeoutMs());
+    try {
+      const { record, changed } = await withConnectorLifecycleLock(dataDir, connectorId, async () => {
+        const state = autoUpdateState.connector(connectorId);
+        const { previous } = state;
+        const current = await store.getActive(connectorId);
+        if (!previous || !current || previous.connectorId !== connectorId) {
+          throw new Error("There is no earlier version to go back to.");
+        }
+        const entry = {
+          config_digest: previous.configDigest,
+          connector_id: previous.connectorId,
+          connector_key: previous.connectorId,
+          digest: previous.digest,
+        } as ConnectorCatalogEntry;
+        const restored = await reuseExistingInstall(
+          previous.root, entry, previous, current, dataDir, options.registerManifest, store, signal
+        );
+        autoUpdateState.write(connectorId, { ...state, previous: undefined, updatedAt: new Date().toISOString(), updatedVersion: restored.version });
+        return { changed: true, record: restored };
+      }, { signal });
+      if (changed) scheduleDerivedRepair(record);
+      return record;
+    } finally {
+      lock.release();
+    }
+  };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
   ): Promise<ConnectorInstallRecord>;
@@ -1478,6 +1537,7 @@ export function createConnectorInstallService(options: {
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
+            if (existing && existing.digest !== record.digest) recordReplacedInstall(existing, record);
             return { record, changed: true };
           },
           { signal }
@@ -1740,11 +1800,19 @@ export function createConnectorInstallService(options: {
     installedConnectorIds: async () => (await store.listActive()).map((record) => record.connectorId),
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
-    async update(connectorId) {
+    autoUpdateState,
+    rollbackToPrevious,
+    async update(connectorId, updateOptions) {
       const entries = await freshCatalog();
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
+      }
+      if (autoUpdateState.connector(connectorId).skipped?.digest === candidate.digest) {
+        throw new Error("This release stopped a sync before and is not installed again.");
+      }
+      if (updateOptions?.expectDigest !== undefined && updateOptions.expectDigest !== candidate.digest) {
+        throw new Error("The latest release changed since this update was checked.");
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       return await installEntry(connectorId, candidate);

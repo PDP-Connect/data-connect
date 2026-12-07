@@ -13,6 +13,9 @@ import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
 import { settingsTrail } from "../settings-trail.ts"
+import { personDate } from "../../history/day-cut.ts";
+import { readPersonZone } from "../../history/server-day.ts";
+import { AutoUpdateSwitch } from "./auto-update-switch.tsx";
 
 export const metadata: Metadata = { title: packagesCopy.heading };
 export const dynamic = "force-dynamic";
@@ -21,9 +24,12 @@ export default async function DataSourcePackagesPage() {
   let rows: ReturnType<typeof buildPackageRows> = [];
   let error: string | null = null;
   let catalogNotice: string | null = null;
+  let autoUpdateEnabled: boolean | null = null;
   try {
-    const read = await readAddSourceCatalog();
-    rows = buildPackageRows(read);
+    const read = await readAddSourceCatalog({ withAutoUpdate: true });
+    const zone = await readPersonZone().catch((cause: unknown) => { unstable_rethrow(cause); return 0; });
+    autoUpdateEnabled = read.autoUpdate?.enabled ?? null;
+    rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(Date.parse(iso), zone, false) });
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
     else if (read.catalogNotFresh || read.catalogUnavailableReason === "registry_unreachable") catalogNotice = packagesCopy.catalogUnavailable;
     else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;
@@ -39,6 +45,7 @@ export default async function DataSourcePackagesPage() {
             {error ? <SupportCopy kind="load_failed" /> : null}
           </div>
         ) : null}
+        {autoUpdateEnabled === null ? null : <AutoUpdateSwitch enabled={autoUpdateEnabled} />}
         {!error && (rows.length > 0 || !catalogNotice) ? <PackageTable rows={rows} /> : null}
       </ListPage>
     </RecordroomShellWithPalette>

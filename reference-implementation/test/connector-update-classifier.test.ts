@@ -1,0 +1,152 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The automatic-update classifier over real connector manifests.
+ *
+ * `fixtures/auto-update-manifest-pairs/` holds released manifests copied from the data-connectors history (its
+ * README lists the commit of each file). A test that needs a "before" the history does not have derives it by one
+ * minimal edit of a real manifest, and its name says so.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
+
+type Manifest = Record<string, any>;
+
+function released(file: string): Manifest {
+  return JSON.parse(readFileSync(new URL(`./fixtures/auto-update-manifest-pairs/${file}.json`, import.meta.url), "utf8"));
+}
+
+function edited(file: string, edit: (manifest: Manifest) => void): Manifest {
+  const manifest = released(file);
+  edit(manifest);
+  return manifest;
+}
+
+test("real pair: amazon 0.2.17 to 0.2.18 changes no sign-in, permission or stream, so it installs on its own", () => {
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.17"), released("amazon-0.2.18")), { action: "auto" });
+});
+
+test("a declaration-only edit of real amazon 0.2.18 (stream label and detail, reason text, brand, version) installs on its own", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.version = "0.2.19";
+    m.streams[0].display.label = "Your Amazon purchases";
+    m.streams[0].display.detail = "Edited detail text.";
+    m.streams[0].description = "Edited description.";
+    m.brand.background_color = "#000000";
+    m.reason_display_messages.item_count_shortfall = "Edited reason text.";
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
+});
+
+test("a field added to a stream of real amazon 0.2.18 keeps every grant's access, so it installs on its own", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.streams[0].schema.properties.gift_note = { type: ["string", "null"] };
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
+});
+
+test("a reworded sign-in form (labels and descriptions only) of real amazon 0.2.18 is not a sign-in change", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.setup.credential_capture.label = "Amazon login";
+    m.setup.credential_capture.description = "New description.";
+    m.setup.credential_capture.fields[0].label = "Email or mobile";
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
+});
+
+test("real pair: spotify 0.1.2 to 0.1.1 changes how you sign in, so it is held for sign-in", () => {
+  assert.deepEqual(classifyUpdate(released("spotify-0.1.2"), released("spotify-0.1.1")), {
+    action: "hold",
+    kinds: [],
+    reason: "sign_in",
+  });
+});
+
+test("a sign-in field added to real amazon 0.2.18 (minimal edit) is held for sign-in", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.setup.credential_capture.fields.push({ name: "otp", type: "text", required: true, secret: true });
+  });
+  assert.equal(classifyUpdate(released("amazon-0.2.18"), after).action, "hold");
+  assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "sign_in");
+});
+
+test("real pair: spotify 0.1.33 to 0.1.31 changes the requested permissions, so it is held for permissions", () => {
+  assert.deepEqual(classifyUpdate(released("spotify-0.1.33"), released("spotify-0.1.31")), {
+    action: "hold",
+    kinds: [],
+    reason: "permissions",
+  });
+});
+
+test("a new browser permission on real amazon 0.2.18 (minimal edit) is held for permissions", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.runtime_requirements.bindings.filesystem = { required: true };
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "permissions" });
+});
+
+test("real pair: chatgpt 0.2.35 to 0.2.37 adds a stream, so it is held and names the new kind", () => {
+  assert.deepEqual(classifyUpdate(released("chatgpt-0.2.35"), released("chatgpt-0.2.37")), {
+    action: "hold",
+    kinds: ["Your ChatGPT plan"],
+    reason: "new_streams",
+  });
+});
+
+test("real pair: chatgpt 0.2.37 to 0.2.35 removes a stream, so it is held and names the removed kind", () => {
+  assert.deepEqual(classifyUpdate(released("chatgpt-0.2.37"), released("chatgpt-0.2.35")), {
+    action: "hold",
+    kinds: ["Your ChatGPT plan"],
+    reason: "removed_streams",
+  });
+});
+
+test("a stream renamed in real amazon 0.2.18 (minimal edit) is a removal: held as 'stops copying' with the old kind", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.streams[2].name = "account_profile";
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), {
+    action: "hold",
+    kinds: ["Your Amazon account"],
+    reason: "removed_streams",
+  });
+});
+
+test("removal outranks every other change: a removal together with a sign-in change is held as removal", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.streams.pop();
+    m.setup.credential_capture.fields.pop();
+  });
+  assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "removed_streams");
+});
+
+test("a field removed from a stream of real amazon 0.2.18 (minimal edit) is held: it cannot be told apart from a lost field", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    delete m.streams[0].schema.properties[Object.keys(m.streams[0].schema.properties)[1] as string];
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "unknown" });
+});
+
+test("a changed primary key on real amazon 0.2.18 (minimal edit) is held", () => {
+  const after = edited("amazon-0.2.18", (m) => {
+    m.streams[0].primary_key = [...m.streams[0].primary_key, "extra"];
+  });
+  assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "unknown");
+});
+
+test("when it cannot tell, it holds: a changed source identity, a manifest with no stream list, and non-manifests", () => {
+  const moved = edited("amazon-0.2.18", (m) => {
+    m.source.id = "https://registry.pdpp.dev/sources/amazon-other";
+  });
+  const noStreams = edited("amazon-0.2.18", (m) => {
+    delete m.streams;
+  });
+  for (const after of [moved, noStreams, null, "x", [], {}]) {
+    assert.equal(classifyUpdate(released("amazon-0.2.18"), after).action, "hold");
+  }
+  assert.equal(classifyUpdate(undefined, released("amazon-0.2.18")).action, "hold");
+});

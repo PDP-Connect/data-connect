@@ -3,6 +3,7 @@ import { readServerData } from "../../lib/server-read.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
+import { autoUpdateFor } from "../../lib/connector-auto-update-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
@@ -16,7 +17,7 @@ export async function buildSourceUpdateModel(
 ): Promise<SourceUpdateModel | null | "unavailable"> {
   const result = await readServerData(Promise.resolve().then(read));
   if (!result.available) return "unavailable";
-  const { existingSources, snapshot } = result.data;
+  const { autoUpdate = null, existingSources, snapshot } = result.data;
   if (!snapshot || existingSources.truncated) return null;
 
   const identity = connectorLookupKey(connectorId);
@@ -32,6 +33,12 @@ export async function buildSourceUpdateModel(
   const current = installed[0];
   if (!target || !current || target.digest === current.digest) return null;
 
+  // A release that stopped a sync is never offered again. With updates on their own, only a held update needs the person.
+  const auto = autoUpdateFor(autoUpdate, connectorId, target.connector_key, current.connector_id);
+  if (auto?.skipped?.digest === target.digest) return null;
+  const held = auto?.held && auto.held.digest === target.digest ? auto.held : null;
+  if (autoUpdate?.enabled === true && !held) return null;
+
   const otherSources = Object.entries(existingSources.byConnector)
     .filter(([key]) => matches(key))
     .flatMap(([, sources]) => sources.map((source) => source.displayName))
@@ -40,6 +47,7 @@ export async function buildSourceUpdateModel(
   return {
     connectorKey: target.connector_key,
     currentVersion: current.version,
+    held,
     otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
     targetVersion: target.version,
   };

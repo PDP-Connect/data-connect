@@ -10,6 +10,7 @@ import { Button } from "../../components/button.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
+import { heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
 import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import { uninstallConnectorAction, updateConnectorAction } from "../../sources/add/connector-install-actions.ts";
 import { runUpdatesSequentially } from "../../sources/updates-ready-action.ts";
@@ -33,7 +34,7 @@ function PackageRowView({
   const [uninstallFailed, setUninstallFailed] = useState(false);
   const failure = result && !result.ok ? updateFailureDetails[result.reason] : null;
   const version = result?.ok ? result.version : packageVersionLine(row);
-  const versionAndState = row.upToDate ? [version, packagesCopy.upToDate].filter(Boolean).join(" · ") : version;
+  const versionAndState = [version, row.upToDate ? packagesCopy.upToDate : null, row.updatedLine].filter(Boolean).join(" · ") || version;
   const updateLabel = failure ? packagesCopy.retryUpdate : "Update";
   const update = row.canUpdate && !result?.ok && (!failure || failure.retry) ? (
     <Button
@@ -91,6 +92,8 @@ function PackageRowView({
           </p>
         ) : null}
         {row.updateBlock ? <p>{row.updateBlock}</p> : null}
+        {row.held && row.canUpdate && !result?.ok ? <p data-testid="held-update">{heldUpdateSentence(row.displayName, row.held)}</p> : null}
+        {row.skippedLine ? <p data-testid="skipped-update">{row.skippedLine}</p> : null}
         {open ? (
           <>
             {uninstall ? (

@@ -14,6 +14,7 @@ import {
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
   selectConnectorLocalSource,
+  setConnectorAutoUpdate,
   updateConnector,
   uninstallConnector,
 } from "../../lib/connector-install-client.ts";
@@ -84,6 +85,20 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
       return { message: actionMessage(err), ok: false, reason: "source_collision" };
     }
     return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
+  }
+}
+
+/** Turns "Install updates on their own" on or off. */
+export async function setAutoUpdateAction(enabled: boolean): Promise<{ enabled: boolean; ok: true } | { ok: false }> {
+  await requireDashboardAccess("/settings/data-source-updates");
+  try {
+    const view = await setConnectorAutoUpdate(enabled);
+    if (!view) return { ok: false };
+    revalidatePath("/settings/data-source-updates");
+    revalidatePath("/data-sources");
+    return { enabled: view.enabled, ok: true };
+  } catch {
+    return { ok: false };
   }
 }
 
