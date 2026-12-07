@@ -90,6 +90,38 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
 });
 
+test("browsing hides a blocked-only service until it is searched for", () => {
+  const mixed = buildAddSourceList({
+    catalog: [
+      {
+        ...amazon,
+        deploymentReadiness: { blockers: [], guidance: null, state: "needs_config" },
+        disposition: "provider_auth_deployment_blocked",
+        setupModality: "provider_authorization",
+      },
+      chase,
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: { chase: ["first"] },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const render = (query: string) => renderToStaticMarkup(
+    React.createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      React.createElement(AddSourceList, { model: mixed, query }),
+    ),
+  );
+  const browse = render("");
+  assert.match(browse, /data-testid="add-source-row-chase"/);
+  assert.doesNotMatch(browse, /data-testid="add-source-row-amazon"/);
+  const search = render("Amazon");
+  assert.match(search, /data-testid="add-source-row-amazon"/);
+  assert.match(search, /Sign-in for Amazon needs to be set up on this server/);
+  assert.match(search, SIGN_IN_SETTINGS_LINK);
+});
+
 test("a server with only computer services still draws the list, with no heading over nothing", () => {
   const onlyComputerSetup = buildAddSourceList({
     catalog: [claudeCode],
@@ -103,4 +135,88 @@ test("a server with only computer services still draws the list, with no heading
   assert.match(html, /Claude Code/);
   assert.match(html, /run a short command on the computer that has the data/);
   assert.equal(html.includes("On another computer"), false);
+});
+
+test("one service shows its separate labeled setup paths as rows, with no fold", () => {
+  const service = {
+    ...chase,
+    serviceId: "https://registry.pdpp.dev/sources/claude",
+    serviceName: "Claude",
+  };
+  const choices = buildAddSourceList({
+    catalog: [
+      { ...service, connectorKey: "anthropic-export", displayName: "Claude (export)", browserExport: true, publicTier: "preview" },
+      { ...service, connectorKey: "anthropic-live", displayName: "Claude (live)", publicTier: "supported" },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: { "anthropic-live": ["live-account"], "anthropic-export": ["export-account"] },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
+  assert.doesNotMatch(html, /[12] connected/u);
+  assert.doesNotMatch(html, /<details|<summary/u);
+  assert.equal((html.match(/>Claude</gu) ?? []).length, 1);
+  assert.match(html, /How do you want to copy your Claude data\?/u);
+  assert.match(html, /From your signed-in browser/u);
+  assert.match(html, /Recommended · Copy records/u);
+  assert.match(html, /href="\/data-sources\/add\/anthropic-export"/u);
+  assert.match(html, /Request a full export/u);
+  assert.doesNotMatch(html, /add-source-row-anthropic/u);
+});
+
+test("grouped search finds the displayed service name and connection way title", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const service = {
+    serviceId: "urn:test:source:archive",
+    serviceName: "Example Archive",
+    publicTier: "supported" as const,
+    block: null,
+    accountCount: 0,
+  };
+  const choices = {
+    ...model,
+    blocked: [],
+    rows: [
+      { ...first, ...service, connectorKey: "archive-browser", displayName: "Browser connector", method: "Sign in", way: { title: "Signed-in session", summary: "Copy from the browser" }, action: { href: "/data-sources/add/archive-browser", label: "Open" } },
+      { ...first, ...service, connectorKey: "archive-package", displayName: "Archive package", method: "Sign in", way: { title: "Request a full export", summary: "Copy the prepared export" }, action: { href: "/data-sources/add/archive-package", label: "Open" } },
+    ],
+  };
+  const render = (query: string) => renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query }));
+  const serviceSearch = render("Example Archive");
+  assert.doesNotMatch(serviceSearch, /<details|<summary/u);
+  assert.match(serviceSearch, />Example Archive</u);
+  assert.match(serviceSearch, /href="\/data-sources\/add\/archive-browser"/u);
+  assert.match(serviceSearch, /href="\/data-sources\/add\/archive-package"/u);
+  const waySearch = render("full export");
+  assert.match(waySearch, />Request a full export</u);
+  assert.match(waySearch, /href="\/data-sources\/add\/archive-package"/u);
+  assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No services match/u);
+});
+
+test("a service with two unavailable ways stays grouped under Unavailable here", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const way = {
+    ...first,
+    serviceId: "urn:test:source:archive",
+    serviceName: "Example Archive",
+    action: null,
+    accountCount: 0,
+  };
+  const unavailable = {
+    ...model,
+    rows: [],
+    blocked: [
+      { ...way, connectorKey: "archive-browser", way: { title: "Browser", summary: "" }, block: { checkAgain: false, links: [], message: "Browser not available" } },
+      { ...way, connectorKey: "archive-export", way: { title: "Export", summary: "" }, block: { checkAgain: false, links: [], message: "Export not available" } },
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: unavailable, query: "" }));
+  assert.equal((html.match(/>Example Archive</gu) ?? []).length, 1);
+  assert.match(html, /Unavailable here/);
+  assert.match(html, /Browser not available/);
+  assert.match(html, /Export not available/);
+  assert.doesNotMatch(html, /How do you want to copy|add-source-row-archive/);
 });
