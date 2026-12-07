@@ -31,15 +31,6 @@ export function ownRecordContentFields(stream: unknown): readonly string[] {
   return [...content];
 }
 
-export interface ReadableChildRelationship {
-  readonly cardinality: "has_one" | "has_many";
-  /** The child stream's own content fields, in schema order. */
-  readonly contentFields: readonly string[];
-  readonly foreignKey: string;
-  readonly name: string;
-  readonly stream: string;
-}
-
 /**
  * The streams whose records are readable children of `stream`. A relationship names children only when its
  * foreign key is a property of the target stream (message_attachments.message_id); a foreign key on the
@@ -47,10 +38,10 @@ export interface ReadableChildRelationship {
  * when it declares at least one content field. Where both streams carry the key, the target counts: when
  * the app cannot prove a record has nothing to read, it is shown.
  */
-export function readableChildRelationships(stream: unknown, streams: readonly unknown[]): readonly ReadableChildRelationship[] {
+export function readableChildRelationships(stream: unknown, streams: readonly unknown[]): readonly { name: string; stream: string; foreignKey: string }[] {
   const declaring = object(stream);
   const relationships = Array.isArray(declaring.relationships) ? declaring.relationships : [];
-  const found: ReadableChildRelationship[] = [];
+  const found: { name: string; stream: string; foreignKey: string }[] = [];
   for (const raw of relationships) {
     const relationship = object(raw);
     const targetName = relationship.stream;
@@ -59,13 +50,7 @@ export function readableChildRelationships(stream: unknown, streams: readonly un
     const target = streams.find((candidate) => object(candidate).name === targetName);
     if (!target || !Object.hasOwn(object(object(object(target).schema).properties), foreignKey)) continue;
     if (ownRecordContentFields(target).length === 0) continue;
-    found.push({
-      cardinality: relationship.cardinality === "has_one" ? "has_one" : "has_many",
-      contentFields: ownRecordContentFields(target),
-      foreignKey,
-      name: typeof relationship.name === "string" ? relationship.name : targetName,
-      stream: targetName,
-    });
+    found.push({ foreignKey, name: typeof relationship.name === "string" ? relationship.name : targetName, stream: targetName });
   }
   return found;
 }

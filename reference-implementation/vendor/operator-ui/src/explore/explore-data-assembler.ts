@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ownRecordContentFields, readableChildRelationships, type ReadableChildRelationship } from "@pdpp/display";
+import { ownRecordContentFields } from "@pdpp/display";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -19,9 +19,6 @@ import {
   parseFieldRole,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
-import { summarizeChildren, type ChildRecordReader } from "./record-children-summary.ts";
-
-export { summarizeChildren };
 /**
  * Shared Explorer data assembly, parameterized by a DashboardDataSource adapter.
  *
@@ -2575,8 +2572,6 @@ interface ManifestMetadata {
    * readable children. No declarations means unknown.
    */
   contentFields: Map<string, readonly string[]>;
-  /** Streams whose readable children a record with no text of its own can lead with (from relationships; see `readableChildRelationships`). */
-  readableChildren: Map<string, readonly ReadableChildRelationship[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
   childTitles: Map<string, ChildTitleSource>;
   feedRoles: Map<string, FeedRole>;
@@ -2854,7 +2849,6 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   const maps = {
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
-    readableChildren: new Map<string, readonly ReadableChildRelationship[]>(),
     childTitles: new Map<string, ChildTitleSource>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
@@ -2878,10 +2872,6 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
       maps.contentFields.set(key, ownRecordContentFields(stream));
-      const children = readableChildRelationships(stream, streams);
-      if (children.length > 0) {
-        maps.readableChildren.set(key, children);
-      }
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
         maps.childTitles.set(key, childTitle);
@@ -2974,34 +2964,6 @@ async function nameEntriesFromFirstChild(
   return result;
 }
 
-/**
- * A record that shows but has no text of its own leads with what its readable children carry
- * (`readableChildRelationships`): one read per such record, for the records of this page only.
- */
-async function leadEntriesFromChildren(
-  entries: ExplorerFeedEntry[],
-  meta: ManifestMetadata,
-  dataSource: Partial<Pick<DashboardDataSource, "queryRecords">>
-): Promise<ExplorerFeedEntry[]> {
-  const queryRecords = dataSource.queryRecords;
-  if (!queryRecords) {
-    return entries;
-  }
-  const childrenOf = (entry: ExplorerFeedEntry) => entry.hasOwnContent === false && entry.connectionKnown === true
-    ? meta.readableChildren.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) ?? []
-    : [];
-  const leads = await summarizeChildren(entries, childrenOf, queryRecords as ChildRecordReader);
-  return entries.map((entry, index) => leads[index] ? { ...entry, childSummary: leads[index] } : entry);
-}
-
-async function presentChildFacts(
-  entries: ExplorerFeedEntry[],
-  meta: ManifestMetadata,
-  dataSource: Partial<Pick<DashboardDataSource, "queryRecords">>
-): Promise<ExplorerFeedEntry[]> {
-  return leadEntriesFromChildren(await nameEntriesFromFirstChild(entries, meta, dataSource), meta, dataSource);
-}
-
 /** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
@@ -3011,7 +2973,7 @@ export async function presentTimelineRecords(
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => withManifestFacts(entry, meta));
-  return presentChildFacts(entries, meta, dataSource);
+  return nameEntriesFromFirstChild(entries, meta, dataSource);
 }
 
 function resolvePeekConnection(
@@ -3672,7 +3634,7 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: await presentChildFacts(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
+    feed: await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,

@@ -55,8 +55,6 @@ export interface ExplorerFeedEntry {
    * attachment field. Undefined when the stream declares none of these, or the entry is a search hit.
    */
   hasOwnContent?: boolean | undefined;
-  /** What a record with no text of its own leads with: its attachments by name, or the first lines of its body. */
-  childSummary?: string | undefined;
   /** The fields that hold a value; used while presenting, then dropped. */
   presentFields?: readonly string[] | undefined;
   /** The source's own name ("ChatGPT"), never joined to an account. */

@@ -183,3 +183,10 @@ test("the search index fingerprint changes for Slack messages and stays put for 
     fingerprintIndexedSearchFields(["content"], ownRecordContentFields(messages)),
   );
 });
+
+test("Codex as shipped: sessions and messages link up to sessions, so an empty session or message is still hidden", () => {
+  const codex = shipped("codex");
+  assert.deepEqual(readableChildRelationships(streamOf(codex, "sessions"), codex.streams), []);
+  assert.deepEqual(browsed(codex, "sessions", [{ id: "s0", title: "" }, { id: "s1", title: "Fix the build" }]), [1]);
+  assert.deepEqual(browsed(codex, "messages", [{ id: "c0", session_id: "s1", role: "user", content: "" }, { id: "c1", session_id: "s1", role: "user", content: "hi" }]), [1]);
+});
