@@ -188,7 +188,7 @@ async function fetchJson(url: string, opts: RequestInit = {}): Promise<FetchJson
   return { body, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "pdpp_cli";
   const { body: rawDevice } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -197,7 +197,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   });
   const device = rawDevice as { user_code: string; device_code: string };
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
+    body: new URLSearchParams({ user_code: device.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -605,7 +605,7 @@ test("first-party polyfill range filters execute against synthetic records", asy
         manifestName === "reddit" ? REDDIT_SCORE_RANGE_MANIFEST : readManifest(manifestName)
       );
     }
-    const ownerToken = await issueOwnerToken(asUrl, "polyfill_range_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     for (const queryCase of rangeQueryCases) {
       const manifest =
         queryCase.manifestName === "reddit" ? REDDIT_SCORE_RANGE_MANIFEST : readManifest(queryCase.manifestName);

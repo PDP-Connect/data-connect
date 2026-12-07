@@ -1,0 +1,89 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The console_session_forward map: for each console page, route handler or server action the manifest marks
+ * `console_session_forward`, the authorization-server routes it forwards to. Computed by `console-forward.ts`,
+ * stored in `fixtures/people/console-session-forward-map.json` so a reviewer reads it, and checked by
+ * `people-console-forward-map.test.ts`.
+ *
+ * Regenerate after a console change: `node --import tsx test/helpers/people/console-forward-map.ts --write`.
+ */
+
+import { readFileSync, writeFileSync } from "node:fs";
+
+import { ForwardAnalyzer, diskFiles, pagePatternFor, routePatternFor } from "./console-forward.ts";
+import { consoleKeys } from "./inventory.ts";
+import { CONSOLE_ALIAS_ROOT, consoleEntry } from "./console-reach.ts";
+
+const MANIFEST = new URL("../../fixtures/people/access-manifest.json", import.meta.url);
+export const MAP_PATH = new URL("../../fixtures/people/console-session-forward-map.json", import.meta.url);
+
+export type ForwardMap = Record<string, string[]>;
+
+export function loadManifestEntries(): Record<string, { result: string; code?: string }> {
+	return (JSON.parse(readFileSync(MANIFEST, "utf8")) as { entries: Record<string, { result: string; code?: string }> }).entries;
+}
+
+export function sessionForwardKeys(entries = loadManifestEntries()): string[] {
+	return Object.entries(entries)
+		.filter(([, entry]) => entry.code === "console_session_forward")
+		.map(([key]) => key)
+		.sort();
+}
+
+/** Patterns for the server routes in `keys` (`AS GET /x`); the console's own pages and handlers are patterns too. */
+export function serverRoutePatterns(keys: readonly string[]) {
+	return keys.map(routePatternFor).filter((pattern): pattern is NonNullable<typeof pattern> => pattern !== null);
+}
+
+export interface Computed {
+	/** Entry key to the server routes it forwards to. */
+	routes: ForwardMap;
+	/** Entry key to paths the walk found that no server route, console page or file serves. */
+	other: ForwardMap;
+}
+
+/**
+ * `serverRouteKeys` are the mounted routes: the test passes the running server's own list, so a route that is
+ * mounted but has no manifest row is still found. The generator, which starts no server, passes the manifest's keys,
+ * which the manifest test holds equal to the mounted routes.
+ */
+export function computeMap(serverRouteKeys: readonly string[] = Object.keys(loadManifestEntries())): Computed {
+	const entries = loadManifestEntries();
+	const pages = consoleKeys()
+		.routes.map(pagePatternFor)
+		.filter((pattern): pattern is NonNullable<typeof pattern> => pattern !== null);
+	const analyzer = new ForwardAnalyzer(diskFiles, CONSOLE_ALIAS_ROOT, serverRoutePatterns(serverRouteKeys), pages);
+	const computed: Computed = { other: {}, routes: {} };
+	for (const key of sessionForwardKeys(entries)) {
+		const { file, names } = consoleEntry(key);
+		const found = analyzer.targetsFrom(file, names);
+		computed.routes[key] = found.routes;
+		if (found.other.length > 0) computed.other[key] = found.other;
+	}
+	return computed;
+}
+
+export interface StoredMap {
+	routes: ForwardMap;
+	/** Entry key to path to why the path is not a server call. */
+	reviewed: Record<string, Record<string, string>>;
+}
+
+export function loadMap(): StoredMap {
+	const stored = JSON.parse(readFileSync(MAP_PATH, "utf8")) as Partial<StoredMap>;
+	return { reviewed: stored.reviewed ?? {}, routes: stored.routes ?? {} };
+}
+
+const DOC =
+	"For each console page, route handler or server action the access manifest marks console_session_forward: the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is not in `reviewed` with a reason. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write";
+
+if (process.argv.includes("--write") && process.argv[1]?.endsWith("console-forward-map.ts")) {
+	const computed = computeMap();
+	const previous = loadMap().reviewed;
+	const reviewed: StoredMap["reviewed"] = {};
+	for (const [key, paths] of Object.entries(computed.other))
+		reviewed[key] = Object.fromEntries(paths.map((path) => [path, previous[key]?.[path] ?? ""]));
+	writeFileSync(MAP_PATH, `${JSON.stringify({ _doc: DOC, reviewed, routes: computed.routes }, null, "\t")}\n`);
+}

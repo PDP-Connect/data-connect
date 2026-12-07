@@ -65,7 +65,7 @@ test("verify: a quote missing is never 'fixed'; only a re-judged 'gone' with an 
   assert.equal(gone.kind, "gone")
   assert.equal(applyRecheck(entry, gone, "r2", "h3"), "fixed")
   // A walk's or silent-faults' finding is not re-run by verify.
-  addFindings(ledger, [newFinding({ layer: "job", page: "/sources" })], "h1")
+  addFindings(ledger, [newFinding({ layer: "job", page: "/data-sources" })], "h1")
   assert.equal((await observe(ledger.entries[1]!, async () => ({ facts: "{}", screens: "" }), null)).kind, "inconclusive")
 })
 
@@ -225,15 +225,15 @@ test("silent-faults: a control seen using a dependency on one page says nothing 
     mkdirSync(join(dir, "shots"))
     writeFileSync(join(dir, "shots", "a.txt"), "Steam\nUpdate\n")
     const shot = (scene: string, page: string) => ({ loading: false, page, scene, text: "shots/a.txt", theme: "light", url: "u" })
-    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ shots: [shot("p", "/settings/packages"), shot("p~catalogue-down~x", "/settings/packages"), shot("p", "/sources"), shot("p~catalogue-down~x", "/sources")] }))
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ shots: [shot("p", "/settings/data-source-updates"), shot("p~catalogue-down~x", "/settings/data-source-updates"), shot("p", "/data-sources"), shot("p~catalogue-down~x", "/data-sources")] }))
     writeFileSync(
       join(dir, "trace.jsonl"),
-      `${JSON.stringify({ before: '4 button "Other"\n', calls: [{ dependency: "catalogue", operation: "download-artifact" }], change: "the page changed", command: "act press 4", delivered: '4 button "Update"\n', route: "http://h/settings/packages" })}\n`
+      `${JSON.stringify({ before: '4 button "Other"\n', calls: [{ dependency: "catalogue", operation: "download-artifact" }], change: "the page changed", command: "act press 4", delivered: '4 button "Update"\n', route: "http://h/settings/data-source-updates" })}\n`
     )
     const needs = controlsNeeding([join(dir, "trace.jsonl")])
     const result = silentCheck(join(dir, "manifest.json"), needs)
-    assert.deepEqual(result.faults.map(item => item.page), ["/settings/packages"], "named from the delivered observation, on its own page")
-    assert.deepEqual(result.notExercised.map(item => item.page), ["/sources"])
+    assert.deepEqual(result.faults.map(item => item.page), ["/settings/data-source-updates"], "named from the delivered observation, on its own page")
+    assert.deepEqual(result.notExercised.map(item => item.page), ["/data-sources"])
   } finally {
     rmSync(dir, { force: true, recursive: true })
   }
@@ -275,16 +275,16 @@ test("a judged page must be the page asked for: placeholders match one segment; 
   assert.equal(pathPattern("/connect/status/{conn:a}").test("/connect/status/cin_abc"), true)
   assert.equal(pathPattern("/connect/status/{conn:a}").test("/connect/status/cin_abc/extra"), false)
   assert.equal(pathPattern("/search?q=Portal").test("/search"), true)
-  assert.equal(pathPattern("/sources/add/steam").test("/connect/static-secret/steam"), false, "a redirect is seen as one")
+  assert.equal(pathPattern("/data-sources/add/steam").test("/connect/static-secret/steam"), false, "a redirect is seen as one")
   assert.equal(NOT_THE_PAGE.routes.test("/owner/login"), true)
-  assert.equal(NOT_THE_PAGE.routes.test("/settings/sign-in"), false)
+  assert.equal(NOT_THE_PAGE.routes.test("/settings/password-and-sign-in"), false)
   assert.equal(NOT_THE_PAGE.words.test("page /x\n\n# This page does not exist.\n"), true)
 })
 
 test("silent-faults: a scene page with a placeholder and the seeded page it opened are one page", () => {
-  assert.equal(routeKey("/sources/{conn:a}"), "/sources/[id]")
-  assert.equal(routeKey("http://h/sources/cin_abc123?x=1"), "/sources/[id]")
-  assert.equal(routeKey("/syncs/{run:a}/stream?auto_open=1"), "/syncs/[id]/stream")
+  assert.equal(routeKey("/data-sources/{conn:a}"), "/data-sources/[id]")
+  assert.equal(routeKey("http://h/data-sources/cin_abc123?x=1"), "/data-sources/[id]")
+  assert.equal(routeKey("/sync-history/{run:a}/stream?auto_open=1"), "/sync-history/[id]/stream")
 })
 
 test("deny-request: the waiting request is the target, named by its client id in the facts", () => {

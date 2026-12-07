@@ -41,6 +41,13 @@ export function ProviderSettings({
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
 
+  function onTest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    settings.prepareTest(String(form.get("clientSecret") ?? ""));
+  }
+
+  // A pending proof has its own screen; the setup form stays hidden while it is open.
   if (settings.proof && draft) {
     return (
       <TestSignIn
@@ -53,13 +60,7 @@ export function ProviderSettings({
     );
   }
 
-  function onTest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    settings.prepareTest(String(form.get("clientSecret") ?? ""));
-  }
-
-  const providerLabel = fields.label.trim() || "your provider";
+  const providerLabel = fields.label.trim() || "your sign-in service";
   const returnAddress = loopback(callback) ? null : callback;
   const setup = (
     <>
@@ -85,11 +86,8 @@ export function ProviderSettings({
             type="url"
             value={fields.issuer}
           />
-          <details className="rr-g-prose">
-            <summary>Where to find it</summary>
-            <p>Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-            <p>Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
-          </details>
+          <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
+          <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
         </Field>
         <Field id="provider-client-id" label="Client ID">
           <input

@@ -39,16 +39,6 @@ export const STREAM = "items";
 export const OLD_TEXT = "text that only the OLD database holds";
 export const NEW_TEXT = "text that only the NEW database holds";
 
-/** Polls in-process state; each turn yields to the event loop. */
-export async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (!condition()) {
-    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-    // biome-ignore lint/performance/noAwaitInLoops: bounded poll of in-process state.
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
-
 /** Collects rejections nobody handled: old work must exit cleanly. */
 export function trackUnhandledRejections(): { stop: () => unknown[] } {
   const seen: unknown[] = [];
@@ -393,10 +383,20 @@ export async function withTwoPostgresDatabases<T>(
   const suffix = `${process.pid}_${Date.now().toString(36)}`;
   // withTemporaryPostgresDatabase is typed to return unknown; it returns the callback's value.
   return (await withTemporaryPostgresDatabase(
-    { closeConnections: closePostgresStorage, connectionString, databaseName: `pdpp_lifecycle_old_${suffix}` },
+    {
+      closeConnections: closePostgresStorage,
+      connectionString,
+      databaseName: `pdpp_lifecycle_old_${suffix}`,
+      templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null,
+    },
     async (oldUrl) =>
       await withTemporaryPostgresDatabase(
-        { closeConnections: closePostgresStorage, connectionString, databaseName: `pdpp_lifecycle_new_${suffix}` },
+        {
+          closeConnections: closePostgresStorage,
+          connectionString,
+          databaseName: `pdpp_lifecycle_new_${suffix}`,
+          templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null,
+        },
         async (newUrl) => {
           initDb(":memory:");
           try {

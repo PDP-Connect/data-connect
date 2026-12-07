@@ -138,7 +138,7 @@ function filesRunByInstallerBuild() {
   const workflow = load(readReleaseWorkflow()) as ReleaseWorkflow
   const pending = commandsRunByInstallerBuild(workflow).flatMap(
     ({ dir, text }) =>
-      [...text.matchAll(/\b(?:node|bash)\s+(scripts\/[\w./-]+)/g)].map(match =>
+      [...text.matchAll(/\b(?:node|bash)\s+(?:--test\s+)?(scripts\/[\w./-]+)/g)].map(match =>
         join(dir, match[1])
       )
   )
@@ -454,6 +454,11 @@ describe("release workflow", () => {
     // A command, an import, an npm script, an install hook, a child process
     // and a type-checked file, each reached a different way.
     expect(files).toContain("scripts/ensure-reference-stack.js")
+    expect(files).toContain("scripts/reference-stack-smoke.mjs")
+    expect(files).toContain("scripts/reference-stack-smoke.test.mjs")
+    expect(files).toContain("scripts/console-stack-smoke.mjs")
+    expect(files).toContain("scripts/console-stack-smoke.test.mjs")
+    expect(files).toContain("scripts/resolve-node-binary.mjs")
     expect(files).toContain("scripts/is-main-module.js")
     expect(files).toContain(
       "personal-server/scripts/verify-artifact-relocatable.js"
@@ -463,7 +468,6 @@ describe("release workflow", () => {
     expect(files).toContain("scripts/resolve-connectors.js") // spawned
     expect(files).toContain("scripts/parent-lifeline.mjs") // copied into the stage
     expect(files).toContain("scripts/lockstep-packages.ts") // type-checked
-    expect(files).toContain("vite.mutation-scripts.config.ts") // type-checked
     expect(files.filter(file => !includedByPaths(file, paths))).toEqual([])
 
     // The reverse: a scripts/ entry is a file the build uses, or one of these
@@ -592,6 +596,38 @@ describe("release workflow", () => {
     expect(workflow).toContain("Install PDPP runtime dependencies")
     expect(workflow).toContain("node scripts/ensure-pdpp-runtime.js")
     expect(workflow).toContain("Stage reference-stack roots")
+    const stackSmoke = readWorkflowStep(
+      workflow,
+      "Smoke staged reference and Console stacks"
+    )
+    const stageRoots = readWorkflowStep(workflow, "Stage reference-stack roots")
+    const stackSmokeTests = readWorkflowStep(
+      workflow,
+      "Test staged stack smoke helpers"
+    )
+    expect(workflow.indexOf("Stage reference-stack roots")).toBeLessThan(
+      workflow.indexOf("Smoke staged reference and Console stacks")
+    )
+    expect(stageRoots).toContain("node scripts/ensure-reference-stack.js \\")
+    expect(stageRoots).toContain("node scripts/ensure-console-stack.js --profile release")
+    expect(workflow.indexOf("Smoke staged reference and Console stacks")).toBeLessThan(
+      workflow.indexOf("Verify staged reference implementation")
+    )
+    expect(stackSmoke).toContain(
+      `PDPP_NODE_BINARY="$node_binary" node scripts/reference-stack-smoke.mjs --profile release`
+    )
+    expect(stackSmoke).toContain(
+      `node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"`
+    )
+    expect(stackSmoke).toContain(
+      `node_binary="\${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-\${{ matrix.target }}"`
+    )
+    expect(stackSmoke).toContain(`node_binary="\${node_binary}.exe"`)
+    expect(stackSmokeTests).toContain("node --test scripts/reference-stack-smoke.test.mjs")
+    expect(stackSmokeTests).toContain("node --test scripts/console-stack-smoke.test.mjs")
+    expect(
+      readFileSync(resolve(process.cwd(), "scripts/console-stack-smoke.mjs"), "utf8")
+    ).toContain(`argument === "--node-binary"`)
     expect(workflow).toContain(
       "node scripts/ensure-console-stack.js --profile release"
     )

@@ -9,8 +9,10 @@
  * cookie because it does not hold the password. The owner bearer that
  * `getOwnerToken()` returns goes straight to the RS, which checks only the
  * bearer. So `getOwnerToken()` must establish that the CURRENT request is the
- * owner's before it hands out a cached or in-flight bearer. The process-wide
- * cache holds the owner's bearer; it is not evidence about the request.
+ * owner's before it mints a bearer, and must hold no bearer, cached or in
+ * flight, that outlives its request: a bearer held between requests is not
+ * evidence about the next request's person. One request that fans out to many
+ * reads mints once; the next request mints again.
  *
  * Real console modules, real reference AS/RS; see the harness for what is
  * substituted.
@@ -19,7 +21,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { OWNER_AUTH_COOKIE_NAME, OWNER_BEARER_CACHE_ID_HEADER } from "pdpp-reference-implementation/owner-session-constants";
+import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
 import {
   asRequest,
   installNextRequestMocks,
@@ -37,7 +39,6 @@ type VerifyModule = typeof import("./verify-session.ts");
 let reference: Awaited<ReturnType<typeof startReference>>;
 let fetches: ReturnType<typeof recordFetches>;
 let ownerCookie: string;
-let clearOwnerToken: OwnerTokenModule["clearOwnerToken"];
 let getOwnerToken: OwnerTokenModule["getOwnerToken"];
 let isOwnerSessionGateEnabled: OwnerTokenModule["isOwnerSessionGateEnabled"];
 let loadAppConfigAction: SettingsActions["loadAppConfigAction"];
@@ -48,7 +49,7 @@ test.before(async () => {
   installNextRequestMocks(test, { renderCache: true });
   delete process.env.PDPP_OWNER_PASSWORD;
   reference = await startReference({ ownerAuthPassword: OWNER_PASSWORD });
-  ({ clearOwnerToken, getOwnerToken, isOwnerSessionGateEnabled } = await import("./owner-token.ts"));
+  ({ getOwnerToken, isOwnerSessionGateEnabled } = await import("./owner-token.ts"));
   ({ verifyDashboardSession } = await import("./verify-session.ts"));
   ({ loadAppConfigAction, saveAppConfigAction } = await import("../settings/desktop-settings-actions.ts"));
   ownerCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
@@ -68,9 +69,15 @@ function mintCalls(): string[] {
   return asCalls().filter((url) => url.includes("/oauth/") || url.includes("/device/"));
 }
 
-async function warmCache(): Promise<string> {
-  clearOwnerToken();
-  return asRequest(ownerCookie, () => getOwnerToken());
+function sessionChecks(): number {
+  return asCalls().filter((url) => url.endsWith("/owner/session")).length;
+}
+
+const FAN_OUT = 8;
+
+/** One server request whose render reads the bearer `FAN_OUT` times at once, as a page with many RS reads does. */
+function fanOut(cookie: string | null): Promise<string[]> {
+  return asRequest(cookie, () => Promise.all(Array.from({ length: FAN_OUT }, () => getOwnerToken())));
 }
 
 test("split topology: the console holds no password, so its local gate is off", () => {
@@ -83,8 +90,7 @@ test("split: the DAL checks the AS even when the console has no password", async
   await asRequest(ownerCookie, () => verifyDashboardSession());
 });
 
-test("split: AS session-check failures do not redirect to sign-in or release a cached bearer", async () => {
-  await warmCache();
+test("split: AS session-check failures do not redirect to sign-in or start a mint", async () => {
   const originalFetch = globalThis.fetch;
   const mintsBefore = mintCalls().length;
   try {
@@ -110,35 +116,88 @@ test("split: AS session-check failures do not redirect to sign-in or release a c
   }
 });
 
-test("split: authenticated request, then anonymous request — the cached bearer is not handed out", async () => {
-  const token = await warmCache();
+test("split: authenticated request, then anonymous request — nothing carries over", async () => {
+  const token = await asRequest(ownerCookie, () => getOwnerToken());
   assert.ok(token.length > 0);
 
   const mintsBefore = mintCalls().length;
   await assert.rejects(asRequest(null, () => getOwnerToken()), isLoginRedirect);
   assert.equal(mintCalls().length, mintsBefore, "the anonymous request must not start a mint either");
 
-  // The owner keeps working from the warm cache: no new mint.
+  // The owner's next request signs in fresh: one more mint, nothing served from the earlier request.
   assert.equal(await asRequest(ownerCookie, () => getOwnerToken()), token);
-  assert.equal(mintCalls().length, mintsBefore);
+  assert.equal(mintCalls().length, mintsBefore + 1);
 });
 
 test("split: force=true does not skip admission", async () => {
-  await warmCache();
+  await asRequest(ownerCookie, () => getOwnerToken());
   const mintsBefore = mintCalls().length;
   await assert.rejects(asRequest(null, () => getOwnerToken(true)), isLoginRedirect);
   assert.equal(mintCalls().length, mintsBefore);
 });
 
+test("split: a rejected admission never mints, however many reads the request fans out to", async () => {
+  const unknown = "unknown-session-id";
+  const mintsBefore = mintCalls().length;
+  const checksBefore = sessionChecks();
+  for (const cookie of [null, unknown]) {
+    const settled = await Promise.allSettled(
+      Array.from({ length: FAN_OUT }, () => asRequest(cookie, () => getOwnerToken()))
+    );
+    for (const result of settled) {
+      assert.equal(result.status, "rejected");
+      assert.ok(isLoginRedirect((result as PromiseRejectedResult).reason));
+    }
+  }
+  assert.equal(mintCalls().length, mintsBefore, "no rejected request starts a mint");
+  assert.equal(sessionChecks(), checksBefore + 2 * FAN_OUT, "each request is judged by the AS itself");
+
+  // One rejected request fanning out to many reads asks the AS once and redirects every read.
+  const sameRequest = await asRequest(unknown, () =>
+    Promise.allSettled(Array.from({ length: FAN_OUT }, () => getOwnerToken()))
+  );
+  assert.ok(sameRequest.every((result) => result.status === "rejected" && isLoginRedirect(result.reason)));
+  assert.equal(sessionChecks(), checksBefore + 2 * FAN_OUT + 1);
+  assert.equal(mintCalls().length, mintsBefore);
+});
+
+test("split: one request that fans out to many reads mints once; the next request mints again", async () => {
+  const mints = mintCalls().length;
+  const checks = sessionChecks();
+  const first = await fanOut(ownerCookie);
+  assert.equal(new Set(first).size, 1, "every read in the request carries the same bearer");
+  assert.equal(mintCalls().length, mints + 1, "one mint for the whole render");
+  assert.equal(sessionChecks(), checks + 1, "one admission for the whole render");
+
+  const second = await fanOut(ownerCookie);
+  assert.equal(second.length, FAN_OUT);
+  assert.equal(mintCalls().length, mints + 2, "the next request mints for itself");
+  assert.equal(sessionChecks(), checks + 2);
+});
+
+test("split: two people's requests, overlapping or alternating, never share a bearer", async () => {
+  const otherCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
+  const mints = mintCalls().length;
+
+  const [mine, theirs] = await Promise.all([fanOut(ownerCookie), fanOut(otherCookie)]);
+  assert.equal(new Set(mine).size, 1);
+  assert.equal(new Set(theirs).size, 1);
+  assert.notEqual(mine[0], theirs[0], "each session gets the bearer the AS issued for it");
+  assert.equal(mintCalls().length, mints + 2, "one mint per request, none joined across people");
+
+  for (const [cookie, bearer] of [[ownerCookie, mine[0]], [otherCookie, theirs[0]], [ownerCookie, mine[0]]] as const) {
+    assert.equal(await asRequest(cookie, () => getOwnerToken()), bearer, "a later request gets its own person's bearer");
+  }
+  assert.equal(mintCalls().length, mints + 5, "alternating requests each mint; nothing is served from a held bearer");
+});
+
 test("split: anonymous request, then authenticated request — the owner is not blocked", async () => {
-  clearOwnerToken();
   await assert.rejects(asRequest(null, () => getOwnerToken()), isLoginRedirect);
   const token = await asRequest(ownerCookie, () => getOwnerToken());
   assert.ok(token.length > 0);
 });
 
 test("split: an anonymous request cannot join an authenticated mint that is in flight", async () => {
-  clearOwnerToken();
   const ownerBearerCalls = () => asCalls().filter((url) => url.endsWith("/oauth/owner_bearer")).length;
   const before = ownerBearerCalls();
 
@@ -156,8 +215,7 @@ test("split: an anonymous request cannot join an authenticated mint that is in f
   assert.ok(isLoginRedirect((anonymousResult as PromiseRejectedResult).reason));
 });
 
-test("split: concurrent anonymous and authenticated requests on a cold cache", async () => {
-  clearOwnerToken();
+test("split: concurrent anonymous and authenticated requests", async () => {
   const [anonymousResult, ownerResult] = await Promise.allSettled([
     asRequest(null, () => getOwnerToken()),
     asRequest(ownerCookie, () => getOwnerToken()),
@@ -167,13 +225,13 @@ test("split: concurrent anonymous and authenticated requests on a cold cache", a
   assert.equal(ownerResult.status, "fulfilled");
 });
 
-test("split: an unknown session cookie is refused even with a warm cache", async () => {
-  await warmCache();
+test("split: an unknown session cookie is refused after the owner has been served", async () => {
+  await asRequest(ownerCookie, () => getOwnerToken());
   await assert.rejects(asRequest("unknown-session-id", () => getOwnerToken()), isLoginRedirect);
 });
 
-test("split: after logout the browser has no session, and the warm cache does not stand in for one", async () => {
-  await warmCache();
+test("split: after logout the browser has no session, and an earlier request does not stand in for one", async () => {
+  await asRequest(ownerCookie, () => getOwnerToken());
   const logoutCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
   const logout = await fetch(`${reference.asUrl}/owner/logout`, {
     headers: {
@@ -189,7 +247,7 @@ test("split: after logout the browser has no session, and the warm cache does no
 });
 
 test("split: a session revoked by logout is refused", async () => {
-  await warmCache();
+  await asRequest(ownerCookie, () => getOwnerToken());
   const revocableCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
   const logout = await fetch(`${reference.asUrl}/owner/logout`, {
     headers: {
@@ -204,8 +262,6 @@ test("split: a session revoked by logout is refused", async () => {
 });
 
 test("split: owner read and mutation through the Server Actions reach the real RS only for the owner", async () => {
-  await warmCache();
-
   const initial = await asRequest(ownerCookie, () => loadAppConfigAction());
   assert.equal(typeof initial.startMinimized, "boolean");
 
@@ -234,8 +290,7 @@ test("split: owner read and mutation through the Server Actions reach the real R
   assert.equal(after.startMinimized, !initial.startMinimized);
 });
 
-test("split: a 2xx answer without a usable access_token fails the mint and is not cached", async () => {
-  clearOwnerToken();
+test("split: a 2xx answer without a usable access_token fails the mint and is not reused", async () => {
   const original = globalThis.fetch;
   let mintCalls = 0;
   const isMint = (input: Parameters<typeof fetch>[0]) =>
@@ -255,7 +310,7 @@ test("split: a 2xx answer without a usable access_token fails the mint and is no
       globalThis.fetch = original;
     }
   }
-  assert.equal(mintCalls, 5, "every bad answer was a fresh mint call, none served from cache");
+  assert.equal(mintCalls, 5, "every bad answer was a fresh mint call, none replayed");
   globalThis.fetch = (input, init) => {
     if (isMint(input)) mintCalls += 1;
     return original(input, init);
@@ -268,36 +323,8 @@ test("split: a 2xx answer without a usable access_token fails the mint and is no
   assert.equal(mintCalls, 6, "the next attempt after the bad answers made a fresh mint call");
 });
 
-test("split: a live session renews its cached credential after the advertised lifetime", async (t) => {
-  clearOwnerToken();
-  const originalFetch = globalThis.fetch;
-  let now = Date.now();
-  const clock = t.mock.method(Date, "now", () => now);
-  try {
-    globalThis.fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const response = await originalFetch(input, init);
-      if (url !== `${reference.asUrl}/oauth/owner_bearer` || !response.ok) return response;
-      return Response.json({ ...(await response.json() as object), expires_in: 5 });
-    };
-    const read = () => asRequest(ownerCookie, () => getOwnerToken());
-    const original = await read();
-    const mintsBefore = mintCalls().length;
-    now += 2_000;
-    assert.equal(await read(), original);
-    assert.equal(mintCalls().length, mintsBefore);
-    now += 3_000;
-    assert.equal(await read(), original, "the AS can reuse the credential at its actual expiry");
-    assert.equal(mintCalls().length, mintsBefore + 1, "the console checks with the server again");
-  } finally {
-    globalThis.fetch = originalFetch;
-    clock.mock.restore();
-    clearOwnerToken();
-  }
-});
-
 test("split: revoking a console credential leaves the browser session usable", async () => {
-  const original = await warmCache();
+  const original = await asRequest(ownerCookie, () => getOwnerToken());
   const otherCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
   const other = await asRequest(otherCookie, () => getOwnerToken());
   assert.notEqual(original, other);
@@ -311,20 +338,19 @@ test("split: revoking a console credential leaves the browser session usable", a
   const fresh = await asRequest(ownerCookie, () => getOwnerToken());
   assert.notEqual(fresh, original);
   assert.equal(await asRequest(otherCookie, () => getOwnerToken()), other);
-  assert.equal(mintCalls().length, mintCount + 1);
+  assert.equal(mintCalls().length, mintCount + 2, "each request mints; the revoked credential is not served again");
 });
 
 
 for (const failRefresh of [false, true]) {
   test(`split: a ${failRefresh ? "failed" : "successful"} forced refresh is followed by the replacement bearer`, async () => {
-    clearOwnerToken();
     const cookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
     const original = await asRequest(cookie, () => getOwnerToken());
     const otherCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
     const otherBearer = await asRequest(otherCookie, () => getOwnerToken());
     const admissionsBefore = asCalls().filter((url) => url.endsWith("/owner/session")).length;
     await asRequest(cookie, async () => {
-      assert.ok((await getOwnerToken()) === original, "the render starts with the warm bearer");
+      assert.ok((await getOwnerToken()) === original, "the render starts with the bearer its session minted");
       const publicId = `tok_${createHash("sha256").update(original).digest("base64url")}`;
       const revoked = await fetch(`${reference.asUrl}/owner/bearers/${publicId}/revoke`, {
         headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${OWNER_AUTH_COOKIE_NAME}=${cookie}` },
@@ -355,23 +381,3 @@ for (const failRefresh of [false, true]) {
     });
   });
 }
-
-test("split: an older authorization server still admits and renews the console credential", async () => {
-  const original = await warmCache();
-  const originalFetch = globalThis.fetch;
-  const mintsBefore = mintCalls().length;
-  try {
-    globalThis.fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const response = await originalFetch(input, init);
-      if (url !== `${reference.asUrl}/owner/session` || response.status !== 204) return response;
-      const headers = new Headers(response.headers);
-      headers.delete(OWNER_BEARER_CACHE_ID_HEADER);
-      return new Response(null, { headers, status: response.status });
-    };
-    assert.equal(await asRequest(ownerCookie, () => getOwnerToken()), original);
-    assert.equal(mintCalls().length, mintsBefore + 1);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});

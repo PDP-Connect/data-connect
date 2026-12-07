@@ -3671,7 +3671,7 @@ export async function renderHostedMcpSourceSelection(
   ).join("")}.</noscript>`;
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note><a href="#hosted-mcp-sources" data-hosted-mcp-jump>${approvalPickerNeedsSource}</a>${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3792,6 +3792,11 @@ export async function renderHostedMcpSourceSelection(
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
+}
+[data-hosted-mcp-picker-selection-note] a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
@@ -4062,6 +4067,28 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   let currentSelection = { count: 0, hasSelection: false };
 
+  // With nothing ticked the note is the way to the list: the list can sit below the fold. The click
+  // is cancelled only once there is a list to go to; without one the link keeps its ordinary jump.
+  // Focus goes to the first source the person can tick, or to the list heading when there is none.
+  const jumpToSources = (event) => {
+    const list = document.getElementById("hosted-mcp-sources");
+    if (!list) return;
+    event.preventDefault();
+    list.scrollIntoView?.({ block: "start" });
+    // Not a choice inside a disabled fieldset (:disabled), nor one that is hidden or collapsed.
+    const choice = sourceBoxes().find((box) => box.matches(":not(:disabled)") && (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")));
+    (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
+  };
+  const showNeedsSource = () => {
+    if (!summary) return;
+    const link = document.createElement("a");
+    link.href = "#hosted-mcp-sources";
+    link.setAttribute("data-hosted-mcp-jump", "");
+    link.textContent = needsSource;
+    link.addEventListener("click", jumpToSources);
+    summary.replaceChildren(link);
+  };
+
   const durationSentenceFor = (chosen) => {
     const length = chosen?.dataset.length || "";
     if (!length) return "";
@@ -4084,9 +4111,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      summary.textContent = currentSelection.hasSelection && sentence
-        ? currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase())
-        : needsSource;
+      if (currentSelection.hasSelection && sentence) {
+        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
+      } else {
+        showNeedsSource();
+      }
     }
   };
 
@@ -4364,8 +4393,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               ${validationBanner}
               ${duration}
               ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
-              <section class="hosted-ui-picker-sources" aria-label="Data sources">
-                <h2 class="pdpp-title">Choose data sources</h2>
+              <section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
+                <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
                 <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}
               </section>

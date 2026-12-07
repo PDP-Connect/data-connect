@@ -14,7 +14,7 @@ Object.assign(globalThis, { React })
 // the admin sees. The real pages render with the data loaders and the heavy
 // widgets replaced; the pins are which rows and sentences each person gets.
 let admin = true
-let several = true
+const several = true
 mock.module("server-only", { namedExports: {} })
 mock.module("next/navigation", {
   namedExports: {
@@ -84,7 +84,7 @@ test("a member's Settings has no Data source updates row and a For developers li
 })
 
 test("the For developers page gives a member their own tokens, webhooks and devices, and no server-wide rows", async () => {
-  const { default: Page } = await import("./developers/page.tsx")
+  const { default: Page } = await import("./for-developers/page.tsx")
   const member = await as(false, async () => renderToStaticMarkup(await Page()))
   assert.doesNotMatch(member, /Server checks/)
   assert.doesNotMatch(member, /Sign-in apps for data sources/)
@@ -105,7 +105,7 @@ test("Technical details for Settings shows a member no remote-access settings", 
 })
 
 test("the data source updates page is not there for a member", async () => {
-  const { default: Page } = await import("./packages/page.tsx")
+  const { default: Page } = await import("./data-source-updates/page.tsx")
   await assert.rejects(as(false, () => Page()), /NEXT_NOT_FOUND/)
 })
 

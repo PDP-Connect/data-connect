@@ -24,10 +24,11 @@ export interface NavGroup {
  * Pages for someone who runs the server (Tokens, Collectors, Webhooks, Server checks, sign-in apps)
  * are not in the menu: Settings > For developers lists them. They belong to the Settings section.
  */
-export const DEVELOPER_PAGE_PREFIXES = ["/deployment", "/device-exporters", "/event-subscriptions"] as const;
+export const DEVELOPER_PAGE_PREFIXES = ["/server-checks", "/device-exporters", "/webhooks"] as const;
 
 export function isDeveloperPagePath(path: string): boolean {
-  return DEVELOPER_PAGE_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  // Already-issued links may still be visible briefly before their redirect settles.
+  return [...DEVELOPER_PAGE_PREFIXES, "/deployment", "/event-subscriptions"].some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 /**
@@ -41,11 +42,11 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Home", href: "/", icon: "home" },
       {
         label: "Data sources",
-        href: "/sources",
+        href: "/data-sources",
         icon: "database",
         section: "data-sources",
         children: [
-          { label: "Sync history", href: "/syncs" },
+          { label: "Sync history", href: "/sync-history" },
           { label: "Schedules", href: "/schedules" },
         ],
       },
@@ -56,7 +57,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: "apps",
         section: "apps",
         children: [
-          { label: "Connect an app", href: "/connect" },
+          { label: "Connect an app", href: "/connect-an-app" },
           { label: "Activity", href: "/activity" },
         ],
       },
@@ -88,10 +89,10 @@ export const SEARCH_DESTINATION = { href: "/search", label: "Search" };
  * the pages it lists. Trails and the command palette find them here.
  */
 export const DEVELOPER_DESTINATIONS: NavItem[] = [
-  { label: "For developers", href: "/settings/developers" },
-  { label: "Server checks", href: "/deployment" },
+  { label: "For developers", href: "/settings/for-developers" },
+  { label: "Server checks", href: "/server-checks" },
   { label: "Collectors on your devices", href: "/device-exporters" },
-  { label: "Webhooks", href: "/event-subscriptions" },
+  { label: "Webhooks", href: "/webhooks" },
 ];
 
 export const NAV_DESTINATIONS = [...NAV_ITEMS, ...DEVELOPER_DESTINATIONS, SEARCH_DESTINATION];

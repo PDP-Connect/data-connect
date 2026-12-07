@@ -169,3 +169,25 @@ export interface ConsentDecision {
    */
   readonly streamRanges: Readonly<Record<string, { since?: string; until?: string }>>;
 }
+
+export function plainCopy(value: string): string {
+  return value
+    .replace(/\bMCP client\b/giu, "app")
+    .replace(/\bclients?\b/giu, "app")
+    .replace(/\bscopes?\b/giu, "what it can read")
+    .replace(/\bgrants?\b/giu, "access")
+    .replace(/\bstreams?\b/giu, (word) => (word.toLowerCase() === "stream" ? "kind of data" : "kinds of data"))
+    .replace(/\btokens?\b/giu, "access details")
+    .replace(/\bOAuth\b/giu, "sign-in")
+    .replace(/\bPKCE\b/giu, "secure sign-in check")
+    .replace(/\bchallenge\b/giu, "request")
+    .replace(/\b([A-Za-z]+)_([A-Za-z]+)\b/gu, "$1 $2");
+}
+
+/**
+ * `plainCopy` for a sentence that names the app. The app chose its own name, and
+ * a name such as "Walk test client" must not be rewritten to "Walk test app".
+ */
+export function plainCopyKeepingName(value: string, name: string): string {
+  return name ? value.split(name).map(plainCopy).join(name) : plainCopy(value);
+}

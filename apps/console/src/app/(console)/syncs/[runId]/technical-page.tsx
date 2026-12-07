@@ -15,7 +15,7 @@ import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
 import { enumLabel } from "../../lib/enum-labels.ts";
 import { gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, runFailureRetryability } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -97,11 +97,11 @@ function runReceiptsHref(runId: string, timelineCursor: string | null, receiptsC
   if (timelineCursor) {
     query.set("cursor", timelineCursor);
   }
-  return `/syncs/${encodeURIComponent(runId)}/technical?${query.toString()}`;
+  return `/sync-history/${encodeURIComponent(runId)}/technical?${query.toString()}`;
 }
 
 function runTimelineHref(runId: string, cursor: string): string {
-  return `/syncs/${encodeURIComponent(runId)}/technical?${new URLSearchParams({ cursor }).toString()}`;
+  return `/sync-history/${encodeURIComponent(runId)}/technical?${new URLSearchParams({ cursor }).toString()}`;
 }
 
 export default async function RunDetailPage({
@@ -126,7 +126,7 @@ export default async function RunDetailPage({
     [envelope, runStatus] = sample ? technicalPractice(runId) : await Promise.all([getRunTimeline(runId, { cursor }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
-      const path = `/syncs/${encodeURIComponent(runId)}/technical`;
+      const path = `/sync-history/${encodeURIComponent(runId)}/technical`;
       const retryHref = receiptsCursor ? runReceiptsHref(runId, cursor, receiptsCursor) : cursor ? runTimelineHref(runId, cursor) : path;
       return (
         <RecordroomShellWithPalette>
@@ -139,7 +139,7 @@ export default async function RunDetailPage({
               <a className={buttonClass({ tone: "outlined" })} href={retryHref}>
                 Try again
               </a>
-              <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
+              <Link className="text-primary underline-offset-2 hover:underline" href="/server-checks">
                 Server settings
               </Link>
             </div>
@@ -156,7 +156,7 @@ export default async function RunDetailPage({
 
   const { events } = envelope;
   const connectionId = resolveRunConnectionId(runStatus, events);
-  const sourceHref = connectionId ? `/sources/${encodeURIComponent(connectionId)}` : null;
+  const sourceHref = connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : null;
   const connectorId = events.find((e) => e.actor_type === "runtime")?.actor_id ?? null;
   const connectorManifests = sample ? [] : await listConnectorManifests();
   const connectorManifest = connectorId ? findManifestForConnectorId(connectorManifests, connectorId) : null;
@@ -251,14 +251,14 @@ export default async function RunDetailPage({
   const pivotLinks = getRunPivotLinks(events);
 
   const page = (
-      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/syncs", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
             <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
           </>
         }>
       <CurrentAssistanceSection
         serviceName={connectorName}
-        returnHref={query.return_to === "status" && runStatus?.connector_instance_id ? `/connect/status/${encodeURIComponent(runStatus.connector_instance_id)}?run_id=${encodeURIComponent(runId)}` : `/syncs/${encodeURIComponent(runId)}/stream`}
+        returnHref={query.return_to === "status" && runStatus?.connector_instance_id ? `/connect/status/${encodeURIComponent(runStatus.connector_instance_id)}?run_id=${encodeURIComponent(runId)}` : `/sync-history/${encodeURIComponent(runId)}/stream`}
         active={active}
         credentialSetup={credentialSetup}
         currentAssistance={currentAssistance}
@@ -381,7 +381,7 @@ function CurrentAssistanceSection({
       {requiresBrowserSurfaceAssistance(currentAssistance) ? (
         <Link
           className={buttonClass({ tone: "outlined" })}
-          href={`/syncs/${encodeURIComponent(runId)}/stream`}
+          href={`/sync-history/${encodeURIComponent(runId)}/stream`}
         >
           Open the browser
         </Link>
@@ -1159,14 +1159,14 @@ function summarizeInteractions(events: SpineEvent[]): [string, string][] {
 }
 
 /** A stop reason as a person reads it: the sync-failure table's sentence, then the code, labelled. */
-function reasonWithCode(reason: unknown, sourceName: string): ReactNode {
+function reasonWithCode(reason: unknown, sourceName: string, connectorError?: unknown): ReactNode {
   const code = typeof reason === "string" && reason.length > 0 ? reason : null;
   if (!code) {
     return "—";
   }
   return (
     <>
-      {resolveSyncCause({ reason: code }, sourceName).sentence} Code: <code>{code}</code>
+      {resolveSyncCause({ reason: code, connector_error: connectorError }, sourceName).sentence} Code: <code>{code}</code>
     </>
   );
 }
@@ -1181,7 +1181,7 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
     }
     if (runStatus?.failure) {
       return [
-        ["reason", reasonWithCode(runStatus.failure.reason ?? runStatus.terminal_reason, sourceName)],
+        ["reason", reasonWithCode(runStatus.failure.reason ?? runStatus.terminal_reason, sourceName, { message: runStatus.failure.connector_error_message })],
         ["origin", runStatus.failure.origin ?? "—"],
         ...(runStatus.failure.message ? [["message", runStatus.failure.message] as [string, ReactNode]] : []),
         ...(runStatus.failure.connector_error_message
@@ -1198,8 +1198,8 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
   const connectorMessage =
     typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
-    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName)],
-    ["retryable", enumLabel(failure.data.connector_error_retryable) ?? "—"],
+    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, { code: failure.data.connector_error_code, message: connectorMessage })],
+    ["retryable", enumLabel(runFailureRetryability(failure.data.known_gaps)) ?? "—"],
     ...(failureOrigin ? [["origin", failureOrigin] as [string, ReactNode]] : []),
     ...(failureMessage ? [["message", failureMessage] as [string, ReactNode]] : []),
     ...(connectorMessage ? [["connector", connectorMessage] as [string, ReactNode]] : []),

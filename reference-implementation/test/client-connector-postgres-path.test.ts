@@ -59,6 +59,7 @@ import {
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -143,6 +144,7 @@ if (POSTGRES_URL) {
 
     const redirectUris = ["https://app.example/callback", "https://app.example/cb2"];
     const documentId = await createCimdDocument({
+      scope: scopeFor("owner_local"),
       clientName: "PG Path CIMD App",
       logoUri: "https://app.example/logo.png",
       redirectUris,
@@ -150,7 +152,7 @@ if (POSTGRES_URL) {
     assert.ok(documentId, "createCimdDocument returns a document_id (cimd insert ran)");
 
     // getById via the Postgres `redirect_uris::text` SELECT + JSON round-trip.
-    const doc = await getCimdDocument(documentId);
+    const doc = await getCimdDocument(documentId, scopeFor("owner_local"));
     assert.ok(doc, "getCimdDocument returns the stored document");
     assert.equal(doc.document_id, documentId, "document_id round-trips");
     assert.equal(doc.client_name, "PG Path CIMD App", "client_name round-trips");
@@ -162,7 +164,7 @@ if (POSTGRES_URL) {
     );
 
     // listAll via the Postgres SELECT ... ORDER BY created_at DESC.
-    const listed = await listCimdDocuments();
+    const listed = await listCimdDocuments(scopeFor("owner_local"));
     assert.ok(Array.isArray(listed), "listCimdDocuments returns an array");
     const found = listed.find((d) => d.document_id === documentId);
     assert.ok(found, "listed cimd documents include the created document");
@@ -170,8 +172,8 @@ if (POSTGRES_URL) {
 
     // deleteCimdDocument (no clientId) deletes via the Postgres DELETE and the
     // subsequent getById returns null.
-    await deleteCimdDocument(documentId);
-    const afterDelete = await getCimdDocument(documentId);
+    await deleteCimdDocument(documentId, { scope: scopeFor("owner_local") });
+    const afterDelete = await getCimdDocument(documentId, scopeFor("owner_local"));
     assert.equal(afterDelete, null, "deleted cimd document is no longer readable");
   });
 

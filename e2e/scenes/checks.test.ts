@@ -25,7 +25,7 @@ before(async () => {
 after(() => browser.close())
 
 const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><svg width="20" height="20"></svg>DataConnect</a></header>
-<nav aria-label="Breadcrumb"><ol><li><a href="/sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
+<nav aria-label="Breadcrumb"><ol><li><a href="/data-sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
 <main class="rr-content" style="padding:0 16px"><div class="rr-g-page" data-page-kind="thing"><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></div></main>`
 
 async function rules(body: string, phone = true, width = 390, path = "/") {
@@ -387,7 +387,7 @@ test("history scenes use the viewer's date when UTC is already tomorrow", () => 
     sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
   }
   try {
-    assert.equal(fillPath("/syncs/day?day={date}", seeded), "/syncs/day?day=2026-11-30")
+    assert.equal(fillPath("/sync-history/day?day={date}", seeded), "/sync-history/day?day=2026-11-30")
   } finally {
     if (tz === undefined) delete process.env.TZ
     else process.env.TZ = tz
@@ -499,13 +499,13 @@ test("an expected console message is dropped only when its page text is there", 
 
 
 test("a parent-only trail is allowed and an explicit wrong current crumb is caught", async () => {
-  const trail = (current: string) => `<nav aria-label="Breadcrumb"><a href="/sources">Data sources</a><a href="/sources/example">Inbox</a>${current}</nav><h1>One record</h1>`
+  const trail = (current: string) => `<nav aria-label="Breadcrumb"><a href="/data-sources">Data sources</a><a href="/data-sources/example">Inbox</a>${current}</nav><h1>One record</h1>`
   assert.equal((await rules(trail(""))).has("trail-title"), false)
   assert.equal((await rules(trail('<span aria-current="page">Different record</span>'))).has("trail-title"), true)
 })
 
 test("a wrong unmarked final crumb is caught and a parent link remains exempt", async () => {
-  const trail = (last: string) => `<nav aria-label="Breadcrumb"><ol><li><a href="/sources">Data sources</a></li><li><a href="/sources/example">Inbox</a></li>${last}</ol></nav><h1>One record</h1>`
+  const trail = (last: string) => `<nav aria-label="Breadcrumb"><ol><li><a href="/data-sources">Data sources</a></li><li><a href="/data-sources/example">Inbox</a></li>${last}</ol></nav><h1>One record</h1>`
   assert.equal((await rules(trail("<li>Different record</li>"))).has("trail-title"), true)
   assert.equal((await rules(trail("<li><span>One record</span></li>"))).has("trail-title"), false)
   assert.equal((await rules(trail('<li hidden>Hidden record</li>'))).has("trail-title"), false)
@@ -532,11 +532,13 @@ test("only a desktop disclosure with its summary hidden and content visible is e
 })
 
 test("a clipped record preview needs a record link or a visible same-page full body", async () => {
-  const path = "/sources/inbox/messages/one"
+  const path = "/data-sources/inbox/messages/one"
   const clip = "display:block;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
   const name = "A long record title"
   const preview = (href: string) => `<a class="rr-g-row" href="${href}"><span class="rr-g-record-name" style="${clip}">${name}</span></a>`
   assert.equal((await rules(preview(path))).has("cut-off"), false)
+  assert.equal((await rules(preview("/data-sources/inbox"))).has("cut-off"), true)
+  assert.equal((await rules(preview("/sources/inbox/messages/one"))).has("cut-off"), false)
   assert.equal((await rules(preview("/sources/inbox"))).has("cut-off"), true)
   const record = (body: string) => `<main><h1 class="rr-g-page__title" style="${clip}">${name}</h1><p class="rr-g-record-text">${body}</p></main>`
   assert.equal((await rules(record(`${name} and the rest of the body`), true, 390, path)).has("cut-off"), false)

@@ -11,7 +11,7 @@ import {HistoryFilters,filterHref} from "./history-filters.tsx";
 (globalThis as typeof globalThis & {React:typeof React;IS_REACT_ACT_ENVIRONMENT:boolean}).React=React;
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 test("append keeps earlier rows, adds the next page once, and states where history ends",async()=>{
-  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/syncs"});
+  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/sync-history"});
   const previous={document:globalThis.document,window:globalThis.window,HTMLElement:globalThis.HTMLElement,Element:globalThis.Element};
   Object.assign(globalThis,{document:dom.window.document,window:dom.window,HTMLElement:dom.window.HTMLElement,Element:dom.window.Element});
   const root=createRoot(document.getElementById("root") as HTMLElement);let calls=0;
@@ -49,16 +49,16 @@ test("append keeps earlier rows, adds the next page once, and states where histo
   }finally{await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close()}
 });
 test("filters apply once on change and preserve native GET without scripts",async()=>{
-  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/syncs"});
+  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/sync-history"});
   const previous={document:globalThis.document,window:globalThis.window};
   Object.assign(globalThis,{document:dom.window.document,window:dom.window});const root=createRoot(document.getElementById("root") as HTMLElement);
   try{
-    await act(async()=>root.render(<HistoryFilters path="/syncs"><select name="connection_id" aria-label="Source"><option value="">All</option><option value="mail">Mail</option></select></HistoryFilters>));
+    await act(async()=>root.render(<HistoryFilters path="/sync-history"><select name="connection_id" aria-label="Source"><option value="">All</option><option value="mail">Mail</option></select></HistoryFilters>));
     let submitted=0;const form=document.querySelector("form") as HTMLFormElement;form.requestSubmit=()=>{submitted++};
     const select=document.querySelector("select") as HTMLSelectElement;select.value="mail";
     await act(async()=>{select.dispatchEvent(new dom.window.Event("change",{bubbles:true}))});
-    assert.equal(submitted,1);assert.equal(form.getAttribute("action"),"/syncs");
-    assert.equal(filterHref("/syncs",new dom.window.FormData(form).entries()),"/syncs?connection_id=mail");
+    assert.equal(submitted,1);assert.equal(form.getAttribute("action"),"/sync-history");
+    assert.equal(filterHref("/sync-history",new dom.window.FormData(form).entries()),"/sync-history?connection_id=mail");
     assert.equal(historyStartLabel("2026-08-13"),"History starts 13 Aug 2026.");
   }finally{await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close()}
 });

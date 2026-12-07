@@ -22,7 +22,7 @@ function errorMessage(err: unknown): string {
 }
 
 function confirmationHref(routeId: string, message?: string, error?: string): string {
-  const base = `/sources/${encodeURIComponent(routeId)}`;
+  const base = `/data-sources/${encodeURIComponent(routeId)}`;
   const params = new URLSearchParams();
   if (message) {
     params.set("message", message);
@@ -71,7 +71,7 @@ export async function confirmCoverageHorizonAction(formData: FormData): Promise<
     error = errorMessage(err);
   }
 
-  revalidatePath(`/sources/${encodeURIComponent(connectionId)}`);
+  revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
   redirect(confirmationHref(connectionId, message, error));
 }
 
@@ -112,6 +112,6 @@ export async function acknowledgeConnectionLossAction(formData: FormData): Promi
     error = errorMessage(err);
   }
 
-  revalidatePath(`/sources/${encodeURIComponent(connectionId)}`);
+  revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
   redirect(confirmationHref(connectionId, message, error));
 }

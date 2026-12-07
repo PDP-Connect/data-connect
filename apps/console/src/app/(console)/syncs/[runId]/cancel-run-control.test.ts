@@ -146,7 +146,7 @@ const ACTION_UNION_RE =
   /\{ ok: true; status: CancelRunOutcome \}\s*\|\s*\{\s*ok: false;\s*kind: "already_terminal" \| "no_active_run" \| "unreachable" \| "error";\s*message: string;\s*\}/;
 const ACTION_REQUIRES_ACCESS_RE = /await requireDashboardAccess\(/;
 const ACTION_CALLS_CANCEL_RE = /await cancelRun\(trimmed\)/;
-const ACTION_REVALIDATES_RE = /revalidatePath\(`\/syncs\/\$\{trimmed\}`\)/;
+const ACTION_REVALIDATES_RE = /revalidatePath\(`\/sync-history\/\$\{trimmed\}`\)/;
 const ACTION_HANDLES_UNREACHABLE_RE =
   /if \(err instanceof ReferenceServerUnreachableError\) \{\s*return \{ ok: false, kind: "unreachable"/;
 

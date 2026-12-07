@@ -14,7 +14,7 @@ function asString(value: FormDataEntryValue | null): string {
 }
 
 function returnPath(value: string): string {
-  if (value === "/connect") return value;
+  if (value === "/connect-an-app") return value;
   return /^\/apps\/[^/?#]+$/.test(value) ? value : "/apps";
 }
 
@@ -83,6 +83,6 @@ export async function revokeGrantAccessAction(formData: FormData) {
   }
 
   revalidatePath("/apps");
-  revalidatePath("/connect");
+  revalidatePath("/connect-an-app");
   redirect(`${path}${path.includes("?") ? "&" : "?"}access_removed=yes`);
 }

@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
+
 /**
  * Who can see what on a shared server. The promise and its exception sit together in the open text;
  * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
@@ -14,15 +16,15 @@
  */
 export type KitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data";
 
-export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: string; kit?: KitScope }) {
+export function HouseholdPrivacy({ admin, kit = "saved-sign-ins", children }: { admin?: string; kit?: KitScope; children?: ReactNode }) {
   return (
     <section className="rr-g-prose">
       <h2>Who can see your data</h2>
       {admin ? (
         <>
           <p>
-            {admin} can’t see your data, your apps or your activity in DataConnect. {admin} runs this server, so they may
-            be able to get at what it stores.
+            {admin} can’t see your data, your apps or your activity in DataConnect. {admin} runs this server.
+            {" "}Whoever controls the server could get at what it stores.
           </p>
           <p>{admin} can see your name, how you sign in and how much space you use, and can pause or remove you.</p>
         </>
@@ -38,10 +40,10 @@ export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: st
           </p>
         </>
       )}
-      <details className="rr-g-stack">
+      {children ?? <details className="rr-g-stack">
         <summary>What that means</summary>
         <div className="rr-g-stack">
-          <p>Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here.</p>
+          <p>{admin ? "The sign-in service you use to get in could also get at what is stored here." : "Someone who controls the server, or the sign-in service you use to get in, could get at what is stored here."}</p>
           {admin ? (
             <>
               <p>DataConnect gives {admin} no page for reading your data.</p>
@@ -63,7 +65,7 @@ export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: st
             </p>
           )}
         </div>
-      </details>
+      </details>}
     </section>
   );
 }

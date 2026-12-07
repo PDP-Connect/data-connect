@@ -34,7 +34,7 @@ const components = (async () => {
   dom.window.confirm = () => confirmResult;
   mock.module("next/navigation", {
     namedExports: {
-      usePathname: () => "/sources",
+      usePathname: () => "/data-sources",
       redirect: () => {},
       useRouter: () => ({ refresh: () => refreshCalls++ }),
     },
@@ -205,7 +205,7 @@ test("Update all retains success and retries only the failed service", async () 
     assert.deepEqual(attempts, ["github", "mail"]);
     assert.match(github?.textContent ?? "", /2\.1\.0.*Updated GitHub\./);
     assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn't update Mail\./);
-    assert.ok(mailRow.querySelector('a[href="/deployment"]'));
+    assert.ok(mailRow.querySelector('a[href="/server-checks"]'));
     assert.doesNotMatch(mailRow.textContent ?? "", /raw details/);
 
     failMail = false;
@@ -240,7 +240,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
       assert.deepEqual(attempts, [refused.connectorId]);
       assert.match(refusedRow.textContent ?? "", words);
       assert.doesNotMatch(refusedRow.textContent ?? "", notWords);
-      assert.ok(refusedRow.querySelector('a[href="/deployment"]'));
+      assert.ok(refusedRow.querySelector('a[href="/server-checks"]'));
       assert.equal([...refusedRow.querySelectorAll("button")].some((item) => /Retry update|^Update$/.test(item.textContent?.trim() ?? "")), false);
       assert.doesNotMatch(refusedRow.textContent ?? "", /raw details|couldn't determine/);
     });
@@ -257,7 +257,7 @@ test("an update refused for an unrecognised reason claims nothing changed and ke
     assert.ok(gmail);
     assert.match(gmail.textContent ?? "", /Couldn't update Gmail\. DataConnect couldn't determine what went wrong\./);
     assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details/);
-    assert.ok(gmail.querySelector('a[href="/deployment"]'));
+    assert.ok(gmail.querySelector('a[href="/server-checks"]'));
     assert.ok(button(gmail, "Retry update"));
   });
 });

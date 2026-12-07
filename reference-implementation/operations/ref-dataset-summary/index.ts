@@ -33,8 +33,9 @@
  * What the operation owns:
  *   - envelope shape (every field name and the `object` discriminator);
  *   - `total_retained_bytes` = `record_json_bytes + record_changes_json_bytes
- *     + blob_bytes`, three concepts kept separately labeled so callers can
- *     disambiguate;
+ *     + blob_bytes + record_rejection_payload_bytes`, four concepts kept
+ *     separately labeled so callers can disambiguate. The size and top routes
+ *     use the same four, so the three routes agree;
  *   - `top_connectors` slot: sort candidates by `record_count` descending
  *     with a tiebreak on `connector_id` ascending, take at most three, wrap
  *     each as `{object: 'dataset_connector_summary', connector_id,
@@ -78,6 +79,8 @@ export interface RefDatasetSummaryRetainedBytes {
    * `_ref/dataset/summary` contract change relabels or namespaces it.
    */
   record_json_bytes: number;
+  /** Sum of the payloads the install kept for rows it rejected (`0` when none). */
+  record_rejection_payload_bytes: number;
 }
 
 export interface RefDatasetSummaryTimeBounds {
@@ -151,6 +154,7 @@ export interface RefDatasetSummaryEnvelope {
   record_changes_json_bytes: number;
   record_count: number;
   record_json_bytes: number;
+  record_rejection_payload_bytes: number;
   stream_count: number;
   top_connectors: RefDatasetSummaryConnectorEntry[];
   total_retained_bytes: number;
@@ -261,7 +265,11 @@ function envelopeFromParts({
   candidates: RefDatasetSummaryConnectorCandidate[];
   metadata: RefDatasetSummaryProjectionMetadata;
 }): RefDatasetSummaryEnvelope {
-  const totalRetainedBytes = bytes.record_json_bytes + bytes.record_changes_json_bytes + bytes.blob_bytes;
+  const totalRetainedBytes =
+    bytes.record_json_bytes +
+    bytes.record_changes_json_bytes +
+    bytes.blob_bytes +
+    bytes.record_rejection_payload_bytes;
 
   return {
     blob_bytes: bytes.blob_bytes,
@@ -275,6 +283,7 @@ function envelopeFromParts({
     record_changes_json_bytes: bytes.record_changes_json_bytes,
     record_count: counts.record_count,
     record_json_bytes: bytes.record_json_bytes,
+    record_rejection_payload_bytes: bytes.record_rejection_payload_bytes,
     stream_count: counts.stream_count,
     top_connectors: sortAndLimitTopConnectors(candidates),
     total_retained_bytes: totalRetainedBytes,

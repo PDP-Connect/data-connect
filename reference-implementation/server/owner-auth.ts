@@ -87,6 +87,7 @@ import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifie
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import {
   createPeopleStore,
+  isLiveAdmin,
   foundAtPasswordSignIn,
   type PeopleStore,
   type PersonRecord,
@@ -1827,7 +1828,7 @@ export function createOwnerAuthPlaceholder({
       res.setHeader("Content-Type", "application/json").status(200).json({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
-        is_admin: person?.isAdmin === true,
+        is_admin: isLiveAdmin(person),
         // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
         sign_in_name: person?.signInName ?? null,
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
@@ -2038,7 +2039,7 @@ export function createOwnerAuthPlaceholder({
       res
         .setHeader("Content-Type", "application/json")
         .status(200)
-        .json({ object: "owner_sessions", sessions, bearers, isAdmin: person?.isAdmin === true });
+        .json({ object: "owner_sessions", sessions, bearers, isAdmin: isLiveAdmin(person) });
     });
 
     app.post("/owner/sessions/revoke-others", async (req, res) => {

@@ -14,7 +14,7 @@ test("keyboard focus identifies only the active row target", async () => {
   try {
     for (const width of [390, 1440]) {
       const html = renderToStaticMarkup(React.createElement(Row, {
-        href: "/sources/account-1", name: "Work archive", second: "Updated recently",
+        href: "/data-sources/account-1", name: "Work archive", second: "Updated recently",
         action: React.createElement(Button, { tone: "outlined" }, "Remove"),
       }));
       const page = await openShippedPage(browser, html, { width });

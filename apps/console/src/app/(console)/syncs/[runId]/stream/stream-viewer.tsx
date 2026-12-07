@@ -3525,9 +3525,9 @@ function StreamStage({
       onPointerDownCapture={handleRemotePageTap}
     >
       {wayBackHref ? (
-        <div className="rr-g-text-body flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
-          <Link className="font-medium underline-offset-4 hover:underline" href={wayBackHref}>← DataConnect</Link>
-          <span className="text-muted-foreground">· signing in to {connectorName}</span>
+        <div className="rr-g-text-body flex shrink-0 items-center gap-1 bg-background pr-3 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
+          <Link aria-label="Back to DataConnect" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center font-medium" href={wayBackHref}>←</Link>
+          <span className="min-w-0 truncate font-medium">Signing in to {connectorName}</span>
         </div>
       ) : null}
       {nekoSession && (
@@ -6301,7 +6301,7 @@ function PopupToast({ message }: { message: string }) {
  * satisfied. Quiet and declarative; never promises browser-controlled tab
  * closing because browsers block scripted tab closing for normal navigations.
  */
-export function ResolvedSurface({ connector, statusHref = "/sources", preview = false }: { connector: ConnectorContext | null; runId: string; statusHref?: string; preview?: boolean }) {
+export function ResolvedSurface({ connector, statusHref = "/data-sources", preview = false }: { connector: ConnectorContext | null; runId: string; statusHref?: string; preview?: boolean }) {
   const router = useRouter();
   useEffect(() => {
     if (preview) return;

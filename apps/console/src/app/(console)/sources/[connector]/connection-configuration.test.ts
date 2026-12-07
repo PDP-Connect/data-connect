@@ -91,7 +91,7 @@ const ACT_STALE_CODE_RE = /const STALE_CODE = "connector_instance_config_stale_w
 const ACT_STALE_CLASSIFY_RE = /err\.status === 409 && err\.code === STALE_CODE/;
 const ACT_CONFLICT_CLASSIFY_RE = /err\.status === 409/;
 const ACT_NO_REDIRECT_RE = /redirect\(/;
-const ACT_REVALIDATE_RE = /revalidatePath\(`\/sources\/\$\{connectorId\}`\)/;
+const ACT_REVALIDATE_RE = /revalidatePath\(`\/data-sources\/\$\{connectorId\}`\)/;
 const ACT_CONFIRM_TAKES_REVISION_RE = /confirmConnectionConfigRevision\(input\.connectionId, input\.revision\)/;
 const ACT_ECHOES_BASE_RE = /baseEpoch: input\.baseEpoch,\s*baseRevision: input\.baseRevision/;
 

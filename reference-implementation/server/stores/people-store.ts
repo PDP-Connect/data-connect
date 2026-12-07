@@ -128,6 +128,19 @@ export async function isPersonDisabled(subjectId: string): Promise<boolean> {
 	));
 }
 
+/**
+ * Whether the install has more than one person row (removed and paused people count: their data stays).
+ * Work that has to name a person falls back to the install owner only while this is false.
+ */
+export async function installHasSeveralPeople(): Promise<boolean> {
+	return Boolean(await first("SELECT 1 FROM people LIMIT 1 OFFSET 1"));
+}
+
+/** An admin who can act now: neither paused nor removed. A paused or removed admin keeps the role but not the standing. */
+export function isLiveAdmin(person: PersonRecord | null | undefined): boolean {
+	return person?.isAdmin === true && person.removedAt === null && person.pausedAt === null;
+}
+
 async function first<T extends QueryResultRow>(
 	sql: string,
 	params: readonly unknown[] = [],

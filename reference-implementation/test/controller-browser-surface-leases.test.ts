@@ -295,7 +295,7 @@ function createDynamicManager(options: CreateManagerOptions = {}): BrowserSurfac
   return createManager({ ...options, staticProfileKey: undefined });
 }
 
-function createReadyAllocator(): BrowserSurfaceAllocator & {
+function createReadyAllocator({ withHostSurfaceIds = false }: { withHostSurfaceIds?: boolean } = {}): BrowserSurfaceAllocator & {
   ensureRequests: EnsureBrowserSurfaceRequest[];
   stopRequests: StopBrowserSurfaceRequest[];
 } {
@@ -307,6 +307,7 @@ function createReadyAllocator(): BrowserSurfaceAllocator & {
     ensureSurface: (request) => {
       ensureRequests.push(request);
       const surface: BrowserSurface = {
+        ...(withHostSurfaceIds ? { allocator_metadata: { host_surface_id: `host-${request.surfaceId}` } } : {}),
         backend: "neko",
         cdp_url: `http://127.0.0.1:9222/${request.surfaceId}`,
         connector_id: request.connectorId,
@@ -594,13 +595,18 @@ test("managed free surface leases and spawns with browser-surface env", async (t
 });
 
 test("host endpoint failure fails controller admission before connector spawn", async (t) => {
-  let hostCalls = 0;
-  const hostFetch = (async () => {
-    hostCalls += 1;
+  const hostMethods: string[] = [];
+  const hostFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    hostMethods.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") {
+      return { json: async () => ({}), ok: true, status: 204 } as Response;
+    }
+    // The host names the failure, so the run fails now with our wording. The code does not say that nothing
+    // was created, so the run is released by its id afterwards.
     return {
-      json: async () => ({}),
+      json: async () => ({ error: "browser_profile_in_use" }),
       ok: false,
-      status: 503,
+      status: 409,
     } as Response;
   }) as typeof fetch;
   const hostAllocator = createHostBrowserSurfaceAllocator({
@@ -624,14 +630,17 @@ test("host endpoint failure fails controller admission before connector spawn", 
 
   assert.equal(result.status, "surface_failed");
   assert.equal(calls.runConnector, 0);
-  assert.equal(hostCalls, 1);
+  assert.deepEqual(hostMethods, ["POST", "DELETE"]);
   assert.equal(manager.getLease("lease_1")?.wait_reason, "surface_start_failed");
 });
 
 test("host endpoint 500 with a structured sandbox-unavailable body surfaces browser_surface_failure on the RunNowResult", async (t) => {
-  let hostCalls = 0;
-  const hostFetch = (async () => {
-    hostCalls += 1;
+  const hostMethods: string[] = [];
+  const hostFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    hostMethods.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") {
+      return { json: async () => ({}), ok: true, status: 204 } as Response;
+    }
     return {
       json: async () => ({
         error: "browser_sandbox_unavailable",
@@ -664,13 +673,51 @@ test("host endpoint 500 with a structured sandbox-unavailable body surfaces brow
 
   assert.equal(result.status, "surface_failed");
   assert.equal(calls.runConnector, 0);
-  assert.equal(hostCalls, 1);
+  assert.deepEqual(hostMethods, ["POST", "DELETE"]);
   assert.equal(manager.getLease("lease_1")?.wait_reason, "surface_start_failed");
   assert.equal(result.browser_surface_failure?.code, "browser_sandbox_unavailable");
   assert.match(
     result.browser_surface_failure?.message ?? "",
     /This Linux distribution blocks the bundled browser's sandbox/
   );
+});
+
+test("a sandbox failure whose cleanup also failed leaves no child of the run on the host", async (t) => {
+  // The host keeps a child of the run when it cannot terminate a browser that failed to start, and still
+  // answers the sandbox code. Only a release of the run clears it.
+  const outstanding = new Set<string>();
+  const hostFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      outstanding.delete(decodeURIComponent(String(input).slice(String(input).lastIndexOf("/") + 1)));
+      return { json: async () => ({}), ok: true, status: 204 } as Response;
+    }
+    outstanding.add((JSON.parse(String(init?.body)) as { run_id: string }).run_id);
+    return { json: async () => ({ error: "browser_sandbox_unavailable" }), ok: false, status: 500 } as Response;
+  }) as typeof fetch;
+  const hostAllocator = createHostBrowserSurfaceAllocator({
+    endpoint: "http://127.0.0.1:9916/agent",
+    fetchImpl: hostFetch,
+    headless: false,
+    token: "shared-secret",
+  });
+  const { calls, controller } = setup(t, {
+    beforeBrowserSurfaceLeaseEnsure: (binding) => hostAllocator.bindRunToSurface(binding),
+    browserSurfaceAllocator: hostAllocator,
+    describeBrowserSurfaceStartFailure: (args) => hostAllocator.lastStartFailure(args.runId),
+    manager: createDynamicManager(),
+  });
+
+  const result = await controller.runNow("managed", {
+    manifest: MANIFEST,
+    connectorInstanceId: "cin_managed",
+    ownerToken: "owner-token",
+    runId: "run_host_cleanup_failed",
+  });
+
+  assert.equal(result.status, "surface_failed");
+  assert.equal(calls.runConnector, 0);
+  assert.equal(result.browser_surface_failure?.code, "browser_sandbox_unavailable");
+  assert.equal(outstanding.size, 0, "the failed run released the child the host kept");
 });
 
 test("a host start that fails after an unanswered lease POST is released by its run id", async (t) => {
@@ -685,10 +732,11 @@ test("a host start that fails after an unanswered lease POST is released by its 
       });
     }
     if (method === "POST") {
+      // The host's own refusal: the first start still holds this connection's profile.
       return {
-        json: async () => ({ error: "surface_start_failed", message: "Browser exited before DevTools was ready" }),
+        json: async () => ({ error: "browser_profile_in_use" }),
         ok: false,
-        status: 500,
+        status: 409,
       } as Response;
     }
     return { json: async () => ({}), ok: true, status: 204 } as Response;
@@ -1146,6 +1194,28 @@ test("dynamic managed runs with distinct profile keys allocate separate ready su
   await controller.drainActiveRuns(1000);
   assert.equal(manager.getLease("lease_1")?.status, "released");
   assert.equal(manager.getLease("lease_2")?.status, "released");
+});
+
+test("dynamic capacity pressure stops an idle surface only while the host lease it was read with still holds it", async (t) => {
+  const allocator = createReadyAllocator({ withHostSurfaceIds: true });
+  const { controller } = setup(t, {
+    browserSurfaceAllocator: allocator,
+    browserSurfaceLeaseStore: createMemoryBrowserSurfaceLeaseStore(),
+    manager: createDynamicManager({ surfaceCap: 1 }),
+  });
+
+  await controller.runNow("managed", { manifest: MANIFEST, ownerToken: "owner-token", runId: "run_owner_first" });
+  await controller.drainActiveRuns(1000);
+  await controller.runNow("other-managed", {
+    manifest: DISTINCT_PROFILE_MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_owner_second",
+  });
+  await controller.drainActiveRuns(1000);
+
+  assert.deepEqual(allocator.stopRequests, [
+    { expectedHostSurfaceId: "host-surface_1", reason: "capacity_pressure", surfaceId: "surface_1" },
+  ]);
 });
 
 test("dynamic capacity pressure stops incompatible idle surface and starts distinct-profile run", async (t) => {

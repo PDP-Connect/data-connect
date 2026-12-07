@@ -219,7 +219,7 @@ export function AppsBlock({ data }: { data: HomeData }) {
           {data.allAppsLink}
         </Link>
       ) : null}
-      {data.activeTokenCount > 0 ? (
+      {data.activeTokenCount !== null && data.activeTokenCount > 0 ? (
         // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
         <Link
           className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
@@ -231,6 +231,14 @@ export function AppsBlock({ data }: { data: HomeData }) {
       {data.appsState === "empty" && !lead ? (
         <Text as="p" className={`${SECOND_LINE} py-3`}>
           No app can read your data yet.
+        </Text>
+      ) : null}
+      {data.appsState === "incomplete" ? (
+        <Text as="p" className={SECOND_LINE}>
+          Some apps may not be listed here.{" "}
+          <Link className="text-primary underline-offset-4 hover:underline" href={data.allAppsHref}>
+            See all apps.
+          </Link>
         </Text>
       ) : null}
       {data.appsState === "failed" ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
@@ -249,7 +257,21 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = data.now, sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+/** Needs that began more than a week ago, one quiet line per kind under the records, each linking to where that kind is listed. */
+function OlderNeedsLine({ data }: { data: HomeData }) {
+  if (data.olderNeeds === null) return null;
+  return (
+    <>
+      {data.olderNeeds.map((older) => (
+        <Link key={older.href} className="rr-g-second underline underline-offset-4 hover:text-foreground" href={older.href}>
+          {older.line}
+        </Link>
+      ))}
+    </>
+  );
+}
+
+export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title="Today">
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -266,20 +288,24 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : "Nothing needs you · No data sources yet") : [data.title, data.subtitle].filter(Boolean).join(" · ")}
+      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : "Nothing needs you · No data sources yet") : activitySlot ?? data.subtitle}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {summarySlot ?? <HomeSummaryFeedback data={data} />}
+      {/* One column on a phone, in this order: what needs you, new records, apps, the quiet line, data sources. */}
       <div className="rr-g-split">
-        <div className="min-w-0">
+        <div className="rr-g-split__lead">
           <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
-          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
-          {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
         </div>
-        <div className="min-w-0">
+        <div className="rr-g-split__aside">
           {appsSlot ?? <AppsBlock data={data} />}
+        </div>
+        <div className="rr-g-split__rest">
+          <OlderNeedsLine data={data} />
+          {data.needsVisible || data.olderNeeds ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
       </div>
     </ListPage>

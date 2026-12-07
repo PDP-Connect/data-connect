@@ -126,7 +126,7 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       rgba(style.backgroundColor)[3] === 0 &&
       [style.borderLeftWidth, style.borderRightWidth, style.borderBottomWidth].every(edge => parseFloat(edge) === 0)
   }
-  const recordPath = (path: string) => /^\/sources\/[^/]+\/[^/]+\/[^/]+$/.test(path)
+  const recordPath = (path: string) => /^\/(?:data-)?sources\/[^/]+\/[^/]+\/[^/]+$/.test(path)
   const fullRecordTextAvailable = (el: Element) => {
     const link = el.matches(".rr-g-record-name") ? el.closest<HTMLAnchorElement>("a.rr-g-row[href]") : null
     if (link) {

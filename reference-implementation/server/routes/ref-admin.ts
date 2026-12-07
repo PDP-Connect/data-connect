@@ -12,6 +12,7 @@
 // posture, contract metadata, response envelopes, status codes, error
 // mapping, and query-string parsing are unchanged.
 
+import { BROWSE_TEXT_HEADER } from "../browse-content.ts";
 import { executeRefApprovalDetail, type RefApprovalDetail } from "../../operations/ref-approval-detail/index.ts";
 import { executeRefApprovalsList, type RefApproval } from "../../operations/ref-approvals-list/index.ts";
 import {
@@ -48,6 +49,7 @@ import {
 import { isInternalConnectorId } from "../connector-key.ts";
 import { buildExploreRecordBucketsDeps, buildExploreTimelineDeps } from "../explore-timeline-substrate.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -56,6 +58,7 @@ import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract
 
 interface RouteRequest {
   readonly readAuthority?: ReadAuthority;
+  readonly headers?: Readonly<Record<string, unknown>>;
   readonly body?: unknown;
   readonly ownerSession?: { readonly sub?: string } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -64,6 +67,7 @@ interface RouteRequest {
 
 interface RouteResponse {
   json: (body: unknown) => unknown;
+  set: (name: string, value: string) => RouteResponse;
   status: (code: number) => RouteResponse;
 }
 
@@ -96,26 +100,32 @@ export interface MountRefAdminContext {
     input: RefRecordsTimelineCollectInput,
     subjectId: string
   ) => Promise<readonly RefRecordsTimelineEntry[]> | readonly RefRecordsTimelineEntry[];
-  readonly createCimdDocument: (input: CreateRefCimdDocumentInput & { subjectId: string }) => Promise<string>;
+  readonly createCimdDocument: (input: CreateRefCimdDocumentInput & { scope: PersonScope }) => Promise<string>;
   readonly deleteCimdDocument: (
     documentId: string,
-    opts: { clientId: string; requestId?: string | null; subjectId: string; traceId?: string | null }
+    opts: { clientId: string; requestId?: string | null; scope: PersonScope; traceId?: string | null }
   ) => Promise<void>;
-  readonly getCimdDocument: (documentId: string, subjectId: string) => Promise<RefCimdDocument | null>;
+  readonly getCimdDocument: (documentId: string, scope: PersonScope) => Promise<RefCimdDocument | null>;
   // Subject resolution — mirrors `getOwnerSubjectId` closure in index.js.
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
-  readonly getPendingApprovalDetail: (approvalId: string, subjectId: string) => Promise<RefApprovalDetail | null>;
-  readonly getConsentRequestOutcome: (approvalId: string, subjectId: string) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
+  /** The signed-in owner as a storage scope (server/person-scope.ts). */
+  readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
+  /** The MCP address this server publishes (the deployment report's `mcp_resource`), or null when it has none. */
+  readonly getMcpResource: () => string | null;
+  /** Whether this person is an admin of the server (an admin, not a member, sets up the server's address). */
+  readonly isServerAdmin: (scope: PersonScope) => Promise<boolean>;
+  readonly getPendingApprovalDetail: (approvalId: string, scope: PersonScope) => Promise<RefApprovalDetail | null>;
+  readonly getConsentRequestOutcome: (approvalId: string, scope: PersonScope) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   readonly listActiveTokensForOwnerClient: (
     clientId: string,
     subjectId: string
   ) => Promise<readonly RefClientToken[]> | readonly RefClientToken[];
-  readonly listCimdDocuments: (subjectId: string) => Promise<readonly RefCimdDocument[]>;
+  readonly listCimdDocuments: (scope: PersonScope) => Promise<readonly RefCimdDocument[]>;
   readonly listOwnerIssuedClients: (subjectId: string) => Promise<readonly RefClientsListClient[]>;
   // Substrate capabilities — injected by host so the adapter never touches
   // the store handles or process.env directly.
-  readonly listPendingApprovals: (subjectId: string) => Promise<readonly RefApproval[]> | readonly RefApproval[];
+  readonly listPendingApprovals: (scope: PersonScope) => Promise<readonly RefApproval[]> | readonly RefApproval[];
   readonly listSchedules: (subjectId: string) => Promise<unknown[]>;
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
@@ -325,7 +335,7 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const outcome = await ctx.getConsentRequestOutcome(req.params.approvalId || "", ownDataOwner(req));
+        const outcome = await ctx.getConsentRequestOutcome(req.params.approvalId || "", ctx.ownerPersonScope(req));
         if (!outcome) {
           ctx.pdppError(res, 404, "not_found", "Request not found");
           return;
@@ -344,7 +354,7 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const envelope = await executeRefApprovalsList({
-          listPendingApprovals: () => ctx.listPendingApprovals(ownDataOwner(req)),
+          listPendingApprovals: () => ctx.listPendingApprovals(ctx.ownerPersonScope(req)),
         });
         res.json(envelope);
       } catch (err) {
@@ -360,7 +370,7 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const detail = await executeRefApprovalDetail({
-          getPendingApprovalDetail: () => ctx.getPendingApprovalDetail(req.params.approvalId || "", ownDataOwner(req)),
+          getPendingApprovalDetail: () => ctx.getPendingApprovalDetail(req.params.approvalId || "", ctx.ownerPersonScope(req)),
         });
         if (!detail) {
           ctx.pdppError(res, 404, "not_found", "Pending approval not found");
@@ -445,6 +455,25 @@ export function mountRefDeployment(app: AppLike, ctx: MountRefAdminContext): voi
         collectDeploymentReport: () => ctx.collectDeploymentReport(req),
       });
       res.json(report);
+    } catch (err) {
+      ctx.handleError(res, err);
+    }
+  });
+}
+
+// GET /_ref/server-address
+//
+// The address an assistant uses to reach this server: the deployment report's `mcp_resource`, alone. The
+// report is an admin's page (it measures everyone's data), but connecting an assistant is every person's
+// job, so this answers any signed-in person with the same address. `you_run_this_server` says whether the
+// caller is an admin, so a member is never asked to set up an address that only an admin can. It holds no
+// person's data.
+export function mountRefServerAddress(app: AppLike, ctx: MountRefAdminContext): void {
+  app.get("/_ref/server-address", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+    try {
+      const youRunThisServer = await ctx.isServerAdmin(ctx.ownerPersonScope(req));
+      res.set("Cache-Control", "no-store");
+      res.json({ object: "server_address", mcp_resource: ctx.getMcpResource(), you_run_this_server: youRunThisServer });
     } catch (err) {
       ctx.handleError(res, err);
     }
@@ -561,7 +590,7 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
   app.get("/_ref/cimd-client-documents", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const baseUrl = ctx.resolveBaseUrl(req);
-      const docs = await ctx.listCimdDocuments(ownDataOwner(req));
+      const docs = await ctx.listCimdDocuments(ctx.ownerPersonScope(req));
       res.json({
         data: docs.map((doc) => projectCimdDocument(doc, baseUrl)),
         has_more: false,
@@ -575,8 +604,8 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
   app.post("/_ref/cimd-client-documents", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const input = parseCreateCimdDocumentInput(req.body);
-      const documentId = await ctx.createCimdDocument({ ...input, subjectId: ownDataOwner(req) });
-      const doc = await ctx.getCimdDocument(documentId, ownDataOwner(req));
+      const documentId = await ctx.createCimdDocument({ ...input, scope: ctx.ownerPersonScope(req) });
+      const doc = await ctx.getCimdDocument(documentId, ctx.ownerPersonScope(req));
       if (!doc) {
         throw new Error(`CIMD document was not readable after creation: ${documentId}`);
       }
@@ -605,7 +634,7 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
       const documentId = decodeURIComponent(req.params.documentId as string);
       const clientId = buildClientMetadataUrl(ctx.resolveBaseUrl(req), documentId);
       try {
-        await ctx.deleteCimdDocument(documentId, { clientId, subjectId: ownDataOwner(req) });
+        await ctx.deleteCimdDocument(documentId, { clientId, scope: ctx.ownerPersonScope(req) });
         res.json({
           client_id: clientId,
           deleted: true,
@@ -637,7 +666,7 @@ export function mountRefExploreRecordBuckets(app: AppLike, ctx: MountRefAdminCon
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const deps = buildExploreRecordBucketsDeps(req.readAuthority);
+        const deps = buildExploreRecordBucketsDeps(ctx.ownerPersonScope(req));
         const connectionIds = readQueryStringList(req.query, "connection", "connection_id", "connections");
         const streams = readQueryStringList(req.query, "stream", "streams");
         const excludeConnectionIds = readQueryStringList(req.query, "xconnection", "xconnection_id", "xconnections");
@@ -713,7 +742,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
 
-        const deps = buildExploreTimelineDeps(req.readAuthority);
+        const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
         if (upcomingCursor) {
           // Page the rest of the bounded future set with the upcoming limit so one

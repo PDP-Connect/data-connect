@@ -68,8 +68,8 @@ export async function runConnectorNowAction(
       run_id?: string;
       trace_id?: string;
     };
-    revalidatePath("/sources");
-    revalidatePath(`/sources/${encodeURIComponent(connectionId ?? connectorId)}`);
+    revalidatePath("/data-sources");
+    revalidatePath(`/data-sources/${encodeURIComponent(connectionId ?? connectorId)}`);
     return {
       ok: true,
       run_id: body.run_id ?? "",

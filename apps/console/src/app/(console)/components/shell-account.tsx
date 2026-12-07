@@ -13,10 +13,31 @@ const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
+/**
+ * An account the caller has already confirmed, for a render that never runs effects (a test of what a
+ * page draws). Nothing in the app provides it, so a real session still starts unconfirmed and is read
+ * from the server. The gate still compares this account with the expected scope: a mismatch stays closed.
+ */
+export const ConfirmedOwnerAccountContext = createContext<OwnerAccount | null>(null);
 const OwnerAccountStatusContext = createContext<AccountStatus>({ checking: true, unavailable: false, signedOut: false, rememberedView: false });
 
-export function OwnerAccountScopeBoundary({ children, scope }: { children: ReactNode; scope: AccountScope | null }) {
-  return <OwnerAccountScopeContext.Provider value={scope}>{children}</OwnerAccountScopeContext.Provider>;
+/**
+ * The account answer the server read for this request, as the endpoint sent it. The provider parses it
+ * with the same reader it uses for its own check, and starts from it when it matches the page's scope.
+ */
+const ServerAccountAnswerContext = createContext<unknown>(null);
+
+export function OwnerAccountScopeBoundary({ answer = null, children, scope }: { answer?: unknown; children: ReactNode; scope: AccountScope | null }) {
+  return <OwnerAccountScopeContext.Provider value={scope}>
+    <ServerAccountAnswerContext.Provider value={answer}>{children}</ServerAccountAnswerContext.Provider>
+  </OwnerAccountScopeContext.Provider>;
+}
+
+function serverConfirmedAccount(answer: unknown, scope: AccountScope | null): OwnerAccount | null {
+  const account = answer === null ? null : parseOwnerAccount(answer);
+  if (!account || !scope) return null;
+  const kind = account.csrfToken === null ? "open" : "signed";
+  return account.preferencesScope === scope.preferencesScope && kind === scope.kind ? account : null;
 }
 
 export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
@@ -62,16 +83,21 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
   const expectedScope = useContext(OwnerAccountScopeContext);
-  const [account, setAccount] = useState<OwnerAccount | null>(null);
+  const confirmed = useContext(ConfirmedOwnerAccountContext);
+  const serverAnswer = useContext(ServerAccountAnswerContext);
+  // The server's own read of this request's session. The page is drawn from it, and the first check
+  // below only confirms it, so a signed-in owner never sees the gate stand in for the page.
+  const [serverAccount] = useState(() => serverConfirmedAccount(serverAnswer, expectedScope));
+  const [account, setAccount] = useState<OwnerAccount | null>(confirmed ?? serverAccount);
   const [signedOutElsewhere, setSignedOutElsewhere] = useState(false);
   const [rememberedViewSuspended, setRememberedViewSuspended] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(confirmed === null && serverAccount === null);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let controller: AbortController | null = null;
     let checking = false;
-    let lastAccount: OwnerAccount | null = null;
+    let lastAccount: OwnerAccount | null = serverAccount;
     let suspended = document.visibilityState === "hidden";
     let confirmedSignOut = false;
     let sessionChangeDetected = false;
@@ -108,14 +134,21 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       });
     }
 
-    function refreshAccount() {
+    /**
+     * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in
+     * for the page until the answer arrives. A confirming check (the first one, after the server drew the
+     * page from its own read) leaves the page alone: it replaces it only on a different or missing answer.
+     */
+    function refreshAccount(confirming = false) {
       if (sessionChangeDetected) return;
-      clearAccount();
+      if (!confirming) clearAccount();
       const nextController = new AbortController();
       controller = nextController;
       checking = true;
-      setChecking(true);
-      setUnavailable(false);
+      if (!confirming) {
+        setChecking(true);
+        setUnavailable(false);
+      }
       void fetch("/owner/sessions?view=account", {
         cache: "no-store",
         credentials: "same-origin",
@@ -214,7 +247,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       resumeIfVisible();
     }
 
-    if (!suspended) refreshAccount();
+    if (!suspended) refreshAccount(serverAccount !== null);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
     window.addEventListener("pagehide", onPageHide);
@@ -228,7 +261,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };
-  }, [expectedScope, onSessionChange]);
+  }, [expectedScope, onSessionChange, serverAccount]);
 
   return <OwnerAccountContext.Provider value={account}>
     <OwnerAccountStatusContext.Provider value={{ checking, unavailable, signedOut: signedOutElsewhere, rememberedView: rememberedViewSuspended }}>

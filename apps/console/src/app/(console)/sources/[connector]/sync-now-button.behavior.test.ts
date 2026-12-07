@@ -50,7 +50,7 @@ const harness = (async () => {
   mock.module("next/navigation", {
     namedExports: {
       redirect: () => {},
-      usePathname: () => "/sources/cin_chase",
+      usePathname: () => "/data-sources/cin_chase",
       useRouter: () => ({ refresh: () => refreshCalls++ }),
     },
   });
