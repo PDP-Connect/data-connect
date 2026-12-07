@@ -22,28 +22,25 @@ export function GettingReadyBody({ name, onRetry, view }: {
   onRetry: () => void;
   view: GettingReadyView;
 }) {
-  if (view.kind === "idle") {
-    return <Button onClick={onRetry} tone="filled" type="button">{gettingReadyCopy.add(name)}</Button>;
-  }
-  if (view.kind !== "installing" && view.kind !== "checking") {
+  if (view.kind === "installing" || view.kind === "checking") {
     return (
-      <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
-        <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
-        {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
-        {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
-        <div>
-          <Button tone="filled" onClick={onRetry} type="button">
-            {view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry}
-          </Button>
-        </div>
+      <div data-testid="getting-ready" role="status">
+        <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
+        <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
+        {view.kind === "installing" ? <p>{gettingReadyCopy.installingNext}</p> : null}
       </div>
     );
   }
+  // One action at a time: Add before the press, then Try again or Check again after a failure.
+  const label = view.kind === "idle" ? gettingReadyCopy.add(name) : view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry;
+  const action = <Button onClick={onRetry} tone="filled" type="button">{label}</Button>;
+  if (view.kind === "idle") return action;
   return (
-    <div data-testid="getting-ready" role="status">
-      <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
-      <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
-      {view.kind === "installing" ? <p>{gettingReadyCopy.installingNext}</p> : null}
+    <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
+      <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
+      {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
+      {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
+      <div>{action}</div>
     </div>
   );
 }
