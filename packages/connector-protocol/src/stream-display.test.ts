@@ -116,6 +116,6 @@ test("manifest singular labels are optional, nonblank strings", async () => {
   assert.equal(streamDisplay.parseStreamSingularLabel?.("Calendar entry"), "Calendar entry");
   assert.equal(streamDisplay.parseStreamSingularLabel?.(undefined), undefined);
   for (const value of [null, 0, {}, "", "  "]) {
-    assert.throws(() => streamDisplay.parseStreamSingularLabel?.(value), /display\.singular_label/u);
+    assert.throws(() => streamDisplay.parseStreamSingularLabel?.(value), /singular_label/u);
   }
 });

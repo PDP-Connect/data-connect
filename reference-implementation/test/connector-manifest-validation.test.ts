@@ -65,6 +65,7 @@ const UNKNOWN_CAPABILITY_PATTERN = /protocol_capabilities must be an array of kn
  *   - validateBlobRefSchemaDeclaration required shape + typed rejections.
  */
 
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
@@ -943,14 +944,21 @@ test("id-only malformed identities are refused even without a connector_key comp
   }
 });
 
-test("streams accept a declared singular display label and reject blank or non-string singulars", () => {
-  const display = { label: "Calendar entries", singular_label: "Calendar entry" };
+// The shape the connectors declare (data-connectors fix/stream-singular-label-1207): `singular_label` is a
+// top-level stream field beside `display`, not inside it.
+const SINGULAR_FIXTURE = JSON.parse(
+  readFileSync(new URL("./fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8")
+).stream as { display: unknown; singular_label: string };
+
+test("streams accept a top-level singular label as the connectors declare it and reject blank or non-string singulars", () => {
+  const { display, singular_label } = SINGULAR_FIXTURE;
+  assert.equal(singular_label, "Your exported photo or video");
+  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display, singular_label })));
   assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display })));
-  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display: { label: display.label } })));
-  for (const singular_label of [null, 1, {}, "", "  "]) {
+  for (const bad of [null, 1, {}, "", "  "]) {
     assert.throws(
-      () => validateConnectorManifest(manifestWithStream({ display: { ...display, singular_label } })),
-      /display\.singular_label/u
+      () => validateConnectorManifest(manifestWithStream({ display, singular_label: bad })),
+      /singular_label/u
     );
   }
 });

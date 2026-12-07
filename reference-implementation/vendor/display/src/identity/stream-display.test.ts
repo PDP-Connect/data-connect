@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as streamDisplay from "./stream-display.ts";
 
@@ -30,9 +31,12 @@ test("only the last word of a declared label follows the ordered noun rules", ()
   }
 });
 
-test("an explicit singular wins without changing the declared plural or synthesizing a label", () => {
-  const stream = { display: { label: "Calendar entries", singular_label: "Diary item" }, name: "events" };
-  assert.equal(streamDisplay.streamDisplayLabel("events", stream), "Calendar entries");
-  assert.equal(streamDisplay.streamSingularLabel?.(stream), "Diary item");
+test("an explicit top-level singular, as the connectors declare it, wins over the derived one and leaves the plural alone", () => {
+  const { stream } = JSON.parse(
+    readFileSync(new URL("../../../../test/fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8")
+  );
+  assert.equal(streamDisplay.streamDisplayLabel("photos", stream), "Your exported photos and videos");
+  assert.equal(streamDisplay.streamSingularLabel?.(stream), "Your exported photo or video");
+  assert.equal(streamDisplay.streamSingularLabel?.({ ...stream, singular_label: undefined }), "Your exported photos and video", "derived only when none is declared");
   assert.equal(streamDisplay.streamSingularLabel?.({ name: "events" }), undefined);
 });

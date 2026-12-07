@@ -15,9 +15,10 @@ export interface StreamManifestEntry {
   display?: {
     detail?: string;
     label?: string;
-    singular_label?: string;
   };
   name: string;
+  /** What one record of the stream is called, beside `display`. */
+  singular_label?: string;
   [k: string]: unknown;
 }
 
@@ -28,7 +29,7 @@ export function streamDisplayLabel(streamName: string, streamDecl: StreamManifes
 /** A manifest-authored record noun, or the declared kind label with only its last word adjusted. */
 export function streamSingularLabel(streamDecl: StreamManifestEntry | undefined): string | undefined {
   const display = streamDecl?.display;
-  const singular = typeof display?.singular_label === "string" ? display.singular_label.trim() : "";
+  const singular = typeof streamDecl?.singular_label === "string" ? streamDecl.singular_label.trim() : "";
   if (singular) {
     return singular;
   }

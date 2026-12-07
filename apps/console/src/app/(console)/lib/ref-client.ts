@@ -617,10 +617,15 @@ export interface RefCollectionReportEntry {
   set_aside_items?: number;
   /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none. */
   permanent_items?: number;
-  /** The one reason code those items share, when they share one. */
-  permanent_reason?: string;
-  /** Open retryable items by the (UTC) day they first failed and whether a try followed, oldest first. Absent when none. */
-  waiting_items?: readonly { count: number; first_failed_at: string; tried: boolean }[];
+  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
+  permanent_reasons?: readonly { count: number; reason: string | null }[];
+  /** True when `permanent_items` came from a bounded read: it is a floor, not a count. */
+  permanent_items_is_floor?: boolean;
+  /**
+   * Open retryable items, one per gap row read, oldest first: when each first failed and the try evidence its
+   * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
+   */
+  waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */

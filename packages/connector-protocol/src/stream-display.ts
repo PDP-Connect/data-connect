@@ -6,7 +6,9 @@ export type FeedRole = "row" | "part" | "facet" | "account";
 
 export interface FeedStream {
   cursor_field?: unknown;
-  display?: { feed_role?: unknown; label?: string; singular_label?: string };
+  display?: { feed_role?: unknown; label?: string };
+  /** What one record of the stream is called ("Your exported photo or video"). Top-level, beside `display`. */
+  singular_label?: string;
   name: string;
   parent_streams?: unknown;
   query?: { expand?: Array<{ name: string }> };
@@ -30,7 +32,7 @@ export function parseStreamSingularLabel(value: unknown): string | undefined {
     return undefined;
   }
   if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error("display.singular_label must be a non-empty string");
+    throw new Error("singular_label must be a non-empty string");
   }
   return value;
 }

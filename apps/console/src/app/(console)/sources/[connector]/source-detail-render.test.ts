@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
 import * as navigation from "next/navigation";
@@ -278,8 +279,8 @@ test("every practice state obeys the words and folds contract", async (t) => {
 
 test("practice states cover partial copies, missing kinds, settings, accounts and each confirmation", async () => {
   const cases = [
-    ["partly-more-coming", /24 records so far\. Some are not copied\./],
-    ["partly-some-lost", /24 records so far\. Some are not copied\./],
+    ["partly-more-coming", /3 of the 27 messages are not copied yet\./],
+    ["partly-some-lost", /3 of the 27 messages are not copied yet\./],
     ["didnt-come", /Not copied: messages\./],
     ["settings-choices", /Settings[\s\S]*Increase this to copy older messages\./],
     ["settings-question", /Awaiting your confirmation/],
@@ -572,7 +573,7 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
   assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
-  assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
+  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
 });
 
 test("short service names stay in sentences and other accounts exclude this source", async () => {
@@ -719,7 +720,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
     const dom = await renderDemo(state);
     const row = dom.window.document.querySelector('a[href$="stream=messages"]');
     assert.doesNotMatch(row?.textContent ?? "", /Didn't come at the last sync/);
-    if (state === "partly-some-lost") assert.match(row?.textContent ?? "", /Some are not copied/);
+    assert.doesNotMatch(row?.textContent ?? "", /Some are not copied/);
   }
 });
 
@@ -1040,9 +1041,12 @@ test("the Details sentence names a kind as its heading does, keeping the service
   model.source.connector_id = "usaa";
   model.source.display_name = "USAA";
   model.source.connector_display_name = "USAA";
-  model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
+  // The vendored shipped USAA manifest, as installed.
+  const usaa = JSON.parse(readFileSync(new URL("../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/usaa/manifest.json", import.meta.url), "utf8"));
+  model.manifest = { ...model.manifest, streams: usaa.streams };
   for (const [count, noun] of [[1, "transaction"], [2, "transactions"]] as const) {
     model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
+    model.source.stream_records = [{ stream: "transactions", record_count: 4_800, count_state: "known", last_updated: null }];
     const page = await sourcePage(model);
     assert.match(page.window.document.querySelector("h1")?.textContent ?? "", /^USAA/);
     assert.deepEqual(detailSentences(page), [`${count} USAA ${noun} could not be copied.`]);

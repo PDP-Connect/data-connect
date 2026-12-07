@@ -2097,9 +2097,9 @@ function validateManifestStream({
     throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
   }
   try {
-    parseStreamSingularLabel((streamObj.display as { singular_label?: unknown } | undefined)?.singular_label);
+    parseStreamSingularLabel(streamObj.singular_label);
   } catch {
-    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.singular_label must be a non-empty string`, code);
+    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' singular_label must be a non-empty string`, code);
   }
   validateStreamAvailabilityDeclaration(streamObj, code);
   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));

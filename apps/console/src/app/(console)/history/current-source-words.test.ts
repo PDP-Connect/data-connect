@@ -8,7 +8,7 @@ import {applyCurrentSourceWords} from "./current-source-words.ts";
 import { currentStateAddsToFailure, oneSyncPractice } from "../syncs/[runId]/one-sync-model.ts";
 test("stored collection gaps survive a successful last sync on the current history row",()=>{
  const [base]=buildSourcesDemoSummaries("mixed");assert.ok(base);
- const row={...base,collection_report:[{checkpoint:"unknown",collected:0,considered:"unknown" as const,coverage_condition:"retryable_gap" as const,forward_disposition:"resumable" as const,pending_detail_gaps:1,skipped:null,stream:"messages"}]};
+ const row={...base,stream_records:[{stream:"messages",record_count:2,count_state:"known" as const,last_updated:null}],collection_report:[{checkpoint:"unknown",collected:0,considered:"unknown" as const,coverage_condition:"retryable_gap" as const,forward_disposition:"resumable" as const,pending_detail_gaps:1,skipped:null,stream:"messages"}]};
  const source={id:row.connector_instance_id || row.connection_id,connector:row.connector_id,name:"Northwind",currentState:"",currentProblem:false,kinds:[{name:"messages",display:{label:"Your messages"}}]};
  applyCurrentSourceWords([row],[source]);
  assert.equal(source.currentProblem,true);assert.ok(source.currentState.includes(sourceStatusWords(row,{now:new Date(),streams:source.kinds}).words));
@@ -44,6 +44,6 @@ test("a finished sync keeps the outstanding retry on its own line", (t) => {
   applyCurrentSourceWords([row], [source]);
 
   assert.equal(model.outcome, "finished");
-  assert.equal(source.currentState, "Now: Up to date. A few older items are still being copied.");
+  assert.match(source.currentState, /^Now: Last synced .* ago\.$/, "a small backlog is in Details, not in this line");
   assert.equal(currentStateAddsToFailure(model.outcome, "", source.currentState), true);
 });

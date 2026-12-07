@@ -2635,9 +2635,9 @@ test("a set-aside item stays in the report across clean runs and leaves when its
   assert.equal(run3.find((entry) => entry.stream === "messages")?.set_aside_items, undefined, "recovered or removed rows leave the report");
 });
 
-// What did not copy, per stream, from the gap rows the summary already reads: items that cannot be copied (with a
-// shared reason when there is one) and the open retries by the day they first failed and whether a try followed.
-test("a Gmail source reports permanent items, a shared reason and waiting items by day and try", async () => {
+// What did not copy, per stream, from the gap rows the summary already reads: items that cannot be copied (by
+// recorded reason) and the open retryable items with when each first failed and the try evidence its row holds.
+test("a Gmail source reports permanent items by reason and each waiting item with its try evidence", async () => {
   const gmail = readShippedManifests().find((entry) => entry.file === "gmail.json");
   assert.ok(gmail, "gmail is a shipped manifest");
   const connection = "cin_gmail_gap_details";
@@ -2658,9 +2658,9 @@ test("a Gmail source reports permanent items, a shared reason and waiting items 
     manifestStreams: (gmail.manifest as { streams: never[] }).streams,
     pendingDetailGaps: [
       { stream: "message_bodies", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-09-05 08:00:00" },
-      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-11-17T09:12:00.000Z" },
       { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 2, last_attempt_at: "2026-11-20T00:00:00.000Z", created_at: "2026-11-17T21:00:00.000Z" },
-      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T22:00:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T09:12:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-18T09:12:00.000Z" },
       { stream: "labels", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
     ],
     refreshPolicy: SCHEDULABLE_REFRESH,
@@ -2669,18 +2669,20 @@ test("a Gmail source reports permanent items, a shared reason and waiting items 
     terminalGapEvidence: evidence?.get(connection) ?? null,
   });
   assert.equal(entryFor(entries, "attachments").permanent_items, 3);
-  assert.equal(entryFor(entries, "attachments").permanent_reason, undefined, "the set-aside code is not a reason");
-  assert.deepEqual(entryFor(entries, "message_bodies").waiting_items, [{ count: 1, first_failed_at: "2026-09-05T08:00:00.000Z", tried: false }]);
+  assert.deepEqual(entryFor(entries, "attachments").permanent_reasons, [{ reason: null, count: 3 }], "the set-aside code is not a reason");
+  assert.equal(entryFor(entries, "attachments").permanent_items_is_floor, undefined);
+  assert.deepEqual(entryFor(entries, "message_bodies").waiting_items, [{ first_failed_at: "2026-09-05T08:00:00.000Z", last_attempt_at: null, tried: false }]);
   assert.deepEqual(entryFor(entries, "messages").waiting_items, [
-    { count: 2, first_failed_at: "2026-11-17T09:12:00.000Z", tried: false },
-    { count: 1, first_failed_at: "2026-11-17T21:00:00.000Z", tried: true },
-  ], "same day groups by tried or not; a recorded try is attempt_count > 0 or a last_attempt_at");
+    { first_failed_at: "2026-11-17T09:12:00.000Z", last_attempt_at: null, tried: false },
+    { first_failed_at: "2026-11-17T21:00:00.000Z", last_attempt_at: "2026-11-20T00:00:00.000Z", tried: true },
+    { first_failed_at: "2026-11-18T09:12:00.000Z", last_attempt_at: null, tried: null },
+  ], "each row keeps its own times; a row with no try evidence at all is unknown, not never tried");
   assert.equal(entryFor(entries, "labels").permanent_items, 1, "a pending row that can never be retried is a permanent item");
-  assert.equal(entryFor(entries, "labels").permanent_reason, "not_found");
+  assert.deepEqual(entryFor(entries, "labels").permanent_reasons, [{ reason: "not_found", count: 1 }]);
   assert.equal(entryFor(entries, "labels").waiting_items, undefined);
 });
 
-test("permanent items share a reason only when every one of them names the same one", async () => {
+test("permanent items keep every recorded reason, and a capped read says its count is a floor", async () => {
   const connection = "cin_reasons";
   const project = async (rows: Record<string, unknown>[]) => {
     const evidence = await getTerminalGapEvidenceForInstanceIds(
@@ -2703,11 +2705,33 @@ test("permanent items share a reason only when every one of them names the same 
     { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
   ]);
   assert.equal(same.permanent_items, 2);
-  assert.equal(same.permanent_reason, "not_found");
+  assert.deepEqual(same.permanent_reasons, [{ reason: "not_found", count: 2 }]);
   const mixed = await project([
     { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
     { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
+    { stream: "transactions", status: "terminal", reason: "quarantined" },
+    { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
   ]);
-  assert.equal(mixed.permanent_items, 2);
-  assert.equal(mixed.permanent_reason, undefined);
+  assert.equal(mixed.permanent_items, 4);
+  assert.deepEqual(
+    [...(mixed.permanent_reasons ?? [])].sort((a, b) => b.count - a.count || String(a.reason).localeCompare(String(b.reason))),
+    [{ reason: "too_large", count: 2 }, { reason: "not_found", count: 1 }, { reason: null, count: 1 }],
+    "no cause is dropped when one stream mixes reasons"
+  );
+  assert.equal(mixed.permanent_items_is_floor, undefined, "the batch read withholds a truncated instance, so a read that arrives is whole");
+  // A pending read that stops at its limit cannot say how many permanent pending rows there are.
+  const capped = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: [],
+    pendingDetailGaps: [
+      { stream: "transactions", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
+      { stream: "transactions", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-01T00:00:00.000Z" },
+    ],
+    pendingDetailGapsReadLimit: 2,
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  });
+  assert.equal(entryFor(capped, "transactions").permanent_items, 1);
+  assert.equal(entryFor(capped, "transactions").permanent_items_is_floor, true);
 });

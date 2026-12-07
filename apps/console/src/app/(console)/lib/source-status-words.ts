@@ -455,7 +455,9 @@ function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boole
 
 function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false, cause?: string): MatchedStatus {
   if (olderItems) {
-    const words = "Up to date. A few older items are still being copied.";
+    // A small backlog is in Details once; the line says only when it last synced.
+    const synced = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+    const words = synced ? `Last synced ${synced}.` : "Synced.";
     return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
   }
   const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
