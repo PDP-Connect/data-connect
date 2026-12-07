@@ -922,7 +922,7 @@ export function WebPushSettings({
               {now === undefined ? null : <p className="rr-g-text-small text-muted-foreground">{webPushDeviceDates(row, deviceZone, now)}</p>}
               {earlier ? <p>Turned on at an earlier address</p> : null}
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="rr-g-buttons">
               {earlier && !on ? enableAtCurrentAddress : null}
               <Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>{earlier ? "Remove" : "Turn off"}</Button>
             </div>
@@ -978,7 +978,7 @@ export function WebPushSettings({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="rr-g-buttons">
                     {earlier && !enabled ? enableAtCurrentAddress : null}
                     <Button tone="danger" disabled={busy} onClick={() => setConfirmingEndpoint(subscription.endpoint)} type="button">{earlier ? "Remove" : "Turn off"}</Button>
                   </div>
