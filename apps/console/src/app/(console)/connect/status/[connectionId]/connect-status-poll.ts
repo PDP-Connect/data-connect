@@ -41,11 +41,13 @@ export function resolveConnectionSetupPolling(
     run.snapshotFinished || run.hasTerminalEvent || (!run.truncated && Boolean(run.timelineTerminalStatus))
   );
   const outstanding = status.pending || status.running;
+  // An idle response for a different run did not answer this page's read.
+  const missingRequestedRun = Boolean(run.requestedRunId && !matches) && !outstanding;
   return {
     ended,
     enabled: !ended && ((!matches || unfinishedAttempt) && outstanding ||
       shouldPollConnectionSetup(ended, outcome, status)),
-    unavailable: run.runReadsUnavailable,
+    unavailable: run.runReadsUnavailable || missingRequestedRun,
   };
 }
 
