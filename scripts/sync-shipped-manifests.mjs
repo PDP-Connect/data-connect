@@ -22,31 +22,14 @@ const SNAPSHOT_DIR = join(ROOT, "reference-implementation", "test", "fixtures", 
 const REMOTE = process.env.DATA_CONNECTORS_REMOTE ?? "https://github.com/PDP-Connect/data-connectors.git"
 const SHA_PATTERN = /^[0-9a-f]{40}$/
 
-const CATALOG_REPOSITORY = "pdp-connect/connector-catalog"
-const CATALOG_MEDIA_TYPE = "application/vnd.pdpp.connector-catalog.v1+json"
-
 // The app installs what the published connector catalog (ghcr.io, tag `latest`) lists,
-// so that catalog is the release. Its signature is verified by the app at install time;
-// here it only names a source commit and versions, and every manifest byte is still
-// read from that commit and bound by sha256 in provenance.json.
+// so that catalog is the release. The installer core's reader resolves `latest` to an
+// immutable manifest digest and verifies its Sigstore signature before reading the
+// catalog; this is the same reader the app's installer uses. Every manifest byte is
+// still read from the catalog's source commit and bound by sha256 in provenance.json.
 async function fetchPublishedCatalog() {
-  const registry = "https://ghcr.io"
-  const tokenResponse = await fetch(`${registry}/token?scope=repository:${CATALOG_REPOSITORY}:pull`)
-  if (!tokenResponse.ok) throw new Error(`catalog token request failed: HTTP ${tokenResponse.status}`)
-  const headers = { Authorization: `Bearer ${(await tokenResponse.json()).token}` }
-  const manifestResponse = await fetch(`${registry}/v2/${CATALOG_REPOSITORY}/manifests/latest`, {
-    headers: { ...headers, Accept: "application/vnd.oci.image.manifest.v1+json" },
-  })
-  if (!manifestResponse.ok) throw new Error(`catalog manifest request failed: HTTP ${manifestResponse.status}`)
-  const layers = (await manifestResponse.json()).layers ?? []
-  if (layers.length !== 1 || layers[0].mediaType !== CATALOG_MEDIA_TYPE) {
-    throw new Error("catalog must contain exactly one catalog layer")
-  }
-  const blob = await fetch(`${registry}/v2/${CATALOG_REPOSITORY}/blobs/${layers[0].digest}`, { headers })
-  if (!blob.ok) throw new Error(`catalog blob request failed: HTTP ${blob.status}`)
-  const bytes = Buffer.from(await blob.arrayBuffer())
-  if (`sha256:${sha256(bytes)}` !== layers[0].digest) throw new Error("catalog blob does not match its digest")
-  return JSON.parse(bytes.toString("utf8"))
+  const { fetchCatalog } = await import("@opendatalabs/data-connectors-tools/installer-core")
+  return fetchCatalog()
 }
 
 // Catalog keys use hyphens; connector directories use underscores.
@@ -130,9 +113,22 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR) {
   }
 
   const released = provenance.release?.versions
-  if (!released || Object.keys(released).length === 0) {
-    throw new Error("provenance.json has no release.versions; regenerate with --release")
+  const unpublished = provenance.release?.unpublished
+  if (!released || Object.keys(released).length === 0 || !Array.isArray(unpublished)) {
+    throw new Error("provenance.json has no release.versions and release.unpublished; regenerate with --release")
   }
+  const vendored = Object.keys(actual).map((path) => path.split("/")[1])
+  const partition = []
+  for (const connector of vendored) {
+    const inReleased = connector in released
+    const inUnpublished = unpublished.includes(connector)
+    if (inReleased && inUnpublished) partition.push(`${connector}: listed as both released and unpublished`)
+    if (!inReleased && !inUnpublished) partition.push(`${connector}: in neither release.versions nor release.unpublished`)
+  }
+  for (const connector of [...Object.keys(released), ...unpublished]) {
+    if (!vendored.includes(connector)) partition.push(`${connector}: listed in release but not vendored`)
+  }
+  if (partition.length > 0) throw new Error(`release partition is incomplete: ${partition.join("; ")}`)
   const behind = []
   for (const [connector, releasedVersion] of Object.entries(released)) {
     const manifestPath = join(snapshotDir, "connectors", connector, "manifest.json")
@@ -154,10 +150,13 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR) {
 
   if (process.argv.includes("--freshness")) {
     try {
-      const live = catalogVersions(await fetchPublishedCatalog())
-      const newer = Object.entries(live).filter(([connector, version]) => released[connector] && released[connector] !== version)
-      for (const [connector, version] of newer) {
-        console.warn(`[shipped-manifests] ${connector}: vendored ${released[connector]}, published catalog now ${version}; informational only.`)
+      const live = catalogVersions((await fetchPublishedCatalog()).catalog)
+      for (const [connector, version] of Object.entries(live)) {
+        if (!(connector in released)) {
+          console.warn(`[shipped-manifests] ${connector}: in the published catalog (${version}) but not in provenance release.versions; regenerate with --release.`)
+        } else if (released[connector] !== version) {
+          console.warn(`[shipped-manifests] ${connector}: vendored ${released[connector]}, published catalog now ${version}; informational only.`)
+        }
       }
     } catch (error) {
       console.warn(`[shipped-manifests] catalog freshness lookup failed; integrity is valid: ${error.message}`)
@@ -177,7 +176,17 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR) {
 }
 
 async function syncSnapshot(catalogFile) {
-  const catalog = catalogFile ? JSON.parse(readFileSync(catalogFile, "utf8")) : await fetchPublishedCatalog()
+  let catalog
+  let catalogIdentity
+  if (catalogFile) {
+    // A local file carries no registry digest or signature check: marked as an override.
+    catalog = JSON.parse(readFileSync(catalogFile, "utf8"))
+    catalogIdentity = { source: "local-override", digest: null }
+  } else {
+    const fetched = await fetchPublishedCatalog()
+    catalog = fetched.catalog
+    catalogIdentity = { source: "registry", digest: fetched.digest }
+  }
   const commit = catalog.source_commit
   if (!SHA_PATTERN.test(commit ?? "")) throw new Error("catalog source_commit must be a full 40-character SHA")
   const released = catalogVersions(catalog)
@@ -190,6 +199,7 @@ async function syncSnapshot(catalogFile) {
 
     const files = {}
     const versions = {}
+    const unpublishedSet = {}
     for (const sourcePath of paths) {
       const bytes = git(["show", `${commit}:${sourcePath}`], source.cwd)
       assertFullManifest(sourcePath, bytes)
@@ -200,6 +210,8 @@ async function syncSnapshot(catalogFile) {
           throw new Error(`${connector}: catalog lists ${released[connector]} but ${commit} has ${version}`)
         }
         versions[connector] = version
+      } else {
+        unpublishedSet[connector] = true
       }
       const targetPath = join(staging, sourcePath)
       mkdirSync(dirname(targetPath), { recursive: true })
@@ -210,7 +222,7 @@ async function syncSnapshot(catalogFile) {
     if (missingFromSource.length > 0) throw new Error(`catalog lists connectors with no manifest at ${commit}: ${missingFromSource.join(", ")}`)
     writeFileSync(
       join(staging, "provenance.json"),
-      `${JSON.stringify({ repository: "PDP-Connect/data-connectors", commit, release: { catalog_generated_at: catalog.generated_at, versions: Object.fromEntries(Object.entries(versions).sort(([a], [b]) => a.localeCompare(b))) }, files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) }, null, 2)}\n`
+      `${JSON.stringify({ repository: "PDP-Connect/data-connectors", commit, release: { catalog: { ...catalogIdentity, generated_at: catalog.generated_at }, versions: Object.fromEntries(Object.entries(versions).sort(([a], [b]) => a.localeCompare(b))), unpublished: Object.keys(unpublishedSet).sort() }, files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) }, null, 2)}\n`
     )
     await checkSnapshot(staging)
     const previous = `${staging}-previous`

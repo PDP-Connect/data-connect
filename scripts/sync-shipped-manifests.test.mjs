@@ -17,7 +17,7 @@ function fixture(run) {
     mkdirSync(join(snapshot, "connectors/example"), { recursive: true });
     const bytes = JSON.stringify({ version: "1.2.3", source: { id: "https://example.org/source" }, streams: [], runtime_requirements: {} });
     writeFileSync(join(snapshot, "connectors/example/manifest.json"), bytes);
-    writeFileSync(join(snapshot, "provenance.json"), JSON.stringify({ commit: "a".repeat(40), release: { versions: { example: "1.2.3" } }, files: { "connectors/example/manifest.json": createHash("sha256").update(bytes).digest("hex") } }));
+    writeFileSync(join(snapshot, "provenance.json"), JSON.stringify({ commit: "a".repeat(40), release: { versions: { example: "1.2.3" }, unpublished: [] }, files: { "connectors/example/manifest.json": createHash("sha256").update(bytes).digest("hex") } }));
     const invoke = (...args) => spawnSync(process.execPath, [join(root, "scripts/sync-shipped-manifests.mjs"), ...args], {
       env: { ...process.env, DATA_CONNECTORS_REMOTE: join(root, "missing-remote"), DATA_CONNECTORS_REPO: root }, encoding: "utf8", timeout: 15000,
     });
@@ -42,6 +42,32 @@ test("check names the connector and both versions when a vendored copy is behind
   const result = invoke("--check");
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /example: vendored 1\.2\.2, released 1\.2\.3/);
+}));
+
+const rewriteRelease = (snapshot, change) => {
+  const provenancePath = join(snapshot, "provenance.json");
+  const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
+  change(provenance.release);
+  writeFileSync(provenancePath, JSON.stringify(provenance));
+};
+
+test("check fails when a vendored connector is in neither released nor unpublished", () => fixture(({ snapshot, invoke }) => {
+  rewriteRelease(snapshot, (release) => { release.versions = { other: "1.0.0" }; });
+  const result = invoke("--check");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /example: in neither release\.versions nor release\.unpublished/);
+}));
+
+test("check fails when a vendored connector is in both released and unpublished", () => fixture(({ snapshot, invoke }) => {
+  rewriteRelease(snapshot, (release) => { release.unpublished = ["example"]; });
+  const result = invoke("--check");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /example: listed as both released and unpublished/);
+}));
+
+test("check accepts an unpublished connector that is vendored", () => fixture(({ snapshot, invoke }) => {
+  rewriteRelease(snapshot, (release) => { release.versions = { example: "1.2.3" }; });
+  assert.equal(invoke("--check").status, 0);
 }));
 
 test("check requires a recorded release", () => fixture(({ snapshot, invoke }) => {
@@ -95,6 +121,9 @@ test("invalid upstream regeneration preserves the complete previous snapshot", (
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(JSON.parse(readFileSync(join(snapshot, "provenance.json"))).commit, commit);
   assert.deepEqual(JSON.parse(readFileSync(join(snapshot, "provenance.json"))).release.versions, { first: "1.2.3" });
+  const release = JSON.parse(readFileSync(join(snapshot, "provenance.json"))).release;
+  assert.deepEqual(release.unpublished, ["last"].filter(() => false));
+  assert.deepEqual(release.catalog, { source: "local-override", digest: null, generated_at: "2026-12-05T00:00:00Z" });
   assert.equal(existsSync(join(snapshot, "connectors/example")), false);
   assert.deepEqual(readFileSync(join(snapshot, "connectors/first/manifest.json")), before[1]);
 }));

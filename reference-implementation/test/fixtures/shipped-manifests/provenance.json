@@ -2,7 +2,11 @@
   "repository": "PDP-Connect/data-connectors",
   "commit": "fc44209a854962b894b31e4dab271fabf5bca70f",
   "release": {
-    "catalog_generated_at": "2026-12-05T03:25:04.000Z",
+    "catalog": {
+      "source": "registry",
+      "digest": "sha256:8dc0ee1392ca10a5b520f1c70f2bb71527870d9779fad81442f19ba8df44b161",
+      "generated_at": "2026-12-05T03:25:04.000Z"
+    },
     "versions": {
       "amazon": "0.2.39",
       "anthropic": "0.2.76",
@@ -65,7 +69,17 @@
       "x_browser": "0.1.31",
       "ynab": "0.3.34",
       "youtube": "0.2.64"
-    }
+    },
+    "unpublished": [
+      "github",
+      "google_maps_data_portability",
+      "google_messages",
+      "loom",
+      "pocket",
+      "signal",
+      "slack",
+      "youtube_takeout"
+    ]
   },
   "files": {
     "connectors/amazon/manifest.json": "dd77aaf0ea85cdd1bc9735fe65e19b50783bde09404fe8e885feb046408e08d5",
