@@ -200,12 +200,15 @@ test("a settings write blocked by another writer's row lock answers busy, not a 
         (error: unknown) => error instanceof ConnectorInstanceAdmissionError
       );
     } finally {
-      await holder.query("ROLLBACK");
-      await holder.end();
-      if (previousWait === undefined) {
-        delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
-      } else {
-        process.env.PDPP_INGEST_LOCK_WAIT_MS = previousWait;
+      try {
+        await holder.query("ROLLBACK");
+        await holder.end();
+      } finally {
+        if (previousWait === undefined) {
+          delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+        } else {
+          process.env.PDPP_INGEST_LOCK_WAIT_MS = previousWait;
+        }
       }
     }
 
