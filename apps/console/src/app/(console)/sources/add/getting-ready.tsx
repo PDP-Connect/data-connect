@@ -55,50 +55,54 @@ export function GettingReady({ connectorKey, install, name }: {
 }) {
   const router = useRouter();
   const [view, setView] = useState<GettingReadyView>({ kind: "checking" });
-  const [attempt, setAttempt] = useState(0);
-  // The attempt started by the person's Add press. Only that press permits an install; opening the page,
-  // a refresh or a "Check again" never does.
-  const [consent, setConsent] = useState<number | null>(null);
+  // Whether the person has pressed Add on this page. Opening the page or a refresh never installs.
+  const [added, setAdded] = useState(false);
+  // Each press starts one run. Add installs at once; "Try again" after a failed install may install if
+  // the check still needs it; "Check again" only checks, and a check that finds an install needed shows Add.
+  const [run, setRun] = useState<{ n: number; install: "now" | "if-needed" | "never" }>({ n: 0, install: "never" });
   const started = useRef<number | null>(null);
 
   useEffect(() => {
-    if (install && consent === null) return;
-    // One run per attempt; strict mode mounts twice and must not install twice.
-    if (started.current === attempt) return;
-    started.current = attempt;
-    const allowInstall = consent !== null;
-    const freshPress = consent === attempt;
-    setView({ kind: freshPress ? "installing" : "checking" });
+    if (install && !added) return;
+    // One run per press; strict mode mounts twice and must not install twice.
+    if (started.current === run.n) return;
+    started.current = run.n;
+    const allowInstall = run.install !== "never";
+    setView({ kind: run.install === "now" ? "installing" : "checking" });
     void getServiceReady({
       check: async () => {
         const result = await serviceReadinessAction(connectorKey);
-        // A check that finds an install needed, without the person's press, refreshes to show Add.
         return result.state === "install" && !allowInstall ? { state: "blocked" } : result;
       },
-      checkFirst: !freshPress,
+      checkFirst: run.install !== "now",
       install: (latestTarget) => {
         const target = latestTarget ?? install;
         if (!target) return Promise.resolve({ ok: false });
         setView({ kind: "installing" });
         return installConnectorAction(target.connectorId, target.digest);
       },
-      needsInstall: allowInstall && install !== null,
+      needsInstall: run.install === "now" && install !== null,
       onChecking: () => setView({ kind: "checking" }),
     }).then((outcome: GettingReadyOutcome) => {
-      if (outcome.kind === "blocked") router.refresh();
-      else if (outcome.kind === "ready") {
+      if (outcome.kind === "blocked") {
+        // Back to the page's own state: if support must be installed, it offers Add again.
+        setAdded(false);
+        router.refresh();
+      } else if (outcome.kind === "ready") {
         if (outcome.href === addSourceHref(connectorKey)) router.refresh();
         else router.replace(outcome.href);
       } else setView(outcome);
     });
-  }, [attempt, connectorKey, consent, install, router]);
+  }, [added, connectorKey, install, router, run]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = useCallback(
+    () => setRun({ n: run.n + 1, install: view.kind === "unconfirmed" ? "never" : "if-needed" }),
+    [run.n, view.kind],
+  );
   const add = useCallback(() => {
-    const next = attempt + 1;
-    setConsent(next);
-    setAttempt(next);
-  }, [attempt]);
-  const idle = install !== null && consent === null;
+    setAdded(true);
+    setRun({ n: run.n + 1, install: "now" });
+  }, [run.n]);
+  const idle = install !== null && !added;
   return <GettingReadyBody name={name} onRetry={idle ? add : retry} view={idle ? { kind: "idle" } : view} />;
 }

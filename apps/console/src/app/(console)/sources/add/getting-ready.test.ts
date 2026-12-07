@@ -40,7 +40,11 @@ const bodyModule = import("./getting-ready.tsx");
 
 async function mount(
   element: React.ReactNode,
-  check: (container: HTMLElement, rerender: (next: React.ReactNode) => Promise<void>) => Promise<void>,
+  check: (
+    container: HTMLElement,
+    rerender: (next: React.ReactNode) => Promise<void>,
+    renderInsideAct: (next: React.ReactNode) => void,
+  ) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>');
   const globals = { self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
@@ -52,7 +56,8 @@ async function mount(
   const root = createRoot(container);
   try {
     await React.act(async () => root.render(createElement(React.StrictMode, null, element)));
-    await check(container, (next) => React.act(async () => root.render(createElement(React.StrictMode, null, next))));
+    const render = (next: React.ReactNode) => root.render(createElement(React.StrictMode, null, next));
+    await check(container, (next) => React.act(async () => render(next)), render);
   } finally {
     await React.act(async () => root.unmount());
     for (const key of Object.keys(globals)) {
@@ -121,6 +126,33 @@ test("a check-only retry never installs, even when a refresh now offers an insta
     await mount(view(null), async (container) => {
       assert.deepEqual(installCalls, [], "an installed service whose check now needs an install shows Add instead");
       assert.deepEqual(readinessCalls, ["amazon"]);
+    });
+  } finally {
+    nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+  }
+});
+
+test("Check again after an Add never installs again, and offers Add when an install is needed", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  const view = (digest: string) =>
+    createElement(GettingReady, { connectorKey: "amazon", install: { connectorId: "amazon", digest }, name: "Amazon" });
+  try {
+    nextReadiness = { state: "retry" };
+    await mount(view("sha256:aaaa"), async (container, rerender, renderInsideAct) => {
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
+      assert.equal(container.querySelector("button")?.textContent, "Check again");
+      nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:cccc" } };
+      // The press and the refresh that follows land in one commit, so the check cannot finish first.
+      await React.act(async () => {
+        container.querySelector("button")?.click();
+        renderInsideAct(view("sha256:cccc"));
+      });
+      await rerender(view("sha256:cccc"));
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]], "Check again only checks");
+      assert.equal(container.querySelector("button")?.textContent, "Add Amazon");
     });
   } finally {
     nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
