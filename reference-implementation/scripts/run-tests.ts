@@ -72,7 +72,8 @@ interface AccountingAuthority {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(__dirname);
 const testDir = join(repoRoot, "test");
-const rawForwardedArgs = process.argv.slice(2).filter((arg, index) => !(index === 0 && arg === "--"));
+const reportFeedbackFiles = process.argv.includes("--report-feedback-files");
+const rawForwardedArgs = process.argv.slice(2).filter((arg, index) => !(index === 0 && arg === "--") && arg !== "--report-feedback-files");
 const accountingIndex = rawForwardedArgs.indexOf("--accounting-authority");
 const accountingPath = accountingIndex === -1 ? undefined : rawForwardedArgs[accountingIndex + 1];
 if (accountingIndex !== -1 && !accountingPath) {
@@ -807,6 +808,15 @@ if (accountingAuthority) {
 const failedResults = results.flatMap((result, index) =>
   result.exitCode !== 0 || failedOtherwise.has(result) ? [{ index, result }] : []
 );
+// Display only. Partial feedback never produces or changes full-suite accounting receipts.
+if (filesFromIndex !== -1 && reportFeedbackFiles) {
+  const observed = new Map(results.map((result) =>
+    [result.filePath, result.exitCode !== 0 || failedOtherwise.has(result) ? "FAIL" : "PASS"] as const,
+  ));
+  for (const path of testFiles) {
+    process.stdout.write(`[affected] ${observed.get(path) ?? "NOT RUN"} ${JSON.stringify(path)}\n`);
+  }
+}
 function failureReasonFor(result: NodeTestResult, index: number): string {
   switch (result.failureReason?.kind) {
     case "hard-timeout":

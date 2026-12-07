@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -14,11 +15,13 @@ import { homedir } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverTestFiles } from "./run-tests-discovery.ts";
+import { isRiImpactPath } from "./run-tests-impact-paths.ts";
 
-const MODULE_EXTENSIONS = [".ts", ".js", ".mjs", ".cjs", ".json"] as const;
+const MODULE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"] as const;
 const FALLBACK_PATHS = [
   /^package\.json$/,
   /^reference-implementation\/package\.json$/,
+  /^reference-implementation\/vendor\/[^/]+\/(?:package|tsconfig[^/]*)\.json$/,
   /(^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/,
   /^reference-implementation\/tsconfig[^/]*\.json$/,
   /^reference-implementation\/scripts\/run-tests[^/]*\.ts$/,
@@ -76,7 +79,7 @@ function isModulePath(path: string): boolean {
   );
 }
 
-const CODE_EXTENSIONS = [".ts", ".js", ".mjs", ".cjs"] as const;
+const CODE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] as const;
 
 function isCodePath(path: string): boolean {
   return CODE_EXTENSIONS.includes(extname(path) as (typeof CODE_EXTENSIONS)[number]);
@@ -178,7 +181,56 @@ function tokenize(source: string): CodeToken[] {
   return tokens;
 }
 
-function moduleReferences(source: string): {
+const VENDOR_WORKSPACES = [
+  ["@pdpp/display", "display"],
+  ["@pdpp/operator-ui", "operator-ui"],
+] as const;
+
+function vendorSpecifier(specifier: string) {
+  return VENDOR_WORKSPACES.find(([name]) => specifier === name || specifier.startsWith(name + "/"));
+}
+
+function trackedImport(specifier: string, fromVendor: boolean): boolean {
+  return specifier.startsWith(".") || vendorSpecifier(specifier) !== undefined
+    || (fromVendor && /^(?:#|@\/|~\/)/.test(specifier));
+}
+
+function vendorExportTarget(manifest: Record<string, unknown>, key: string): string | undefined {
+  const exports = manifest.exports;
+  let target: unknown;
+  if (typeof exports === "string" && key === ".") target = exports;
+  else if (exports && typeof exports === "object" && !Array.isArray(exports)) {
+    target = Object.hasOwn(exports, key) ? (exports as Record<string, unknown>)[key] : undefined;
+  } else if (exports === undefined && key === "." && typeof manifest.main === "string") {
+    target = manifest.main.startsWith("./") ? manifest.main : "./" + manifest.main;
+  }
+  if (typeof target !== "string" || !/^\.\/src\/[A-Za-z0-9_.\/-]+\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(target)
+      || target.split("/").slice(1).some((part) => part === "." || part === ".." || part === "")) return undefined;
+  return target;
+}
+
+async function resolveVendorModule(repoRoot: string, specifier: string): Promise<string | undefined> {
+  const workspace = vendorSpecifier(specifier);
+  if (!workspace) return undefined; // includes unsupported local vendor aliases
+  const [name, folder] = workspace;
+  const pkg = join(repoRoot, "vendor", folder);
+  const key = specifier === name ? "." : "." + specifier.slice(name.length);
+  try {
+    const manifest = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
+    if (!manifest || typeof manifest !== "object" || manifest.name !== name) return undefined;
+    const target = vendorExportTarget(manifest, key);
+    if (!target) return undefined;
+    const file = resolve(pkg, target);
+    const canonicalRoot = await realpath(repoRoot);
+    const canonicalFile = await realpath(file);
+    if (canonicalFile !== resolve(canonicalRoot, "vendor", folder, target)) return undefined;
+    return (await stat(file)).isFile() ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function moduleReferences(source: string, fromVendor: boolean): {
   imports: string[];
   urls: string[];
 } {
@@ -196,13 +248,13 @@ function moduleReferences(source: string): {
     ) {
       if (token.value === "import" && tokens[index + 1]?.value === "(") {
         const specifier = tokens[index + 2];
-        if (isString(specifier) && specifier.value.startsWith("."))
+        if (isString(specifier) && trackedImport(specifier.value, fromVendor))
           imports.push(specifier.value);
         continue;
       }
       if (token.value === "import" && isString(tokens[index + 1])) {
         const specifier = tokens[index + 1];
-        if (isString(specifier) && specifier.value.startsWith("."))
+        if (isString(specifier) && trackedImport(specifier.value, fromVendor))
           imports.push(specifier.value);
         continue;
       }
@@ -213,7 +265,7 @@ function moduleReferences(source: string): {
       ) {
         if (tokens[cursor]?.value === "from" && isString(tokens[cursor + 1])) {
           const specifier = tokens[cursor + 1];
-          if (isString(specifier) && specifier.value.startsWith("."))
+          if (isString(specifier) && trackedImport(specifier.value, fromVendor))
             imports.push(specifier.value);
           break;
         }
@@ -229,7 +281,7 @@ function moduleReferences(source: string): {
       tokens[index + 3]?.value === ")"
     ) {
       const specifier = tokens[index + 2];
-      if (isString(specifier) && specifier.value.startsWith("."))
+      if (isString(specifier) && trackedImport(specifier.value, fromVendor))
         imports.push(specifier.value);
       continue;
     }
@@ -273,11 +325,12 @@ async function resolveLocalModule(
   basePath: string,
   specifier: string,
   cache: Map<string, Promise<string | undefined>>,
+  strict = false,
 ): Promise<string | undefined> {
-  const key = `${dirname(basePath)}\0${specifier}`;
+  const key = `${dirname(basePath)}\0${specifier}\0${strict}`;
   const cached = cache.get(key);
   if (cached) return await cached;
-  const resolution = resolveLocalModuleUncached(basePath, specifier);
+  const resolution = resolveLocalModuleUncached(basePath, specifier, strict);
   cache.set(key, resolution);
   return await resolution;
 }
@@ -285,17 +338,21 @@ async function resolveLocalModule(
 async function resolveLocalModuleUncached(
   basePath: string,
   specifier: string,
+  strict: boolean,
 ): Promise<string | undefined> {
   const target = resolve(dirname(basePath), specifier);
+  let found: string | undefined;
   for (const candidate of candidatePaths(target)) {
     try {
       if (!(await stat(candidate)).isFile()) continue;
-      return candidate;
+      if (!strict) return candidate;
+      if (found) return undefined;
+      found = candidate;
     } catch {
       // Try the next supported extension or index file.
     }
   }
-  return undefined;
+  return found;
 }
 
 export async function validateFilesFrom(
@@ -353,9 +410,11 @@ export async function selectAffectedTests(
     path.slice("reference-implementation/".length),
   );
   const testAbs = discoveredTests.map((path) => resolve(repoRoot, path));
+  const vendorChange = changedRel.some((path) => /^vendor\/(?:display|operator-ui)\/src\//.test(path));
   const sources = new Map<string, string>();
   const graph = new Map<string, Set<string>>();
   const resolutionCache = new Map<string, Promise<string | undefined>>();
+  const vendorCache = new Map<string, Promise<string | undefined>>();
   const queue = [...new Set(testAbs)];
   while (queue.length > 0) {
     const batch = [...new Set(queue.splice(0, 256))].filter(
@@ -372,19 +431,25 @@ export async function selectAffectedTests(
           };
         }
         const dependencies = new Set<string>();
+        const fromVendor = relative(repoRoot, modulePath).replaceAll("\\", "/").startsWith("vendor/");
         if (extname(modulePath) !== ".json") {
           let references: ReturnType<typeof moduleReferences>;
           try {
-            references = moduleReferences(source);
+            references = moduleReferences(source, fromVendor || vendorChange);
           } catch {
             return {
               error: `could not parse module: ${relative(repoRoot, modulePath)}`,
             };
           }
           const resolvedImports = await Promise.all(
-            references.imports.map((specifier) =>
-              resolveLocalModule(modulePath, specifier, resolutionCache),
-            ),
+            references.imports.map((specifier) => {
+              if (specifier.startsWith(".")) return resolveLocalModule(modulePath, specifier, resolutionCache, fromVendor);
+              const cached = vendorCache.get(specifier);
+              if (cached) return cached;
+              const resolution = resolveVendorModule(repoRoot, specifier);
+              vendorCache.set(specifier, resolution);
+              return resolution;
+            }),
           );
           const unresolvedIndex = resolvedImports.findIndex(
             (resolved) => !resolved,
@@ -647,6 +712,23 @@ export function collectChangeSet(repoRoot: string, base: string): ChangeSet {
   };
 }
 
+/** CI reads only the exact committed base→checkout diff, losslessly. */
+export function collectPrChangeSet(repoRoot: string, base: string): ChangeSet {
+  if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("PR base is not a full SHA");
+  const paths = (...filter: string[]) => execFileSync("git",
+    ["diff", "--no-renames", "--name-only", "-z", ...filter, base, "HEAD", "--"],
+    { cwd: repoRoot, encoding: "utf8" }).split("\0").filter(isRiImpactPath);
+  const deleted = paths("--diff-filter=D");
+  const removed = new Set(deleted);
+  return { added: paths("--diff-filter=A"), addedOrModified: paths().filter((path) => !removed.has(path)), deleted };
+}
+
+export function prFeedbackPlan(selection: Selection | undefined, total: number) {
+  return selection && !selection.fallback && selection.files.length > 0 && selection.files.length < total
+    ? { mode: "affected", files: selection.files, total }
+    : { mode: "full", files: [], total, reason: selection?.reason ?? "PR base or changed paths are not proven" };
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const baseIndex = args.indexOf("--base");
@@ -656,6 +738,18 @@ async function main(): Promise<void> {
   const depth = parseDepth(args);
   const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   const testFiles = await discoverTestFiles(repoRoot, join(repoRoot, "test"));
+  if (args.includes("--print-pr-plan")) {
+    let selection: Selection | undefined;
+    if (baseOverride) {
+      try {
+        selection = await selectAffectedTests(repoRoot, testFiles, collectPrChangeSet(repoRoot, baseOverride), { depth: "all" });
+      } catch {
+        // Missing base or unproven graph: run the full suite.
+      }
+    }
+    console.log(JSON.stringify(prFeedbackPlan(selection, testFiles.length)));
+    return;
+  }
   let base = baseOverride;
   if (!base) {
     try {

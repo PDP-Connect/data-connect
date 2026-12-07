@@ -9,11 +9,14 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import {
   collectChangeSet,
+  collectPrChangeSet,
   formatDepthSummary,
   parseDepth,
+  prFeedbackPlan,
   selectAffectedTests,
   validateFilesFrom,
 } from "./run-tests-affected.ts";
+import { isOutsideRiInput, isRiImpactPath } from "./run-tests-impact-paths.ts";
 
 const scratchRoot = join(homedir(), ".tmp", "testeng", "dcri");
 const roots: string[] = [];
@@ -63,6 +66,98 @@ afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
+});
+
+test("CI classification and selection share exact outside impact paths", async () => {
+  const expectedOutside = [
+    "package.json", "package-lock.json",
+    ".github/workflows/reference-implementation.yml",
+    ".github/actions/reference-dependencies/action.yml",
+    "apps/console/src/styles/ink-carbon.css",
+    "apps/console/src/styles/grammar-tokens.css",
+    "public/desktop-ui-tokens.generated.css", "scripts/ci-test-resource-sampler.mjs",
+    "scripts/ci-test-resource-sampler.test.mjs", "scripts/test-sandbox/deep/file",
+    "scripts/test-scratch/deep/file",
+  ];
+  for (const path of expectedOutside) assert.ok(isOutsideRiInput(path), path);
+  for (const path of ["apps/console/readme.md", "docs/a.md", "packages/other/index.ts", "scripts/test-sandbox-old/file"]) {
+    assert.equal(isRiImpactPath(path), false, path);
+  }
+  assert.equal(isRiImpactPath("reference-implementation/server/index.ts"), true);
+  const [root, ri] = await gitTree({
+    "reference-implementation/test/changed.test.ts": "export const v=1",
+    "reference-implementation/test/other.test.ts": "",
+    "apps/console/readme.md": "old",
+    "scripts/test-scratch/a": "retire",
+  });
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  await writeFile(join(ri, "test/changed.test.ts"), "export const v=2");
+  await writeFile(join(root, "apps/console/readme.md"), "new");
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "mixed", "--no-gpg-sign");
+  const files = ["test/changed.test.ts", "test/other.test.ts"];
+  const mixed = collectPrChangeSet(ri, base);
+  assert.deepEqual(mixed.addedOrModified, ["reference-implementation/test/changed.test.ts"]);
+  const selected = await selectAffectedTests(ri, files, mixed, { depth: "all" });
+  assert.deepEqual(prFeedbackPlan(selected, files.length), { mode: "affected", files: [files[0]], total: 2 });
+  git(root, "mv", "scripts/test-scratch/a", "apps/console/moved");
+  git(root, "commit", "-q", "-m", "move out of policy", "--no-gpg-sign");
+  const protectedMove = collectPrChangeSet(ri, base);
+  assert.deepEqual(protectedMove.deleted, ["scripts/test-scratch/a"]);
+  const fallback = await selectAffectedTests(ri, files, protectedMove, { depth: "all" });
+  assert.equal(prFeedbackPlan(fallback, files.length).mode, "full");
+  assert.equal(prFeedbackPlan(undefined, files.length).mode, "full");
+  assert.equal(prFeedbackPlan({ ...selected, files: [] }, files.length).mode, "full");
+});
+
+test("vendor subpaths, barrel reexports, and transitive TSX/package edges select only importers", async () => {
+  const root = await tree({
+    "test/consumer.test.ts": 'import { view } from "@pdpp/operator-ui/components/view";',
+    "test/other.test.ts": 'import "react";',
+    "vendor/operator-ui/package.json": JSON.stringify({
+      name: "@pdpp/operator-ui", exports: { "./components/view": "./src/view.tsx" },
+    }),
+    "vendor/operator-ui/src/view.tsx": 'export { view } from "@pdpp/display";',
+    "vendor/display/package.json": JSON.stringify({ name: "@pdpp/display", exports: { ".": "./src/index.ts" } }),
+    "vendor/display/src/index.ts": 'export { view } from "./internal.ts";',
+    "vendor/display/src/internal.ts": "export const view=1;",
+  });
+  const files = ["test/consumer.test.ts", "test/other.test.ts"];
+  for (const path of ["vendor/display/src/internal.ts", "vendor/operator-ui/src/view.tsx"]) {
+    const outcome = await selectAffectedTests(root, files, {
+      addedOrModified: ["reference-implementation/" + path], deleted: [],
+    }, { depth: "all" });
+    assert.equal(outcome.fallback, false, outcome.reason);
+    assert.deepEqual(outcome.files, [files[0]]);
+  }
+  const editedManifest = await selectAffectedTests(root, files, {
+    addedOrModified: ["reference-implementation/vendor/display/package.json"], deleted: [],
+  }, { depth: "all" });
+  assert.equal(editedManifest.fallback, true);
+});
+
+test("vendor main supports only an exact root source; conditional exports and local aliases stay full", async () => {
+  const root = await tree({
+    "test/consumer.test.ts": 'const value = require("@pdpp/display");',
+    "test/other.test.ts": "",
+    "vendor/display/package.json": JSON.stringify({ name: "@pdpp/display", main: "src/main.ts" }),
+    "vendor/display/src/main.ts": "export const value=1;",
+  });
+  const files = ["test/consumer.test.ts", "test/other.test.ts"];
+  const changes = { addedOrModified: ["reference-implementation/vendor/display/src/main.ts"], deleted: [] };
+  const check = () => selectAffectedTests(root, files, changes, { depth: "all" });
+  assert.deepEqual((await check()).files, [files[0]]);
+  await writeFile(join(root, "vendor/display/package.json"), JSON.stringify({
+    name: "@pdpp/display", exports: { ".": { import: "./src/main.ts" } },
+  }));
+  const condition = await check();
+  assert.equal(condition.fallback, true);
+  assert.match(condition.reason, /unresolved local import @pdpp\/display/);
+  await writeFile(join(root, "vendor/display/package.json"), JSON.stringify({ name: "@pdpp/display", main: "src/main.ts" }));
+  await writeFile(join(root, "vendor/display/src/main.ts"), "const value = import('#unproven');");
+  const alias = await check();
+  assert.equal(alias.fallback, true);
+  assert.match(alias.reason, /unresolved local import #unproven/);
 });
 
 test("selects a directly changed test", async () => {
