@@ -158,6 +158,10 @@ test("a record whose stream declares no title field and has no readable text is 
   assert.ok(!html.includes(">evt-9<"), "the raw record id is not read as text");
   // The kind crumb in the trail is the human label too, not the wire name.
   assert.ok(breadcrumb(html).includes(">Events<"), "the trail names the kind in human words");
+  // The data source is named in the trail by its label, not its id.
+  assert.ok(breadcrumb(html).includes(">Mail<"), "the trail names the data source");
+  // The kind is named once: a record titled from its kind adds no redundant second kind crumb.
+  assert.equal((breadcrumb(html).match(/>Events</g) ?? []).length, 1, "the kind crumb is not repeated");
   assert.ok(!html.includes(">events<"), "the raw stream name is not read as text");
 });
 

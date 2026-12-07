@@ -50,10 +50,7 @@ const DETECTS_HTTP_404_410 =
 const CALLS_NOT_FOUND = /notFound\(\)/;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
 const BRITTLE_REGEX = /\/\\\(404\\\)\//;
-const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
-const OMITS_REDUNDANT_KIND_CRUMB_RE = /\.\.\.\(recordCrumb \? \[\{ label: recordCrumb \}\] : \[\]\)/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
-const UPDATED_TIME_RE = /Updated \{updatedAt\}/;
 const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value, zone\) \? display\.value : record\.emitted_at;[\s\S]*?const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate zone=\{zone\} value=\{sourceUpdatedAt\} \/>;/;
 const HIDDEN_KIND_GLYPH_RE = /<RecordIdentity[^>]*showGlyph=\{false\}/;
 const SCHEMA_TYPES_TO_INSPECTOR_RE = /<RecordInspector[\s\S]*?fieldSchemaTypes=\{deriveFieldSchemaTypes\(recordMetadata\)\}/;
