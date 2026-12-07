@@ -139,9 +139,11 @@ jobs:
       # Restore the installed trees (keyed on the lockfiles) and install only on a miss, as
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
       # fixes the Playwright revision, and so which headless shell the scenes launch.
+      # Pull requests only restore. Each PR ref is its own cache scope, so saving there
+      # stored a 724 MB copy per PR and evicted integration's shared caches.
       - name: Restore installed node_modules
         id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -192,6 +194,20 @@ jobs:
             timeout --kill-after=15s 3m npm --prefix e2e exec -- playwright install-deps chromium-headless-shell
             check_browser
           fi
+
+      - name: Save installed node_modules
+        if: github.event_name == 'push' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            .connector-release-cache
+            reference-implementation/node_modules
+            packages/local-collector/node_modules
+            apps/console/node_modules
+            e2e/node_modules
+            ~/.cache/ms-playwright
+          key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
 
       # The workspace packages the server imports, then the production console build the
       # scenes serve. `doctor` also checks that the browser and the scene ports are there.
