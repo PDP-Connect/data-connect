@@ -154,7 +154,7 @@ interface InitiateGrantOptions {
   /** Required when nativeManifest supplies storage only for an accepted provider-native revision. */
   nativeManifestMode?: "fulfillment_only" | "local_operator_provisioning";
   onCimdTransportFailure?: (event: CimdTransportFailureEvent) => void;
-  /** Server-only provenance for a public app route staging consent without a signed-in person. */
+  /** Server-only provenance for app consent staged without binding it to a reviewing person. */
   publicAppStaging?: boolean;
   scenarioId?: string;
 }
@@ -4296,7 +4296,7 @@ export async function getPersonalPendingConsent(
     ? "pending.approval_review_json #>> '{subject,id}'"
     : "json_extract(pending.approval_review_json, '$.subject.id')";
   const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
-  // A public app request can carry an untrusted instance id. That may constrain who can
+  // An unreviewed app request can carry an untrusted instance id. That may constrain who can
   // open the private request URI, but cannot enroll it in anyone's shared dashboard.
   const publicAppStaging = postgres
     ? "pending.params_json @> '{\"public_app_staging\":true}'::jsonb"

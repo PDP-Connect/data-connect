@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import type { ActingClient } from "./helpers/people/actors.ts";
 import { actAs, personActor, sendActorRequest } from "./helpers/people/actors.ts";
@@ -162,6 +163,58 @@ test("a genuine solo-owner inbox still lists unreviewed app consent requests", a
     const purposes = (await list(owner)).map(({ grant_preview }) => grant_preview?.purpose_description);
     assert.ok(purposes.includes("solo PAR"));
     assert.ok(purposes.includes("solo device"));
+  } finally {
+    await world.close();
+  }
+});
+
+test("signed-in authorize with an explicit connection waits for that connection's owner to review", async () => {
+  const world = await startPeopleWorld();
+  try {
+    const A = actAs(world, personActor(world, "A"));
+    const B = actAs(world, personActor(world, "B"));
+    const redirectUri = "https://client.example/callback";
+    const client = await B.as("/oauth/register", {
+      body: {
+        application_type: "web",
+        client_name: "Pending authorize fixture",
+        grant_types: ["authorization_code"],
+        redirect_uris: [redirectUri],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
+      method: "POST",
+    });
+    assert.equal(client.status, 201, client.text);
+    const { client_id } = client.body as { client_id: string };
+    const beforeA = await approvalIds(A);
+    const beforeB = await approvalIds(B);
+    const purpose = "signed-in authorize before review";
+    const query = new URLSearchParams({
+      authorization_details: JSON.stringify([detail(world.people.A.connectionId, purpose)]),
+      client_id,
+      code_challenge: createHash("sha256").update("pending-authorize-fixture").digest("base64url"),
+      code_challenge_method: "S256",
+      redirect_uri: redirectUri,
+      response_type: "code",
+    });
+    const staged = await B.as(`/oauth/authorize?${query}`);
+    assert.equal(staged.status, 302, staged.text);
+    const location = staged.headers.get("location");
+    assert.ok(location);
+    const requestUri = new URL(location, world.asUrl).searchParams.get("request_uri");
+    assert.ok(requestUri, "authorize staged a private consent request");
+
+    const afterStagingA = await approvalIds(A);
+    const afterStagingB = await approvalIds(B);
+    const foreign = await B.as("/consent/review", { body: { request_uri: requestUri }, method: "POST" });
+    assert.equal(foreign.status, 404, "the request-link flow still respects the explicit connection owner");
+    await review(A, requestUri);
+    const reviewed = (await list(A)).filter(({ grant_preview }) => grant_preview?.purpose_description === purpose);
+    assert.equal(reviewed.length, 1, "A's completed review put the request in A's list");
+    assert.deepEqual(await approvalIds(B), beforeB, "B does not inherit a request they started but A reviewed");
+    assert.deepEqual(afterStagingB, beforeB);
+    assert.deepEqual(afterStagingA, beforeA, "starting authorize cannot enroll an unreviewed item in A's inbox");
   } finally {
     await world.close();
   }
