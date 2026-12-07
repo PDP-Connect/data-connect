@@ -87,7 +87,9 @@ test("more than three apps show the first three and a row to the full list, with
   const { SourceAppsList } = await import("./source-apps.tsx");
   const html = renderToStaticMarkup(React.createElement(SourceAppsList, { apps, connectionId: "mail", lastReads: [] }));
   assert.doesNotMatch(html, /<details/);
-  assert.match(html, /All 5 apps/);
+  assert.match(html, /See all apps/);
+  assert.match(html, /5 apps can read this/);
+  assert.doesNotMatch(html, /All 5 apps/);
   assert.match(html, /href="\/apps"/);
   assert.equal(html.match(/href="\/apps\//g)?.length, 3);
 });
