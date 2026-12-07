@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, signInPageNeedsYou, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -508,6 +508,11 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const cause = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && cause.signInPageUnexpected) {
+    const text = signInPageNeedsYou(name);
+    return { needsOwner: true, row: 16, words: text, tone: "attention", action: null,
+      sentence: { text, slot: null }, problem: true };
+  }
   if (failed && cause.stop) {
     return wordedStopAnswer(source, run, cause.stop, name, options.now);
   }

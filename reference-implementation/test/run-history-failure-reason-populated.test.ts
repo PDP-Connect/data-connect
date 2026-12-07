@@ -231,3 +231,21 @@ test(
     );
   })
 );
+
+test(
+  "an early sign-in input timeout persists a distinct reason, not a rejected credential",
+  withTmpDir(async (tmpDir) => {
+    const message = "usaa_session_failed: page.waitForSelector: Timeout 20000ms exceeded ... waiting for locator(input[name=\"memberId\"])";
+    const harness = makeHarness(freshRuntime(), async () => ({
+      status: "failed", terminal_reason: "connector_reported_failed",
+      run_id: "run-fixture-page", trace_id: "trace-fixture-page",
+      connector_error: { code: "usaa_session_failed", message, retryable: false },
+    } as never));
+    const record = await harness.launchRun(
+      { ...schedule(join(tmpDir, "never-spawned.mjs")), maxRetries: 0 }, false, SCHEDULED_POLICY
+    );
+    assert.equal(record.failureReason, "sign_in_page_unexpected");
+    assert.equal(record.terminalReason, "connector_reported_failed");
+    assert.equal(record.connectorError?.message, message);
+  })
+);

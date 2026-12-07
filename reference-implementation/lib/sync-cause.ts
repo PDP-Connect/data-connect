@@ -7,7 +7,24 @@ export const RETRY_AFTER_FAILURE_LABEL = "Try again";
 const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
-export interface SyncCause { /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+
+/** When a known sign-in entry field was never shown, not a rejected credential. */
+export const SIGN_IN_PAGE_UNEXPECTED = "sign_in_page_unexpected";
+export const SIGN_IN_PAGE_UNEXPECTED_HEADING = "The last sync couldn't finish. Your records are kept.";
+export const SIGN_IN_PAGE_BROWSER_UNAVAILABLE = "There is no visible browser to continue this sync.";
+export function signInPageNeedsYou(name: string): string {
+  return `${name} needs you to get past a page.`;
+}
+export function isSignInPageUnexpected(code: unknown, message: unknown): boolean {
+  if (typeof message !== "string" || message.length > 16_384) return false;
+  const usaa = code === "usaa_session_failed" || ((code === undefined || code === null) && /^usaa_session_failed:\s/i.test(message));
+  // First USAA sign-in input only; an arbitrary missing field (including a
+  // later password, challenge or record field) does not prove no credentials were tried.
+  return usaa && /page\.waitForSelector:\s*Timeout\s+\d+\s*ms exceeded/i.test(message) &&
+    /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
+}
+
+export interface SyncCause { /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; signInPageUnexpected?: true; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -215,6 +232,14 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
+  const connector = recordOf(evidence.connector_error);
+  if (typedReason === SIGN_IN_PAGE_UNEXPECTED || (!REJECTED_SIGN_IN.test(typedReason) && (
+      isSignInPageUnexpected(connector?.code, connector?.message ?? evidence.connector_error) ||
+      isSignInPageUnexpected(connector?.code, evidence.error) ||
+      isSignInPageUnexpected(connector?.code, evidence.reason)))) {
+    return { sentence: `${name} showed a page DataConnect didn't expect, so it never got to sign in. Your saved sign-in was not tried.`,
+      action: null, known: true, needsPerson: true, signInPageUnexpected: true };
+  }
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (REJECTED_SIGN_IN.test(text)) {
     return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };

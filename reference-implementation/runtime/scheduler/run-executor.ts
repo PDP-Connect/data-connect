@@ -29,6 +29,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
+import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
@@ -628,7 +629,10 @@ function buildSuccessOrFailureRecord({
     // report the same fact twice while erasing "there was no distinct
     // message." See `describeFailedRunResult` above for why the same
     // collapse is additionally unsafe on the retry-classification path.
-    failureReason: result.failure_message || null,
+    failureReason: result.status === "failed" &&
+      (isSignInPageUnexpected(result.connector_error?.code, result.connector_error?.message) ||
+       isSignInPageUnexpected(result.connector_error?.code, result.failure_message))
+        ? SIGN_IN_PAGE_UNEXPECTED : result.failure_message || null,
     knownGaps: result.known_gaps || [],
     recordsEmitted: result.records_emitted || 0,
     reportedRecordsEmitted: result.reported_records_emitted ?? null,
@@ -660,7 +664,9 @@ function buildExhaustedFailureRecord({
     connectorId,
     connectorInstanceId: connectorInstanceId ?? null,
     error: lastError?.message || "unknown",
-    failureReason: lastError?.failure_reason || null,
+    failureReason: isSignInPageUnexpected(lastError?.connector_error?.code, lastError?.connector_error?.message) ||
+      isSignInPageUnexpected(lastError?.connector_error?.code, lastError?.failure_reason)
+      ? SIGN_IN_PAGE_UNEXPECTED : lastError?.failure_reason || null,
     knownGaps: lastError?.known_gaps || [],
     recordsEmitted: lastError?.records_emitted ?? 0,
     reportedRecordsEmitted: lastError?.reported_records_emitted ?? null,

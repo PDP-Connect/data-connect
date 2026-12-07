@@ -19,6 +19,7 @@ export interface OneSyncModel {
   /** One plain-word label (or null) per item DataConnect set aside in this run. */
   setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
+  updateSignInHref?: string | null;
 }
 export function durationWords(started: string | null, completed: string | null): string | null {
   if (!(started && completed)) { return null; }

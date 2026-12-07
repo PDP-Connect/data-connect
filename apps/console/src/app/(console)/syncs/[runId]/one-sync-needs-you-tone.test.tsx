@@ -38,3 +38,24 @@ test("a finished sync does not offer the source's current retry", async () => {
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
   assert.doesNotMatch(html, /Try again/);
 });
+
+test("an unexpected sign-in page offers no credential fields or dead browser link", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const model = {
+    ...oneSyncPractice("failed"),
+    connector: "https://registry.pdpp.dev/connectors/usaa", name: "USAA",
+    evidence: { reason: "sign_in_page_unexpected" },
+    updateSignInHref: "/connect/browser-session/usaa?connectionId=fixture",
+  };
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const { window } = new JSDOM(html);
+  const state = window.document.querySelector("[data-testid=sync-state]")!;
+  assert.ok(state.textContent?.includes("The last sync couldn't finish. Your records are kept."));
+  assert.ok(state.textContent?.includes("USAA showed a page DataConnect didn't expect, so it never got to sign in. Your saved sign-in was not tried."));
+  assert.ok(state.textContent?.includes("There is no visible browser to continue this sync."));
+  assert.ok(state.textContent?.includes("Changed your USAA password? Update sign-in"));
+  assert.equal(state.querySelector("input"), null);
+  assert.ok(!state.textContent?.includes("Open USAA to continue"));
+  window.close();
+});
