@@ -2728,7 +2728,8 @@ function applySearchPlanCandidateScan({
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): LexicalQueryPlanEntry {
-  const shouldScanCandidates = browseText || needsCandidateRecordScan(streamGrant, compiledFilters);
+  const shouldScanCandidates = (browseText && declaredRecordContentFields(manifestStream).length > 0) ||
+    needsCandidateRecordScan(streamGrant, compiledFilters);
   if (!(connectorInstanceId && shouldScanCandidates)) {
     return planEntry;
   }

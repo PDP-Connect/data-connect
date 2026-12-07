@@ -27,6 +27,27 @@ test("declarations distinguish a textless ChatGPT step from regular and projecte
   assert.equal(isContentlessRecord({ schema: { properties: { content: { type: "string" } } } }, {}), false);
 });
 
+test("a declared amount or money type is content even at zero", () => {
+  for (const declaration of [{ x_pdpp_role: "amount" }, { x_pdpp_type: "currency" }]) {
+    const stream = { schema: { properties: { total: declaration } } };
+    assert.equal(isContentlessRecord(stream, { total: 0 }), false);
+    assert.equal(isContentlessRecord(stream, { total: null }), true);
+    assert.equal(isContentlessRecord(stream, { other: 0 }), true);
+
+    const db = new DatabaseSync(":memory:");
+    db.exec("CREATE TABLE records (record_json TEXT NOT NULL)");
+    const insert = db.prepare("INSERT INTO records (record_json) VALUES (?)");
+    insert.run('{"total":0}');
+    insert.run('{"total":null}');
+    insert.run('{"other":0}');
+    const where: string[] = [];
+    const binds: string[] = [];
+    appendSqliteBrowsePredicate(where, binds, stream);
+    assert.deepEqual(db.prepare(`SELECT record_json FROM records WHERE ${where.join(" AND ")}`).all(...binds).map((row) => row.record_json), ['{"total":0}']);
+    db.close();
+  }
+});
+
 test("browse query filters before LIMIT but leaves the stored count alone", () => {
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE records (seq INTEGER PRIMARY KEY, record_json TEXT NOT NULL)");

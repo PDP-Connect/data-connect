@@ -299,14 +299,13 @@ test("a message inside the scan is marked, with no notice, and its next link car
   assert.equal(laterParams(html).around, undefined);
 });
 
-test("a message with no text to read stays on its own page, not in a conversation that would drop it", async () => {
+test("opening a behind-the-scenes step shows the conversation title and plain explanation, not a redirect", async () => {
   const html = await render("messages", "conv-big:attach-1");
   assert.ok(html.includes("Whey isolate deals"));
   assert.ok(html.includes("This is a behind-the-scenes step in this conversation. It has no text."));
-  assert.ok(html.includes("Technical details"));
   assert.ok(!html.includes("Children ids"));
-
   assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
+  assert.match(html, /href="\/data-sources\/cin_1\/messages\/conv-big%3Aattach-1\?technical=1">Technical details<\/a>/);
 });
 
 test("a message with no time stays on its own page", async () => {

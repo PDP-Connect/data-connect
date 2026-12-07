@@ -99,6 +99,7 @@ export default async function RecordDetailPage({
   interface ManifestStream {
     name: string;
     query?: { expand?: Array<{ name: string }> };
+    schema?: { properties?: Record<string, unknown> };
     relationships?: Array<{ name: string; stream?: string; foreign_key?: string; cardinality?: string }>;
   }
   let childManifestStream: ManifestStream | undefined;
@@ -208,8 +209,9 @@ export default async function RecordDetailPage({
         ? `${connectorHref}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`
         : null;
       const parentSchema = parent && connectorStreams.find((item) => item.name === parent.parentStream)?.schema?.properties;
+      const { zone } = await readRecordPageClock();
       const title = parent && parentRecord
-        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, undefined).preview.title
+        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, { sourceName: sourceLabel, zone }).preview.title
         : undefined;
       return (
         <RecordroomShellWithPalette>
@@ -261,7 +263,7 @@ export default async function RecordDetailPage({
   const { now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
   const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
-  const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
+  const fieldProperties = childManifestStream?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const detail = recordDetailModel(
     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
