@@ -39,12 +39,12 @@ test("a wide money trail does not hide record text or overflow at 390px", async 
             width: element.getBoundingClientRect().width,
             name: title.getBoundingClientRect().width,
             titleHeight: title.getBoundingClientRect().height,
-            trail: trail.getBoundingClientRect().width,
+            trailWidth: trail.getBoundingClientRect().width,
             trailOverflow: trail.scrollWidth - trail.clientWidth,
           };
         });
         assert.ok(layout.name >= layout.width / 3 && layout.titleHeight > 0, "record title is readable");
-        assert.ok(layout.trail > 0 && layout.trail <= layout.width * 0.41, "the amount and time have a bounded trail");
+        assert.ok(layout.trailWidth > 0 && layout.trailWidth <= layout.width * 0.41, "the amount and time have a bounded trail");
         assert.ok(layout.trailOverflow <= 1, "the complete trail fits by wrapping");
       }
     } finally {

@@ -1002,20 +1002,6 @@ button.rr-g-chip:focus-visible {
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
-  /* A currency figure or long date must not take the record title's entire
-     column. Scope this to record rows: action and switch trails keep their size. */
-  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
-    grid-template-columns: minmax(0, 1fr) fit-content(40%);
-  }
-  .rr-g-row[data-mark]:has(> .rr-g-row__text .rr-g-record-name) {
-    grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(40%);
-  }
-  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) > .rr-g-row__trail .rr-g-row__time {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    white-space: normal;
-    text-align: end;
-  }
   .rr-g-record-name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -1027,6 +1013,21 @@ button.rr-g-chip:focus-visible {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
+  }
+  /* A currency figure or long date must not take the record title's entire
+     column. Scope this to record rows: action and switch trails keep their size. */
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  }
+  .rr-g-row[data-mark]:has(> .rr-g-row__text .rr-g-record-name) {
+    grid-template-columns: var(--row-mark) minmax(0, 1fr) minmax(0, 40%);
+  }
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) > .rr-g-row__trail .rr-g-row__time {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: end;
   }
 }
 
