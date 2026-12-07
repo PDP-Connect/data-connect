@@ -20,6 +20,7 @@ type RunEvidence = {
   readonly timelineTerminalStatus?: string | null;
   readonly hasTerminalEvent: boolean;
   readonly truncated: boolean;
+  readonly runningStatusConfirmed?: boolean;
   readonly runReadsUnavailable: boolean;
 };
 
@@ -37,7 +38,8 @@ export function resolveConnectionSetupPolling(
 ): ConnectionPollDecision {
   const matches = Boolean(run.setupRunId && (!run.requestedRunId || run.requestedRunId === run.setupRunId));
   const unfinishedAttempt = isRetryableAttempt(run.snapshotStatus) || isRetryableAttempt(run.timelineTerminalStatus);
-  const ended = matches && !unfinishedAttempt && (
+  const confirmedRunning = matches && run.runningStatusConfirmed === true;
+  const ended = matches && !confirmedRunning && !unfinishedAttempt && (
     run.snapshotFinished || run.hasTerminalEvent || (!run.truncated && Boolean(run.timelineTerminalStatus))
   );
   const outstanding = status.pending || status.running;
@@ -45,7 +47,7 @@ export function resolveConnectionSetupPolling(
   const missingRequestedRun = Boolean(run.requestedRunId && !matches) && !outstanding;
   return {
     ended,
-    enabled: !ended && ((!matches || unfinishedAttempt) && outstanding ||
+    enabled: !ended && (confirmedRunning || (!matches || unfinishedAttempt) && outstanding ||
       shouldPollConnectionSetup(ended, outcome, status)),
     unavailable: run.runReadsUnavailable || missingRequestedRun,
   };

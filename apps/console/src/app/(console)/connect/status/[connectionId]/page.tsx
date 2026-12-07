@@ -29,7 +29,7 @@ import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../.
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
-import { resolveConnectionSetupPolling } from "./connect-status-poll.ts";
+import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
@@ -141,7 +141,9 @@ async function readFacts(
       timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
       hasTerminalEvent: Boolean(terminal),
       truncated: Boolean(timeline?.truncated || timeline?.next_cursor),
-      runReadsUnavailable: !timelineRead.available || !runStatusRead.available,
+      runningStatusConfirmed: Boolean(runStatus?.started_at && !runStatus.completed_at &&
+        !isRetryableAttempt(runStatus.status) && !mapRunHandleStatusToDisplay(runStatus.status)),
+      runReadsUnavailable: !runStatusRead.available,
     },
     timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
