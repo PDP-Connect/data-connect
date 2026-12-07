@@ -23,6 +23,7 @@
 // implementation.
 
 import type { PersonScope } from "../person-scope.ts";
+import type { ConnectorSummaryRead } from "../ref-control.ts";
 import type { BrowserProfilePurger, BrowserProfilePurgeResult } from "../browser-profile-purge.ts";
 import {
   executeRefConnectorScheduleGet,
@@ -195,12 +196,12 @@ export interface MountRefConnectorsContext {
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getConnectorDetail: (connectorId: string, scope?: PersonScope) => Promise<Record<string, unknown> | null>;
+  getConnectorDetail: (connectorId: string, read?: ConnectorSummaryRead) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
-    options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined }
+    options?: { readonly profile?: ConnectorSummaryPageProfile; readonly read?: ConnectorSummaryRead }
   ) => Promise<unknown | null> | unknown | null;
-  getFleetHealthVerdict: (scope?: PersonScope) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
+  getFleetHealthVerdict: (read?: ConnectorSummaryRead) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getOwnerSubjectId: (req: unknown) => string;
   ownerPersonScope?: (req: unknown) => PersonScope;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
@@ -210,7 +211,7 @@ export interface MountRefConnectorsContext {
   listConnectorSummaryPage?: (
     ownerSubjectId: string,
     request: ConnectorSummaryPageRequest,
-    scope?: PersonScope
+    read?: ConnectorSummaryRead
   ) =>
     | Promise<{
         readonly data: readonly unknown[];
@@ -438,17 +439,18 @@ async function sendConnectionScopedConnectorSummary(
   }
   const profile = rawProfile as ConnectorSummaryPageProfile | undefined;
   const scope = ctx.ownerPersonScope?.(req);
+  const read = scope ? { kind: "person", scope } as const : undefined;
   const envelope = await executeRefConnectorsList({
     getRuntimeStatus: ctx.getRuntimeStatus,
     listConnectorSummaries: async () => {
       let summary: unknown;
       if (profile === "identity_inventory") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(scope ? { scope } : {}) });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(read ? { read } : {}) });
       } else if (profile === "retained_count_summary") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(scope ? { scope } : {}) });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(read ? { read } : {}) });
       } else {
-        summary = scope
-          ? await ctx.getConnectorSummaryForRoute(connectionSelector, { scope })
+        summary = read
+          ? await ctx.getConnectorSummaryForRoute(connectionSelector, { read })
           : await ctx.getConnectorSummaryForRoute(connectionSelector);
       }
       if (summary === null || summary === undefined) {
@@ -512,6 +514,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         }
         const scope = ctx.ownerPersonScope?.(req);
         const ownerSubjectId = scope?.personId ?? ctx.getOwnerSubjectId(req);
+        const read = scope ? { kind: "person", scope } as const : undefined;
         // Non-null: `parseConnectorSummaryPageRequest` returns null only when
         // none of limit/cursor/connector_id are present, and `limit` is
         // already confirmed present above. A repeated `connector_id` SET
@@ -543,7 +546,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
           getRuntimeStatus: ctx.getRuntimeStatus,
           listConnectorSummaries: () => [],
           listConnectorSummariesPage: () =>
-            (scope ? listConnectorSummaryPage(ownerSubjectId, pageRequest, scope) : listConnectorSummaryPage(ownerSubjectId, pageRequest)) as unknown as RefConnectorsListPage,
+            (read ? listConnectorSummaryPage(ownerSubjectId, pageRequest, read) : listConnectorSummaryPage(ownerSubjectId, pageRequest)) as unknown as RefConnectorsListPage,
         });
         res.json(envelope);
       } catch (err) {
@@ -579,7 +582,8 @@ export function mountRefFleetHealth(app: AppLike, ctx: MountRefConnectorsContext
     ctx.requireOwnerSession,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        res.json(await ctx.getFleetHealthVerdict(ctx.ownerPersonScope?.(req)));
+        const scope = ctx.ownerPersonScope?.(req);
+        res.json(await ctx.getFleetHealthVerdict(scope ? { kind: "person", scope } : undefined));
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -608,7 +612,8 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
           {
             getConnectorDetail: async (id) => {
               try {
-                const detail = await ctx.getConnectorDetail(id, ctx.ownerPersonScope?.(req));
+                const scope = ctx.ownerPersonScope?.(req);
+                const detail = await ctx.getConnectorDetail(id, scope ? { kind: "person", scope } : undefined);
                 if (!detail) {
                   return null;
                 }

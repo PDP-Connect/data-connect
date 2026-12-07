@@ -66,7 +66,7 @@ const COUNT_OWNER = "fixture_gap_store_owner";
 const COUNT_IDS = ["cin_perm_store_main", "cin_perm_store_other"] as const;
 const countScope = () => personScopeFromOwnerSession({}, COUNT_OWNER);
 const countInstances = (connectorId: string) => COUNT_IDS.map(connectorInstanceId => ({
-  connectorId, connectorInstanceId, ownerSubjectId: COUNT_OWNER, sourceBindingKey: connectorInstanceId,
+  connectorId, connectorInstanceId, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", ownerSubjectId: COUNT_OWNER, sourceBindingKey: connectorInstanceId,
 }));
 
 let backendSequence = 0;
