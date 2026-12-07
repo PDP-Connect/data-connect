@@ -19,7 +19,8 @@ import {
   createSqliteConnectorDetailGapStore,
   sanitizeDetailGapMetadata,
 } from "../server/stores/connector-detail-gap-store.ts";
-import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
+import { createSqliteConnectorInstanceStore, makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 
 // `runtime/index.ts` (the ambient signature for the still-JS runtime
 // entrypoint) does not yet declare `detailGapStore` — the runtime itself
@@ -70,6 +71,32 @@ function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
     }
   };
 }
+
+test(
+  "open gap counts stay with each owning person",
+  withTempDb(async () => {
+    const instances = createSqliteConnectorInstanceStore();
+    const gaps = createSqliteConnectorDetailGapStore();
+    const connectorId = "fixture_scope_connector";
+    const now = "2026-07-29T12:00:00.000Z";
+    const firstOwner = "fixture_person_one";
+    const secondOwner = "fixture_person_two";
+    const first = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: firstOwner, now });
+    const second = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: secondOwner, now });
+    const seed = (connectorInstanceId: string, stream: string) => gaps.upsertPendingGap({
+      connectorId, connectorInstanceId, now, reason: "other", recordKey: "fixture-item", stream,
+    });
+    assert.ok(await seed(first.connectorInstanceId, "files"));
+    assert.ok(await seed(second.connectorInstanceId, "messages"));
+    const selected = [first.connectorInstanceId, second.connectorInstanceId];
+    const count = async (owner: string) => {
+      const counts = await gaps.countOpenGapsByStreamForConnectorInstanceIds(personScopeFromOwnerSession({}, owner), selected);
+      return [...counts].map(([connection, rows]) => [connection, rows.map(({ stream, count }) => ({ stream, count }))]);
+    };
+    assert.deepEqual(await count(firstOwner), [[first.connectorInstanceId, [{ stream: "files", count: 1 }]]]);
+    assert.deepEqual(await count(secondOwner), [[second.connectorInstanceId, [{ stream: "messages", count: 1 }]]]);
+  })
+);
 
 type DetailGapStoreForTest = ReturnType<typeof createSqliteConnectorDetailGapStore>;
 // `DetailGap` is a module-private interface in the source store — redeclared

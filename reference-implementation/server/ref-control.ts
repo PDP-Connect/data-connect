@@ -13,6 +13,7 @@
 // not depend on the response shape.
 
 import { labelsForConnectionBindings } from "./account-labels.ts";
+import { type PersonScope, personScopeFromOwnerSession } from "./person-scope.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
@@ -782,6 +783,7 @@ export interface ConnectorDetailGapStoreLike {
   ) => Promise<readonly { stream?: unknown; count?: unknown }[]> | readonly { stream?: unknown; count?: unknown }[];
   /** Exact open (pending and terminal) gap counts by stream, status, reason and retryable flag, per connection. */
   countOpenGapsByStreamForConnectorInstanceIds?: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ) => Promise<Map<string, readonly OpenGapCountRow[]>> | Map<string, readonly OpenGapCountRow[]>;
   countGapsByStatusByStreamForConnectorInstanceIds?: (
@@ -2051,6 +2053,7 @@ export async function getConnectorAttentionProjection(
 const DETAIL_GAP_PROJECTION_LIMIT = 100;
 
 async function getConnectorDetailGapProjection(
+  scope: PersonScope,
   connectorId: string,
   connectorInstanceId?: string
 ): Promise<DetailGapProjection> {
@@ -2086,7 +2089,7 @@ async function getConnectorDetailGapProjection(
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
-      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, connectorInstanceId) : null,
+      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, scope, connectorInstanceId) : null,
       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
       unreliable: false,
     };
@@ -2108,13 +2111,14 @@ async function getConnectorDetailGapProjection(
 /** Exact open-gap totals for one connection, or null when the count cannot be read: no floor is ever invented in its place. */
 async function getOpenGapCounts(
   store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
   connectorInstanceId: string
 ): Promise<ReadonlyMap<string, OpenGapStreamCounts> | null> {
   if (typeof store.countOpenGapsByStreamForConnectorInstanceIds !== "function") {
     return null;
   }
   try {
-    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds([connectorInstanceId]));
+    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds(scope, [connectorInstanceId]));
     return openGapCountsByStream(read.get(connectorInstanceId) ?? []);
   } catch {
     return null;
@@ -5066,7 +5070,7 @@ export async function getConnectorOutboxAxis(
  * bounded route to accidentally enumerate an owner or borrow a sibling's
  * connector-id facts.
  */
-async function loadPageProductEvidence(connectorInstanceIds: readonly string[]): Promise<{
+async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[]): Promise<{
   readonly product: PageProductEvidence;
   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
 }> {
@@ -5106,7 +5110,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     Promise.resolve(detailStore.countGapsByStatusByStreamForConnectorInstanceIds?.(ids, { status: "terminal" })).catch(
       () => null
     ),
-    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(ids)).catch(() => null),
+    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids)).catch(() => null),
     getDefaultConnectorAttentionStore()
       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
       .catch(() => null),
@@ -8151,7 +8155,11 @@ async function projectConnectorSummaryForInstance(
             unreliable: true,
           }
         )
-      : getConnectorDetailGapProjection(connectorId, connectorInstanceId),
+      : getConnectorDetailGapProjection(
+          personScopeFromOwnerSession({}, instance.ownerSubjectId),
+          connectorId,
+          connectorInstanceId
+        ),
     pageProductEvidence
       ? Promise.resolve(
           pageProductEvidence.outboxByInstanceId?.get(connectorInstanceId) ?? {
@@ -9238,7 +9246,7 @@ async function projectConnectorSummaryIdentityPage(
 ): Promise<readonly ConnectorSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
-    loadPageProductEvidence(pageIds),
+    loadPageProductEvidence(personScopeFromOwnerSession({}, ownerSubjectId), pageIds),
     loadConnectorSummaryProjectionDeps(controller, {
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,

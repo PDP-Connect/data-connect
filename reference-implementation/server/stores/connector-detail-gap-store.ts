@@ -191,6 +191,7 @@ import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransac
 import { DEFAULT_QUARANTINE_POLICY } from "../../runtime/recovery-quarantine.ts";
 import { getDb } from "../db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -1678,8 +1679,10 @@ export function createSqliteConnectorDetailGapStore() {
     // and parent streams, and never the collector-runner gaps (local-collector streams or locator kind
     // local_collector_gap) that ref-control keeps out of the data streams.
     countOpenGapsByStreamForConnectorInstanceIds(
+      scope: PersonScope,
       connectorInstanceIds: readonly (string | null | undefined)[]
     ): Promise<Map<string, OpenGapCountRow[]>> {
+      const { personId } = requirePersonScope(scope);
       const ids = exactConnectorInstanceIds(connectorInstanceIds);
       const result = new Map<string, OpenGapCountRow[]>();
       for (const chunk of chunked(ids, SQLITE_BATCH_INSTANCE_ID_CHUNK_SIZE)) {
@@ -1694,11 +1697,12 @@ export function createSqliteConnectorDetailGapStore() {
                     ) AS item_rank
              FROM connector_detail_gaps
              WHERE connector_instance_id IN (${placeholders}) AND status IN ('pending', 'terminal')
+               AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = ?)
                AND substr(stream, 1, 16) NOT IN ('local-collector/', 'local_collector/')
                AND ifnull(CASE WHEN json_valid(detail_locator_json) THEN json_extract(detail_locator_json, '$.kind') END, '') <> 'local_collector_gap'
            ) WHERE item_rank = 1
            GROUP BY connector_instance_id, stream, status, reason, retryable`,
-          chunk
+          [...chunk, personId]
         )) {
           addOpenGapCountRow(result, row);
         }
@@ -2474,8 +2478,10 @@ export function createPostgresConnectorDetailGapStore() {
     },
 
     async countOpenGapsByStreamForConnectorInstanceIds(
+      scope: PersonScope,
       connectorInstanceIds: readonly (string | null | undefined)[]
     ): Promise<Map<string, OpenGapCountRow[]>> {
+      const { personId } = requirePersonScope(scope);
       const ids = exactConnectorInstanceIds(connectorInstanceIds);
       const result = new Map<string, OpenGapCountRow[]>();
       if (!ids.length) {
@@ -2491,11 +2497,12 @@ export function createPostgresConnectorDetailGapStore() {
                   ) AS item_rank
            FROM connector_detail_gaps
            WHERE connector_instance_id = ANY($1::text[]) AND status IN ('pending', 'terminal')
+               AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = $2)
              AND left(stream, 16) NOT IN ('local-collector/', 'local_collector/')
              AND COALESCE(detail_locator_json->>'kind', '') <> 'local_collector_gap'
          ) AS open_items WHERE item_rank = 1
          GROUP BY connector_instance_id, stream, status, reason, retryable`,
-        [ids]
+        [ids, personId]
       );
       for (const row of query.rows) {
         addOpenGapCountRow(result, row);
