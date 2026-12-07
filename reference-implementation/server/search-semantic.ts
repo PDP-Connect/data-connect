@@ -28,7 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { appendSqliteBrowseFields, declaredRecordContentFields } from "./browse-content.ts";
+import { declaredRecordContentFields, isIndexableRecordContent } from "./browse-content.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -81,7 +81,7 @@ import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./em
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { fingerprintIndexedSearchFields, fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresAnySemanticProgressRow,
   postgresCountSemanticRecords,
@@ -138,7 +138,6 @@ type SemanticSearchManifest = SearchSemanticManifest & {
 };
 
 interface SemanticPlanEntry extends SearchSemanticPlanEntry {
-  browseFields?: readonly string[];
   candidateRecordKeys?: string[] | null;
   connectorInstanceId?: string | null;
   postgresCandidateFilter?: {
@@ -195,7 +194,6 @@ interface SemanticResolvedGrant {
 }
 
 interface SemanticRunArgs {
-  browseText?: boolean;
   buildOwnerReadGrantForManifest: (manifest: SearchSemanticManifest) => SemanticGrant;
   getOwnerSubjectId?: () => string | null;
   opts: SemanticRunOptions;
@@ -386,7 +384,6 @@ interface SemanticIndex {
     queryVector: SemanticVector;
     limit: number;
     recordKeys?: string[] | null;
-    browse?: { stream: string; fields: readonly string[] };
   }) => Promise<SemanticIndexHit[]> | SemanticIndexHit[];
   upsert: (args: SemanticIndexEntry) => Promise<void> | void;
   upsertMany: (entries: SemanticIndexEntry[]) => Promise<void> | void;
@@ -1386,22 +1383,6 @@ export function getSemanticIndexBackfillProgress() {
  * Same interface surface and same persistence guarantees as the sqlite-vec
  * backend. Slower throughput at large N, but correct and grant-safe.
  */
-function sqliteSemanticBrowseClause(
-  binds: string[],
-  indexTable: "semantic_search_blob" | "semantic_search_rowid",
-  browse?: { stream: string; fields: readonly string[] },
-): string {
-  if (!browse?.fields.length) return "";
-  const where: string[] = [];
-  binds.push(browse.stream);
-  appendSqliteBrowseFields(where, binds, browse.fields);
-  return `AND EXISTS (
-    SELECT 1 FROM records WHERE connector_instance_id = ${indexTable}.connector_instance_id
-      AND stream = ? AND record_key = ${indexTable}.record_key AND deleted = 0
-      AND ${where.join(" AND ")}
-  )`;
-}
-
 function makeBlobFlatIndex({
   dimensions,
   distanceMetric,
@@ -1579,7 +1560,6 @@ function makeBlobFlatIndex({
       queryVector,
       limit,
       recordKeys = null,
-      browse,
     }: {
       connectorId: string;
       connectorInstanceId?: string | null;
@@ -1587,7 +1567,6 @@ function makeBlobFlatIndex({
       queryVector: SemanticVector;
       limit: number;
       recordKeys?: string[] | null;
-      browse?: { stream: string; fields: readonly string[] };
     }): SemanticIndexHit[] {
       if (!Array.isArray(scopeKeys) || scopeKeys.length === 0) {
         return [];
@@ -1597,15 +1576,13 @@ function makeBlobFlatIndex({
       }
       const placeholders = scopeKeys.map(() => "?").join(",");
       const recordKeyClause = Array.isArray(recordKeys)
-        ? "AND record_key IN (SELECT value FROM json_each(?))"
+        ? `AND record_key IN (${recordKeys.map(() => "?").join(",")})`
         : "";
       // REVIEWED-DYNAMIC: SCOPE_KEY and RECORD_KEY IN-clauses have variable
       // cardinality from the grant-narrowed plan; SQL composed at call time;
       // overall row count is bounded by the plan's authorized scope+record
       // tuples and we slice to `limit` after distance scoring.
       const instanceClause = connectorInstanceId ? "AND connector_instance_id = ?" : "";
-      const browseBinds: string[] = [];
-      const browseClause = sqliteSemanticBrowseClause(browseBinds, "semantic_search_blob", browse);
       const sql = `
         SELECT connector_instance_id, scope_key, record_key, embedding
         FROM semantic_search_blob
@@ -1613,15 +1590,13 @@ function makeBlobFlatIndex({
           ${instanceClause}
           AND scope_key IN (${placeholders})
           ${recordKeyClause}
-          ${browseClause}
       `;
       return collectBlobHits(
         iterateDynamicSqlAcknowledged(sql, [
           connectorId,
           ...(connectorInstanceId ? [connectorInstanceId] : []),
           ...scopeKeys,
-          ...(Array.isArray(recordKeys) ? [JSON.stringify(recordKeys)] : []),
-          ...browseBinds,
+          ...(recordKeys || []),
         ]),
         connectorId,
         queryVector,
@@ -1963,7 +1938,7 @@ function makeSqliteVecIndex({
         ])
       );
     },
-    queryPerConnector({ connectorId, connectorInstanceId = null, scopeKeys, queryVector, limit, recordKeys = null, browse }) {
+    queryPerConnector({ connectorId, connectorInstanceId = null, scopeKeys, queryVector, limit, recordKeys = null }) {
       if (!Array.isArray(scopeKeys) || scopeKeys.length === 0) {
         return [];
       }
@@ -1987,16 +1962,13 @@ function makeSqliteVecIndex({
       if (connectorInstanceIds.length === 0) {
         return [];
       }
-      const browseBinds: string[] = [];
-      const browseClause = sqliteSemanticBrowseClause(browseBinds, "semantic_search_rowid", browse);
-      const recordKeyClause = Array.isArray(recordKeys) || browseClause
+      const recordKeyClause = Array.isArray(recordKeys)
         ? `AND rowid IN (
              SELECT rowid
              FROM semantic_search_rowid
-             WHERE connector_instance_id = ? AND connector_id = ?
+             WHERE connector_id = ?
                AND scope_key IN (${placeholders})
-               ${Array.isArray(recordKeys) ? "AND record_key IN (SELECT value FROM json_each(?))" : ""}
-               ${browseClause}
+               AND record_key IN (${recordKeys.map(() => "?").join(",")})
            )`
         : "";
       const buf = Buffer.from(queryVector.buffer, queryVector.byteOffset, queryVector.byteLength);
@@ -2022,8 +1994,7 @@ function makeSqliteVecIndex({
           instanceId,
           connectorId,
           ...scopeKeys,
-          ...(recordKeyClause ? [instanceId, connectorId, ...scopeKeys,
-            ...(Array.isArray(recordKeys) ? [JSON.stringify(recordKeys)] : []), ...browseBinds] : []),
+          ...(recordKeys ? [connectorId, ...scopeKeys, ...recordKeys] : []),
           limit,
         ];
         for (const r of iterateDynamicSqlAcknowledged(sql, params)) {
@@ -2184,7 +2155,7 @@ export async function semanticIndexUpsert({
 export interface ComputedSemanticEntries {
   frozenBackend: SemanticEmbeddingBackend;
   frozenBackendIdentity: string;
-  publicationManifest: Record<string, unknown>;
+  publicationManifest: Record<string, unknown> & { streams: unknown[] };
   retained: Array<{ scopeKey: string; inputIdentity: string }>;
   declared: string[];
   entries: SemanticIndexEntry[];
@@ -2295,7 +2266,9 @@ export async function computeSemanticEntries({
   const frozenBackendIdentity = backendStorageIdentity(frozenBackend);
   const retained: Array<{ scopeKey: string; inputIdentity: string }> = [];
   const entries: SemanticIndexEntry[] = [];
-  for (const fieldsBatch of semanticFieldBatches(declared)) {
+  // Preserve the publish path even for a blank: an empty set removes vectors from a previously nonempty record.
+  const indexFields = isIndexableRecordContent(declaredRecordContentFields(manifestStream), data) ? declared : [];
+  for (const fieldsBatch of semanticFieldBatches(indexFields)) {
     const args = {
       connectorId,
       connectorInstanceId,
@@ -2419,8 +2392,9 @@ export async function applySemanticEntriesWithClient(
       connectorInstanceId,
       dimensions: computed.frozenBackend.dimensions(),
       distanceMetric: computed.frozenBackend.distanceMetric(),
-      fieldsFingerprint: fingerprintSearchFields(computed.declared),
+      fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
       modelId: computed.frozenBackendIdentity,
+      preserveFingerprint: true,
       stream,
     });
   }
@@ -2516,11 +2490,12 @@ export function applySemanticEntriesSync({
       connectorInstanceId,
       connectorId,
       stream,
-      fingerprintSearchFields(computed.declared),
+      fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
       backendStorageIdentity(activeBackend),
       activeBackend.dimensions(),
       activeBackend.distanceMetric(),
       new Date().toISOString(),
+      1, // Per-record ingest cannot certify a stream-wide membership migration.
     ]);
   }
 }
@@ -2688,7 +2663,8 @@ async function buildSemanticIndexEntries(
   stream: string,
   existingIdentities: ReadonlyMap<string, string | null> | null,
   frozenBackend: SemanticEmbeddingBackend,
-  frozenBackendIdentity: string
+  frozenBackendIdentity: string,
+  contentFields: readonly string[],
 ): Promise<SemanticIndexEntry[]> {
   const entries: SemanticIndexEntry[] = [];
   let embeddingChain = Promise.resolve();
@@ -2699,6 +2675,7 @@ async function buildSemanticIndexEntries(
     } catch {
       continue;
     }
+    if (!isIndexableRecordContent(contentFields, data)) continue;
     const version = Number(row.version);
     for (const field of declaredFields) {
       const text = normalizeSemanticEmbeddingInput(data?.[field]);
@@ -2795,6 +2772,7 @@ async function rebuildSemanticIndexForStream({
   }
 
   const PAGE = Math.max(1, Math.floor(500 / Math.max(declaredFields.length, 1)));
+  const contentFields = declaredRecordContentFields(manifest.streams.find((entry) => entry.name === stream));
   const repairScope: SemanticRepairScope = {
     connectorId,
     connectorInstanceId,
@@ -2872,7 +2850,8 @@ async function rebuildSemanticIndexForStream({
         stream,
         pageExistingIdentities,
         frozenBackend,
-        frozenBackendIdentity
+        frozenBackendIdentity,
+        contentFields,
       );
       assertSemanticRepairBackend(repairScope);
       nextIndexed += entries.length;
@@ -3082,6 +3061,8 @@ type SemanticRepairScope = {
   /** Storage generation of the backfill that owns this scope; every write re-checks it. */
   generation: number;
   manifest: SemanticBackfillManifest;
+  /** Lazily computed once against the manifest fenced for this repair. */
+  contentFields?: readonly string[];
   /** Removed streams have no declared fields; their actual index rows are still paged safely. */
   includesAllStreamScopes?: boolean;
   /** One per connector-instance repair, never a durable vec0 catalog. */
@@ -3165,6 +3146,10 @@ function expectedSemanticCandidateIdentity(
     const [stream, field] = JSON.parse(candidate.scope_key) as [string, string];
     if (stream !== scope.stream || !scope.declaredFields.includes(field)) return null;
     const data = typeof candidate.record_json === "string" ? JSON.parse(candidate.record_json) : candidate.record_json;
+    const contentFields = scope.contentFields ??= declaredRecordContentFields(
+      scope.manifest.streams.find((entry) => entry.name === scope.stream)
+    );
+    if (!isIndexableRecordContent(contentFields, data)) return null;
     const text = normalizeSemanticEmbeddingInput(data?.[field]);
     return text ? semanticInputIdentity(scope.frozenBackendIdentity, text) : null;
   } catch {
@@ -4111,6 +4096,7 @@ async function rebuildSemanticBackfillInstance({
           currentIdentity.dimensions,
           currentMetric,
           new Date().toISOString(),
+          0,
         ]);
         deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
       });
@@ -4221,7 +4207,7 @@ async function backfillSemanticManifestStream({
     recordsTotal: null,
     stream,
   });
-  const newFingerprint = fingerprintSearchFields(declaredFields);
+  const newFingerprint = fingerprintIndexedSearchFields(declaredFields, mStream);
   const connectorInstanceIds = [fencedConnectorInstanceId];
   await runSequential(
     connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
@@ -4386,7 +4372,7 @@ async function backfillSemanticIndexForConnectorInstance({
           currentIdentity: {
             dimensions: currentDims,
             distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
+            fieldsFingerprint: fingerprintIndexedSearchFields(mStream.query?.search?.semantic_fields ?? [], mStream),
             modelId: currentModel,
           },
           currentMetric,
@@ -4858,14 +4844,12 @@ function buildCandidateRecordKeys({
 }
 
 function buildSemanticPlanEntryForGrant({
-  browseText,
   connectorId,
   connectorInstanceId,
   compiledFilter,
   manifestStream: mStream,
   streamGrant,
 }: {
-  browseText: boolean;
   connectorId: string | null;
   connectorInstanceId: string | null;
   compiledFilter: SemanticPlanFilter | null;
@@ -4886,7 +4870,6 @@ function buildSemanticPlanEntryForGrant({
     return null;
   }
   const filters = compiledFilter?.streamName === mStream.name ? compiledFilter.filters : [];
-  const browseFields = browseText ? declaredRecordContentFields(mStream) : [];
   const shouldScanCandidates = needsCandidateRecordScan(streamGrant, filters);
   const candidateRecordKeys =
     connectorId && shouldScanCandidates && !isPostgresStorageBackend()
@@ -4909,14 +4892,12 @@ function buildSemanticPlanEntryForGrant({
     searchableFields: searchable,
     streamName: mStream.name,
     ...(connectorInstanceId ? { connectorInstanceId } : {}),
-    ...(browseFields.length ? { browseFields } : {}),
     ...(candidateRecordKeys ? { candidateRecordKeys } : {}),
     ...(postgresCandidateFilter ? { postgresCandidateFilter } : {}),
   };
 }
 
 export function buildSemanticSearchPlanForGrant({
-  browseText = false,
   manifest,
   grant,
   streamsFilter,
@@ -4924,7 +4905,6 @@ export function buildSemanticSearchPlanForGrant({
   connectorId = null,
   connectorInstanceId = null,
 }: {
-  browseText?: boolean;
   manifest: SemanticSearchManifest;
   grant: SemanticGrant;
   streamsFilter: string[] | null;
@@ -4947,7 +4927,6 @@ export function buildSemanticSearchPlanForGrant({
       continue;
     }
     const entry = buildSemanticPlanEntryForGrant({
-      browseText,
       compiledFilter,
       connectorId,
       connectorInstanceId,
@@ -5024,7 +5003,6 @@ function resolveSemanticRetrievalAdvertisement(opts: SemanticRunOptions): Record
  * hydration, and `record_url` formatting.
  */
 export async function runSemanticSearch({
-  browseText,
   req,
   opts,
   tokenInfo,
@@ -5089,7 +5067,6 @@ export async function runSemanticSearch({
             }
           : typedGrant;
       return buildSemanticSearchPlanForGrant({
-        browseText: browseText === true,
         compiledFilter,
         connectorId,
         connectorInstanceId,
@@ -5119,8 +5096,8 @@ export async function runSemanticSearch({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority, browseText === true),
-    persistSnapshot: (snapshot) => persistSemanticSnapshot(snapshot, browseText === true),
+    loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority),
+    persistSnapshot: (snapshot) => persistSemanticSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as SemanticSearchManifest;
@@ -5273,7 +5250,6 @@ async function queryPostgresSemanticPlanEntries({
         limit: perConnectorLimit,
         queryVector: Array.from(queryVector),
         recordKeys,
-        ...(request.browseFields === undefined ? {} : { browseFields: request.browseFields }),
         scopeKeys: request.scopeKeys,
         stream: request.streamName ?? "",
       });
@@ -5305,7 +5281,6 @@ async function queryVectorSemanticPlanEntries({
           limit: perConnectorLimit,
           queryVector,
           recordKeys: entry.candidateRecordKeys ?? null,
-          ...(entry.browseFields ? { browse: { stream: entry.streamName, fields: entry.browseFields } } : {}),
           scopeKeys: entry.scopeKeys,
         })
       )
@@ -5700,7 +5675,6 @@ export function resolveSemanticPerConnectorLimit(pageLimit: number): number {
 }
 
 interface SemanticPostgresPlanRequest {
-  browseFields?: readonly string[];
   candidateRecordKeys: string[] | null | undefined;
   connectorInstanceId: string | null;
   postgresCandidateFilter: SemanticPlanEntry["postgresCandidateFilter"] | null | undefined;
@@ -5720,9 +5694,8 @@ export function buildPostgresSemanticPlanRequests(
     }
     const hasCandidateRecordKeys = Array.isArray(entry.candidateRecordKeys);
     const hasCandidateFilter = !!entry.postgresCandidateFilter;
-    if (hasCandidateRecordKeys || hasCandidateFilter || entry.browseFields?.length) {
+    if (hasCandidateRecordKeys || hasCandidateFilter) {
       requests.push({
-        ...(entry.browseFields === undefined ? {} : { browseFields: entry.browseFields }),
         candidateRecordKeys: entry.candidateRecordKeys,
         connectorInstanceId: entry.connectorInstanceId ?? null,
         postgresCandidateFilter: entry.postgresCandidateFilter,
@@ -5759,7 +5732,7 @@ export function buildPostgresSemanticPlanRequests(
   return requests;
 }
 
-async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot, browseText: boolean): Promise<void> {
+async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promise<void> {
   // Store backend_hash alongside plan_hash so stale-cursor detection is
   // deterministic across restarts: the snapshot row is the source of truth
   // about what backend produced the cached distances.
@@ -5772,17 +5745,17 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot, browseT
 
   await getSemanticSearchStore().persistSnapshot({
     planHash,
-    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query, browseText),
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSemanticSnapshot(snapshotId: string, query: string, authority: string, browseText: boolean): Promise<SearchSemanticSnapshot | null> {
+async function loadSemanticSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchSemanticSnapshot | null> {
   const row = await getSemanticSearchStore().loadSnapshotRow(snapshotId);
   const snapshot = materializeSemanticSnapshot(row);
   // A snapshot is only ever returned to the authority and query that created it.
-  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query, browseText)) return null;
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
   snapshot.query = query;
   return snapshot;
 }

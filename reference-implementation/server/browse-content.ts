@@ -3,10 +3,19 @@
 
 import {
   declaredRecordContentFields,
+  hasRecordContentValue,
   RECORD_TEXT_SPACE,
 } from "../vendor/display/src/record/contentless-record.ts";
 
-export { declaredRecordContentFields };
+export { declaredRecordContentFields, RECORD_TEXT_SPACE };
+
+/** A cached field list lets each page/record use the same display predicate without re-walking its schema. */
+export function isIndexableRecordContent(fields: readonly string[], record: unknown): boolean {
+  if (!fields.length) return true;
+  if (record === null || typeof record !== "object" || Array.isArray(record)) return false;
+  const values = record as Record<string, unknown>;
+  return fields.some((field) => Object.hasOwn(values, field) && hasRecordContentValue(values[field]));
+}
 
 export const BROWSE_TEXT_HEADER = "x-dc-browse-text";
 export const BROWSE_TEXT_INTERNAL = Symbol("console browse text");
@@ -22,14 +31,7 @@ export function appendSqliteBrowsePredicate(where: string[], binds: Pick<string[
 
 export function appendSqliteBrowseFields(where: string[], binds: Pick<string[], "push">, fields: readonly string[]): void {
   if (fields.length === 0) return;
-  where.push(`EXISTS (SELECT 1 FROM json_each(record_json) AS content
-    WHERE content.key IN (SELECT value FROM json_each(?))
-      AND CASE content.type
-        WHEN 'null' THEN 0 WHEN 'false' THEN 0
-        WHEN 'text' THEN trim(content.atom, ?) <> ''
-        WHEN 'array' THEN json_array_length(content.value) > 0
-        WHEN 'object' THEN EXISTS (SELECT 1 FROM json_each(content.value))
-        ELSE 1 END)`);
+  where.push(sqliteDeclaredContentSql("bound"));
   binds.push(JSON.stringify(fields), RECORD_TEXT_SPACE);
 }
 
@@ -40,12 +42,32 @@ export function appendPostgresBrowsePredicate(where: string[], binds: unknown[],
 export function appendPostgresBrowseFields(where: string[], binds: unknown[], fields: readonly string[]): void {
   if (fields.length === 0) return;
   binds.push(fields, RECORD_TEXT_SPACE);
-  where.push(`EXISTS (SELECT 1 FROM jsonb_each(record_json) AS content(key, value)
-    WHERE content.key = ANY($${binds.length - 1}::text[]) AND CASE jsonb_typeof(content.value)
+  where.push(postgresDeclaredContentSql("bound", binds.length - 1, binds.length));
+}
+
+// Column references are fixed, not derived from a connector or request.
+export function sqliteDeclaredContentSql(source: "bound" | "declarations"): string {
+  const fields = source === "bound" ? "?" : "declarations.content_fields";
+  return `EXISTS (SELECT 1 FROM json_each(record_json) AS content
+    WHERE content.key IN (SELECT value FROM json_each(${fields}))
+      AND CASE content.type
+        WHEN 'null' THEN 0 WHEN 'false' THEN 0
+        WHEN 'text' THEN trim(content.atom, ?) <> ''
+        WHEN 'array' THEN json_array_length(content.value) > 0
+        WHEN 'object' THEN EXISTS (SELECT 1 FROM json_each(content.value))
+        ELSE 1 END)`;
+}
+
+export function postgresDeclaredContentSql(source: "bound" | "declarations", fieldsParam: number, spaceParam: number): string {
+  const membership = source === "bound"
+    ? `content.k = ANY($${fieldsParam}::text[])`
+    : "content.k IN (SELECT jsonb_array_elements_text(declarations.content_fields))";
+  return `EXISTS (SELECT 1 FROM jsonb_each(record_json) AS content(k, value)
+    WHERE ${membership} AND CASE jsonb_typeof(content.value)
       WHEN 'null' THEN FALSE
       WHEN 'boolean' THEN content.value = 'true'::jsonb
-      WHEN 'string' THEN btrim(content.value #>> '{}', $${binds.length}::text) <> ''
+      WHEN 'string' THEN btrim(content.value #>> '{}', $${spaceParam}::text) <> ''
       WHEN 'array' THEN content.value <> '[]'::jsonb
       WHEN 'object' THEN content.value <> '{}'::jsonb
-      ELSE TRUE END)`);
+      ELSE TRUE END)`;
 }

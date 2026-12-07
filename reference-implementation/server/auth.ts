@@ -81,7 +81,7 @@ import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
-import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { fingerprintIndexedSearchFields } from "./search-field-fingerprint.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
@@ -3814,10 +3814,10 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
     // A manifest cannot declare one stream name twice: the registry refuses it (source.declaration.duplicate_stream_name).
     byName.set(entry.name, {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
-      search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
+      search: JSON.stringify([fingerprintIndexedSearchFields(lexical, stream), fingerprintIndexedSearchFields(semantic, stream)]),
       searchDeclared: lexical.length > 0 || semantic.length > 0,
-      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
-      semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
+      lexicalFingerprint: lexical.length > 0 ? fingerprintIndexedSearchFields(lexical, stream) : null,
+      semanticFingerprint: semantic.length > 0 ? fingerprintIndexedSearchFields(semantic, stream) : null,
     });
   }
   return byName;

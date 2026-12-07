@@ -21,7 +21,7 @@
  * triggers cannot see manifests.
  */
 
-import { appendSqliteBrowseFields, declaredRecordContentFields } from "./browse-content.ts";
+import { declaredRecordContentFields, isIndexableRecordContent } from "./browse-content.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -65,7 +65,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { fingerprintIndexedSearchFields, fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,
@@ -157,7 +157,6 @@ interface CurrentLexicalBackfillRow {
 }
 type LexicalHit = SearchLexicalSnapshotResult & { score: number };
 type LexicalQueryPlanEntry = SearchLexicalPlanEntry & {
-  browseFields?: readonly string[];
   candidateRecordKeys?: string[];
   postgresCandidateFilter?: {
     compiledFilters: ReturnType<typeof compileRequestFilters>;
@@ -271,7 +270,6 @@ interface SearchRunOptions {
   resolveOwnerVisibleConnectorIds: () => Promise<string[]> | string[];
 }
 type SearchRunArgs = SearchRunOptions & {
-  browseText?: boolean;
   opts?: JsonObject & {
     lexicalRetrievalCapability?: SearchLexicalAdvertisement | null;
     lexicalRetrievalSupported?: boolean;
@@ -782,7 +780,7 @@ export async function computeLexicalFields({
     streams: [structuredClone(manifestStream ?? { name: stream, query: { search: { lexical_fields: declared } } })],
   };
   const fields = Object.fromEntries(
-    declared
+    (isIndexableRecordContent(declaredRecordContentFields(manifestStream), data) ? declared : [])
       .map((field): [string, unknown] => [field, data?.[field]])
       .filter(([, value]) => typeof value === "string" && value.length > 0)
   ) as Record<string, string>;
@@ -823,7 +821,7 @@ export async function applyLexicalFieldsWithClient(
   await postgresLexicalMetaUpsertFingerprintWithClient(client, {
     connectorId,
     connectorInstanceId,
-    fieldsFingerprint: fingerprintSearchFields(computed.declared),
+    fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
     stream,
     updatedAt: new Date().toISOString(),
   });
@@ -869,7 +867,7 @@ export function applyLexicalFieldsSync({
     connectorId,
     connectorInstanceId,
     stream,
-    fingerprintSearchFields(computed.declared),
+    fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
     new Date().toISOString(),
   ]);
 }
@@ -1110,7 +1108,8 @@ function insertMissingSqliteLexicalRows({
  */
 function parseLexicalIndexRecordsPage(
   rows: readonly LexicalRecordRow[],
-  declaredFields: readonly string[]
+  declaredFields: readonly string[],
+  contentFields: readonly string[],
 ): {
   entries: LexicalIndexEntry[];
   indexEntries: number;
@@ -1139,6 +1138,7 @@ function parseLexicalIndexRecordsPage(
       // record stays intact for whoever needs to repair it.
       continue;
     }
+    if (!isIndexableRecordContent(contentFields, data)) continue;
     const version = Number(row.version);
     for (const field of declaredFields) {
       const value = data?.[field];
@@ -1375,6 +1375,7 @@ function indexLexicalChangesForStream({
   // a second time"); the table holds one row per (record, field). Only
   // top-level string values are indexed -- array/object values contribute none.
   const fields = Array.from(new Set(declaredFields));
+  const contentFields = declaredRecordContentFields(mStream);
   // Do not clear the SQLite stream before scanning. Its page writer is
   // write-elided for matching rows, so retries retain completed work.
 
@@ -1442,7 +1443,7 @@ function indexLexicalChangesForStream({
       connectorInstanceId: resolvedConnectorInstanceId,
       stream,
     });
-    const { entries, indexEntries, scannedRecords } = parseLexicalIndexRecordsPage(rows, fields);
+    const { entries, indexEntries, scannedRecords } = parseLexicalIndexRecordsPage(rows, fields, contentFields);
     const lastRow = rows.at(-1);
     const nextVersion = Number(lastRow?.version);
     const nextScanned = scanned + scannedRecords;
@@ -1679,6 +1680,7 @@ const CONTENT_CHECK_PAGE = 500;
 async function lexicalCanonicalRowsMatchIndex(scope: {
   connectorInstanceId: string;
   declaredFields: readonly string[];
+  contentFields: readonly string[];
   stream: string;
 }): Promise<boolean> {
   if (isPostgresStorageBackend()) {
@@ -1690,10 +1692,12 @@ async function lexicalCanonicalRowsMatchIndex(scope: {
 function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId,
   declaredFields,
+  contentFields,
   stream,
 }: {
   connectorInstanceId: string;
   declaredFields: readonly string[];
+  contentFields: readonly string[];
   stream: string;
 }): boolean {
   let afterId = 0;
@@ -1705,7 +1709,7 @@ function sqliteCanonicalRowsMatchIndex({
     if (rows.length === 0) {
       return true;
     }
-    const { entries, lastId } = parseLexicalIndexRecordsPage(rows, declaredFields);
+    const { entries, lastId } = parseLexicalIndexRecordsPage(rows, declaredFields, contentFields);
     const expected = new Map(entries.map((entry) => [JSON.stringify([entry.recordKey, entry.field]), entry.text]));
     const keys = rows.map((row) => row.record_key);
     const actual =
@@ -1732,10 +1736,12 @@ function sqliteCanonicalRowsMatchIndex({
 async function canonicalRowsMatchIndex({
   connectorInstanceId,
   declaredFields,
+  contentFields,
   stream,
 }: {
   connectorInstanceId: string;
   declaredFields: readonly string[];
+  contentFields: readonly string[];
   stream: string;
 }): Promise<boolean> {
   let afterId = 0;
@@ -1750,7 +1756,7 @@ async function canonicalRowsMatchIndex({
     if (rows.length === 0) {
       return true;
     }
-    const { entries, lastId } = parseLexicalIndexRecordsPage(rows, declaredFields);
+    const { entries, lastId } = parseLexicalIndexRecordsPage(rows, declaredFields, contentFields);
     const expected = new Map(entries.map((entry) => [JSON.stringify([entry.recordKey, entry.field]), entry.text]));
     const actual = await postgresLexicalIndexRowsForKeys({
       connectorInstanceId,
@@ -1876,7 +1882,7 @@ async function backfillLexicalStream({
     stream,
   });
 
-  const newFingerprint = fingerprintSearchFields(declaredFields);
+  const newFingerprint = fingerprintIndexedSearchFields(declaredFields, mStream);
   // The reset generation is read before anything else the pass trusts (saved position,
   // newest version, pages), and every write below re-checks it under the instance lock.
   const resetEpoch = await readLexicalResetEpoch(connectorInstanceId);
@@ -1903,7 +1909,7 @@ async function backfillLexicalStream({
   // Ingest alone can use the cheaper position-based catch-up. With no newer
   // records, retain the existing repair check for unaccounted drift.
   if (!fullPass && verifyContent && (needsFullCheck || savedPosition === newestVersion)) {
-    if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, stream })) {
+    if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, contentFields: declaredRecordContentFields(mStream), stream })) {
       await sweepLexicalOrphans({
         connectorId,
         connectorInstanceId,
@@ -2182,7 +2188,6 @@ function deriveLexicalSearchInvocationContext({
 // advertisement gate, mode planning, cursor format, slice math, envelope,
 // disclosure data); this adapter keeps the native backend semantics together.
 function createLexicalSearchNativeDependencies({
-  browseText,
   advertisement,
   ownerSubjectId,
   tokenInfo,
@@ -2191,9 +2196,8 @@ function createLexicalSearchNativeDependencies({
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
   resolveGrantManifest,
-}: Omit<SearchRunOptions, "getOwnerSubjectId"> & {
+}: SearchRunOptions & {
   advertisement: SearchLexicalAdvertisement | null;
-  browseText: boolean;
   ownerSubjectId: string;
   tokenInfo: SearchTokenInfo;
 }): SearchLexicalDependencies {
@@ -2226,7 +2230,6 @@ function createLexicalSearchNativeDependencies({
             }
           : typedGrant;
       return buildSearchPlanForGrant({
-        browseText,
         compiledFilter,
         connectorId: effectiveConnectorId ?? null,
         connectorInstanceId,
@@ -2250,8 +2253,8 @@ function createLexicalSearchNativeDependencies({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority, browseText === true),
-    persistSnapshot: (snapshot) => persistSnapshot(snapshot, browseText === true),
+    loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority),
+    persistSnapshot: (snapshot) => persistSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as LexicalManifest;
@@ -2376,7 +2379,6 @@ function createLexicalSearchNativeDependencies({
  *     zero hits, not an error. No public connector_id parameter.
  */
 export async function runLexicalSearch({
-  browseText,
   req,
   opts,
   tokenInfo,
@@ -2395,7 +2397,6 @@ export async function runLexicalSearch({
     tokenInfo,
   });
   const dependencies = createLexicalSearchNativeDependencies({
-    browseText: browseText === true,
     advertisement,
     buildOwnerReadGrantForManifest,
     ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,
@@ -2404,6 +2405,10 @@ export async function runLexicalSearch({
     resolveOwnerScopeForConnector,
     resolveOwnerVisibleConnectorIds,
     tokenInfo,
+  } as SearchRunOptions & {
+    advertisement: SearchLexicalAdvertisement | null;
+    ownerSubjectId: string;
+    tokenInfo: SearchTokenInfo;
   });
 
   let result: Awaited<ReturnType<typeof executeSearchLexical>>;
@@ -2706,22 +2711,18 @@ function decideSearchPlanStreamEligibility({
 }
 
 function applySearchPlanCandidateScan({
-  browseText,
   planEntry,
   connectorInstanceId,
   streamGrant,
   manifestStream,
   compiledFilters,
 }: {
-  browseText: boolean;
   planEntry: LexicalQueryPlanEntry;
   connectorInstanceId: string | null;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): LexicalQueryPlanEntry {
-  const browseFields = browseText ? declaredRecordContentFields(manifestStream) : [];
-  if (browseFields.length) planEntry = { ...planEntry, browseFields };
   const shouldScanCandidates = needsCandidateRecordScan(streamGrant, compiledFilters);
   if (!(connectorInstanceId && shouldScanCandidates)) {
     return planEntry;
@@ -2746,14 +2747,12 @@ function applySearchPlanCandidateScan({
 }
 
 function buildSearchPlanEntryForGrant({
-  browseText,
   manifestStream,
   grantStreams,
   streamsFilter,
   compiledFilter,
   resolvedConnectorInstanceId,
 }: {
-  browseText: boolean;
   manifestStream: LexicalManifestStream;
   grantStreams: LexicalGrantStream[];
   streamsFilter: string[] | null;
@@ -2772,7 +2771,6 @@ function buildSearchPlanEntryForGrant({
   }
 
   return applySearchPlanCandidateScan({
-    browseText,
     ...eligibility,
     connectorInstanceId: resolvedConnectorInstanceId,
     manifestStream,
@@ -2780,7 +2778,6 @@ function buildSearchPlanEntryForGrant({
 }
 
 export function buildSearchPlanForGrant({
-  browseText = false,
   manifest,
   grant,
   streamsFilter,
@@ -2788,7 +2785,6 @@ export function buildSearchPlanForGrant({
   connectorId = null,
   connectorInstanceId = null,
 }: {
-  browseText?: boolean;
   manifest: LexicalManifest;
   grant: LexicalGrant;
   streamsFilter: string[] | null;
@@ -2810,7 +2806,6 @@ export function buildSearchPlanForGrant({
   const plan: LexicalQueryPlanEntry[] = [];
   for (const manifestStream of manifest.streams) {
     const planEntry = buildSearchPlanEntryForGrant({
-      browseText,
       compiledFilter,
       grantStreams: grant.streams,
       manifestStream,
@@ -3262,7 +3257,6 @@ async function queryPostgresFtsPlanEntry({
     limit: postgresLexicalCandidateLimit(),
     q,
     recordKeys: candidateRecordKeys,
-    ...(entry.browseFields === undefined ? {} : { browseFields: entry.browseFields }),
     searchableFields: entry.searchableFields,
     stream: entry.streamName,
   });
@@ -3351,15 +3345,12 @@ function querySqliteFtsPlanEntry({
   // ordering honestly rather than normalizing it.
   const snippetExpr = allowsSnippets ? `snippet(lexical_search_index, 5, '<mark>', '</mark>', '…', 48)` : "NULL";
   const recordKeyConstraint = Array.isArray(entry.candidateRecordKeys)
-    ? "AND r.record_key IN (SELECT value FROM json_each(?))"
+    ? `AND r.record_key IN (${entry.candidateRecordKeys.map(() => "?").join(",")})`
     : "";
   // REVIEWED-DYNAMIC: FTS query has conditional snippet/candidate predicates;
   // SQL composed at call time; the bounded candidate window
   // (SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT) is interpolated as a numeric
   // literal.
-  const browseClauses: string[] = [];
-  const browseBinds: string[] = [];
-  appendSqliteBrowseFields(browseClauses, browseBinds, entry.browseFields ?? []);
   const sql = `
         SELECT
           lsi.record_key                          AS record_key,
@@ -3379,7 +3370,6 @@ function querySqliteFtsPlanEntry({
           AND lsi.text MATCH   ?
           AND r.deleted = 0
           ${recordKeyConstraint}
-          ${browseClauses.length ? `AND ${browseClauses.join(" AND ")}` : ""}
         ORDER BY score ASC
         LIMIT ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
       `;
@@ -3389,8 +3379,7 @@ function querySqliteFtsPlanEntry({
     entry.streamName,
     field,
     ftsQuery,
-    ...(Array.isArray(entry.candidateRecordKeys) ? [JSON.stringify(entry.candidateRecordKeys)] : []),
-    ...browseBinds,
+    ...(entry.candidateRecordKeys || []),
   ])) {
     rows.push(row);
   }
@@ -3613,21 +3602,21 @@ function serializeSnapshotResultsJson(snapshot: SearchLexicalSnapshot): string {
   });
 }
 
-async function persistSnapshot(snapshot: SearchLexicalSnapshot, browseText: boolean): Promise<void> {
+async function persistSnapshot(snapshot: SearchLexicalSnapshot): Promise<void> {
   const resultsJson = serializeSnapshotResultsJson(snapshot);
   await getSearchIndexStore().persistSnapshot({
     planHash: String(snapshot.plan_hash),
-    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query, browseText),
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSnapshot(snapshotId: string, query: string, authority: string, browseText: boolean): Promise<SearchLexicalSnapshot | null> {
+async function loadSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchLexicalSnapshot | null> {
   const row = await getSearchIndexStore().loadSnapshotRow(snapshotId);
   const snapshot = materializeSnapshot(row);
   // A snapshot is only ever returned to the authority and query that created it.
-  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query, browseText)) return null;
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
   snapshot.query = query;
   return snapshot;
 }

@@ -3,7 +3,7 @@ INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fi
 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
   connector_id         = excluded.connector_id,
-  fields_fingerprint = excluded.fields_fingerprint,
+  fields_fingerprint = CASE WHEN ? THEN semantic_search_meta.fields_fingerprint ELSE excluded.fields_fingerprint END,
   model_id           = excluded.model_id,
   dimensions         = excluded.dimensions,
   distance_metric    = excluded.distance_metric,

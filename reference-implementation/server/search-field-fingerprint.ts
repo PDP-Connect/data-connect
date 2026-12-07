@@ -1,6 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { declaredRecordContentFields } from "./browse-content.ts";
+
+/** Index membership (not a protocol field-set fingerprint). Bump when the content value policy changes. */
+export function fingerprintIndexedSearchFields(declaredFields: readonly string[], stream: unknown): string {
+  const content = [...declaredRecordContentFields(stream)].sort();
+  const search = fingerprintSearchFields(declaredFields);
+  return content.length ? JSON.stringify(["index-nonempty-content-v1", search, content]) : search;
+}
+
 /**
  * Stable fingerprint of a declared search field set (`lexical_fields` or
  * `semantic_fields`): JSON of the sorted, unique field names. Field names are

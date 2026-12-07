@@ -263,7 +263,6 @@ function buildSemanticSearchArgs(args: NativeSearchArgs, params: SearchHybridSub
     },
     getOwnerSubjectId: args.getOwnerSubjectId,
     opts: semanticOptionsFrom(args.opts),
-    ...(args.browseText === undefined ? {} : { browseText: args.browseText }),
     req: buildSubRequest(args.req, params),
     async resolveGrantManifest(tokenInfo: SemanticTokenInfo): Promise<SemanticResolvedGrant> {
       return requireSemanticResolvedGrant(await args.resolveGrantManifest(requireLexicalTokenInfo(tokenInfo)));
@@ -316,7 +315,6 @@ export async function runHybridSearch(args: NativeSearchArgs) {
     runLexical: async (params) =>
       normalizeLexicalSourceOutput(
         await runLexicalSearch({
-          ...(args.browseText === undefined ? {} : { browseText: args.browseText }),
           buildOwnerReadGrantForManifest,
           getOwnerSubjectId,
           ...(opts === undefined ? {} : { opts }),

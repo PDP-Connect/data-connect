@@ -5,17 +5,18 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 
-function digest(salt: string, authority: string, query: string, browseText: boolean): Buffer {
-  return createHash("sha256").update(JSON.stringify(browseText ? [salt, authority, query, "browse-text-v2"] : [salt, authority, query])).digest();
+function digest(salt: string, authority: string, query: string): Buffer {
+  // Reject cached ranked rows made before index membership changed, regardless of old browse mode.
+  return createHash("sha256").update(JSON.stringify(["search-index-content-v1", salt, authority, query])).digest();
 }
 
-export function snapshotQueryDigest(authority: string, query: string, browseText = false): string {
+export function snapshotQueryDigest(authority: string, query: string): string {
   const salt = randomBytes(32).toString("hex");
-  return `${salt}:${digest(salt, authority, query, browseText).toString("hex")}`;
+  return `${salt}:${digest(salt, authority, query).toString("hex")}`;
 }
 
-export function snapshotQueryMatches(value: string, authority: string, query: string, browseText = false): boolean {
+export function snapshotQueryMatches(value: string, authority: string, query: string): boolean {
   if (!/^[0-9a-f]{64}:[0-9a-f]{64}$/.test(value)) return false;
   const [salt, expected] = value.split(":") as [string, string];
-  return timingSafeEqual(Buffer.from(expected, "hex"), digest(salt, authority, query, browseText));
+  return timingSafeEqual(Buffer.from(expected, "hex"), digest(salt, authority, query));
 }

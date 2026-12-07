@@ -11,7 +11,6 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { appendPostgresBrowseFields } from "./browse-content.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
@@ -714,13 +713,11 @@ export async function postgresLexicalSearch({
   q,
   limit = 25,
   recordKeys = null,
-  browseFields = [],
 }: ConnectorStreamScope & {
   searchableFields?: readonly string[];
   q: string;
   limit?: number;
   recordKeys?: readonly string[] | null;
-  browseFields?: readonly string[];
 }) {
   const fields = Array.isArray(searchableFields) && searchableFields.length > 0 ? searchableFields : null;
   const params: unknown[] = [connectorInstanceId, stream, q, Math.min(Math.max(Number(limit) || 25, 1), 100)];
@@ -739,8 +736,6 @@ export async function postgresLexicalSearch({
   }
   const fieldClause = (alias = "lsi") =>
     fieldParam === null ? "" : `AND ${alias}.field = ANY($${fieldParam}::text[])`;
-  const browseClauses: string[] = [];
-  appendPostgresBrowseFields(browseClauses, params, browseFields);
   const broadCandidateWindow = !Array.isArray(recordKeys);
   let sql = "";
   if (broadCandidateWindow) {
@@ -753,11 +748,6 @@ export async function postgresLexicalSearch({
          AND lsi.stream = $2
          ${fieldClause("lsi")}
          AND lsi.document @@ plainto_tsquery('simple', $3)
-         ${browseClauses.length ? `AND EXISTS (
-           SELECT 1 FROM records
-           WHERE connector_instance_id = $1 AND stream = lsi.stream
-             AND record_key = lsi.record_key AND deleted = FALSE AND ${browseClauses.join(" AND ")}
-         )` : ""}
        LIMIT $${candidateLimitParam}
      )
      SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field,
@@ -792,7 +782,6 @@ export async function postgresLexicalSearch({
        ${recordClause}
        AND document @@ plainto_tsquery('simple', $3)
        AND r.deleted = FALSE
-       ${browseClauses.length ? `AND ${browseClauses.join(" AND ")}` : ""}
      ORDER BY score DESC, lsi.record_key ASC
      LIMIT $4`;
   }
@@ -1434,14 +1423,15 @@ export async function postgresUpsertSemanticMetaWithClient(
     modelId,
     dimensions,
     distanceMetric,
-  }: ConnectorStreamScope & { dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string }
+    preserveFingerprint = false,
+  }: ConnectorStreamScope & { dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string; preserveFingerprint?: boolean }
 ): Promise<void> {
   await client.query(
     `INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
-           fields_fingerprint = EXCLUDED.fields_fingerprint,
+           fields_fingerprint = CASE WHEN $9 THEN semantic_search_meta.fields_fingerprint ELSE EXCLUDED.fields_fingerprint END,
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
@@ -1455,6 +1445,7 @@ export async function postgresUpsertSemanticMetaWithClient(
       dimensions,
       distanceMetric,
       new Date().toISOString(),
+      preserveFingerprint,
     ]
   );
 }
@@ -1650,15 +1641,11 @@ async function postgresSemanticSearchVector({
   queryVector,
   limit,
   recordKeys,
-  stream,
-  browseFields,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId">> & {
   scopeKeys: readonly string[];
   queryVector: Iterable<number>;
   limit: number;
   recordKeys: readonly string[] | null;
-  stream: string;
-  browseFields: readonly string[];
 }): Promise<SemanticHit[]> {
   const values = Array.from(queryVector || [], Number);
   const dims = values.length;
@@ -1682,7 +1669,6 @@ async function postgresSemanticSearchVector({
     params.push(recordKeys);
     recordClause = `AND record_key = ANY($${params.length}::text[])`;
   }
-  const browseClause = postgresSemanticBrowseClause(params, stream, browseFields);
   const broadProductionSearch = dims === 384 && !Array.isArray(recordKeys);
   const retainedEstimate = broadProductionSearch
     ? await postgresSemanticRetainedRowEstimate({ connectorInstanceId, scopeKeys })
@@ -1716,7 +1702,6 @@ async function postgresSemanticSearchVector({
          AND scope_key = ANY($2::text[])
          AND vector_dims(embedding) = ${dims}
          ${recordClause}
-         ${browseClause}
        ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
        LIMIT $4`;
   const result = await withPostgresTransaction(async (client) => {
@@ -1737,8 +1722,6 @@ async function postgresSemanticSearchVector({
       // filtering leaves NO rows at all, and a per-row column would then have
       // nowhere to live and would read as "nothing was truncated" — exactly
       // backwards. The probe row is tagged and stripped below.
-      const annParams: unknown[] = [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit];
-      const annBrowseClause = postgresSemanticBrowseClause(annParams, stream, browseFields);
       const windowed = await client.query(
         `WITH ann AS MATERIALIZED (
            SELECT connector_id, connector_instance_id, scope_key, record_key,
@@ -1746,7 +1729,6 @@ async function postgresSemanticSearchVector({
              FROM semantic_search_blob
             WHERE connector_instance_id = $1
               AND vector_dims(embedding) = ${dims}
-              ${annBrowseClause}
             ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
             LIMIT $4
          ), scoped AS (
@@ -1762,7 +1744,7 @@ async function postgresSemanticSearchVector({
           UNION ALL
          SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
                 (SELECT COUNT(*) FROM ann)::bigint`,
-        annParams
+        [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit]
       );
       const probeRow = windowed.rows.find((row) => row.is_probe === true);
       const scopedRows = windowed.rows.filter((row) => row.is_probe !== true);
@@ -1794,36 +1776,21 @@ async function postgresSemanticSearchVector({
     .sort(compareSemanticHits);
 }
 
-function postgresSemanticBrowseClause(params: unknown[], stream: string, fields: readonly string[]): string {
-  if (!fields.length) return "";
-  const streamParam = params.push(stream);
-  const where: string[] = [];
-  appendPostgresBrowseFields(where, params, fields);
-  return `AND EXISTS (
-    SELECT 1 FROM records
-    WHERE connector_instance_id = $1 AND stream = $${streamParam}
-      AND record_key = semantic_search_blob.record_key AND deleted = FALSE AND ${where.join(" AND ")}
-  )`;
-}
-
 export async function postgresSemanticSearch({
   connectorId,
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
-  stream,
   scopeKeys,
   queryVector,
   limit = 200,
   recordKeys = null,
-  browseFields = [],
 }: ConnectorStreamScope & {
   scopeKeys: readonly string[];
   queryVector: readonly number[];
   limit?: number;
   recordKeys?: readonly string[] | null;
-  browseFields?: readonly string[];
 }): Promise<SemanticHit[]> {
   if (isPostgresSemanticVectorEmbedding()) {
-    return postgresSemanticSearchVector({ connectorInstanceId, limit, queryVector, recordKeys, scopeKeys, stream, browseFields });
+    return postgresSemanticSearchVector({ connectorInstanceId, limit, queryVector, recordKeys, scopeKeys });
   }
   const params: unknown[] = [connectorInstanceId, scopeKeys, Math.max(Number(limit) || 200, 1)];
   let recordClause = "";
@@ -1834,14 +1801,12 @@ export async function postgresSemanticSearch({
     params.push(recordKeys);
     recordClause = `AND record_key = ANY($${params.length}::text[])`;
   }
-  const browseClause = postgresSemanticBrowseClause(params, stream, browseFields);
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, scope_key, record_key, embedding
      FROM semantic_search_blob
      WHERE connector_instance_id = $1
        AND scope_key = ANY($2::text[])
        ${recordClause}
-       ${browseClause}
      LIMIT $3`,
     params
   );

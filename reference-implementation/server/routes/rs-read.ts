@@ -2814,7 +2814,6 @@ async function runSearchRouteHandler(
     ctx.triggerSearchIndexDirtySelfHeal?.();
 
     const { envelope, disclosureData } = await opts.runSearch({
-      browseText: isTextBrowse(req),
       opts: ctx.opts,
       req,
       tokenInfo,

@@ -49,11 +49,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+import { getConnectorManifest } from "../server/auth.ts";
+import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
+import { fingerprintSearchFields } from "../server/search-field-fingerprint.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
+  __setSemanticRepairPhaseHookForTest,
   buildPostgresSemanticPlanRequests,
   DEFAULT_SEMANTIC_EMBEDDING_INPUT_MAX_CHARS,
   type makeLocalTransformerBackend,
@@ -62,6 +66,7 @@ import {
   resetVectorIndexForTests,
   resolveSemanticBackendFromEnv,
   resolveSemanticPerConnectorLimit,
+  semanticIndexBackfillForManifest,
   semanticIndexDelete,
   semanticIndexDeleteByConnectorStream,
 } from "../server/search-semantic.ts";
@@ -516,8 +521,12 @@ async function checkContentlessBrowseRoutes(opts: Record<string, unknown>) {
   const posts = fixture.streams[0]!;
   Object.assign(posts.schema.properties.title!, { x_pdpp_role: "primary-title" });
   Object.assign(posts.schema.properties.score!, { x_pdpp_role: "amount" });
+  // The saved stream declares search fields but does not declare any content fields.
+  const saved = fixture.streams[2]!;
+  Object.assign(saved, { query: { search: { lexical_fields: ["title"], semantic_fields: ["title"] } } });
   // selftext is indexed but does not declare a display/content role in this fixture.
-  await withHarness(opts, async ({ asUrl, rsUrl }) => {
+  await withHarness(opts, async ({ asUrl, rsUrl, server }) => {
+    await server.startupBackfillDone;
     const issued = await fetchJson(`${asUrl}/oauth/owner_bearer`, {
       body: JSON.stringify({ client_id: "dataconnect-console" }),
       headers: { "Content-Type": "application/json" },
@@ -546,7 +555,7 @@ async function checkContentlessBrowseRoutes(opts: Record<string, unknown>) {
       row("future-blank-1", 1, ""), row("future-text-1", 2, "browseoracletoken"),
       row("future-blank-2", 3, ""), row("future-text-2", 4, "browseoracletoken"),
     ]);
-    await ingest(rsUrl, owner, connector, "saved", [{ id: "undeclared", source_created_at: moment(-5) }]);
+    await ingest(rsUrl, owner, connector, "saved", [{ id: "undeclared", source_created_at: moment(-5), title: "undeclaredneedle" }]);
     const ids = (page: Record<string, unknown>, array = "data", field = "record_key") =>
       asArray(page[array]).map((entry) => String(asRecord(entry)[field]));
     const later = (url: string, field: string, page: Record<string, unknown>, cursorField = "next_cursor") => {
@@ -583,37 +592,71 @@ async function checkContentlessBrowseRoutes(opts: Record<string, unknown>) {
     assert.deepEqual(ids(upcoming2, "upcoming"), ["future-text-2"]);
     assert.equal(await stored(), 10);
 
+    const expected = ["past-money", "past-text", "future-text-1", "future-text-2", "new-text"].sort();
     for (const suffix of ["", "/semantic", "/hybrid"]) {
       const search = `${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=1`;
-      // The same ranked stream without the browse header is the ordering oracle.
-      // Empty-title rows are deliberately indexed, so the control catches lost filtering.
-      const control = await read(`${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=50`, false);
-      const controlIds = ids(control);
-      assert.ok(controlIds.some((id) => id.includes("blank")), `${suffix} control must have an excluded hit`);
-      const expected = controlIds.filter((id) => !id.includes("blank"));
-      assert.equal(expected.length, 5);
-      const first = await read(search);
-      const page = await read(`${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=50`);
+      // No special browse header: all search surfaces share the same eligible index.
+      const first = await read(search, false);
+      const full = `${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=50`;
+      const page = await read(full, false);
+      assert.deepEqual(ids(await read(full)), ids(page), `${suffix} ignores historical browse header`);
       if (suffix !== "/hybrid") {
-        const second = await later(search, "cursor", first);
+        assert.equal(typeof first.next_cursor, "string");
+        const second = await read(`${search}&cursor=${encodeURIComponent(String(first.next_cursor))}`, false);
         assert.deepEqual([...ids(first), ...ids(second)], ids(page).slice(0, 2), `${suffix} cursor crosses visible hits`);
-        const unfilteredFirst = await read(search, false);
-        assert.equal(typeof unfilteredFirst.next_cursor, "string");
-        const crossed = await fetchJson(`${search}&cursor=${encodeURIComponent(String(unfilteredFirst.next_cursor))}`, {
-          headers: { Authorization: `Bearer ${owner}`, "x-dc-browse-text": "1" },
-        });
-        assert.equal(crossed.status, 400, `${suffix} cannot replay an unfiltered snapshot`);
       } else {
         assert.equal(ids(first).length, 1, "hybrid honors its requested page limit (no cursor support)");
       }
-      assert.deepEqual([...ids(page)].sort(), [...expected].sort(), `${suffix} preserves eligible total`);
-      // Lexical/semantic retain the same raw rank. Hybrid recomputes fusion after filtering.
-      if (suffix !== "/hybrid") assert.deepEqual(ids(page), expected, `${suffix} preserves visible rank`);
+      assert.deepEqual([...ids(page)].sort(), expected, `${suffix} indexes no blank and keeps zero amount`);
       if (suffix === "") {
         assert.equal(asRecord(page.meta).count_accuracy, "exact");
         assert.equal(asRecord(page.meta).count, expected.length);
       }
+      const undeclared = await read(`${rsUrl}/v1/search${suffix}?q=undeclaredneedle&streams=saved&limit=5`, false);
+      assert.ok(ids(undeclared).includes("undeclared"), `${suffix} preserves undeclared-stream indexing`);
     }
+
+    // Simulate an old completed index with a hit from a blank record. Modern
+    // writes alone must not relabel the stale stream as fully migrated.
+    if (isPostgresStorageBackend()) return;
+    const registryManifest = await getConnectorManifest(connector);
+    assert.ok(registryManifest);
+    const db = getDb();
+    const legacy = fingerprintSearchFields(["title", "selftext"]);
+    for (const table of ["lexical_search_meta", "semantic_search_meta"]) {
+      db.prepare(`UPDATE ${table} SET fields_fingerprint=? WHERE connector_id=? AND stream='posts'`)
+        .run(legacy, connector);
+    }
+    const legacyInstance = db.prepare("SELECT connector_instance_id FROM records WHERE connector_id=? AND stream='posts' LIMIT 1")
+      .get(connector)?.connector_instance_id;
+    assert.equal(typeof legacyInstance, "string");
+    db.prepare(`INSERT INTO lexical_search_index(connector_id,connector_instance_id,stream,record_key,field,text)
+      VALUES(?,?,'posts','past-blank-1','selftext','browseoracletoken')`).run(connector, String(legacyInstance));
+    const query = `${rsUrl}/v1/search?q=browseoracletoken&streams=posts&limit=50`;
+    assert.ok(ids(await read(query, false)).includes("past-blank-1"), "the legacy hit exists before migration");
+    let lexicalRebuilds = 0;
+    let semanticRebuilds = 0;
+    __setLexicalBackfillPhaseHookForTest((phase, scope) => {
+      if (phase === "before-meta-publication" && scope.stream === "posts") lexicalRebuilds += 1;
+    });
+    __setSemanticRepairPhaseHookForTest((phase, scope) => {
+      if (phase === "before-progress-upsert" && scope.stream === "posts") semanticRebuilds += 1;
+    });
+    try {
+      for (let n = 0; n < 2; n += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: Rebuild and convergence passes must be sequential.
+        await lexicalIndexBackfillForManifest({ manifest: registryManifest as NonNullable<NonNullable<Parameters<typeof lexicalIndexBackfillForManifest>[0]>["manifest"]> });
+        // biome-ignore lint/performance/noAwaitInLoops: Rebuild and convergence passes must be sequential.
+        await semanticIndexBackfillForManifest({ manifest: registryManifest as unknown as NonNullable<NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[0]>["manifest"]> });
+      }
+    } finally {
+      __setLexicalBackfillPhaseHookForTest(null);
+      __setSemanticRepairPhaseHookForTest(null);
+    }
+    assert.equal(lexicalRebuilds, 1);
+    assert.equal(semanticRebuilds, 1);
+    assert.equal(ids(await read(query, false)).includes("past-blank-1"), false);
+    assert.equal(await stored(), 10);
   }, [fixture]);
 }
 
