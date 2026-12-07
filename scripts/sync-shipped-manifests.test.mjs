@@ -15,9 +15,9 @@ function fixture(run) {
     mkdirSync(join(root, "scripts"));
     copyFileSync(new URL("./sync-shipped-manifests.mjs", import.meta.url), join(root, "scripts/sync-shipped-manifests.mjs"));
     mkdirSync(join(snapshot, "connectors/example"), { recursive: true });
-    const bytes = JSON.stringify({ source: { id: "https://example.org/source" }, streams: [], runtime_requirements: {} });
+    const bytes = JSON.stringify({ version: "1.2.3", source: { id: "https://example.org/source" }, streams: [], runtime_requirements: {} });
     writeFileSync(join(snapshot, "connectors/example/manifest.json"), bytes);
-    writeFileSync(join(snapshot, "provenance.json"), JSON.stringify({ commit: "a".repeat(40), files: { "connectors/example/manifest.json": createHash("sha256").update(bytes).digest("hex") } }));
+    writeFileSync(join(snapshot, "provenance.json"), JSON.stringify({ commit: "a".repeat(40), release: { versions: { example: "1.2.3" } }, files: { "connectors/example/manifest.json": createHash("sha256").update(bytes).digest("hex") } }));
     const invoke = (...args) => spawnSync(process.execPath, [join(root, "scripts/sync-shipped-manifests.mjs"), ...args], {
       env: { ...process.env, DATA_CONNECTORS_REMOTE: join(root, "missing-remote"), DATA_CONNECTORS_REPO: root }, encoding: "utf8", timeout: 15000,
     });
@@ -29,6 +29,29 @@ test("integrity check succeeds offline and rejects changed bytes", () => fixture
   assert.equal(invoke("--check").status, 0);
   writeFileSync(join(snapshot, "connectors/example/manifest.json"), "{}");
   assert.notEqual(invoke("--check").status, 0);
+}));
+
+test("check names the connector and both versions when a vendored copy is behind the release", () => fixture(({ snapshot, invoke }) => {
+  const manifestPath = join(snapshot, "connectors/example/manifest.json");
+  const behind = JSON.stringify({ version: "1.2.2", source: { id: "https://example.org/source" }, streams: [], runtime_requirements: {} });
+  writeFileSync(manifestPath, behind);
+  const provenancePath = join(snapshot, "provenance.json");
+  const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
+  provenance.files["connectors/example/manifest.json"] = createHash("sha256").update(behind).digest("hex");
+  writeFileSync(provenancePath, JSON.stringify(provenance));
+  const result = invoke("--check");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /example: vendored 1\.2\.2, released 1\.2\.3/);
+}));
+
+test("check requires a recorded release", () => fixture(({ snapshot, invoke }) => {
+  const provenancePath = join(snapshot, "provenance.json");
+  const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
+  delete provenance.release;
+  writeFileSync(provenancePath, JSON.stringify(provenance));
+  const result = invoke("--check");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no release\.versions/);
 }));
 
 test("freshness lookup failure warns without failing correct integrity", () => fixture(({ invoke }) => {
@@ -51,7 +74,12 @@ test("invalid upstream regeneration preserves the complete previous snapshot", (
   writeFileSync(join(root, "connectors/last/manifest.json"), "{}");
   git("add", "connectors");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "fixture");
-  const result = invoke("--commit", git("rev-parse", "HEAD"));
+  const catalog = (commit, version) => {
+    const file = join(root, "catalog.json");
+    writeFileSync(file, JSON.stringify({ source_commit: commit, generated_at: "2026-12-05T00:00:00Z", connectors: [{ connector_key: "first", latest: { version } }] }));
+    return file;
+  };
+  const result = invoke("--release", catalog(git("rev-parse", "HEAD"), "1.2.3"));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /missing source.id/);
   for (const [index, path] of ["provenance.json", "connectors/example/manifest.json"].entries()) {
@@ -60,9 +88,13 @@ test("invalid upstream regeneration preserves the complete previous snapshot", (
   git("rm", "--quiet", "connectors/last/manifest.json");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "valid fixture");
   const commit = git("rev-parse", "HEAD");
-  const valid = invoke("--commit", commit);
+  const mismatched = invoke("--release", catalog(commit, "9.9.9"));
+  assert.notEqual(mismatched.status, 0);
+  assert.match(mismatched.stderr, /first: catalog lists 9\.9\.9 but .* has 1\.2\.3/);
+  const valid = invoke("--release", catalog(commit, "1.2.3"));
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(JSON.parse(readFileSync(join(snapshot, "provenance.json"))).commit, commit);
+  assert.deepEqual(JSON.parse(readFileSync(join(snapshot, "provenance.json"))).release.versions, { first: "1.2.3" });
   assert.equal(existsSync(join(snapshot, "connectors/example")), false);
   assert.deepEqual(readFileSync(join(snapshot, "connectors/first/manifest.json")), before[1]);
 }));
