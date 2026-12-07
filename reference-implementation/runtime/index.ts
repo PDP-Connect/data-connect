@@ -534,6 +534,11 @@ export type LaunchAuthority = <T>(launch: () => T) => Promise<T>;
 export const launchBundledFixture: LaunchAuthority = async (launch) => launch();
 
 export interface RuntimeRunConnectorOptions {
+  /** Timer seam for interaction deadlines; production uses the global timer functions. */
+  interactionTimeoutTimers?: {
+    clearTimeout: (timer: unknown) => void;
+    setTimeout: (callback: () => void, delayMs: number) => unknown;
+  };
   /**
    * Trusted run-creation admission. It must validate or materialize one exact
    * owner-owned configured instance before this runtime emits `run.started`.
@@ -638,8 +643,12 @@ export interface RuntimeRunConnectorOptions {
   manifest: ConnectorManifest;
   onInteraction?: ((interaction: ConnectorMessage) => unknown) | null;
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
+  /** Test-visible signal after the run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: (input: { runId: string; assistanceRequestId: string }) => void;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
+  /** Test-only notification when Node reports that the connector child spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   /**
    * Run-scoped credential for `POST /v1/blobs`, minted by the controller.
    * Forwarded to the child as `PDPP_BLOB_UPLOAD_TOKEN`, and as
@@ -2991,6 +3000,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     rsUrl = process.env.RS_URL || "http://localhost:7663",
     onInteraction = defaultInteractionHandler,
     onInteractionTerminal = null,
+    onAssistanceRequestRecordedForTest,
     onProgress = defaultOnProgress,
     onStarted = null,
     // Mode-A streaming registration: per-run shared secret the parent
@@ -3268,6 +3278,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
+
+    if (opts.onConnectorSpawnedForTest) {
+      proc.once("spawn", () => {
+        const { pid } = proc;
+        if (typeof pid !== "number") return;
+        try {
+          opts.onConnectorSpawnedForTest?.(pid);
+        } catch {
+          // A test observer must not change the run's outcome.
+        }
+      });
+    }
 
     // Register terminal observation immediately after spawn, before any of the
     // asynchronous pre-START work below. A fast connector can consume START,
@@ -5743,6 +5765,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
       scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.timeout_seconds as number | null | undefined);
       onProgress(assistanceMsg);
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's assistance handling.
+      }
     }
 
     async function handleStateMessage(msg: ConnectorMessage): Promise<void> {
@@ -6543,7 +6570,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       violation: Promise<InteractionResponse>,
       autoResolve: Promise<InteractionResponse>
     ): Promise<InteractionResponse> {
-      let timeoutHandle: NodeJS.Timeout | null = null;
+      let timeoutHandle: unknown = null;
       try {
         const responsePromise = Promise.resolve(
           interactionHandler(interaction) as InteractionResponse | Promise<InteractionResponse>
@@ -6554,9 +6581,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         }));
         const waitForResponse: Promise<InteractionResponse>[] = [responsePromise];
         if (Number.isFinite(timeoutSeconds) && (timeoutSeconds as number) > 0) {
+          const setInteractionTimeout = opts.interactionTimeoutTimers?.setTimeout ?? setTimeout;
           waitForResponse.push(
             new Promise<InteractionResponse>((resolveResponse) => {
-              timeoutHandle = setTimeout(
+              timeoutHandle = setInteractionTimeout(
                 () =>
                   resolveResponse({
                     request_id: requestId,
@@ -6573,7 +6601,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return await Promise.race(waitForResponse);
       } finally {
         if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
+          if (opts.interactionTimeoutTimers) {
+            opts.interactionTimeoutTimers.clearTimeout(timeoutHandle);
+          } else {
+            clearTimeout(timeoutHandle as ReturnType<typeof setTimeout>);
+          }
         }
       }
     }
@@ -6750,6 +6782,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await attentionWriter.recordInteractionRequest(
         msg as unknown as Parameters<typeof attentionWriter.recordInteractionRequest>[0]
       );
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId: interactionRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's interaction handling.
+      }
 
       const response = await waitForInteractionResponse(
         msg,

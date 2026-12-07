@@ -7,7 +7,6 @@ import { dirname, join } from "node:path";
 import test, { after, describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { RECOVERY_ACTIONS } from "../runtime/connector-gap-bounding.ts";
-import { startServer } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import {
   MINIMAL_MANIFEST,
@@ -19,6 +18,7 @@ import {
   requireRunId,
   runTestConnector,
   setupConnector,
+  startOwnedServer,
   startTestServer,
   closeTrackedTestServers,
   type RuntimeRunConnectorError,
@@ -147,7 +147,7 @@ describe("Collection Profile conformance", () => {
       // seen ("acme-crm"), with a `code` and message sharing nothing with ChatGPT's,
       // must get the same gated result as ChatGPT's identical hint. Plausible defect
       // caught: a provider-specific allowlist letting one connector's hint through.
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -204,7 +204,7 @@ describe("Collection Profile conformance", () => {
       // An out-of-vocabulary recovery_hint is not silently dropped or trusted —
       // the whole DONE is rejected as a protocol violation, same as any other
       // malformed connector-declared field (see the sibling SKIP_RESULT test).
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -482,7 +482,7 @@ describe("Collection Profile conformance", () => {
   for (const testCase of RECOVERY_HINT_PRECEDENCE_CASES) {
     // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
     test(`recovery_hint gate: ${testCase.name}`, async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -548,7 +548,7 @@ describe("Collection Profile conformance", () => {
   test(
     "recovery_hint precedence: malformed hint fails closed even when the message matches the runtime's infrastructure text",
     async () => {
-      const server = await startServer({
+      const server = await startOwnedServer({
         asPort: 0,
         dbPath: ":memory:",
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,

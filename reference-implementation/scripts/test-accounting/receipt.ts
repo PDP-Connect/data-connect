@@ -411,10 +411,18 @@ export function resolveNamedSkipMapping(name: string | undefined): { reason: str
 // naturally because the join is over emitted identities, never over static
 // source occurrences. This is NOT a count of source text — it is identity
 // membership, which is the only sound join across a runner that expands loops.
-export function assertNamedSkipMappingsFullyConsumed(consumed: Iterable<string>, configured: readonly string[]): void {
+//
+// `owed` is the part of `configured` this run had to consume: all of it for a run of every file, and for a
+// run of some files only the rows those files emit (named-skip-files.ts). Rows of files the run did not
+// select are neither stale nor consumed; a consumed identity must still be one of `configured`.
+export function assertNamedSkipMappingsFullyConsumed(
+  consumed: Iterable<string>,
+  configured: readonly string[],
+  owed: readonly string[] = configured
+): void {
   const consumedSet = new Set(consumed);
   const configuredSet = new Set(configured);
-  const staleRows = configured.filter((identity) => !consumedSet.has(identity));
+  const staleRows = owed.filter((identity) => !consumedSet.has(identity));
   if (staleRows.length > 0) {
     fail(`stale named skip mapping rows (configured but no emitted skip consumed them): ${staleRows.join("; ")}`);
   }

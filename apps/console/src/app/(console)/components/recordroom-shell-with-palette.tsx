@@ -31,11 +31,13 @@ import { OwnerAccountGate, OwnerAccountProvider, ShellAccountDrawerAction, Shell
 interface RecordroomShellWithPaletteProps {
   build?: string;
   children: ReactNode;
+  /** An error or not-found page is drawn without waiting on the owner account read: it must always show. */
+  gateOwnerAccount?: boolean;
   host?: string;
   showLiveStatus?: boolean;
 }
 
-export function RecordroomShellWithPalette({ build, children, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
+export function RecordroomShellWithPalette({ build, children, gateOwnerAccount = true, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
   const { toggle } = useCommandPalette();
   const extraNavItems = useAskNavItems();
   return <OwnerAccountProvider>
@@ -48,7 +50,7 @@ export function RecordroomShellWithPalette({ build, children, showLiveStatus = t
       onJump={toggle}
     >
       {showLiveStatus ? <LiveStatusStrip /> : null}
-      <OwnerAccountGate onRetry={() => window.location.reload()}>{children}</OwnerAccountGate>
+      {gateOwnerAccount ? <OwnerAccountGate onRetry={() => window.location.reload()}>{children}</OwnerAccountGate> : children}
     </RecordroomShell>
   </OwnerAccountProvider>;
 }

@@ -49,10 +49,13 @@ import { isManagedDesktopHost } from "../../settings/settings-host.ts";
 import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
 import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
+import { redactSecrets } from "../redact-secrets.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
-import { enumReading } from "../../lib/enum-labels.ts";
+import { enumReading, enumText, OTHER_STATUS } from "../../lib/enum-labels.ts";
 import { UnknownValueCode } from "../enum-value.tsx";
 import { traceKindLabel } from "../trace-kind-label.ts";
+import { traceCliCommand } from "../trace-cli-command.ts";
+import { traceEndorseStatus } from "../trace-endorse-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
 
 export const dynamic = "force-dynamic";
@@ -67,12 +70,16 @@ function traceTimelineHref(traceId: string, cursor: string): string {
   return `/activity/${encodeURIComponent(traceId)}?${new URLSearchParams({ cursor }).toString()}`;
 }
 
-async function findTraceSummary(traceId: string): Promise<TraceSummary | null> {
+/** "none" means the search worked and found no such trace; "unreadable" means the read itself failed. */
+type TraceSummaryRead = { kind: "found"; trace: TraceSummary } | { kind: "none" } | { kind: "unreadable" };
+
+async function findTraceSummary(traceId: string): Promise<TraceSummaryRead> {
   try {
     const search = await refSearch(traceId);
-    return search.traces.find((trace) => trace.trace_id === traceId) ?? null;
+    const trace = search.traces.find((item) => item.trace_id === traceId);
+    return trace ? { kind: "found", trace } : { kind: "none" };
   } catch (error) { unstable_rethrow(error);
-    return null;
+    return { kind: "unreadable" };
   }
 }
 
@@ -82,31 +89,6 @@ async function findTraceSummary(traceId: string): Promise<TraceSummary | null> {
 // shared `traceEndorseStatus` mapper. This page used to carry its own copy
 // whose local `EndorseStatus` type omitted `unknown`, so an unreadable status
 // had nowhere honest to land and fell through to a definite tone.
-
-// ─── Secret redaction (mirrors TimelineView) ─────────────────────────────────
-
-const SECRET_KEYS = new Set([
-  "interaction_response",
-  "INTERACTION_RESPONSE",
-  "access_token",
-  "refresh_token",
-  "device_code",
-  "user_code",
-]);
-
-function redactSecrets(data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) {
-    if (SECRET_KEYS.has(k)) {
-      out[k] = "<redacted>";
-    } else if (v && typeof v === "object" && !Array.isArray(v)) {
-      out[k] = redactSecrets(v as Record<string, unknown>);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
 
 // ─── Pivot helpers ────────────────────────────────────────────────────────────
 
@@ -183,8 +165,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Endorse label={enumReading(event.status).text} status={endorseStatus} />
-        <UnknownValueCode value={event.status} />
+        <Endorse label={enumText(event.status) ?? OTHER_STATUS} status={endorseStatus} /><UnknownValueCode value={event.status} />
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
@@ -219,6 +200,8 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
   if (!(first && last)) {
     return null;
   }
+  const message = (redactSecrets(last.data) as Record<string, unknown> | null | undefined)?.message;
+  const lastMessage = typeof message === "string" ? message : "—";
   return (
     <TableRow>
       <TableCell>
@@ -230,7 +213,7 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
         Progress reports · Code: <Typed as="code">run.progress_reported</Typed>
         <br />
         <TypedSm className="text-muted-foreground">
-          {events.length.toLocaleString()} reports · {typeof last.data?.message === "string" ? last.data.message : "—"}
+          {events.length.toLocaleString()} reports · {lastMessage}
         </TypedSm>
       </TableCell>
       <TableCell>
@@ -266,17 +249,16 @@ export default async function TraceDetailPage({
   params: Promise<{ traceId: string }>;
   searchParams: TimelineSearchParams;
 }) {
-  const { traceId: raw } = await params;
-  const traceId = decodeURIComponent(raw);
+  const { traceId } = await params;
   const cursor = getCursor(await searchParams);
   const rsUrl = `${getAsInternalUrl()}/_ref/traces/${encodeURIComponent(traceId)}`;
 
   let envelope: TimelineEnvelope | null;
-  let matchedTrace: TraceSummary | null = null;
+  let summaryRead: TraceSummaryRead;
   try {
     const [timeline, traceSummary] = await Promise.all([getTraceTimeline(traceId, { cursor }), findTraceSummary(traceId)]);
     envelope = timeline;
-    matchedTrace = traceSummary;
+    summaryRead = traceSummary;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       const desktop = isManagedDesktopHost(null);
@@ -299,10 +281,18 @@ export default async function TraceDetailPage({
     notFound();
   }
 
+  const matchedTrace = summaryRead.kind === "found" ? summaryRead.trace : null;
   const { events } = envelope;
+  // Everything below that is read from `events` speaks for this page only
+  // when the trace does not fit on one page.
+  const partial = Boolean(cursor || envelope.truncated);
+  const pageNote = partial ? " (this page)" : "";
   const first = events[0] ?? null;
   const actorReading = first ? enumReading(first.actor_type) : null;
-  const actorLabel = first && actorReading ? `${actorReading.text}${actorReading.code ? ` Code: ${actorReading.code}` : ""} · ${first.actor_id}` : null;
+  const actorLabel =
+    first && actorReading
+      ? `${[actorReading.text, actorReading.code ? `Code: ${actorReading.code}` : ""].filter(Boolean).join(" ")} · ${first.actor_id}`
+      : null;
 
   // Unique grant and run pivots from the event set
   const grantIds = collectPivotIds(envelope, "grant_id");
@@ -310,11 +300,15 @@ export default async function TraceDetailPage({
 
   const overall = traceOverall(events);
   const readFacts = traceEntryReadFacts(events, !(cursor || envelope.truncated));
-  const { actor: appWord, kind: firstKind, title } = traceEntryTitle(
+  const { actor: firstActor, kind: firstKind, title: firstTitle } = traceEntryTitle(
     first,
     readFacts,
     traceAppName(matchedTrace)
   );
+  // The first event of a page is the start of the trace only when the page is the whole trace. A page is
+  // introduced as a page, and its app comes from the whole-trace summary or is left out.
+  const title = partial ? "One page of a longer activity" : firstTitle;
+  const appWord = partial ? (matchedTrace ? traceAppName(matchedTrace) : null) : firstActor;
   const what = firstKind === "Data read" ? readFacts ?? "Data read" : firstKind;
 
   // Load-more
@@ -325,7 +319,7 @@ export default async function TraceDetailPage({
   const nodes = groupTimeline(events);
 
   // CLI command
-  const cliCommand = `pdpp ref trace show ${traceId}`;
+  const cliCommand = traceCliCommand(traceId);
 
   return (
     <RecordroomShellWithPalette>
@@ -334,8 +328,9 @@ export default async function TraceDetailPage({
         <SheetBody>
           <KV>
             {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
-            <KVRow k="What">{what}</KVRow>
-            <KVRow k="When">{first ? relativeTime(first.occurred_at) : "Time not available"}</KVRow>
+            <KVRow k={`What${pageNote}`}>{what}</KVRow>
+            <KVRow k={`When${pageNote}`}>{first ? relativeTime(first.occurred_at) : "Time not available"}</KVRow>
+            {summaryRead.kind === "unreadable" ? <KVRow k="Summary">This summary couldn't be read</KVRow> : null}
           </KV>
         </SheetBody>
       </Sheet>
@@ -356,15 +351,21 @@ export default async function TraceDetailPage({
               <Typed as="code">{traceId}</Typed>
             </KVRow>
             {actorLabel ? (
-              <KVRow k="actor">
+              <KVRow k={`actor${pageNote}`}>
                 <Typed as="code">{actorLabel}</Typed>
               </KVRow>
             ) : null}
-            <KVRow k="status">
-              <Endorse label={overall.label} status={overall.status} />
+            <KVRow k={`status${pageNote}`}>
+              <Endorse label={`${overall.label}${pageNote}`} status={overall.status} />
             </KVRow>
+            {partial && matchedTrace ? (
+              <KVRow k="whole trace">
+                <Endorse label={enumText(matchedTrace.status) ?? OTHER_STATUS} status={traceEndorseStatus(matchedTrace.status)} />
+                <UnknownValueCode value={matchedTrace.status} />
+              </KVRow>
+            ) : null}
             {first?.grant_id ? (
-              <KVRow k="App access">
+              <KVRow k={`App access${pageNote}`}>
                 <a
                   className="pdpp-typed text-foreground"
                   href={`/apps/${encodeURIComponent(first.grant_id)}`}
@@ -374,10 +375,10 @@ export default async function TraceDetailPage({
               </KVRow>
             ) : null}
             {first?.run_id ? (
-              <KVRow k="run">
+              <KVRow k={`run${pageNote}`}>
                 <a
                   className="pdpp-typed text-foreground"
-                  href={`/syncs/${encodeURIComponent(first.run_id)}`}
+                  href={`/sync-history/${encodeURIComponent(first.run_id)}`}
                 >
                   {first.run_id} →
                 </a>
@@ -389,10 +390,10 @@ export default async function TraceDetailPage({
 
       {/* ─── Stat strip ─── */}
       <Band className="mb-6">
-        <BandCell k="events" v={String(envelope.event_count)} />
-        <BandCell k="page" v={String(events.length)} />
-        {grantIds.length > 0 ? <BandCell k="grants" v={String(grantIds.length)} /> : null}
-        {runIds.length > 0 ? <BandCell k="runs" v={String(runIds.length)} /> : null}
+        <BandCell k={partial ? "events in trace" : "events"} v={String(envelope.event_count)} />
+        <BandCell k={partial ? "events on this page" : "page"} v={String(events.length)} />
+        {grantIds.length > 0 ? <BandCell k={`grants${partial ? " on this page" : ""}`} v={String(grantIds.length)} /> : null}
+        {runIds.length > 0 ? <BandCell k={`runs${partial ? " on this page" : ""}`} v={String(runIds.length)} /> : null}
         {envelope.truncated ? <BandCell k="truncated" v="yes" /> : null}
       </Band>
 
@@ -420,7 +421,7 @@ export default async function TraceDetailPage({
           {runIds.map((id) => (
             <a
               className="pdpp-caption border border-border text-foreground"
-              href={`/syncs/${encodeURIComponent(id)}`}
+              href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{
                 alignItems: "center",
@@ -443,7 +444,7 @@ export default async function TraceDetailPage({
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
-            {envelope.truncated ? `page · ${events.length} of ${envelope.event_count}` : `${events.length} events`}
+            {partial ? `this page · ${events.length} of ${envelope.event_count} events` : `${events.length} events`}
           </Caption>
         </header>
 
@@ -486,9 +487,13 @@ export default async function TraceDetailPage({
         </Eyebrow>
         <Sheet>
           <SheetBody>
-            <pre className="pdpp-caption overflow-x-auto font-mono">
-              {cliCommand}
-            </pre>
+            {cliCommand ? (
+              <pre className="pdpp-caption overflow-x-auto font-mono">
+                {cliCommand}
+              </pre>
+            ) : (
+              <Caption>This id can't be used in a command.</Caption>
+            )}
           </SheetBody>
         </Sheet>
         <Caption className="mt-2 text-muted-foreground">

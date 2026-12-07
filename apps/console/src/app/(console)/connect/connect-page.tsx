@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
-import { AppReadRecordRows, AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
+import { AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import { ViewerZoneRecordRows } from "../components/viewer-zone-record-rows.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
@@ -18,8 +20,8 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { assistantNeedsAddressKind, inlineAssistantName, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -27,6 +29,24 @@ import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
+
+/** Shown instead of setup advice when it is not known whether this person runs the server. */
+function TryAgain({ href }: { href: string }) {
+  return (
+    <p className="rr-g-second">
+      <Link className="underline" href={href}>Try again</Link>
+    </p>
+  );
+}
+// Without a heading above it, the sentence is the only thing that says what failed.
+function AddressUnread({ href }: { href: string }) {
+  return (
+    <>
+      <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p>
+      <TryAgain href={href} />
+    </>
+  );
+}
 export function ConnectView({
   apps,
   appId,
@@ -39,6 +59,7 @@ export function ConnectView({
   remoteAccess,
   serverAddress,
   waited = [],
+  zone = 0,
   outcome,
   onStartAgain,
   passwordGate,
@@ -55,6 +76,8 @@ export function ConnectView({
   remoteAccess?: ReactNode;
   serverAddress: ServerAddress;
   waited?: string[];
+  /** The person's zone as the server read it, for the first paint of the dated rows. */
+  zone?: ViewerTimeZone;
   onStartAgain?: () => void;
   passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
@@ -63,13 +86,16 @@ export function ConnectView({
   const assistant = selectedAssistant(appId);
   const sameComputer = serverAddress.kind === "this-computer";
   const unknownServer = serverAddress.kind === "unknown";
+  const member = serverAddress.member === true;
+  // The read that says whether this person runs the server did not come back: say so, and offer a retry.
+  const unread = serverAddress.unread === true;
   const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
   if (outcome?.state === "refused" || outcome?.state === "expired") {
     const refused = outcome.state === "refused";
-    const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
+    const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
       title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
       intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
@@ -85,7 +111,9 @@ export function ConnectView({
         <RowGroup label="Your assistant">
           <AssistantRows sameComputer={sameComputer} />
         </RowGroup>
-        {unknownServer ? (
+        {unknownServer && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
+        {unknownServer && unread ? <AddressUnread href="/connect" /> : null}
+        {unknownServer && !member && !unread ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
             <Row external href={keyStorageSetupGuide} name="Server setup guide" />
           </RowGroup>
@@ -140,10 +168,11 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    { title: `Add DataConnect in ${assistant.name}`, state: "done" },
-    { title: `Choose what ${assistant.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
+    { title: `Add DataConnect in ${inlineName}`, state: "done" },
+    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
@@ -170,7 +199,7 @@ export function ConnectView({
         {records.length ? (
           <div>
             <RowGroup>
-              <AppReadRecordRows records={records} now={latestRead.now} />
+              <ViewerZoneRecordRows records={records} now={latestRead.now} zone={zone} />
             </RowGroup>
             {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
           </div>
@@ -242,10 +271,27 @@ export function ConnectView({
       ) : undefined,
     });
   }
-  if (blocked) {
+  if (blocked && unread) {
+    steps.push({
+      title: "Couldn’t check how this server is reached",
+      state: "current",
+      content: <TryAgain href={`/connect?app=${encodeURIComponent(assistant.id)}`} />,
+    });
+  } else if (blocked && member) {
+    // Setting up the server's address is the job of the person who runs it, not a member's.
+    steps.push({
+      title: `${assistantName ?? "Your app"} can’t reach this server yet`,
+      state: "current",
+      content: (
+        <p className="rr-g-second">
+          {MEMBER_ADDRESS_ASK} An address does not open your data. An app still has to ask, and you still have to allow it.
+        </p>
+      ),
+    });
+  } else if (blocked) {
     const explainLoopback = sameComputer && assistant.runsOn === "internet";
     steps.push({
-      title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
+      title: unknownServer ? "Check the server address" : `Get an address ${inlineName} can reach`,
       state: "current",
       content: (
         <>
@@ -267,18 +313,15 @@ export function ConnectView({
           ) : null}
           {explainLoopback ? (
             <p className="rr-g-second">
-              <Link className="underline" href="/connect">{localAssistantNames} on this computer can connect now.</Link>
+              <Link className="underline" href="/connect-an-app">{localAssistantNames} on this computer can connect now.</Link>
             </p>
           ) : null}
-          {remoteAccess
-            ? <Row name="Other ways" href="/settings/remote-access" />
-            : null}
         </>
       ),
     });
   }
   steps.push({
-    title: `Add DataConnect in ${assistant.name}`,
+    title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
     content: blocked || passwordMissing || !mcpUrl ? undefined : (
       <>
@@ -299,7 +342,7 @@ export function ConnectView({
   let requestStatus = pendingRows;
   if (readFailed) {
     requestStatus = (
-      <form action="/connect" method="get">
+      <form action="/connect-an-app" method="get">
         <input name="app" type="hidden" value={assistant.id} />
         <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
         <Button tone="outlined" type="submit">Reload</Button>
@@ -308,18 +351,18 @@ export function ConnectView({
   } else if (!pending.length) {
     requestStatus = (
       <>
-        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
-        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+        <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
+        <p className="rr-g-second">This page updates when {inlineName} asks.</p>
       </>
     );
   }
   steps.push({
-    title: `Choose what ${assistant.name} may read`,
+    title: `Choose what ${inlineName} may read`,
     state: pending.length ? "current" : blocked ? "later" : "waiting",
     content: blocked && !pending.length ? undefined : requestStatus,
   });
   return (
-    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect/technical">
+    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>

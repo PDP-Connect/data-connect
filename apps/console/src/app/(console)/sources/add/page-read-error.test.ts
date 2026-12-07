@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../data-sources/add/page.tsx`;
 const CATALOG_READ_FILE = `${HERE}add-source-catalog-read.ts`;
 const INSTALLED_SOURCES_FILE = fileURLToPath(new URL("./installed-source-catalog.ts", import.meta.url));
 const SHARED_SOURCE_READER_FILE = fileURLToPath(new URL("../../components/existing-sources-by-connector.ts", import.meta.url));
@@ -46,7 +46,7 @@ test("Add Source marks existing accounts from the shared exact reader, even when
 // Any other failure (for example the package registry cannot be reached) lands in the segment's error
 // boundary. It must keep the page's frame: navigation, title and breadcrumb, not a bare sentence.
 test("Add Source's error boundary keeps the shell and the page header around the failed state", async () => {
-  const src = await readFile(`${HERE}error.tsx`, "utf8");
+  const src = await readFile(`${HERE}../../data-sources/add/error.tsx`, "utf8");
   assert.match(src, /<RecordroomShellWithPalette>/);
   assert.match(src, /<AddSourceTask>/);
   assert.match(src, /function AddSourceError\(\{ retry \}: \{ retry: \(\) => void \}\)/);

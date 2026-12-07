@@ -3,7 +3,7 @@
 
 /**
  * Several people on one install, place P6: a collector going silent sends its
- * alert to the person the server wiring names, not to the collector's owner.
+ * alert to the collector's owner and to no one else.
  *
  * The real maintenance sweep runs on a 60 second interval. This test replaces
  * only `setInterval` with node's mock timers before the server starts and

@@ -25,6 +25,6 @@ test("the empty section says 'now' when an app was removed, 'yet' when none was 
 test("Today uses a quiet Connect an app link while Apps keeps its header button", async () => {
   const home = await readFile(HOME_OVERVIEW, "utf8");
   const apps = await readFile(APPS_PAGE, "utf8");
-  assert.match(apps, /<Link className=\{buttonClass\(\{ tone: empty \? "filled" : "outlined" \}\)\} href="\/connect">/);
+  assert.match(apps, /<Link className=\{buttonClass\(\{ tone: empty \? "filled" : "outlined" \}\)\} href="\/connect-an-app">/);
   assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
 });

@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Worker } from "node:worker_threads";
 import pino from "pino";
 
-import { __test, buildLogger, createApp } from "../server/transport.ts";
+import { __test, buildLogger, createApp, endLoggerTransport } from "../server/transport.ts";
 
 test("production logging does not resolve the optional pretty transport", () => {
   let resolutionAttempts = 0;
@@ -41,6 +42,164 @@ test("development logging falls back to JSON when pino-pretty is unavailable", (
       process.env.NODE_ENV = previousNodeEnv;
     }
   }
+});
+
+// An app that builds its own development logger prints through a worker thread. If closing the app leaves
+// that thread running, a script or test that built the app finishes its work and never exits.
+test("closing an app that built its own logger ends the logger's worker thread", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  try {
+    // Close right after building: the thread may not have started yet, which is the case that leaked.
+    const apps = Array.from({ length: 4 }, () => createApp());
+    const streams = apps.map(
+      ({ fastify }) => (fastify.log as unknown as Record<symbol, { closed?: boolean }>)[pino.symbols.streamSym]
+    );
+    assert.deepEqual(
+      streams.map((stream) => stream?.closed),
+      [false, false, false, false],
+      "the default development logger should print through a worker thread, or this test proves nothing"
+    );
+    await Promise.all(apps.map(({ fastify }) => fastify.close()));
+    assert.deepEqual(
+      streams.map((stream) => stream?.closed),
+      [true, true, true, true]
+    );
+  } finally {
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+});
+
+test("a log line written after the app closed is dropped without an uncaught error", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => uncaught.push(error);
+  process.on("uncaughtException", onUncaught);
+  try {
+    const { fastify } = createApp();
+    await fastify.ready();
+    await fastify.close();
+    fastify.log.info("written after close");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(uncaught, []);
+  } finally {
+    process.off("uncaughtException", onUncaught);
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+});
+
+// A logger whose thread never gets the order to finish, with a stop order the test controls. The real thread
+// is kept aside and stopped at the end so the test process can exit.
+async function withStuckLogThread(
+  terminate: () => Promise<unknown>,
+  run: (logger: ReturnType<typeof buildLogger>) => Promise<void>
+): Promise<void> {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  const logger = buildLogger();
+  const stream = (logger as unknown as Record<symbol, { worker: Worker; end: () => void }>)[pino.symbols.streamSym];
+  assert.ok(stream?.worker, "the default development logger should print through a worker thread");
+  const realWorker = stream.worker;
+  stream.end = () => {};
+  // The stream still calls the other worker methods (unref, off), so only the stop order is replaced.
+  const controlled = new Proxy(realWorker, {
+    get(target, key) {
+      if (key === "terminate") return terminate;
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  Object.defineProperty(stream, "worker", { configurable: true, value: controlled });
+  try {
+    await run(logger);
+  } finally {
+    await realWorker.terminate();
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+}
+
+test("a log thread that never finishes is stopped after the wait, and the lost tail is reported", async () => {
+  let stops = 0;
+  await withStuckLogThread(
+    async () => {
+      stops += 1;
+    },
+    async (logger) => {
+      const warnings: string[] = [];
+      await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 500, timeoutMs: 50 });
+      assert.equal(stops, 1);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0] ?? "", /did not finish in 50 ms and was stopped; log lines it had not yet written were lost/);
+    }
+  );
+});
+
+test("a stop order that never completes does not extend the close past its own wait", async () => {
+  await withStuckLogThread(
+    () => new Promise(() => {}),
+    async (logger) => {
+      const warnings: string[] = [];
+      const startedAt = Date.now();
+      await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 80, timeoutMs: 50 });
+      assert.ok(Date.now() - startedAt < 2000, "close waits for the stop order only briefly");
+      assert.match(warnings.join(""), /was not confirmed stopped; log lines it had not yet written may be lost/);
+    }
+  );
+});
+
+test("a stop order that is refused is reported and raises no unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let refuse: (error: Error) => void = () => {};
+    await withStuckLogThread(
+      () => new Promise((_resolve, reject) => { refuse = reject; }),
+      async (logger) => {
+        const warnings: string[] = [];
+        // The order is still pending when the wait for it ends, and is refused afterwards.
+        await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 40, timeoutMs: 50 });
+        refuse(new Error("terminate refused"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.match(warnings.join(""), /was not confirmed stopped; log lines it had not yet written may be lost/);
+      }
+    );
+    await withStuckLogThread(
+      () => Promise.reject(new Error("terminate refused at once")),
+      async (logger) => {
+        const warnings: string[] = [];
+        await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 500, timeoutMs: 50 });
+        assert.match(warnings.join(""), /was not confirmed stopped; log lines it had not yet written may be lost/);
+      }
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("closing an app does not end a logger the caller passed in", async () => {
+  const records: string[] = [];
+  const logger = pino({ level: "info" }, { write: (line) => records.push(line) });
+  const { fastify } = createApp({ logger });
+  await fastify.close();
+  logger.info("still usable");
+  assert.equal(records.length, 1);
 });
 
 // Exercise the real completion hook and Pino output; logger-option tests cannot

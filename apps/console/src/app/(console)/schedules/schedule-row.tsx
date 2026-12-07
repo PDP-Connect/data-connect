@@ -83,7 +83,7 @@ function recordsHrefForSummary(summary: RefConnectorSummary): string {
   // but connector_instance_id/connector_id are a real legacy-server fallback
   // (single-instance rows predating connection_id).
   const routeId = summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id;
-  return `/sources/${encodeURIComponent(routeId)}`;
+  return `/data-sources/${encodeURIComponent(routeId)}`;
 }
 
 function modeLabel(mode: RefSchedule["effective_mode"]): string {

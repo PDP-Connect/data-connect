@@ -13,9 +13,8 @@ function errorMessage(err: unknown): string {
 
 /**
  * Owner recovery path for a dataset-summary projection that is not `fresh`
- * (never converged, or auto-heal gave up after its bounded consecutive-
- * failure cap — see `ensureDatasetSummaryProjectionHealthy` in
- * `dataset-summary-read-model.ts`). Calls the same owner-authenticated
+ * (never computed, or the read path's retained-size auto-reconcile has not
+ * repaired it). Calls the same owner-authenticated
  * `POST /_ref/dataset/summary/rebuild` route the operator console already
  * exposed, but until now only reachable by hand-crafting the request —
  * there was no button. Redirects back to the deployment page with a
@@ -23,12 +22,12 @@ function errorMessage(err: unknown): string {
  * outcome.
  */
 export async function rebuildDatasetSummaryAction() {
-  await requireDashboardAccess("/deployment");
-  let target = "/deployment?notice=dataset_summary_rebuilt";
+  await requireDashboardAccess("/server-checks");
+  let target = "/server-checks?notice=dataset_summary_rebuilt";
   try {
     await rebuildDatasetSummary();
   } catch (err) {
-    target = `/deployment?error=${encodeURIComponent(errorMessage(err))}`;
+    target = `/server-checks?error=${encodeURIComponent(errorMessage(err))}`;
   }
   redirect(target);
 }

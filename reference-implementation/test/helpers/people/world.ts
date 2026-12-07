@@ -33,25 +33,31 @@ import {
 	issueOwnerToken,
 	parsePendingConsentRequestUri,
 	registerConnector,
+	seedPreRegisteredClients,
 } from "../../../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.ts";
 import { canonicalConnectorKey } from "../../../server/connector-key.ts";
-import { closeDb, initDb } from "../../../server/db.ts";
+import { closeDb, getDb, initDb } from "../../../server/db.ts";
 import { startServer } from "../../../server/index.ts";
+import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "../../../server/live-revisions.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "../introspection-test-credentials.ts";
 import { createOwnerPasswordVerifier } from "../../../server/owner-password-verifier.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../../../server/owner-session.ts";
 import {
 	closePostgresStorage,
 	initPostgresStorage,
 	isPostgresStorageBackend,
+	postgresQuery,
 } from "../../../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
+import { reconcilePersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { createRequestConnectorInstanceStore } from "../../../server/request-store-factories.ts";
 import { getDefaultClientEventSubscriptionStore } from "../../../server/stores/client-event-subscription-store.ts";
 import {
 	createOwnerPasswordVerifierStore,
 	setOwnerPassword,
 } from "../../../server/stores/owner-password-verifier-store.ts";
-import { createPeopleStore } from "../../../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import type { WebPushSubscriptionStore } from "../../../server/web-push-notifications.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "../close-test-server.ts";
@@ -80,6 +86,17 @@ export interface Person {
 		readonly grantId: string;
 	};
 	readonly blobId: string;
+	/** A connection of a connector that takes manual uploads, so the upload routes get past their setup check. */
+	readonly upload: { readonly connectionId: string; readonly connectorId: string };
+	/**
+	 * Names only this person's audit trail holds: the ids of the events about the app's grant, and when its read
+	 * was served. App history and last-read carry no other string that is the person's alone.
+	 */
+	readonly appAudit: {
+		readonly eventIds: readonly string[];
+		readonly readAts: readonly string[];
+		readonly traceIds: readonly string[];
+	};
 	readonly collector: {
 		readonly connectorInstanceId: string;
 		readonly deviceId: string;
@@ -111,8 +128,12 @@ export interface Person {
 export interface PeopleWorld {
 	readonly asUrl: string;
 	readonly backend: "postgres" | "sqlite";
+	/** Where each person's sign-in password lives, as the world set it up (A's is the install's `env` password unless the world keeps it in the app). */
+	readonly credentialSource: Readonly<Record<PersonId, "app" | "env">>;
 	readonly dbPath: string;
 	close: () => Promise<void>;
+	/** The server's live-revision registry. The world owns it, so a test reads what the server holds without asking the route under test. */
+	readonly ownerLive: LiveRevisions;
 	readonly people: Record<PersonId, Person>;
 	readonly rsUrl: string;
 	readonly server: TestServer;
@@ -159,6 +180,21 @@ export function gmailManifest(): {
 	} & Record<string, unknown>;
 }
 
+/** A shipped connector that takes manual uploads (WhatsApp chat exports). */
+export function uploadManifest(): {
+	connector_id: string;
+	source: { id: string };
+} & Record<string, unknown> {
+	const entry = readShippedManifests().find(
+		(candidate) => candidate.file === "whatsapp.json",
+	);
+	assert.ok(entry, "shipped whatsapp manifest");
+	return entry.manifest as {
+		connector_id: string;
+		source: { id: string };
+	} & Record<string, unknown>;
+}
+
 /** Sign in through the real route; the cookie is whatever the server issued. */
 export async function signInAs(
 	asUrl: string,
@@ -197,13 +233,37 @@ async function seedSignInNames(): Promise<void> {
 	});
 }
 
+/**
+ * A server that already has two people is past its first invite: the ownership
+ * check exists only to let a solo install start inviting. The world seeds the
+ * second person directly, so it records the same mark the check would have.
+ */
+async function markInvitingAllowed(): Promise<void> {
+	const now = Math.floor(Date.now() / 1000);
+	if (isPostgresStorageBackend()) {
+		await postgresQuery(
+			`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ${now})
+			 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ${now})`,
+		);
+		return;
+	}
+	getDb()
+		.prepare(
+			`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
+			 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`,
+		)
+		.run(now, now);
+}
+
 async function connectionFor(
 	subject: string,
 	connectorId: string,
 	label: string,
+	idPrefix = "cin_people",
+	importDir?: string,
 ): Promise<string> {
 	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
-	const connectionId = `cin_people_${label}`;
+	const connectionId = `${idPrefix}_${label}`;
 	const now = new Date().toISOString();
 	await createRequestConnectorInstanceStore().upsert({
 		connectorId: connectorKey,
@@ -211,9 +271,11 @@ async function connectionFor(
 		createdAt: now,
 		displayName: `${label} mailbox`,
 		ownerSubjectId: subject,
-		sourceBinding: { kind: "test_account", label: `${label}@example.invalid` },
-		sourceBindingKey: `${label}@example.invalid`,
-		sourceKind: "account",
+		sourceBinding: importDir
+			? { import_dir: importDir, kind: "manual_import" }
+			: { kind: "test_account", label: `${label}@example.invalid` },
+		sourceBindingKey: importDir ? `import:${label}` : `${label}@example.invalid`,
+		sourceKind: importDir ? "manual" : "account",
 		status: "active",
 		updatedAt: now,
 	});
@@ -252,6 +314,15 @@ async function ingest(
 	);
 }
 
+/**
+ * What each person's seeded rows look like, so the replay can tell their answers apart: the time of their records
+ * and the size of their blob differ, so an answer that carries a time or a byte count names whose data it describes.
+ */
+export const SEED_SHAPE: Readonly<Record<PersonId, { readonly at: string; readonly blobPad: number }>> = {
+	A: { at: "2026-04-01T00:00:00Z", blobPad: 0 },
+	B: { at: "2026-05-02T03:00:00Z", blobPad: 5 },
+};
+
 async function seedPerson(
 	world: { asUrl: string; rsUrl: string },
 	id: PersonId,
@@ -260,6 +331,7 @@ async function seedPerson(
 ): Promise<Person> {
 	const label = id.toLowerCase();
 	const subject = SUBJECTS[id];
+	const seed = SEED_SHAPE[id];
 	const connectorId =
 		canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id;
 	const ownerToken = await issueOwnerToken(subject, { clientId: "pdpp_cli" });
@@ -270,16 +342,23 @@ async function seedPerson(
 		manifest.connector_id,
 		label,
 	);
-	const recordKey = `msg_${label}_1`;
+	const uploadConnectionId = await connectionFor(
+		subject,
+		uploadManifest().connector_id,
+		label,
+		"cin_people_upload",
+		join(process.env.PDPP_DATA_DIR ?? tmpdir(), "imports", label),
+	);
+	const recordKey = `message_${label}_1`;
 	await ingest(world.rsUrl, ownerToken, connectorId, connectionId, "messages", [
 		{
 			data: {
 				id: recordKey,
-				received_at: "2026-04-01T00:00:00Z",
+				received_at: seed.at,
 				subject: `private to ${label}`,
 				thread_id: `t_${label}`,
 			},
-			emitted_at: "2026-04-01T00:00:00Z",
+			emitted_at: seed.at,
 			key: recordKey,
 		},
 	]);
@@ -291,7 +370,7 @@ async function seedPerson(
 			stream: "attachments",
 		})}`,
 		{
-			body: Buffer.from(`secret bytes of ${label}`),
+			body: Buffer.from(`secret bytes of ${label}${".".repeat(seed.blobPad)}`),
 			headers: {
 				Authorization: `Bearer ${ownerToken}`,
 				"Content-Type": "text/plain",
@@ -320,11 +399,22 @@ async function seedPerson(
 					mime_type: "text/plain",
 					size_bytes: 20,
 				},
-				emitted_at: "2026-04-01T00:00:00Z",
+				emitted_at: seed.at,
 				key: `attach_${label}_1`,
 			},
 		],
 	);
+
+	// The writes above leave the person's stored figures to be brought up to date; the replay expects them settled.
+	await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(subject, "owner_session"));
+
+	// Each person's app has its own client id, so the app lists name which person's app a read belongs to.
+	await seedPreRegisteredClients([
+		{
+			client_id: `longview-${label}`,
+			metadata: { client_name: `Longview of ${id}`, token_endpoint_auth_method: "none" },
+		},
+	]);
 
 	// An approved app with a grant and a token, and a second request left pending.
 	const grantRequest = (purpose: string) => ({
@@ -344,7 +434,7 @@ async function seedPerson(
 				type: "https://pdpp.dev/data-access",
 			},
 		],
-		client_id: "longview",
+		client_id: `longview-${label}`,
 	});
 	const approvedInit = await initiateGrant(
 		grantRequest(`approved app of ${label}`),
@@ -425,7 +515,7 @@ async function seedPerson(
 	await webhooks.insertSubscription({
 		authority_kind: "client_grant",
 		callback_url: `http://localhost:9/hook/${label}`,
-		client_id: "longview",
+		client_id: `longview-${label}`,
 		created_at: now,
 		disabled_at: null,
 		disabled_reason: null,
@@ -511,14 +601,38 @@ async function seedPerson(
 	await emitSpineEvent(runEvent(finished, "run.started", "started"));
 	await emitSpineEvent(runEvent(finished, "run.completed", "succeeded"));
 
+	// The app reads one record with its grant, so the read audit trail (what app history and last-read are built
+	// from) holds a read that names this person's connection.
+	const appRead = await call(
+		`${world.rsUrl}/v1/streams/messages/records?connection_id=${encodeURIComponent(connectionId)}&limit=1`,
+		{ headers: { Authorization: `Bearer ${approved.token}` } },
+	);
+	assert.equal(appRead.status, 200, `app read: ${JSON.stringify(appRead.body)}`);
+	const grantId = field(approved.grant, "grant_id");
+	const grantEvents = await sqlAll<{ event_id: string; event_type: string; occurred_at: string; trace_id: string }>(
+		"SELECT event_id, event_type, occurred_at, trace_id FROM spine_events WHERE grant_id = ?",
+		[grantId],
+	);
+	const read = grantEvents.find((event) => event.event_type === "disclosure.served");
+	assert.ok(read, "the app's read wrote a disclosure.served event");
+
 	return {
 		admin: id === "A",
 		app: {
 			accessToken: approved.token,
-			clientId: "longview",
+			clientId: `longview-${label}`,
 			grantId: field(approved.grant, "grant_id"),
 		},
+		appAudit: {
+			eventIds: grantEvents.map((event) => event.event_id),
+			readAts: grantEvents.map((event) => event.occurred_at),
+			traceIds: [...new Set(grantEvents.map((event) => event.trace_id))],
+		},
 		blobId,
+		upload: {
+			connectionId: uploadConnectionId,
+			connectorId: canonicalConnectorKey(uploadManifest().connector_id) ?? uploadManifest().connector_id,
+		},
 		collector: {
 			connectorInstanceId: field(enrolled.body, "connector_instance_id"),
 			deviceId,
@@ -568,6 +682,11 @@ export interface PeopleWorldOptions {
 	readonly soloOwner?: boolean;
 	/** The push store the server uses, so a test can see whose subscriptions it reads. */
 	readonly webPushSubscriptionStore?: WebPushSubscriptionStore;
+	/** A provider-authorization double and the connector keys it serves, for the callback route. */
+	readonly providerAuth?: {
+		readonly configuredConnectorKeys: readonly string[];
+		readonly exchanger: NonNullable<Parameters<typeof startServer>[0]>["providerAuthExchanger"];
+	};
 }
 
 export interface SoloOwnerWorld extends Omit<PeopleWorld, "people"> {
@@ -665,17 +784,32 @@ export async function startPeopleWorld(
 	if (options.credentialCaptureTest) {
 		process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "throwaway-people-capture-fixture";
 	}
+	const ownerLive = createLiveRevisions();
+	const liveDir = process.env.PDPP_DATA_DIR ?? tmpdir();
+	registerDefaultLiveTopics(ownerLive, {
+		appConfigPath: join(liveDir, "people-world-app-config.json"),
+		autostartPath: join(liveDir, "people-world-autostart.json"),
+		remoteAccessPath: join(liveDir, "people-world-remote-access.json"),
+	});
 	const server = await startServer({
 		asPort: 0,
 		autoEnrollEligibleSchedules: false,
 		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
 		dbPath,
+		ownerLive,
 		...(options.appManagedPassword
 			? {}
 			: { ownerAuthPassword: OWNER_PASSWORD }),
 		preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
 		quiet: true,
 		rsPort: 0,
+		...TEST_INTROSPECTION_SERVER_OPTS,
+		...(options.providerAuth
+			? {
+					configuredProviderAuthConnectorKeys: [...options.providerAuth.configuredConnectorKeys],
+					...(options.providerAuth.exchanger ? { providerAuthExchanger: options.providerAuth.exchanger } : {}),
+				}
+			: {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
 		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
@@ -698,6 +832,7 @@ export async function startPeopleWorld(
 	});
 	const asUrl = `http://localhost:${server.asPort}`;
 	const rsUrl = `http://localhost:${server.rsPort}`;
+	const credentialSourceA = options.appManagedPassword ? "app" : "env";
 	const close = async () => {
 		await closeTestServer(server);
 		if (referenceOrigin === undefined) delete process.env.PDPP_REFERENCE_ORIGIN;
@@ -728,6 +863,7 @@ export async function startPeopleWorld(
 		);
 		const manifest = gmailManifest();
 		await registerConnector(manifest);
+		await registerConnector(uploadManifest());
 		const urls = { asUrl, rsUrl };
 		if (options.soloOwner) {
 			const sessionA = await signInAs(asUrl, "", OWNER_PASSWORD);
@@ -735,14 +871,17 @@ export async function startPeopleWorld(
 			return {
 				asUrl,
 				backend: postgresUrl ? "postgres" : "sqlite",
+				credentialSource: { A: credentialSourceA, B: "app" },
 				dbPath,
 				close,
+				ownerLive,
 				people: { A },
 				rsUrl,
 				server,
 			};
 		}
 		await seedSignInNames();
+		await markInvitingAllowed();
 		const sessionA = await signInAs(asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 		const sessionB = await signInAs(asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 		const A = await seedPerson(urls, "A", sessionA, manifest);
@@ -751,8 +890,10 @@ export async function startPeopleWorld(
 		return {
 			asUrl,
 			backend: postgresUrl ? "postgres" : "sqlite",
+			credentialSource: { A: credentialSourceA, B: "app" },
 			dbPath,
 			close,
+			ownerLive,
 			people: { A, B },
 			rsUrl,
 			server,

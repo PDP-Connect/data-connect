@@ -56,6 +56,7 @@ function renderConfirmation(props: Parameters<typeof ConnectionConfirmation>[0])
 const ACTIONS = {
   acknowledgeConnectionLossAction: () => Promise.resolve(),
   confirmCoverageHorizonAction: () => Promise.resolve(),
+  zone: 0,
 };
 
 test("the source detail surface renders both durable confirmation journeys", () => {

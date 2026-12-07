@@ -5,7 +5,7 @@ import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 
-const removePath = "/sources/{conn:a}"
+const removePath = "/data-sources/{conn:a}"
 const openRemove = {
   role: "button",
   name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
@@ -20,7 +20,11 @@ export const importantViewScenes = [
     id: "approval-picker-one-unchecked",
     title: "An app asks the owner to choose from one data source, with nothing selected",
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
-    pages: [{ path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." }],
+    pages: [
+      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." },
+      // The hint is a link to the list; following it lands on the first source with nothing ticked.
+      { path: "/oauth/authorize?{picker:p}", name: "hint-jumps-to-sources", actions: [{ role: "link", name: "Tick at least one data source." }], expect: "What it can read" },
+    ],
   }),
   defineScene({
     id: "approval-picker-large",
@@ -45,8 +49,8 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/syncs/{run:a}", expect: "You stopped this." },
-      { path: "/syncs/{run:a}/technical", expect: "This sync was cancelled." },
+      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
   defineScene({
@@ -56,7 +60,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/syncs/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
   }),
   defineScene({
     id: "source-sign-in-expired",
@@ -65,7 +69,7 @@ export const importantViewScenes = [
       venmo("a", { messages: [venmoSecurityCheck, record("profile", "u_scene_owner", { id: "u_scene_owner", username: "cedar-studio" }), done(1)] }),
       { run: "a", via: "owner", script: { messages: [failedDone("session_expired", "Venmo ended the session")] } },
     ],
-    pages: [{ path: "/sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
+    pages: [{ path: "/data-sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
   }),
   defineScene({
     id: "approval-review-unverified",
@@ -136,7 +140,12 @@ export const importantViewScenes = [
     id: "home-server-unavailable",
     title: "Home cannot reach the server",
     steps: [],
-    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Home couldn’t load because DataConnect couldn’t reach your server." }],
+    pages: [{
+      path: "/",
+      unavailableRead: "^/_ref/(?:approvals|connectors|dataset/summary)(?:\\?|$)",
+      captureFault: "server-unavailable",
+      expect: "Home couldn’t load because DataConnect couldn’t reach your server.",
+    }],
   }),
   defineScene({
     id: "source-remove-confirm",
@@ -183,5 +192,35 @@ export const importantViewScenes = [
       },
     ],
     pages: [{ path: "/activity", expect: longAccountNames[1] }],
+  }),
+  defineScene({
+    id: "people-invite-unavailable",
+    title: "An invitation opened without a token",
+    steps: [],
+    pages: [{
+      path: "/invite",
+      heading: "This invite can’t be used any more.",
+      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+    }],
+  }),
+  defineScene({
+    id: "people-sign-in-settings",
+    title: "Choose how invited people sign in",
+    steps: [],
+    pages: [{
+      path: "/settings/how-people-sign-in",
+      heading: "How people sign in",
+      expect: "Use a sign-in service your home already uses.",
+    }],
+  }),
+  defineScene({
+    id: "people-roster",
+    title: "See who can sign in to this server",
+    steps: [],
+    pages: [{
+      path: "/settings/people",
+      heading: "People",
+      expect: "Name / sign-in name",
+    }],
   }),
 ] as const

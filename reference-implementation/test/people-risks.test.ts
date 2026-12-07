@@ -24,6 +24,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush, type WebPushSender } from "../server/web-push-notifications.ts";
@@ -49,7 +50,7 @@ import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
-import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { B_PASSWORD, gmailManifest, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
@@ -128,6 +129,26 @@ test("foreign record reads never map another person's connection", async (t) => 
 	} finally {
 		await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", [row.source_binding_json, A().connectionId]);
 	}
+});
+
+test("live revisions give a member only their own counter, and an admin also the install-wide ones", async () => {
+	const revisionsOf = async (person: "A" | "B") => {
+		const reply = await actAs(world, credentialActor(person, world.people[person].subject, "owner_token")).rs("/v1/owner/live/revisions");
+		assert.equal(reply.status, 200, `control: ${person} reads the live revisions`);
+		return (reply.body as { data: { revisions: Record<string, string> } }).data.revisions;
+	};
+	const admin = await revisionsOf("A");
+	assert.ok(Object.keys(admin).some((topic) => topic !== "app-reads"), "control: the admin gets the install-wide topics");
+	const member = await revisionsOf("B");
+	assert.deepEqual(Object.keys(member), ["app-reads"], "B gets only the counter of B's own app reads");
+	assert.ok(member["app-reads"], "control: B's app has read once, so B's counter has a value");
+	const aRead = await fetch(
+		`${world.rsUrl}/v1/streams/messages/records?connection_id=${encodeURIComponent(world.people.A.connectionId)}&limit=1`,
+		{ headers: { Authorization: `Bearer ${world.people.A.app.accessToken}` } },
+	);
+	assert.equal(aRead.status, 200, "control: A's app reads A's own data");
+	assert.notEqual((await revisionsOf("A"))["app-reads"], admin["app-reads"], "control: A's read moves A's counter");
+	assert.equal((await revisionsOf("B"))["app-reads"], member["app-reads"], "B's counter has not moved: A's activity cannot move it");
 });
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
@@ -502,17 +523,14 @@ test("console recovery export uses the current person's session after another wa
 	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
 	try {
-		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
 		const denied = await consoleHarness.asRequest("B", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
-		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("B", () => consoleHarness.ownerToken.getOwnerToken());
 		const allowed = await consoleHarness.asRequest("A", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
 		assert.equal(denied.ok, false, "non-admin must not export using the cached admin bearer");
 		assert.equal(allowed.ok, true, "admin export must use their own session");
 		assert.ok(allowed.code, "admin receives a recovery kit");
 	} finally {
-		consoleHarness.ownerToken.clearOwnerToken();
 		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
 	}
@@ -546,6 +564,108 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 		[],
 		"live attach token is usable by another person or after its owner was removed",
 	);
+});
+
+test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
+	const parBody = (instanceId: string, purpose: string) => ({
+		authorization_details: [{
+			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
+			source: { id: gmailManifest().source.id, kind: "connector" },
+			streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
+			type: "https://pdpp.dev/data-access",
+		}],
+		client_id: "longview",
+	});
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const seen = async (who: typeof a, purpose: string) => JSON.stringify((await who.as("/_ref/approvals")).body).includes(purpose);
+	const post = (body: Record<string, unknown>) => actAs(world, personActor(world, "B")).as("/oauth/par", { method: "POST", body });
+	const forA = await post(parBody(A().connectionId, "par-marker-for-a"));
+	await post(parBody(B().connectionId, "par-marker-for-b"));
+	const forNobody = await post(parBody("cin_nobody_has_this_connection", "par-marker-for-nobody"));
+	const shape = (reply: { status: number; body: unknown }) => JSON.stringify({
+		status: reply.status,
+		keys: Object.keys((reply.body ?? {}) as object).sort(),
+		error: ((reply.body ?? {}) as { error?: { code?: string } }).error?.code ?? null,
+	});
+	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
+	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
+	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
+	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
+	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
+	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
+});
+
+test("rebuilding the search index covers each person's own connection and invents no other", async () => {
+	const manifest = gmailManifest() as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0] extends infer O
+		? O extends { manifest?: infer M } ? NonNullable<M> : never
+		: never;
+	await lexicalIndexBackfillForManifest({ manifest: { ...manifest, connector_id: A().connectorId } });
+	const indexed = await sqlAll<{ connector_instance_id: string; owner_subject_id: string | null }>(
+		`SELECT DISTINCT m.connector_instance_id AS connector_instance_id, c.owner_subject_id AS owner_subject_id
+		 FROM lexical_search_meta m LEFT JOIN connector_instances c ON c.connector_instance_id = m.connector_instance_id
+		 WHERE m.connector_id = ?`,
+		[A().connectorId],
+	);
+	const ids = indexed.map((row) => row.connector_instance_id);
+	assert.ok(ids.includes(A().connectionId), "control: A's connection is indexed");
+	assert.ok(ids.includes(B().connectionId), "B's connection is indexed too, under B's own connection id");
+	assert.deepEqual(
+		indexed.filter((row) => row.owner_subject_id === null).map((row) => row.connector_instance_id),
+		[],
+		"every indexed connection belongs to a person: none was made up under the install owner",
+	);
+});
+
+test("run status answers a person only for runs of their own connections", async () => {
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (id: string) => string | null;
+		findActiveRunByRunId: (id: string) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		findActiveRunByRunId: controller.findActiveRunByRunId,
+	};
+	const finished = "run_status_a_finished";
+	const startedOnly = "run_status_a_started_only";
+	const active = "run_status_a_active";
+	const bootEpoch = "00000000-0000-4000-8000-0000000000a2";
+	await emitSpineEvent({
+		data: { boot_epoch: bootEpoch, connector_instance_id: A().connectionId, seq: 1 }, event_type: "run.started",
+		object_id: finished, object_type: "run", run_id: finished, status: "started",
+	});
+	await emitSpineEvent({
+		data: { connector_instance_id: A().connectionId, records_emitted: 1, seq: 2 }, event_type: "run.completed",
+		object_id: finished, object_type: "run", run_id: finished, status: "succeeded",
+	});
+	await emitSpineEvent({
+		data: { boot_epoch: bootEpoch, connector_instance_id: A().connectionId, seq: 1 }, event_type: "run.started",
+		object_id: startedOnly, object_type: "run", run_id: startedOnly, status: "started",
+	});
+	controller.getActiveRunOwnerSubjectId = (id) => id === active ? A().subject : null;
+	controller.findActiveRunByRunId = (id) => id === active ? {
+		connector_id: A().connectorId, connector_instance_id: A().connectionId, run_id: active,
+		started_at: "2026-01-01T00:00:00Z", trace_id: "trace_status_a_active",
+	} : null;
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const normalized = (body: unknown, id: string) => {
+		const error = { ...(body as { error: Record<string, unknown> }).error };
+		delete error.request_id;
+		return JSON.stringify(error).replaceAll(id, "<run>");
+	};
+	try {
+		for (const [label, run] of [["finished", finished], ["started-only", startedOnly], ["active", active]] as const) {
+			assert.equal((await a.as(`/_ref/runs/${run}`)).status, 200, `control: A reads A's ${label} run`);
+			const foreign = await b.as(`/_ref/runs/${run}`);
+			const absent = await b.as("/_ref/runs/run_status_nobody_has_this");
+			assert.equal(foreign.status, 404, `B gets nothing for A's ${label} run`);
+			assert.equal(normalized(foreign.body, run), normalized(absent.body, "run_status_nobody_has_this"), `B cannot tell A's ${label} run from an absent one`);
+			assert.ok(!foreign.text.includes(A().connectionId), `B's answer for A's ${label} run names no connection of A's`);
+		}
+	} finally {
+		Object.assign(controller, previous);
+	}
 });
 
 test("an owner can inspect, answer and cancel a just-started run before its first spine event", async () => {
@@ -832,7 +952,6 @@ function leakedFromA(text: string): string[] {
 // P1. The console keeps one owner bearer for the whole process. B passes the
 // session check and is then handed whatever bearer is cached.
 peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () =>
 		consoleHarness.ownerToken.getOwnerToken(),
 	);
@@ -865,7 +984,6 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 
 // P1, alternating. Requests from two people interleave: each must carry only its own person's bearer, every time.
 test("the console hands each person's request their own bearer when two people alternate", async () => {
-	consoleHarness.ownerToken.clearOwnerToken();
 	const people = [["A", A()], ["B", B()]] as const;
 	for (const [round, [who, person], [otherWho, other]] of [
 		[1, people[0], people[1]], [2, people[1], people[0]], [3, people[0], people[1]], [4, people[1], people[0]],
@@ -897,20 +1015,25 @@ function assertReadsOwnConnectionOnly(read: { who: "A" | "B"; text: string }, la
 }
 
 test("the console hands B's request B's own bearer when B arrives while A's bearer is still being issued", async () => {
-	consoleHarness.ownerToken.clearOwnerToken();
 	const originalFetch = globalThis.fetch;
 	let releaseA!: () => void;
 	const aMintHeld = new Promise<void>((resolve) => { releaseA = resolve; });
 	let aMintReached!: () => void;
 	const aMintStarted = new Promise<void>((resolve) => { aMintReached = resolve; });
+	let bMintReached!: () => void;
+	const bMintStarted = new Promise<void>((resolve) => { bMintReached = resolve; });
 	let heldOne = false;
 	globalThis.fetch = async (input, init) => {
 		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 		// Hold only the first bearer issue (A's); B's own issue, if it makes one, goes straight through.
-		if (!heldOne && url.pathname === "/oauth/owner_bearer") {
-			heldOne = true;
-			aMintReached();
-			await aMintHeld;
+		if (url.pathname === "/oauth/owner_bearer") {
+			if (heldOne) {
+				bMintReached();
+			} else {
+				heldOne = true;
+				aMintReached();
+				await aMintHeld;
+			}
 		}
 		return originalFetch(input, init);
 	};
@@ -918,8 +1041,14 @@ test("the console hands B's request B's own bearer when B arrives while A's bear
 		const aRead = consoleReadsConnections("A");
 		await aMintStarted;
 		const bRead = consoleReadsConnections("B");
-		// B's bearer must not wait for A's: if B waits it has joined A's issue. Release A only once B has had its chance.
-		const bFirst = await Promise.race([bRead, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 500))]);
+		// B's bearer must not wait for A's: if B waits it has joined A's issue and never issues its own. Release A once
+		// B has started its own issue (the event), or the deadline passes without one.
+		let giveUp: ReturnType<typeof setTimeout>;
+		const bFirst = await Promise.race([
+			bMintStarted.then(() => "issued" as const),
+			new Promise<"waiting">((resolve) => { giveUp = setTimeout(() => resolve("waiting"), EVENT_DEADLINE_MS); }),
+		]);
+		clearTimeout(giveUp!);
 		releaseA();
 		const [a, b] = await Promise.all([aRead, bRead]);
 		assertReadsOwnConnectionOnly(a, "while A's bearer was being issued");
@@ -929,26 +1058,19 @@ test("the console hands B's request B's own bearer when B arrives while A's bear
 	} finally {
 		releaseA();
 		globalThis.fetch = originalFetch;
-		consoleHarness.ownerToken.clearOwnerToken();
 	}
 });
 
 test("the console hands each person their own bearer when both arrive together after A's bearer is already kept", async () => {
-	consoleHarness.ownerToken.clearOwnerToken();
-	try {
-		const first = await consoleReadsConnections("A");
-		assertReadsOwnConnectionOnly(first, "A's first request");
-		const together = await Promise.all((["B", "A", "B", "A", "B", "A"] as const).map((who) => consoleReadsConnections(who)));
-		together.forEach((read, index) => assertReadsOwnConnectionOnly(read, `request ${index + 1} of 6, all started together`));
-		const bearers = new Set(together.filter((read) => read.who === "B").map((read) => read.bearer));
-		assert.ok(!bearers.has(first.bearer), "B's requests must not carry the bearer A already holds");
-	} finally {
-		consoleHarness.ownerToken.clearOwnerToken();
-	}
+	const first = await consoleReadsConnections("A");
+	assertReadsOwnConnectionOnly(first, "A's first request");
+	const together = await Promise.all((["B", "A", "B", "A", "B", "A"] as const).map((who) => consoleReadsConnections(who)));
+	together.forEach((read, index) => assertReadsOwnConnectionOnly(read, `request ${index + 1} of 6, all started together`));
+	const bearers = new Set(together.filter((read) => read.who === "B").map((read) => read.bearer));
+	assert.ok(!bearers.has(first.bearer), "B's requests must not carry the bearer A already holds");
 });
 
-test("the console drops a person's bearer when that session signs out, and a new session for the same person starts from its own", async () => {
-	consoleHarness.ownerToken.clearOwnerToken();
+test("the console mints a bearer under the caller's own session each time, hands none to a signed-out session, and a new session for the same person gets its own", async () => {
 	const originalFetch = globalThis.fetch;
 	const mints: string[] = [];
 	let holdNextMint = false;
@@ -975,10 +1097,7 @@ test("the console drops a person's bearer when that session signs out, and a new
 	};
 	try {
 		const first = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
-		const held = (cookie: string) => consoleHarness.asSession(cookie, () => consoleHarness.ownerToken.holdsOwnerTokenForCurrentSession());
-		assert.equal(await held(first), false, "control: a session that has not asked holds no bearer");
 		await consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken());
-		assert.equal(await held(first), true, "control: the session holds its bearer once it has asked");
 		assert.deepEqual(mints, [first], "control: the first session issued one bearer, under its own cookie");
 
 		holdNextMint = true;
@@ -987,14 +1106,11 @@ test("the console drops a person's bearer when that session signs out, and a new
 		const logout = await fetch(`${world.asUrl}/owner/logout`, { method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: first } });
 		await logout.arrayBuffer();
 		assert.equal(logout.status, 204, "control: the first session signs out");
-		consoleHarness.ownerToken.clearOwnerToken();
-		releaseMint();
+			releaseMint();
 		await pendingMint;
 		assert.deepEqual(mints, [first, first], "the held mint belonged to the signed-out session");
-		assert.equal(await held(first), false, "a mint finishing after sign-out does not repopulate the cache");
 		// The signed-out session is presented again (a tab that kept the old cookie): refused, and nothing is kept for it.
 		await assert.rejects(consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken()), "the signed-out session is not handed a bearer");
-		assert.equal(await held(first), false, "the signed-out session's bearer stays cleared");
 
 		const second = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
 		assert.notEqual(second, first, "control: signing in again is a new session");
@@ -1005,7 +1121,6 @@ test("the console drops a person's bearer when that session signs out, and a new
 	} finally {
 		releaseMint();
 		globalThis.fetch = originalFetch;
-		consoleHarness.ownerToken.clearOwnerToken();
 	}
 });
 
@@ -1013,7 +1128,6 @@ test("the console drops a person's bearer when that session signs out, and a new
 // is stubbed so unavailable search backends do not hide which bearer was sent;
 // the reference server's real token store resolves that bearer to its person.
 async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>): Promise<string | null | undefined> {
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
 	const originalFetch = globalThis.fetch;
 	let bearer: string | undefined;
@@ -1029,7 +1143,6 @@ async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>
 		await consoleHarness.asRequest("B", invoke);
 	} finally {
 		globalThis.fetch = originalFetch;
-		consoleHarness.ownerToken.clearOwnerToken();
 	}
 	assert.ok(bearer, `control: console sent a bearer to ${path}`);
 	const token = await introspect(bearer);
@@ -1110,7 +1223,6 @@ peopleTest("console-connector-install-requires-admin", async () => {
 		manifestPath: "test", manifestSha256: "test", provenancePath: "test", provenanceSha256: "test",
 		registry: "ghcr.io", repository: "test", root: "test", tier: null, version: null });
 	try {
-		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
 		await assert.rejects(() => consoleHarness.asRequest("B", () => client.uninstallConnector(connectorId)), (error: unknown) =>
 			typeof error === "object" && error !== null && "status" in error && error.status === 403 &&
@@ -1121,7 +1233,7 @@ peopleTest("console-connector-install-requires-admin", async () => {
 		assert.ok(await store.getActive(connectorId), "unsigned caller did not uninstall");
 		await consoleHarness.asRequest("A", () => client.uninstallConnector(connectorId));
 		assert.equal(await store.getActive(connectorId), null, "admin uninstalled the connector");
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); await store.deactivate(connectorId); }
+	} finally { await store.deactivate(connectorId); }
 });
 peopleTest("console-reachability-requires-admin", async () => {
 	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<{ status: number }> };
@@ -1129,34 +1241,28 @@ peopleTest("console-reachability-requires-admin", async () => {
 	const body = { generation: 1, acknowledgeDisconnect: true };
 	remoteEnabled = true;
 	const stopped = new Promise<void>((resolve) => { notifyStopped = resolve; });
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-	try {
-		assert.equal((await consoleHarness.asRequest("B", () => client.forwardReachability(path, body))).status, 403);
-		assert.equal(remoteEnabled, true, "non-admin cannot stop remote access");
-		const unsigned = await fetch(`${world.rsUrl}/v1/owner/reachability${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-		assert.ok([401, 403].includes(unsigned.status));
-		assert.equal(remoteEnabled, true, "unsigned caller cannot stop remote access");
-		assert.equal((await consoleHarness.asRequest("A", () => client.forwardReachability(path, body))).status, 200);
-		await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), EVENT_DEADLINE_MS))]);
-		assert.equal(remoteEnabled, false, "admin stopped remote access");
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
+	assert.equal((await consoleHarness.asRequest("B", () => client.forwardReachability(path, body))).status, 403);
+	assert.equal(remoteEnabled, true, "non-admin cannot stop remote access");
+	const unsigned = await fetch(`${world.rsUrl}/v1/owner/reachability${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	assert.ok([401, 403].includes(unsigned.status));
+	assert.equal(remoteEnabled, true, "unsigned caller cannot stop remote access");
+	assert.equal((await consoleHarness.asRequest("A", () => client.forwardReachability(path, body))).status, 200);
+	await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), EVENT_DEADLINE_MS))]);
+	assert.equal(remoteEnabled, false, "admin stopped remote access");
 });
 peopleTest("console-app-config-requires-admin", async () => {
 	const client = await import(new URL("app-config-client.ts", consoleLibUrl).href) as { patchAppConfig: (patch: { field: "startMinimized"; value: boolean }, revision: string) => Promise<unknown> };
 	const patch = { field: "startMinimized" as const, value: true };
 	startMinimized = false;
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-	try {
-		await assert.rejects(() => consoleHarness.asRequest("B", () => client.patchAppConfig(patch, "test-1")), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
-		assert.equal(startMinimized, false, "non-admin did not change the setting");
-		const unsigned = await fetch(`${world.rsUrl}/v1/owner/app-config`, { method: "POST", headers: { "content-type": "application/json", "if-match": "test-1" }, body: JSON.stringify(patch) });
-		assert.ok([401, 403].includes(unsigned.status));
-		assert.equal(startMinimized, false, "unsigned caller did not change the setting");
-		await consoleHarness.asRequest("A", () => client.patchAppConfig(patch, "test-1"));
-		assert.equal(startMinimized, true, "admin changed the setting");
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
+	await assert.rejects(() => consoleHarness.asRequest("B", () => client.patchAppConfig(patch, "test-1")), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+	assert.equal(startMinimized, false, "non-admin did not change the setting");
+	const unsigned = await fetch(`${world.rsUrl}/v1/owner/app-config`, { method: "POST", headers: { "content-type": "application/json", "if-match": "test-1" }, body: JSON.stringify(patch) });
+	assert.ok([401, 403].includes(unsigned.status));
+	assert.equal(startMinimized, false, "unsigned caller did not change the setting");
+	await consoleHarness.asRequest("A", () => client.patchAppConfig(patch, "test-1"));
+	assert.equal(startMinimized, true, "admin changed the setting");
 });
 peopleTest("console-autostart-requires-admin", async () => {
 	const client = await import(new URL("autostart-client.ts", consoleLibUrl).href) as { setAutostart: (enabled: boolean) => Promise<unknown> };
@@ -1164,32 +1270,29 @@ peopleTest("console-autostart-requires-admin", async () => {
 	const results = join(autostartDir, "autostart-results");
 	await mkdir(commands, { recursive: true });
 	await mkdir(results, { recursive: true });
-	consoleHarness.ownerToken.clearOwnerToken();
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-	try {
-		await assert.rejects(() => consoleHarness.asRequest("B", () => client.setAutostart(true)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
-		assert.deepEqual(await readdir(commands), [], "non-admin did not request autostart");
-		const unsigned = await fetch(`${world.rsUrl}/v1/owner/autostart`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
-		assert.ok([401, 403].includes(unsigned.status));
-		assert.deepEqual(await readdir(commands), [], "unsigned caller did not request autostart");
-		let watcher: ReturnType<typeof watch>;
-		let deadline: ReturnType<typeof setTimeout>;
-		const command = new Promise<string>((resolve, reject) => {
-			deadline = setTimeout(() => reject(new Error("autostart command was not published")), EVENT_DEADLINE_MS);
-			watcher = watch(commands, (_event, name) => {
-				if (name && isCommandFileName(String(name))) { watcher.close(); resolve(String(name)); }
-			});
-			watcher.on("error", reject);
+	await assert.rejects(() => consoleHarness.asRequest("B", () => client.setAutostart(true)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+	assert.deepEqual(await readdir(commands), [], "non-admin did not request autostart");
+	const unsigned = await fetch(`${world.rsUrl}/v1/owner/autostart`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
+	assert.ok([401, 403].includes(unsigned.status));
+	assert.deepEqual(await readdir(commands), [], "unsigned caller did not request autostart");
+	let watcher: ReturnType<typeof watch>;
+	let deadline: ReturnType<typeof setTimeout>;
+	const command = new Promise<string>((resolve, reject) => {
+		deadline = setTimeout(() => reject(new Error("autostart command was not published")), EVENT_DEADLINE_MS);
+		watcher = watch(commands, (_event, name) => {
+			if (name && isCommandFileName(String(name))) { watcher.close(); resolve(String(name)); }
 		});
-		try {
-			const changed = consoleHarness.asRequest("A", () => client.setAutostart(true));
-			const name = await Promise.race([command, changed.then(() => { throw new Error("autostart returned before publishing"); })]);
-			const body = JSON.parse(await readFile(join(commands, name), "utf8")) as { commandId: string; desiredEnabled: boolean };
-			assert.equal(body.desiredEnabled, true);
-			await writeFile(join(results, name), JSON.stringify({ commandId: body.commandId, kind: "set_autostart_enabled", desiredEnabled: true, status: "succeeded", enabled: true, error: null }));
-			assert.deepEqual(await changed, { enabled: true, error: null, pending: false });
-		} finally { clearTimeout(deadline!); watcher!.close(); }
-	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
+		watcher.on("error", reject);
+	});
+	try {
+		const changed = consoleHarness.asRequest("A", () => client.setAutostart(true));
+		const name = await Promise.race([command, changed.then(() => { throw new Error("autostart returned before publishing"); })]);
+		const body = JSON.parse(await readFile(join(commands, name), "utf8")) as { commandId: string; desiredEnabled: boolean };
+		assert.equal(body.desiredEnabled, true);
+		await writeFile(join(results, name), JSON.stringify({ commandId: body.commandId, kind: "set_autostart_enabled", desiredEnabled: true, status: "succeeded", enabled: true, error: null }));
+		assert.deepEqual(await changed, { enabled: true, error: null, pending: false });
+	} finally { clearTimeout(deadline!); watcher!.close(); }
 });
 
 // P2. Consent resolves the configured install owner, not the person signed in.
@@ -1749,7 +1852,7 @@ peopleTest(
 		);
 		const ownReads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of ownReads) {
@@ -1762,7 +1865,7 @@ peopleTest(
 		assert.equal(bOwn.status, 200, `control: B's own read gave ${bOwn.status}`);
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of reads) {
@@ -1790,7 +1893,7 @@ peopleTest(
 		const search = await bToken.rs("/v1/search?q=private");
 		assert.equal(search.status, 200);
 		assert.ok(
-			search.text.includes("msg_b_1"),
+			search.text.includes(B().recordKey),
 			"control: B's search must find B's own indexed record",
 		);
 		assert.ok(
@@ -2207,6 +2310,55 @@ test("A's live session token cannot open a stream for B", async () => {
 	});
 	await response.body?.cancel();
 	assert.notEqual(response.status, 200, "B cannot attach A's live token");
+});
+
+// P11. Home reads the apps and the data sources through the console's own client, with no person id: the
+// answer must be the signed-in person's, so each person's Home is decided from their own facts. A new
+// person with nothing connected must not inherit the admin's apps or sources.
+peopleTest("home-reads-answer-for-the-person-signed-in", async () => {
+	const people = createPeopleStore();
+	const cora = { name: "Cora", password: "people-home-password-for-cora", signInName: "cora", subjectId: "owner_cora" };
+	await people.createPerson({
+		isAdmin: false, name: cora.name, signInName: cora.signInName, subjectId: cora.subjectId,
+		verifier: await createOwnerPasswordVerifier(cora.password),
+	});
+	try {
+		const coraCookie = await signInAs(world.asUrl, cora.signInName, cora.password);
+		const homeReads = (read: <T>(fn: () => Promise<T>) => Promise<T>) => Promise.all([
+			read(() => consoleHarness.refClient.listAppAccess()),
+			read(() => consoleHarness.refClient.listConnectorSummaries({ limit: 100 })),
+		]).then(([apps, sources]) => ({ apps: JSON.stringify(apps.data), appRows: apps.data.length, sourceRows: sources.data.length, sources: JSON.stringify(sources.data) }));
+		const asPerson = (person: "A" | "B") => (fn: <T>() => Promise<T>) => consoleHarness.asRequest(person, fn as never);
+		const a = await homeReads(asPerson("A") as never);
+		const b = await homeReads(asPerson("B") as never);
+		const c = await homeReads((fn) => consoleHarness.asCookie(coraCookie, fn));
+		assert.ok(a.apps.includes(A().app.grantId), "control: A's Home includes A's app grant");
+		assert.ok(a.sources.includes(A().connectionId), "control: A's Home includes A's connection");
+		assert.ok(b.apps.includes(B().app.grantId), "control: B's Home includes B's app grant");
+		assert.ok(b.sources.includes(B().connectionId), "control: B's Home includes B's connection");
+		const leaks = [
+			...(b.apps.includes(A().app.grantId) ? ["B's Home read A's app grant"] : []),
+			...(b.sources.includes(A().connectionId) ? ["B's Home read A's connection"] : []),
+			...(a.apps.includes(B().app.grantId) ? ["A's Home read B's app grant"] : []),
+			...(a.sources.includes(B().connectionId) ? ["A's Home read B's connection"] : []),
+			...(c.apps.includes(A().app.grantId) ? ["a new person's Home read A's app grant"] : []),
+			...(c.sources.includes(A().connectionId) ? ["a new person's Home read A's connection"] : []),
+			...(c.apps.includes(B().app.grantId) ? ["a new person's Home read B's app grant"] : []),
+			...(c.sources.includes(B().connectionId) ? ["a new person's Home read B's connection"] : []),
+		];
+		assert.deepEqual(leaks, [], `a person's Home read another person's apps or sources: ${leaks.join("; ")}`);
+		assert.deepEqual([c.appRows, c.sourceRows], [0, 0], "a person with nothing connected sees no apps and no sources, so their setup step is theirs alone");
+	} finally {
+		await sqlAll("DELETE FROM people WHERE subject_id = ? RETURNING subject_id", [cora.subjectId]);
+	}
+});
+
+test("B's request to A's live events path is refused", async () => {
+	const minted = await actAs(world, personActor(world, "A")).as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201);
+	const token = (minted.body as { events_path: string }).events_path.split("/")[3];
+	const reply = await asB().as(`/_ref/owner-live/${token}/events`);
+	assert.equal(reply.status, 401);
 });
 
 registerCompletenessCheck("people-risks.test.ts");

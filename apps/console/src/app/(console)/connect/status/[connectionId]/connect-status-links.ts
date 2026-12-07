@@ -12,6 +12,7 @@
  * existing connection's REPLACE flow, not a brand-new draft.
  */
 
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../browser-session/browser-session-query.ts";
 
 export interface ConnectStatusLinkStatus {
@@ -24,7 +25,7 @@ export interface ConnectStatusLinkStatus {
 export function setupHref(status: ConnectStatusLinkStatus, { repair = false } = {}): string {
   const encoded = encodeURIComponent(status.connector_id);
   if (status.status === "revoked") {
-    return `/sources/add/${encoded}`;
+    return `${dashboardRoutes.section.addSource}/${encoded}`;
   }
   if (status.setup_kind === "unknown") {
     return sourceDetailHref(status);
@@ -56,7 +57,7 @@ export function setupHref(status: ConnectStatusLinkStatus, { repair = false } = 
 
 export function sourceDetailHref(status: Pick<ConnectStatusLinkStatus, "connection_id" | "connector_id">): string {
   const params = new URLSearchParams({ connection_id: status.connection_id });
-  return `/sources/${encodeURIComponent(status.connector_id)}?${params.toString()}`;
+  return `${dashboardRoutes.connector(status.connector_id)}?${params.toString()}`;
 }
 
 export function sourceRecordsHref(status: Pick<ConnectStatusLinkStatus, "connection_id">): string {
