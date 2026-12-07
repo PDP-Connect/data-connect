@@ -78,6 +78,8 @@ test(
     const instances = createSqliteConnectorInstanceStore();
     const gaps = createSqliteConnectorDetailGapStore();
     const connectorId = "fixture_scope_connector";
+    // Count queries require durable owned connections; their connector is a schema FK.
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
     const now = "2026-07-29T12:00:00.000Z";
     const firstOwner = "fixture_person_one";
     const secondOwner = "fixture_person_two";

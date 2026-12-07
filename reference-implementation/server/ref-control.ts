@@ -13,7 +13,7 @@
 // not depend on the response shape.
 
 import { labelsForConnectionBindings } from "./account-labels.ts";
-import { type PersonScope, personScopeFromOwnerSession } from "./person-scope.ts";
+import type { PersonScope } from "./person-scope.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
@@ -2053,7 +2053,7 @@ export async function getConnectorAttentionProjection(
 const DETAIL_GAP_PROJECTION_LIMIT = 100;
 
 async function getConnectorDetailGapProjection(
-  scope: PersonScope,
+  scope: PersonScope | undefined,
   connectorId: string,
   connectorInstanceId?: string
 ): Promise<DetailGapProjection> {
@@ -2089,7 +2089,7 @@ async function getConnectorDetailGapProjection(
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
-      openGapCounts: connectorInstanceId ? await getOpenGapCounts(store, scope, connectorInstanceId) : null,
+      openGapCounts: connectorInstanceId && scope ? await getOpenGapCounts(store, scope, connectorInstanceId) : null,
       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
       unreliable: false,
     };
@@ -5070,7 +5070,7 @@ export async function getConnectorOutboxAxis(
  * bounded route to accidentally enumerate an owner or borrow a sibling's
  * connector-id facts.
  */
-async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[]): Promise<{
+async function loadPageProductEvidence(scope: PersonScope | undefined, connectorInstanceIds: readonly string[]): Promise<{
   readonly product: PageProductEvidence;
   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
 }> {
@@ -5110,7 +5110,7 @@ async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds:
     Promise.resolve(detailStore.countGapsByStatusByStreamForConnectorInstanceIds?.(ids, { status: "terminal" })).catch(
       () => null
     ),
-    Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids)).catch(() => null),
+    scope ? Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(scope, ids)).catch(() => null) : null,
     getDefaultConnectorAttentionStore()
       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
       .catch(() => null),
@@ -6397,6 +6397,7 @@ export interface ListConnectorSummariesOptions {
   readonly onInFlightChange?: (inFlight: number) => void;
   /** Owner whose configured, owner-visible connections are projected. */
   readonly ownerSubjectId?: string;
+  readonly scope?: PersonScope | undefined;
   /**
    * A previously read owner-visible inventory. Supplying it makes inventory
    * reconciliation and summary projection consume one exact visibility set.
@@ -8027,6 +8028,7 @@ async function projectConnectorSummaryForInstance(
   options: {
     readonly activeVisibleConnectionCount?: number;
     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
+    readonly scope?: PersonScope | undefined;
   } = {}
 ): Promise<ConnectorSummary | null> {
   const {
@@ -8156,7 +8158,7 @@ async function projectConnectorSummaryForInstance(
           }
         )
       : getConnectorDetailGapProjection(
-          personScopeFromOwnerSession({}, instance.ownerSubjectId),
+          options.scope,
           connectorId,
           connectorInstanceId
         ),
@@ -8828,6 +8830,7 @@ async function listAllConnectorSummariesByPaging(
       const page = await projectConnectorSummaryIdentityPage(controller, {
         includeRunSummaries,
         ownerSubjectId,
+        scope: options.scope,
         rows: options.visibleConnections.slice(offset, offset + CONNECTOR_SUMMARY_PAGE_LIMIT_MAX),
       });
       summaries.push(...page);
@@ -8844,6 +8847,7 @@ async function listAllConnectorSummariesByPaging(
       includeRunSummaries,
       limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
       ownerSubjectId,
+      scope: options.scope,
     });
     summaries.push(...page.data);
     if (!(page.has_more && page.next_cursor)) {
@@ -9233,7 +9237,9 @@ async function projectConnectorSummaryIdentityPage(
     onProjectedSummary,
     ownerSubjectId,
     rows,
+    scope,
   }: {
+    readonly scope?: PersonScope | undefined;
     readonly includeRunSummaries: ConnectorRunSummaryInclusion;
     readonly onProjectedSummary?: (input: {
       readonly canonicalEvidenceRevision: string;
@@ -9246,7 +9252,7 @@ async function projectConnectorSummaryIdentityPage(
 ): Promise<readonly ConnectorSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
-    loadPageProductEvidence(personScopeFromOwnerSession({}, ownerSubjectId), pageIds),
+    loadPageProductEvidence(scope, pageIds),
     loadConnectorSummaryProjectionDeps(controller, {
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,
@@ -9286,6 +9292,7 @@ async function projectConnectorSummaryIdentityPage(
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
       const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
+        scope,
         onRuntimeProjected: (projectedRuntime) => {
           runtime = projectedRuntime;
         },
@@ -9339,6 +9346,7 @@ interface ListConnectorSummaryPageOptions {
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   readonly limit: number;
   readonly ownerSubjectId: string;
+  readonly scope?: PersonScope | undefined;
   /**
    * Named semantic profile (Fable ruling §8). `undefined` = the full
    * (`detail`-shaped) response, unchanged. `identity_inventory` = R8.1's
@@ -9381,6 +9389,7 @@ export async function listConnectorSummaryPage(
     limit,
     ownerSubjectId,
     profile,
+    scope,
   }: ListConnectorSummaryPageOptions
 ): Promise<
   | ListConnectorSummaryPageResult<ConnectorSummary>
@@ -9401,6 +9410,7 @@ export async function listConnectorSummaryPage(
       includeRunSummaries,
       ownerSubjectId,
       rows: identityPage.rows,
+      scope,
     });
   }
   const last = identityPage.rows.at(-1);
@@ -9448,7 +9458,9 @@ export async function listConnectorSourcesSummaryPage(
     includeRunSummaries = "singleton-active",
     limit,
     ownerSubjectId,
+    scope,
   }: {
+    readonly scope?: PersonScope | undefined;
     readonly after?: ConnectorIdentityPageBoundary | null;
     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
     readonly limit: number;
@@ -9460,6 +9472,7 @@ export async function listConnectorSourcesSummaryPage(
     includeRunSummaries,
     ownerSubjectId,
     rows: identityPage.rows,
+    scope,
   });
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
   const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
@@ -9588,22 +9601,22 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "identity_inventory" }
+  options: { readonly profile: "identity_inventory"; readonly scope?: PersonScope | undefined }
 ): Promise<ConnectorIdentityInventorySummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "retained_count_summary" }
+  options: { readonly profile: "retained_count_summary"; readonly scope?: PersonScope | undefined }
 ): Promise<ConnectorRetainedCountSummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: { readonly profile?: ConnectorSummaryPageProfile }
+  options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: { readonly profile?: ConnectorSummaryPageProfile } = {}
+  options: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
   const { match } = await resolveOwnerVisibleConnectionForRoute(routeId);
   if (match === null) {
@@ -9634,6 +9647,7 @@ export async function getConnectorSummaryForRoute(
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
   return projectConnectorSummaryForInstance(match, deps, {
+    scope: options.scope,
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
   });
 }
@@ -9703,7 +9717,8 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  scope?: PersonScope
 ): Promise<ConnectorDetail> {
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
@@ -9734,6 +9749,7 @@ export async function getConnectorDetail(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
   );
   const summary = await projectConnectorSummaryForInstance(match, deps, {
+    scope,
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
   });
   if (isNullish(summary)) {

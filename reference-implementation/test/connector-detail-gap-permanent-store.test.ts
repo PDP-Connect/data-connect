@@ -31,7 +31,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openGapCountsByStream } from "../server/collection-report-gap-details.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
+import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresConnectorDetailGapStore,
@@ -50,6 +52,7 @@ interface Backend {
 
 interface BackendContext {
   readonly connectorId: string;
+  readonly seedCountConnections: () => Promise<void>;
   /** Drops the `retryable` column and re-runs schema bootstrap, simulating a pre-field database. */
   readonly downgradeThenReopen: () => Promise<void>;
   /** Re-opens the store without altering data (persist/reopen). */
@@ -59,6 +62,12 @@ interface BackendContext {
 
 const NOW = "2026-10-15T00:00:00.000Z";
 const LATER = "2026-12-31T00:00:00.000Z";
+const COUNT_OWNER = "fixture_gap_store_owner";
+const COUNT_IDS = ["cin_perm_store_main", "cin_perm_store_other"] as const;
+const countScope = () => personScopeFromOwnerSession({}, COUNT_OWNER);
+const countInstances = (connectorId: string) => COUNT_IDS.map(connectorInstanceId => ({
+  connectorId, connectorInstanceId, ownerSubjectId: COUNT_OWNER, sourceBindingKey: connectorInstanceId,
+}));
 
 let backendSequence = 0;
 function uniqueConnectorId(prefix: string): string {
@@ -72,8 +81,15 @@ const sqliteBackend: Backend = {
     const dir = mkdtempSync(join(tmpdir(), "pdpp-permanent-gap-store-"));
     const dbPath = join(dir, "pdpp.sqlite");
     initDb(dbPath);
+    const connectorId = uniqueConnectorId("perm_store_sqlite");
     const ctx: BackendContext = {
-      connectorId: uniqueConnectorId("perm_store_sqlite"),
+      connectorId,
+      seedCountConnections: () => {
+        getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
+        const instances = createSqliteConnectorInstanceStore();
+        for (const row of countInstances(connectorId)) assert.ok(instances.upsert(row));
+        return Promise.resolve();
+      },
       downgradeThenReopen: () => {
         closeDb();
         const raw = new Database(dbPath);
@@ -115,6 +131,13 @@ const postgresBackend: Backend = {
     const connectorId = uniqueConnectorId("perm_store_pg");
     const ctx: BackendContext = {
       connectorId,
+      seedCountConnections: async () => {
+        await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2)", [connectorId, "{}"]);
+        const instances = createPostgresConnectorInstanceStore();
+        const [first, second] = countInstances(connectorId);
+        assert.ok(await instances.upsert(first!));
+        assert.ok(await instances.upsert(second!));
+      },
       downgradeThenReopen: async () => {
         await postgresQuery("ALTER TABLE connector_detail_gaps DROP COLUMN IF EXISTS retryable");
         await closePostgresStorage();
@@ -132,6 +155,8 @@ const postgresBackend: Backend = {
       await fn(ctx);
     } finally {
       await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [ctx.connectorId]);
+      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [ctx.connectorId]);
+      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [ctx.connectorId]);
       await closePostgresStorage();
       closeDb();
     }
@@ -184,6 +209,7 @@ function ids(gaps: readonly { gap_id: string }[]): string[] {
 for (const backend of BACKENDS) {
   test(`[${backend.name}] the count counts logical items once across grants, and leaves out collector-runner gaps`, async () => {
     await backend.run(async (ctx) => {
+      await ctx.seedCountConnections();
       // The same item under two grants is one item; a different item is another.
       await seed(ctx, { grantId: "grant_1", reason: "temporary_unavailable", recordKey: "same", retryable: true });
       await seed(ctx, { grantId: "grant_2", reason: "temporary_unavailable", recordKey: "same", retryable: true });
@@ -192,7 +218,7 @@ for (const backend of BACKENDS) {
       await seed(ctx, { reason: "temporary_unavailable", recordKey: "r1", retryable: true, stream: "local-collector/outbox" });
       await seed(ctx, { reason: "temporary_unavailable", recordKey: "r2", retryable: true, stream: "local_collector/outbox" });
       await seed(ctx, { locatorKind: "local_collector_gap", reason: "temporary_unavailable", recordKey: "r3", retryable: true, stream: "demo" });
-      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(["cin_perm_store_main"]);
+      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), ["cin_perm_store_main"]);
       const rows = read.get("cin_perm_store_main") ?? [];
       assert.deepEqual(rows.map((row) => `${row.stream}:${row.count}`), ["messages:2"]);
     });
@@ -200,6 +226,7 @@ for (const backend of BACKENDS) {
 
   test(`[${backend.name}] one GROUP BY counts a connection's open gaps exactly, by status, reason and retryable flag`, async () => {
     await backend.run(async (ctx) => {
+      await ctx.seedCountConnections();
       for (const key of ["a", "b", "c"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key, retryable: true });
       for (const key of ["d", "e"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key });
       await seed(ctx, { reason: "not_found", recordKey: "lost", retryable: false });
@@ -207,7 +234,7 @@ for (const backend of BACKENDS) {
       const stuck = await seed(ctx, { reason: "temporary_unavailable", recordKey: "stuck", retryable: true });
       assert.ok(stuck);
       assert.ok(await ctx.store.markGapQuarantined(stuck.gap_id, "pending", stuck.attempt_count, { reason: "quarantined" }));
-      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(["cin_perm_store_main", "cin_perm_store_other"]);
+      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), ["cin_perm_store_main", "cin_perm_store_other"]);
       const key = (row: { reason: string | null; retryable: boolean | null; status: string }) => `${row.status}/${row.reason}/${row.retryable}`;
       assert.deepEqual(
         Object.fromEntries((read.get("cin_perm_store_main") ?? []).map((row) => [key(row), row.count])),
@@ -218,7 +245,7 @@ for (const backend of BACKENDS) {
         openGapCountsByStream(read.get("cin_perm_store_main") ?? []).get("messages"),
         { pending: 5, permanentItems: 2, permanentReasons: [{ count: 1, reason: "not_found" }, { count: 1, reason: null }], setAside: 1 }
       );
-      assert.equal((await ctx.store.countOpenGapsByStreamForConnectorInstanceIds([])).size, 0);
+      assert.equal((await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), [])).size, 0);
     });
   });
 

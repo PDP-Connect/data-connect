@@ -6172,11 +6172,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string) => getConnectorDetail(id, controller),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
+    getConnectorDetail: (id: string, scope?: PersonScope) => getConnectorDetail(id, controller, scope),
+    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly scope?: PersonScope | undefined }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async () => {
-      const ownerSubjectId = ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+    getFleetHealthVerdict: async (scope?: PersonScope) => {
+      const ownerSubjectId = scope?.personId ?? (ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID);
       // Inventory and summaries consume one owner-visible snapshot. This
       // boundary removes internal rows before reconciliation and preserves
       // the configured owner subject instead of falling back to owner_local.
@@ -6185,6 +6185,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         includeRunSummaries: "singleton-active",
         ownerSubjectId,
         visibleConnections: inventory,
+        scope,
       });
       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
         referenceRevision,
@@ -6198,6 +6199,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       });
     },
     getOwnerSubjectId,
+    ownerPersonScope,
     getRuntimeStatus,
     getSchedule: async (connectorId: string, options: unknown) =>
       controller
@@ -6214,7 +6216,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
         limit: number;
         profile?: ConnectorSummaryPageProfile;
         sourcesVisibility?: boolean;
-      }
+      },
+      scope?: PersonScope
     ) => {
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
@@ -6229,6 +6232,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          scope,
         });
         return envelope;
       }
@@ -6253,6 +6257,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
@@ -6262,6 +6267,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else {
@@ -6271,6 +6277,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          scope,
         });
       }
       const { inventory, ...envelope } = summaryPage;
