@@ -27,8 +27,9 @@ test("a wide money trail does not hide record text or overflow at 390px", async 
   )).join("");
   const browser = await launchBrowser();
   try {
-    const page = await openShippedPage(browser, '<div style="margin-inline:16px">' + html + "</div>", { width: 390 });
+    const page = await openShippedPage(browser, '<div style="margin-inline:16px">' + html + "</div>", { width: 390, viewportWidth: 390 });
     try {
+      assert.ok(await page.evaluate(() => matchMedia("(max-width: 600px)").matches), "phone media query is active");
       const rows = page.locator("a.rr-g-row");
       assert.equal(await rows.count(), 2);
       for (const row of await rows.all()) {
