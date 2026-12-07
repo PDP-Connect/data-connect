@@ -1450,6 +1450,7 @@ export type WebPushServerUnavailableCause =
   | "stored_keys_unreadable";
 
 export interface WebPushConfig {
+  current_web_origin?: string;
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
@@ -1472,6 +1473,7 @@ export interface WebPushSubscriptionSummary {
   revoked_at: string | null;
   updated_at: string;
   user_agent: string | null;
+  web_origin?: string | null;
 }
 
 class RefNotFoundError extends Error {
@@ -1864,7 +1866,7 @@ export async function listExploreTimeline(
       limit: opts.limit,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
-    })) as ExploreTimelinePage;
+    }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
   }
   const connection = opts.connectionIds?.filter((v) => typeof v === "string" && v.length > 0).join(",");
   const stream = opts.streams?.filter((v) => typeof v === "string" && v.length > 0).join(",");
@@ -1881,7 +1883,7 @@ export async function listExploreTimeline(
     upcoming_limit: opts.upcomingLimit,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
-  })) as ExploreTimelinePage;
+  }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
 }
 
 /** Max page size the reference accepts (`CONNECTOR_SUMMARY_PAGE_LIMIT_MAX`). */
@@ -2129,11 +2131,9 @@ export async function getDatasetSummary(): Promise<DatasetSummary> {
 /**
  * Force a synchronous rebuild of the dataset-summary projection via the
  * existing owner-authenticated `POST /_ref/dataset/summary/rebuild` route.
- * This is the owner recovery path for a projection auto-heal has given up
- * on (`failed` after exhausting its bounded consecutive-failure cap in
- * `dataset-summary-read-model.ts`) — it calls the same bounded-retry
- * rebuild directly, independent of the read path's own cooldown/cap, so an
- * owner is never blocked from trying again immediately.
+ * This is the owner recovery path for a projection the read path's retained-size
+ * auto-reconcile has not repaired — it rebuilds directly, independent of the
+ * read path's own cooldown, so an owner is never blocked from trying again.
  */
 export async function rebuildDatasetSummary(): Promise<DatasetSummary> {
   return (await refFetch("/_ref/dataset/summary/rebuild", undefined, {
@@ -2392,9 +2392,23 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
+}
+
+/** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
+export const SERVER_ADDRESS_READ_MS = 5000;
+
+/**
+ * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
+ * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
+ * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
+ * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
+ */
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
 }
 
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
@@ -2867,6 +2881,8 @@ export interface ManualUploadSetup {
   large_file_fallback: string | null;
   max_file_bytes: number | null;
   object: "manual_upload_setup";
+  /** The service as the manifest names it, apart from the connector's label in `display_name`. Absent from older servers. */
+  service_name?: string | null;
   validation_expectations: string[];
 }
 
@@ -3831,9 +3847,9 @@ export async function abandonBrowserEnrollmentShell(
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
 }
 
-export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
 export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
-export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {

@@ -110,14 +110,21 @@ fn resolve_reference_server_target(
     }
 }
 
+/// The database file the spawned server will open: `PDPP_DB_PATH`, else `DB_PATH`, as the server reads them.
+fn configured_database_path() -> Option<PathBuf> {
+    std::env::var_os("PDPP_DB_PATH")
+        .or_else(|| std::env::var_os("DB_PATH"))
+        .map(PathBuf::from)
+}
+
 fn health_check_url(origin: &str) -> String {
     format!("{}{}", origin.trim_end_matches('/'), HEALTH_CHECK_PATH)
 }
 
-async fn wait_for_health(origin: String) -> bool {
+async fn wait_for_health(origin: String, timeout: Duration) -> bool {
     let url = health_check_url(&origin);
     let client = reqwest::Client::new();
-    let deadline = tokio::time::Instant::now() + HEALTH_WAIT_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + timeout;
     while tokio::time::Instant::now() < deadline {
         if let Ok(resp) = client.get(&url).send().await {
             if resp.status().is_success() {
@@ -211,7 +218,7 @@ async fn start_reference_server_internal(
             "PDPP_REFERENCE_CHECKOUT not set; attaching to already-running reference server at {}",
             origin
         );
-        if wait_for_health(origin.clone()).await {
+        if wait_for_health(origin.clone(), HEALTH_WAIT_TIMEOUT).await {
             if let Ok(mut guard) = REF_SERVER_ORIGIN.lock() {
                 *guard = Some(origin.clone());
             }
@@ -259,7 +266,7 @@ async fn start_reference_server_internal(
                 "PDPP_REFERENCE_CHECKOUT not set; attaching to explicitly configured reference server at {}",
                 origin
             );
-            if wait_for_health(origin.clone()).await {
+            if wait_for_health(origin.clone(), HEALTH_WAIT_TIMEOUT).await {
                 if let Ok(mut guard) = REF_SERVER_ORIGIN.lock() {
                     *guard = Some(origin.clone());
                 }
@@ -372,8 +379,14 @@ async fn start_reference_server_internal(
     // assuming the process coming up means the HTTP server is serving.
     let health_origin = origin.clone();
     let app_handle = app.clone();
+    // The server may build its record lookups once before it listens, which takes time in proportion to the
+    // database (see startup_wait.rs); a larger database gets a longer wait so this stays "starting", not an error.
+    let health_timeout = crate::startup_wait::startup_wait_for_database(
+        HEALTH_WAIT_TIMEOUT,
+        configured_database_path().as_deref(),
+    );
     tokio::spawn(async move {
-        if wait_for_health(health_origin.clone()).await {
+        if wait_for_health(health_origin.clone(), health_timeout).await {
             log::info!("Reference server healthy at {}", health_origin);
             let _ = app_handle.emit(
                 "reference-server-ready",
@@ -382,7 +395,7 @@ async fn start_reference_server_internal(
         } else {
             log::error!(
                 "Reference server did not become healthy within {:?}",
-                HEALTH_WAIT_TIMEOUT
+                health_timeout
             );
             let _ = app_handle.emit(
                 "reference-server-error",
@@ -644,7 +657,7 @@ pub(crate) async fn login_reference_server_with_password(
     origin: String,
     password: &str,
 ) -> Result<ReferenceServerLoginResult, String> {
-    login_reference_server_with_password_and_host(origin, password, None, None).await
+    login_reference_server_with_password_and_host(origin, password, None, None, None).await
 }
 
 /// Session label the reference server treats as the desktop shell's own
@@ -672,6 +685,7 @@ pub(crate) async fn login_reference_server_with_password_and_host(
     password: &str,
     trusted_host: Option<&str>,
     session_label: Option<&str>,
+    sign_in_name: Option<&str>,
 ) -> Result<ReferenceServerLoginResult, String> {
     // The server's own /owner/login handler answers a successful login with a
     // 302 redirect back to the login page (a browser-form-compatible shape),
@@ -686,7 +700,15 @@ pub(crate) async fn login_reference_server_with_password_and_host(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
-    login_reference_server_with_client(&client, origin, password, trusted_host, session_label).await
+    login_reference_server_with_client(
+        &client,
+        origin,
+        password,
+        trusted_host,
+        session_label,
+        sign_in_name,
+    )
+    .await
 }
 
 /// `POST /owner/login` on the caller's `client`, which must not follow
@@ -698,13 +720,18 @@ pub(crate) async fn login_reference_server_with_client(
     password: &str,
     trusted_host: Option<&str>,
     session_label: Option<&str>,
+    sign_in_name: Option<&str>,
 ) -> Result<ReferenceServerLoginResult, String> {
     let login_url = format!("{}/owner/login", origin.trim_end_matches('/'));
+    let mut body = serde_json::json!({ "password": password });
+    if let Some(name) = sign_in_name {
+        body["signInName"] = serde_json::Value::String(name.to_string());
+    }
     let mut request = client
         .post(&login_url)
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
-        .json(&serde_json::json!({ "password": password }));
+        .json(&body);
     if let Some(host) = trusted_host {
         request = request.header(reqwest::header::HOST, host);
     }
@@ -934,7 +961,7 @@ mod tests {
                 }
             }
             stream.write_all(response).expect("answer request");
-            String::from_utf8_lossy(&request).to_ascii_lowercase()
+            String::from_utf8_lossy(&request).into_owned()
         });
         (origin, handle)
     }
@@ -947,13 +974,14 @@ mod tests {
             "pw",
             None,
             Some(DESKTOP_OWNER_SESSION_LABEL),
+            None,
         )
         .await
         .expect("login succeeds");
         assert_eq!(login.session_cookie, "fresh");
-        assert!(server
-            .join()
-            .unwrap()
+        let request = server.join().unwrap();
+        assert!(request
+            .to_ascii_lowercase()
             .contains("\r\nx-pdpp-owner-session-label: this computer\r\n"));
     }
 
@@ -963,10 +991,32 @@ mod tests {
         login_reference_server_with_password(origin, "pw")
             .await
             .expect("login succeeds");
-        assert!(!server
-            .join()
-            .unwrap()
+        let request = server.join().unwrap();
+        assert!(!request
+            .to_ascii_lowercase()
             .contains("x-pdpp-owner-session-label"));
+        assert_eq!(
+            request_body(&request),
+            serde_json::json!({ "password": "pw" })
+        );
+    }
+
+    #[tokio::test]
+    async fn named_login_sends_exact_camel_case_sign_in_name() {
+        let (origin, server) = serve_one_login();
+        login_reference_server_with_password_and_host(origin, "pw", None, None, Some("sam"))
+            .await
+            .expect("login succeeds");
+        let request = server.join().unwrap();
+        assert_eq!(
+            request_body(&request),
+            serde_json::json!({ "password": "pw", "signInName": "sam" })
+        );
+    }
+
+    fn request_body(request: &str) -> serde_json::Value {
+        let (_, body) = request.split_once("\r\n\r\n").expect("HTTP request body");
+        serde_json::from_str(body).expect("JSON request body")
     }
 
     fn json_ok(body: &str) -> &'static [u8] {
@@ -1003,7 +1053,9 @@ mod tests {
             .expect("query succeeds");
         assert_eq!(found, Some(true));
         let request = server.join().unwrap();
-        assert!(request.starts_with("get /_ref/connections?connector_id=amazon "));
+        assert!(request
+            .to_ascii_lowercase()
+            .starts_with("get /_ref/connections?connector_id=amazon "));
         assert!(request.contains("\r\ncookie: pdpp_owner_session=sess\r\n"));
     }
 

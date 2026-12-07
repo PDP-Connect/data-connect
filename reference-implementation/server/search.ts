@@ -28,6 +28,7 @@ import {
   allowUnboundedReadAcknowledged,
   getMany as dbGetMany,
   getOne as dbGetOne,
+  iterate,
   iterateDynamicSqlAcknowledged as dbIterateDynamicSqlAcknowledged,
   exec,
   referenceQueries,
@@ -1650,16 +1651,21 @@ async function resolveLexicalBackfillConnectorInstanceIds({
     return [resolveLexicalConnectorInstanceId(connectorId, pinned)];
   }
 
-  const bindings = await listActiveOwnerBindingsForConnectors({
-    connectorIds: [connectorId],
-    ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
-  });
-  const ids = Array.from(new Set(bindings.map((binding) => binding.connectorInstanceId).filter(Boolean)));
-  if (ids.length > 0) {
-    return ids.sort();
-  }
-
-  return [resolveLexicalConnectorInstanceId(connectorId, null)];
+  // Unpinned backfill is install-wide maintenance. Enumerate live storage
+  // bindings here without using the per-person search read scope.
+  type Binding = { connector_instance_id: string };
+  const bindings = isPostgresStorageBackend()
+    ? (await postgresQuery<Binding>(
+        `SELECT connector_instance_id
+         FROM connector_instances
+         WHERE connector_id = $1 AND status = 'active'
+         ORDER BY connector_instance_id ASC`,
+        [connectorId]
+      )).rows
+    : [...iterate<Binding>(referenceQueries.searchBackfillActiveInstances, [connectorId])];
+  // A connector nobody has a connection to has nothing to index. Naming the install owner's default
+  // connection here would add an index scope for a connection that does not exist.
+  return bindings.map(({ connector_instance_id }) => connector_instance_id);
 }
 
 const CONTENT_CHECK_PAGE = 500;

@@ -1338,6 +1338,7 @@ rl.on('line', (line) => {
     );
 
     const server = await startServer({
+      ownerAuthSubjectId: "cli_owner",
       asPort: 0,
       dbPath: ":memory:",
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],

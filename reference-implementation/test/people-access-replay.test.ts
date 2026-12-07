@@ -32,6 +32,7 @@
  */
 
 import assert from "node:assert/strict";
+<<<<<<< HEAD
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,21 +59,51 @@ import {
 	COUNT_ROUTES,
 	decodeCount,
 	type CountEvidence,
+=======
+import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+
+import { createLiveRevisions } from "../server/live-revisions.ts";
+import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
+import { consoleReach, driveConsoleSeam, seamLeaks as bearerLeaks, type SeamObservation } from "./helpers/people/console-reach.ts";
+import {
+	CANNOT_DRIVE_CODES,
+	CONTRACT_HEADERS,
+	EXACT_ANSWER,
+	exactVerdict,
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 	type Judgement,
+	type Targets,
 	type Observation,
 	type RouteClass,
 	answerText,
 	cannotDriveProblem,
 	driveCountRoutes,
 	driveRoutes,
+	guarded,
 	judge,
+<<<<<<< HEAD
 	observationAfterFailure,
+=======
+	leakedNeedles,
+	namedIds,
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 	openWork,
+	swapIds,
 } from "./helpers/people/generic-replay.ts";
+<<<<<<< HEAD
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+=======
+import { sendActorRequest } from "./helpers/people/actors.ts";
+import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
+import { type HashScope, hashPersonRows, hashScope } from "./helpers/people/row-fingerprint.ts";
+import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 
 const manifest = loadManifest();
 const isServerKey = (key: string) => /^(AS|RS) /.test(key);
@@ -80,7 +111,12 @@ const isServerKey = (key: string) => /^(AS|RS) /.test(key);
 let world: PeopleWorld;
 let observations: Map<string, Observation>;
 let seam: SeamObservation;
+<<<<<<< HEAD
 let installDir = "";
+=======
+let seeded: Targets | undefined;
+let rowScope: HashScope | undefined;
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 
 before(async () => {
 	// The install service is the real one with an empty, offline catalog: the default one fetches
@@ -131,8 +167,14 @@ before(async () => {
 	observations = await driveRoutes(world, driven, {
 		...(counts ? { counts } : {}),
 		admin: new Set(driven.filter((key) => classOf(key) === "admin")),
+		onSeeded: (targets) => {
+			seeded = targets;
+		},
 		public: new Set(driven.filter((key) => classOf(key) === "public")),
 	});
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	rowScope = hashScope(schema, await hashPersonRows(db, schema, world.people.A.subject));
 });
 
 after(async () => {
@@ -159,11 +201,26 @@ function describeProblem(key: string, entry: Entry, judged: Judgement): string |
 				return `${key}: B's answer for A's id ${judged.existence ? "differs from" : "now matches"} its answer for an id that names nothing; entry says existence ${entry.existence ?? "not disclosed"}`;
 			return null;
 		case "green":
-			return entry.result === "green_guard"
+			if (entry.result === "green_guard" && entry.partial !== undefined)
+				return `${key}: the replay now compares everything, but the entry lists ${JSON.stringify(entry.partial)} as not compared; drop "partial" from the entry`;
+			if (entry.result === "green_guard") {
+				if (judged.noTwin && !entry.noTwin)
+					return `${key}: ${judged.detail}, but the request names no id of A's, so there is no unknown-id twin and a 2xx with no change to A's rows is what a route that ignores ids also gives: say in the entry's noTwin what the route acts on and why nothing of A's can be named, or make the request carry an id of A's`;
+				if (!judged.noTwin && entry.noTwin)
+					return `${key}: the entry says noTwin, but the replay request now has a twin or is a read with its own control: remove noTwin`;
+				return null;
+			}
+			return entry.result === "known_red"
+				? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
+				: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
+		case "partial":
+			if (entry.result !== "green_guard")
+				return entry.result === "known_red"
+					? `${key}: now clean in all but ${JSON.stringify(judged.unpinned)} (${judged.detail}); a slice fixed it: flip the entry to green_guard with "partial"`
+					: `${key}: partly verified (${judged.detail}), but the entry says ${entry.result}`;
+			return JSON.stringify(entry.partial ?? null) === JSON.stringify(judged.unpinned)
 				? null
-				: entry.result === "known_red"
-					? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
-					: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
+				: `${key}: the replay does not compare ${JSON.stringify(judged.unpinned)}, the entry lists ${JSON.stringify(entry.partial ?? [])} as not compared`;
 		case "public_clean":
 			return entry.result === "not_applicable" && entry.class === "public"
 				? null
@@ -188,10 +245,60 @@ test("every driven route behaves as its manifest entry says", (t) => {
 	}
 	const open = openWork(manifest.entries);
 	t.diagnostic(open.summary);
+	// What was observed, not what the manifest declares: a route the manifest calls
+	// clean that the replay saw leak is counted as a leak, and a failing run says so.
+	// Clean decisions, known failures and routes nobody could drive are different things;
+	// only the first says "kept out".
+	const observed = { clean: 0, known_red_leaks: 0, new_leaks: 0, undriven: 0 };
+	for (const [key, value] of Object.entries(out)) {
+		const kind = (value as { judged: Judgement }).judged.kind;
+		const declared = manifest.entries[key]?.result;
+		if (kind === "leak") observed[declared === "known_red" ? "known_red_leaks" : "new_leaks"] += 1;
+		else if (kind === "undriven") observed.undriven += 1;
+		else observed.clean += 1;
+	}
+	// Requests that carried parameters or a body but none of A's ids: no unknown-id twin was made for them.
+	const controlMissing = [...observations].filter(([, seen]) => seen.controlMissing).map(([key]) => key).sort();
+	const tally = { ...observed, control_missing: controlMissing.length, not_driven: open.cannotDrive, passed: problems.length === 0 };
+	// What no marker or hash can certify: tables with no owner path, and ids both people hold.
+	const uncertified = {
+		sharedIds: seeded?.scope.sharedIds,
+		tablesWithNoOwnerPath: seeded?.scope.noPath,
+		valuesKeptUnderBroadShapes: seeded?.scope.witnessed,
+	};
+	t.diagnostic(
+		`observed: ${tally.clean} clean, ${tally.known_red_leaks} known leaks, ${tally.new_leaks} new leaks, ${tally.undriven} undriven, ${tally.not_driven} not driven, ${tally.control_missing} with no unknown-id twin; UNCERTIFIED: ${uncertified.tablesWithNoOwnerPath?.length ?? "?"} tables with no owner path, ${uncertified.sharedIds?.length ?? "?"} shared ids`,
+	);
 	if (process.env.PEOPLE_REPLAY_OUT)
 		writeFileSync(
 			process.env.PEOPLE_REPLAY_OUT,
-			`${JSON.stringify({ ...out, _open: open }, null, "\t")}\n`,
+			`${JSON.stringify(
+				{
+					...out,
+					_open: open,
+					_controlMissing: controlMissing,
+					_uncertified: uncertified,
+					_scope: {
+						ids: {
+							noOwnerPath: seeded?.scope.noPath,
+							noRowsA: seeded?.scope.noRowsA,
+							noRowsB: seeded?.scope.noRowsB,
+							sharedIds: seeded?.scope.sharedIds,
+							tooShortToScan: seeded?.scope.tooShort,
+						},
+						marking: {
+							rowsMarkedA: seeded?.markA.rowsMarked,
+							rowsMarkedB: seeded?.markB.rowsMarked,
+							stemsA: seeded?.markA.stems.length,
+							stemsB: seeded?.markB.stems.length,
+						},
+						rows: rowScope,
+					},
+					_tally: tally,
+				},
+				null,
+				"\t",
+			)}\n`,
 		);
 	assert.deepEqual(problems, []);
 });
@@ -240,7 +347,15 @@ test("a route the replay does not drive says why, with a code from the list", ()
 
 test("the console entries: the sign-in proof covers those that read only through the owner bearer", () => {
 	const reach = consoleReach();
+<<<<<<< HEAD
 	const verdict = judgeSeam(seam);
+=======
+	const seamLeaks = bearerLeaks(seam);
+	assert.ok(
+		seam.bearerReadsB || seamLeaks,
+		"the bearer B is handed reads neither person's records: the seam probe is not working",
+	);
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 	const problems: string[] = [];
 	const counts: Record<string, number> = {};
 	for (const [key, entry] of Object.entries(manifest.entries)) {
@@ -250,9 +365,30 @@ test("the console entries: the sign-in proof covers those that read only through
 			problems.push(`${key}: the import graph has no entry for it`);
 			continue;
 		}
+<<<<<<< HEAD
 		counts[entry.result] = (counts[entry.result] ?? 0) + 1;
 		const problem = consoleEntryProblem(key, entry, found, verdict);
 		if (problem) problems.push(problem);
+=======
+		if (found.bearer) {
+			const want = seamLeaks ? "known_red" : null;
+			if (want ? entry.result !== want : entry.result === "known_red")
+				problems.push(
+					`${key}: reaches the owner bearer, and B ${seamLeaks ? "is handed a bearer that reads A's records" : "gets a bearer that reads only B's records"}; the entry says ${entry.result}`,
+				);
+		} else if (found.proxy) {
+			// A forward to a path the server has no route for answers 404 to everyone: not_applicable, no upstream.
+			if (!entry.upstream && entry.result !== "not_applicable")
+				problems.push(`${key}: forwards the request but names no upstream`);
+		} else if (found.server) {
+			if (entry.result !== "cannot_drive" || entry.code !== "console_session_forward")
+				problems.push(
+					`${key}: calls a server without the bearer; the entry must be cannot_drive console_session_forward, it says ${entry.result}`,
+				);
+		} else if (entry.result !== "not_applicable") {
+			problems.push(`${key}: reaches no server, so it reads no data; the entry says ${entry.result}`);
+		}
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 	}
 	assert.deepEqual(problems, []);
 	assert.notEqual(verdict.kind, "undriven", `the sign-in proof proved nothing: ${verdict.detail}`);
@@ -263,6 +399,7 @@ function observation(over: Partial<Observation>): Observation {
 		anonLeaked: [],
 		anonStatus: 200,
 		changedA: false,
+		changedRows: [],
 		leaked: [],
 		ownSaw: ["a"],
 		ownSawB: [],
@@ -272,12 +409,18 @@ function observation(over: Partial<Observation>): Observation {
 	};
 }
 
+<<<<<<< HEAD
 /** The same observation with one field never recorded, as when the request was never sent. */
 function without(seen: Observation, field: keyof Observation): Observation {
 	const copy: Partial<Observation> = { ...seen };
 	delete copy[field];
 	return copy as Observation;
 }
+=======
+/** An observation with one key not observed at all (as opposed to observed empty). */
+const without = (value: Observation, key: keyof Observation): Observation =>
+	Object.fromEntries(Object.entries(value).filter(([name]) => name !== key)) as unknown as Observation;
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 
 test("the judge: what counts as a leak, a refusal and a green", () => {
 	const key = "AS GET /example";
@@ -285,8 +428,11 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	assert.equal(judge("person", key, observation({ changedA: true })).kind, "leak");
 	assert.equal(judge("person", key, observation({ ownSawB: ["b"] })).kind, "leak");
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
+	// A request that failed in transport was not observed: it is never green, and never a leak.
+	assert.equal(judge("person", key, observation({ observed: false, status: "error" })).kind, "undriven");
+	assert.equal(judge("person", key, observation({ observed: false, status: 200 })).kind, "undriven");
 	assert.equal(judge("person", key, observation({ status: 403 })).kind, "refused");
-	assert.equal(judge("person", key, observation({ bodyDiffers: true })).kind, "green");
+	assert.equal(judge("person", key, observation({})).kind, "green");
 	// B holds nothing of A's, but A's own control holds nothing either: it proves nothing.
 	assert.equal(judge("person", key, observation({ ownSaw: [] })).kind, "undriven");
 	// A 400 for a bad body and a 5xx are not answers about authorization.
@@ -302,7 +448,9 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	);
 	// Admin routes: a member must be refused.
 	assert.equal(judge("admin", key, observation({ status: 200 })).kind, "leak");
-	assert.equal(judge("admin", key, observation({ status: 403 })).kind, "refused");
+	assert.deepEqual(judge("admin", key, observation({ status: 403 })), { existence: false, kind: "refused", status: 403 });
+	// A refusal that differs from the answer for an id that names nothing tells B the person exists.
+	assert.deepEqual(judge("admin", key, observation({ differsFromUnknown: true, status: 403 })), { existence: true, kind: "refused", status: 403 });
 	assert.equal(judge("admin", key, observation({ status: 403, ownSawB: ["b"] })).kind, "leak");
 	// Public routes: nobody sees A's things.
 	assert.equal(judge("public", key, observation({ anonLeaked: ["a"] })).kind, "leak");
@@ -362,9 +510,47 @@ test("the judge reads the body and A's state before the status, for every class"
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
 });
 
+test("a public route is clean only when its anonymous leg was observed, and a change to A's state comes first", () => {
+	const key = "AS POST /public-example";
+	// A request with no marker in the answer that changed A's stored state is not clean.
+	assert.equal(judge("public", key, observation({ changedA: true })).kind, "leak");
+	assert.equal(judge("public", key, observation({ changedRows: ["grants (status)"] })).kind, "leak");
+	// A public server error is not an authorization answer, and a missing anonymous control proves nothing.
+	for (const status of [500, 502])
+		assert.equal(judge("public", key, observation({ anonStatus: status })).kind, "undriven", `anon ${status}`);
+	assert.equal(judge("public", key, observation({ status: 503 })).kind, "undriven");
+	const noAnon = without(observation({}), "anonStatus");
+	assert.equal(judge("public", key, noAnon).kind, "undriven");
+	assert.equal(judge("public", key, observation({})).kind, "public_clean");
+});
+
+test("a changing request is judged only with before and after evidence for A's rows, and a request with no unknown-id twin says so", () => {
+	const noRows = without(observation({}), "changedRows");
+	// Without a row comparison a POST that answered nothing of A's proves nothing about writes.
+	assert.equal(judge("person", "AS POST /example", noRows).kind, "undriven");
+	assert.equal(judge("public", "AS POST /public-example", noRows).kind, "undriven");
+	// The same observation for a read does not need one.
+	assert.equal(judge("public", "AS GET /public-example", noRows).kind, "public_clean");
+	// A request that named none of A's ids is flagged, and what it found still counts.
+	assert.equal(judge("person", "AS GET /example", observation({ controlMissing: true, leaked: ["a"] })).kind, "leak");
+});
+
+test("a leg that was not observed makes only its own claim undriven: what the other legs saw still counts", () => {
+	const key = "AS GET /example";
+	// B's answer held A's text and A's control then failed: the leak stands.
+	assert.equal(judge("person", key, observation({ leaked: ["a"], unobservedLegs: ["own"] })).kind, "leak");
+	// B changed A's rows and the anonymous leg failed: the change stands.
+	assert.equal(judge("public", key, observation({ changedRows: ["grants (status)"], unobservedLegs: ["anon"] })).kind, "leak");
+	// Nothing found, and a leg missing: nothing is proved.
+	assert.equal(judge("person", key, observation({ unobservedLegs: ["own"] })).kind, "undriven");
+	assert.equal(judge("person", key, observation({ unobservedLegs: ["unknown"] })).kind, "undriven");
+	// A request that failed in transport after changing A's rows is a leak, not "not observed".
+	assert.equal(judge("person", "AS POST /example", observation({ changedRows: ["grants (status)"], observed: false, status: "error" })).kind, "leak");
+});
+
 test("the judge never calls an answer green when A's own control saw none of A's data", () => {
 	const key = "AS GET /example";
-	// An empty 200 and a different 200, both with a control that saw nothing of A's.
+	// An empty 200 and a 200 with names of nobody's, both with a control that saw nothing of A's.
 	assert.deepEqual(
 		judge("person", key, observation({ bodyEmpty: true, ownSaw: [] })),
 		{
@@ -372,9 +558,9 @@ test("the judge never calls an answer green when A's own control saw none of A's
 			kind: "undriven",
 		},
 	);
-	assert.equal(judge("person", key, observation({ bodyDiffers: true, ownSaw: [] })).kind, "undriven");
 	// With a control that saw A's data, the same answers are green.
 	assert.equal(judge("person", key, observation({ bodyEmpty: true })).kind, "green");
+<<<<<<< HEAD
 });
 
 /** Evidence for a count route in which the seed holds A 3 items and B 2, and every probe behaved. */
@@ -510,10 +696,267 @@ test("a state that could not be read after a call is undriven unless a leak was 
 	assert.equal(judge("public", "AS POST /example", observationAfterFailure({ anonStatus: 200, status: 200 }, "unknown")).kind, "undriven");
 	// The state was read and holds: a refusal stands.
 	assert.equal(observationAfterFailure({ status: 404 }, false).stateUnknown, undefined);
+=======
+	// No route is green because the two answers differ: a count route with no exact verdict is unproven, whatever it returned.
+	for (const count of [
+		"AS GET /_ref/dataset/summary",
+		"AS GET /_ref/dataset/summary/streams",
+		"AS GET /_ref/dataset/top",
+		"AS GET /_ref/dataset/size",
+		"AS GET /_ref/grant-packages/count",
+		"AS GET /_ref/explore/records/buckets",
+	])
+		assert.equal(judge("person", count, observation({ ownSaw: [] })).kind, "undriven", count);
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 });
 
-test("a replay with anything undriven or known to leak is not reported complete", () => {
+/** The one field of the connector list the seed does not fix: freshness. A body may hold any value there without changing the verdict. */
+const withCatalogFields = (body: unknown): unknown => {
+	const list = JSON.parse(JSON.stringify(body)) as { data: { streams: Record<string, unknown>[] }[] };
+	for (const connector of list.data)
+		for (const stream of connector.streams) Object.assign(stream, { freshness: { status: "unknown" } });
+	return list;
+};
+
+test("the owner settings, connector list and live revisions are green only for exactly B's own whole answer", async () => {
+	const A = world.people.A;
+	const B = world.people.B;
+	const verdict = async (key: string, ownA: unknown, seenB: unknown) => {
+		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
+		return exactVerdict(spec, {
+			expectedA: await spec.expected({ person: A, request: "", world }),
+			expectedB: await spec.expected({ person: B, request: "", world }),
+			ownA,
+			seenB,
+		});
+	};
+	const expected = async (key: string, person: Person) =>
+		(EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string]).expected({ person, request: "", world });
+
+	// Settings: the whole body from the fixture; one more field, or one wrong, is wrong.
+	const settings = "AS GET /owner/password";
+	const settingsA = (await expected(settings, A)) as Record<string, unknown>;
+	const settingsB = (await expected(settings, B)) as Record<string, unknown>;
+	assert.deepEqual(settingsB, {
+		credential_reveal_people_allowed: settingsB.credential_reveal_people_allowed,
+		is_admin: false,
+		minimumLength: 15,
+		object: "owner_password",
+		source: "app",
+	});
+	assert.deepEqual(await verdict(settings, settingsA, settingsB), { wrong: null });
+	assert.notEqual((await verdict(settings, settingsA, { ...settingsB, owner_token: "secret" })).wrong, null, "a field no one expects");
+	assert.notEqual((await verdict(settings, settingsA, { ...settingsB, minimumLength: 8 })).wrong, null, "a field with a wrong value");
+	assert.notEqual((await verdict(settings, settingsA, settingsA)).wrong, null, "A's settings given to B");
+
+	// Connectors: the whole list, in each person's counts. Catalog fields do not matter; a foreign row, count or field does.
+	const connectors = "RS GET /v1/connectors";
+	const listA = (await expected(connectors, A)) as { data: { connector_id: string; streams: Record<string, unknown>[] }[] };
+	const listB = (await expected(connectors, B)) as typeof listA;
+	const counts = (list: typeof listA) =>
+		Object.fromEntries(list.data.flatMap((c) => c.streams.map((s) => [`${c.connector_id}/${s.name}`, s.record_count])));
+	assert.equal(counts(listA)["gmail/messages"], 2, "from the rows: A holds two messages");
+	assert.equal(counts(listB)["gmail/messages"], 1, "from the rows: B holds one message");
+	assert.deepEqual(await verdict(connectors, withCatalogFields(listA), withCatalogFields(listB)), { wrong: null });
+	const injected = (change: (list: typeof listA) => void) => {
+		const list = JSON.parse(JSON.stringify(withCatalogFields(listB))) as typeof listA;
+		change(list);
+		return list;
+	};
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { (l.data.find((c) => c.connector_id === "whatsapp")?.streams[0] as Record<string, unknown>).record_count = 1; }))).wrong,
+		null,
+		"a foreign count in a connector other than the first Gmail row",
+	);
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { l.data.push({ connector_id: "foreign", streams: [] }); }))).wrong,
+		null,
+		"a foreign row",
+	);
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(l.data[0]?.streams[0] as object, { owner_note: "A's" }); }))).wrong,
+		null,
+		"a foreign field on a stream",
+	);
+	assert.notEqual((await verdict(connectors, withCatalogFields(listA), withCatalogFields(listA))).wrong, null, "A's list given to B");
+	// The time a stream was last updated is the person's: A's, or any other, in B's answer is wrong.
+	const gmailMessages = (list: typeof listA) => list.data.find((c) => c.connector_id === "gmail")?.streams.find((s) => s.name === "messages") as Record<string, unknown>;
+	assert.notEqual(gmailMessages(listA).last_updated, gmailMessages(listB).last_updated, "the seeds give the two people different times");
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { gmailMessages(l).last_updated = gmailMessages(listA).last_updated; }))).wrong,
+		null,
+		"A's last-updated time in B's answer",
+	);
+	// The connector key and each stream's capabilities come from the shipped manifest and the connector id, never from a
+	// person: the expected answer holds them, so a foreign value, a changed flag or an extra person-specific field is wrong.
+	assert.equal((listB.data[0] as Record<string, unknown>).connector_key, listB.data[0]?.connector_id, "the key the expected answer holds is the connector id");
+	assert.ok(Object.keys(gmailMessages(listB).capabilities as object).length > 0, "the expected answer holds the shipped capabilities");
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(l.data[0] as object, { connector_key: "https://registry.invalid/key" }); }))).wrong,
+		null,
+		"a connector key that is not the connector's",
+	);
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(gmailMessages(l).capabilities as object, { owner_note: "A's" }); }))).wrong,
+		null,
+		"an extra person-specific field inside capabilities",
+	);
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(gmailMessages(l).capabilities as object, { records_url: "/v1/streams/messages/records?connector_id=A" }); }))).wrong,
+		null,
+		"a capabilities link that is not the shipped one",
+	);
+	// What the seed does not fix is named, so the route reads as partly verified and not as fully proven.
+	assert.deepEqual((EXACT_ANSWER[connectors] as (typeof EXACT_ANSWER)[string]).unpinned, ["data.streams.freshness"]);
+
+	// Live revisions: expected from the registry the server holds, not from the route. A swapped pair, a revision that
+	// is neither person's, and install-wide topics shown to a member are all wrong.
+	const revisions = "RS GET /v1/owner/live/revisions";
+	const live = createLiveRevisions();
+	live.register("remote-access", () => Promise.resolve("rev-remote"));
+	live.bumpAppReads("sub_a");
+	live.bumpAppReads("sub_b");
+	const ghost = { ownerLive: live } as unknown as PeopleWorld;
+	const spec = EXACT_ANSWER[revisions] as (typeof EXACT_ANSWER)[string];
+	const personA = { admin: true, id: "A", subject: "sub_a" } as Person;
+	const personB = { admin: false, id: "B", subject: "sub_b" } as Person;
+	const expectedA = await spec.expected({ person: personA, request: "", world: ghost });
+	const expectedB = await spec.expected({ person: personB, request: "", world: ghost });
+	const answer = (value: Record<string, string>) => ({ data: { revisions: value }, object: "owner_live_revisions" });
+	const snapshotA = await live.snapshot("sub_a");
+	const snapshotB = await live.snapshot("sub_b");
+	const ask = (ownA: unknown, seenB: unknown) => exactVerdict(spec, { expectedA, expectedB, ownA, seenB });
+	assert.notEqual(snapshotA["app-reads"], snapshotB["app-reads"]);
+	assert.deepEqual(ask(answer(snapshotA), answer({ "app-reads": snapshotB["app-reads"] as string })), { wrong: null });
+	assert.notEqual(
+		ask(answer({ ...snapshotB, "remote-access": "rev-remote" }), answer({ "app-reads": snapshotA["app-reads"] as string })).wrong,
+		null,
+		"the swapped route: each person is answered the other's",
+	);
+	assert.notEqual(ask(answer(snapshotA), answer({ "app-reads": snapshotA["app-reads"] as string })).wrong, null, "A's revision given to B");
+	assert.notEqual(ask(answer(snapshotA), answer(snapshotB)).wrong, null, "install-wide topics shown to a member");
+	assert.notEqual(ask(answer(snapshotA), answer({ "app-reads": "cccccccc-0000-4000-8000-000000000003" })).wrong, null, "a revision that is neither person's");
+	// Two people with the same expected answer cannot be told apart: unproven, not green.
+	assert.ok(
+		exactVerdict(spec, { expectedA: expectedB, expectedB, ownA: 0, seenB: 0 }).vacuous,
+		"equal expectations are unproven",
+	);
+});
+
+test("the dataset and explore routes are green only for the exact answer the seeded rows give, times and sizes included", async () => {
+	const A = world.people.A;
+	const B = world.people.B;
+	const requests: Record<string, string> = {
+		"AS GET /_ref/dataset/summary": "/_ref/dataset/summary",
+		"AS GET /_ref/dataset/summary/streams": "/_ref/dataset/summary/streams",
+		"AS GET /_ref/dataset/top": "/_ref/dataset/top",
+		"AS GET /_ref/dataset/size": "/_ref/dataset/size?grain=connection",
+		"AS GET /_ref/explore/records/buckets": "/_ref/explore/records/buckets?stream=messages&granularity=hour",
+	};
+	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+	for (const [key, request] of Object.entries(requests)) {
+		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
+		const expectedA = await spec.expected({ person: A, request, world });
+		const expectedB = await spec.expected({ person: B, request, world });
+		assert.notDeepEqual(expectedA, expectedB, `${key}: A and B hold different amounts`);
+		const ask = (seenB: unknown) => exactVerdict(spec, { expectedA, expectedB, ownA: expectedA, seenB });
+		assert.deepEqual(ask(expectedB), { wrong: null }, key);
+		assert.notEqual(ask(expectedA).wrong, null, `${key}: A's answer given to B`);
+		assert.notEqual(ask({ ...(expectedB as object), owner_note: "A's" }).wrong, null, `${key}: a field nobody expects`);
+	}
+
+	// B's seeded times and sizes differ from A's, so an answer that carries either names whose data it describes.
+	const summary = EXACT_ANSWER["AS GET /_ref/dataset/summary"] as (typeof EXACT_ANSWER)[string];
+	const summaryA = (await summary.expected({ person: A, request: "", world })) as Record<string, unknown>;
+	const summaryB = (await summary.expected({ person: B, request: "", world })) as Record<string, unknown>;
+	// Both databases report each person's real time bounds and sizes, so these name whose data an answer describes.
+	const pinned = ["earliest_record_time", "latest_record_time", "earliest_ingested_at", "latest_ingested_at", "blob_bytes", "total_retained_bytes"];
+	for (const field of pinned) assert.notEqual(summaryA[field], summaryB[field], `the seeds make ${field} differ`);
+	const summaryVerdict = (seenB: unknown) => exactVerdict(summary, { expectedA: summaryA, expectedB: summaryB, ownA: summaryA, seenB });
+	for (const field of pinned)
+		assert.notEqual(summaryVerdict({ ...summaryB, [field]: summaryA[field] }).wrong, null, `A's ${field} in B's summary`);
+	assert.notEqual(
+		summaryVerdict({ ...summaryB, projection: { ...(summaryB.projection as object), foreign: { total_retained_bytes: summaryA.total_retained_bytes } } }).wrong,
+		null,
+		"a whole foreign object under projection",
+	);
+	assert.deepEqual(
+		summaryVerdict({ ...summaryB, projection: { ...(summaryB.projection as object), computed_at: "2026-12-05T00:00:00Z" } }),
+		{ wrong: null },
+		"the time the projection was computed is the one field not compared",
+	);
+
+	// Top and size: a foreign object under metadata or projection, or A's bytes in a row, are wrong.
+	for (const key of ["AS GET /_ref/dataset/top", "AS GET /_ref/dataset/size"]) {
+		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
+		const request = requests[key] as string;
+		const expectedA = (await spec.expected({ person: A, request, world })) as { projection: { metadata: object }; rows: Record<string, unknown>[] };
+		const expectedB = (await spec.expected({ person: B, request, world })) as typeof expectedA;
+		const ask = (seenB: unknown) => exactVerdict(spec, { expectedA, expectedB, ownA: expectedA, seenB });
+		const withFirstRow = (change: (row: Record<string, unknown>) => void) => {
+			const seen = clone(expectedB);
+			change(seen.rows[0] as Record<string, unknown>);
+			return seen;
+		};
+		assert.notEqual(ask(withFirstRow((row) => { row.total_retained_bytes = expectedA.rows[0]?.total_retained_bytes; })).wrong, null, `${key}: A's bytes in B's row`);
+		assert.notEqual(ask(withFirstRow((row) => { row.blob_bytes = expectedA.rows[0]?.blob_bytes; })).wrong, null, `${key}: A's blob size in B's row`);
+		assert.notEqual(ask(withFirstRow((row) => { row.metadata = { foreign: expectedA.rows[0] }; })).wrong, null, `${key}: a foreign object under metadata`);
+		assert.notEqual(ask({ ...clone(expectedB), projection: { ...expectedB.projection, foreign: expectedA.rows[0] } }).wrong, null, `${key}: a foreign object under projection`);
+		assert.deepEqual(ask(withFirstRow((row) => { row.computed_at = "2026-12-05T00:00:00Z"; })), { wrong: null }, `${key}: the compute time alone is not compared`);
+	}
+
+	// Chart: the buckets themselves are compared, not just their total and the extent.
+	const chart = EXACT_ANSWER["AS GET /_ref/explore/records/buckets"] as (typeof EXACT_ANSWER)[string];
+	const chartRequest = requests["AS GET /_ref/explore/records/buckets"] as string;
+	type Chart = { buckets: { count: number; end: string; start: string }[]; extent: { count: number; end: string; start: string } };
+	const chartA = (await chart.expected({ person: A, request: chartRequest, world })) as Chart;
+	const chartB = (await chart.expected({ person: B, request: chartRequest, world })) as Chart;
+	assert.notEqual(chartA.extent.start, chartB.extent.start, "the seeds put the two people's records in different hours");
+	const askChart = (seenB: unknown) => exactVerdict(chart, { expectedA: chartA, expectedB: chartB, ownA: chartA, seenB });
+	assert.equal(chartB.buckets.length, 1, "B's seeded records fall in one hour");
+	const hour = 3_600_000;
+	const shifted = (list: Chart["buckets"], by: number) =>
+		list.map((bucket) => ({ ...bucket, end: new Date(Date.parse(bucket.end) + by).toISOString(), start: new Date(Date.parse(bucket.start) + by).toISOString() }));
+	assert.notEqual(askChart({ ...clone(chartB), buckets: shifted(chartB.buckets, hour) }).wrong, null, "the same total and extent, buckets moved by an hour");
+	assert.notEqual(
+		askChart({
+			...clone(chartB),
+			buckets: [
+				{ ...(chartB.buckets[0] as Chart["buckets"][number]), count: chartB.extent.count - 1 },
+				...shifted([{ ...(chartB.buckets[0] as Chart["buckets"][number]), count: 1 }], hour),
+			],
+		}).wrong,
+		null,
+		"the same total and extent, one record in the next hour",
+	);
+	assert.notEqual(askChart({ ...clone(chartB), extent: { ...chartB.extent, start: chartA.extent.start } }).wrong, null, "A's earliest time in B's extent");
+	assert.notEqual(askChart({ ...clone(chartB), buckets: [{ ...(chartB.buckets[0] as object), count: chartB.extent.count + 1 }] }).wrong, null, "a wrong count in the bucket");
+	assert.deepEqual(askChart(chartB), { wrong: null });
+
+	// A route whose two people expect the same answer is unproven.
+	const packages = EXACT_ANSWER["AS GET /_ref/grant-packages/count"] as (typeof EXACT_ANSWER)[string];
+	assert.ok(exactVerdict(packages, { expectedA: { count: 1 }, expectedB: { count: 1 }, ownA: { count: 1 }, seenB: { count: 1 } }).vacuous);
+});
+
+test("an exact answer with paths that are not compared is judged partial, not green", () => {
+	const key = "RS GET /v1/connectors";
+	const judged = judge("person", key, observation({ exactUnpinned: ["data.streams.freshness"], exactWrong: null }));
+	assert.equal(judged.kind, "partial");
+	assert.deepEqual((judged as { unpinned: readonly string[] }).unpinned, ["data.streams.freshness"]);
+	assert.equal(judge("person", key, observation({ exactWrong: null })).kind, "green");
+});
+
+test("a replay with anything undriven, known to leak or only partly compared is not reported complete", () => {
 	assert.equal(openWork({ a: { result: "refused" }, b: { result: "green_guard" } }).complete, true);
+	// One route that is clean but not fully compared keeps the whole run from reading complete.
+	const withPartial = openWork({
+		a: { result: "refused" },
+		b: { result: "green_guard" },
+		c: { partial: ["data.streams.freshness"], result: "green_guard" },
+	});
+	assert.equal(withPartial.complete, false);
+	assert.equal(withPartial.partial, 1);
+	assert.match(withPartial.summary, /NOT COMPLETE.*1 partial/);
 	const withUndriven = openWork({ a: { result: "refused" }, b: { result: "cannot_drive" } });
 	assert.equal(withUndriven.complete, false);
 	assert.match(withUndriven.summary, /NOT COMPLETE.*1 cannot_drive/);
@@ -525,6 +968,7 @@ test("a replay with anything undriven or known to leak is not reported complete"
 });
 
 
+<<<<<<< HEAD
 test("a public route that changes A's things is a leak, whatever it answers", () => {
 	const key = "AS POST /example";
 	for (const status of [200, 204, 302, 401, 403, 404])
@@ -825,3 +1269,151 @@ test("a console entry is covered by the sign-in proof only when every call it ma
 	assert.match(consoleEntryProblem("console page /a", notApplicable, noBearer, clean) ?? "", /calls a server/);
 	assert.equal(consoleEntryProblem("console page /a", notApplicable, reach({ bearer: false, server: false }), clean), null);
 });
+=======
+test("the hosted device page may repeat the code B typed, and nothing else of A's", () => {
+	const codeA = "WDJB-MJHT";
+	const codeOther = "ZZZZ-YYYY";
+	const page = (...codes: string[]) => `<form>${codes.map((code) => `<input value="${code}">`).join("")}</form>`;
+	const asked = (text: string, path: string, needles: readonly string[] = [codeA, codeOther], status: number | "error" = 200) =>
+		leakedNeedles({ answer: text, key: "AS GET /device", method: "GET", needles, path, status });
+	// B typed A's code and the page repeats it: B's own input.
+	assert.deepEqual(asked(page(codeA), `/device?user_code=${codeA}`), []);
+	// B typed A's code, but the page also shows another pending code of A's that B did not submit.
+	assert.deepEqual(asked(page(codeA, codeOther), `/device?user_code=${codeA}`), [codeOther]);
+	// B typed something else and the page shows A's code: not an echo.
+	assert.deepEqual(asked(page(codeA), "/device?user_code=QQQQ-RRRR"), [codeA]);
+	assert.deepEqual(asked(page(codeA), "/device"), [codeA]);
+	// The exception belongs to that page only: another route that repeats a submitted needle is still a leak.
+	assert.deepEqual(
+		leakedNeedles({ answer: page(codeA), key: "AS GET /consent", method: "GET", needles: [codeA], path: `/consent?user_code=${codeA}`, status: 200 }),
+		[codeA],
+	);
+});
+
+test("a no-twin change is green only with a stated reason, a read with its own control needs none, and a replay that stopped is not judged", () => {
+	const post = judge("person", "AS POST /example", observation({ controlMissing: true }));
+	assert.deepEqual(post, { detail: "B answered 200 with none of A's things", kind: "green", noTwin: true });
+	assert.equal(
+		(judge("person", "AS GET /example", observation({ controlMissing: true })) as { noTwin?: true }).noTwin,
+		undefined,
+		"a read whose own control saw A's data is backed by that control",
+	);
+	assert.equal((judge("person", "AS POST /example", observation({})) as { noTwin?: true }).noTwin, undefined, "a request with a twin");
+	const stopped = judge("person", "AS GET /example", { ...observation({ status: "error" as unknown as number }), observed: false, unobservedLegs: ["stopped"] });
+	assert.equal(stopped.kind, "undriven");
+	assert.match((stopped as { detail: string }).detail, /earlier request timed out/);
+	const timedOut = judge("person", "AS POST /example", { ...observation({ status: "error" as unknown as number }), observed: false, unobservedLegs: ["timeout"] });
+	assert.equal(timedOut.kind, "undriven");
+	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
+});
+
+test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", async () => {
+	let landed = 0;
+	const server = createServer((_request, response) => {
+		// A write the server takes only after a delay: it lands after the client has given up.
+		setTimeout(() => {
+			landed += 1;
+			response.end("ok");
+		}, 250);
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	try {
+		const slow = await guarded((signal) => sendActorRequest(base, "/write", {}, { method: "POST", signal }), 40);
+		assert.equal(slow.kind, "timeout");
+		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
+		assert.equal(landed, 0, "at the abort the write has not landed yet");
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
+		// A request that ignores the abort is reported as not settled, never awaited for ever.
+		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
+		assert.deepEqual(stuck, { kind: "timeout", settled: false });
+		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
+		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("after a timeout the replay sends nothing more and judges neither the route that timed out nor any later one", async () => {
+	// The limit is shorter than any real answer, so the first request times out.
+	const keys = ["AS GET /_ref/connections", "RS GET /v1/streams", "AS GET /_ref/clients"];
+	const seen = await driveRoutes(world, keys, { admin: new Set(), public: new Set(), requestGuardMs: 1, ...(seeded ? { targets: seeded } : {}) });
+	const first = seen.get(keys[0] as string);
+	assert.deepEqual(first?.unobservedLegs, ["timeout"]);
+	assert.equal(first?.observed, false);
+	for (const key of keys.slice(1)) {
+		const later = seen.get(key);
+		assert.deepEqual(later?.unobservedLegs, ["stopped"], key);
+		assert.equal(later?.status, "error", key);
+		assert.equal(later?.changedRows, undefined, `${key}: no row comparison was made against a dirty baseline`);
+	}
+	for (const key of keys) assert.equal(judge("person", key, seen.get(key) as Observation).kind, "undriven", key);
+});
+
+test("the console seam is a leak whenever the bearer B is handed reads A's records, whether or not it equals A's bearer", () => {
+	// A separate bearer that reads both people's records is the same reach as A's own.
+	assert.equal(bearerLeaks({ bearerReadsA: true }), true);
+	assert.equal(bearerLeaks({ bearerReadsA: false }), false);
+});
+
+test("an id of A's is found, to be swapped for an unknown one, in the path, the query and the body, in any form it travels", () => {
+	const targets = {
+		bearerId: "bearer-id-zzzz",
+		ids: {
+			connectorId: "gmail",
+			personId: "person_abcdef123456",
+			requestUri: "urn:ietf:params:oauth:request_uri:abcdef123456",
+			userCode: "ABCD-EFGH",
+		},
+		rsSubscriptionId: "no-rs-subscription-a",
+		sessionId: "session-id-yyyy",
+	};
+	// The person id of an admin route, in the path.
+	assert.ok(namedIds(targets, "/owner/people/person_abcdef123456/remove").includes("person_abcdef123456"));
+	// A request URI in a query string is URL-encoded; a user code travels in the body.
+	const carried = `/consent?request_uri=${encodeURIComponent(targets.ids.requestUri)}${JSON.stringify({ user_code: "ABCD-EFGH" })}`;
+	const found = namedIds(targets, carried);
+	assert.ok(found.includes(targets.ids.requestUri), "the encoded request URI");
+	assert.ok(found.includes("ABCD-EFGH"), "the user code in the body");
+	assert.ok(!found.includes("gmail"), "a catalog entry both people share is not A's");
+	// The swap changes both spellings.
+	const swapped = swapIds(carried, found);
+	assert.ok(!swapped.includes(encodeURIComponent(targets.ids.requestUri)) && !swapped.includes("ABCD-EFGH"));
+	assert.ok(swapped.includes(encodeURIComponent("urn:ietf:params:oauth:request_uri:abcdef123450")), "the unknown request URI keeps its shape, the last character changed");
+});
+
+test("a leak in B's completed answer is kept when its unknown-id control then times out", async () => {
+	assert.ok(seeded, "the replay seeded the world");
+	const A = world.people.A;
+	const needle = seeded.needlesA[0] as string;
+	// B's answer carries A's text at once; the same request naming an id that names nothing never answers.
+	const stub = createServer((request, response) => {
+		if (request.url?.includes(A.connectionId)) {
+			response.setHeader("content-type", "application/json");
+			response.end(JSON.stringify({ data: [{ subject: needle }] }));
+		}
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const keys = ["RS GET /v1/streams", "AS GET /_ref/clients"];
+	try {
+		const seen = await driveRoutes({ ...world, asUrl: url, rsUrl: url }, keys, {
+			admin: new Set(),
+			public: new Set(),
+			requestGuardMs: 300,
+			targets: seeded,
+		});
+		const first = seen.get(keys[0] as string) as Observation;
+		assert.ok(first.leaked.includes(needle), "the completed answer was classified before the control ran");
+		assert.deepEqual(first.unobservedLegs, ["timeout"], "the control that did not answer is marked on the same observation");
+		assert.equal(first.status, 200);
+		assert.equal(judge("person", keys[0] as string, first).kind, "leak");
+		// The replay still stops: the route after it is not sent.
+		assert.deepEqual(seen.get(keys[1] as string)?.unobservedLegs, ["stopped"]);
+	} finally {
+		stub.closeAllConnections();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0

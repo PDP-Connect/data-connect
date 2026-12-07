@@ -24,7 +24,7 @@ use crate::remote_access::{
     CredentialReference, RemoteAccessConfig,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -114,6 +114,7 @@ const OWNER_PASSWORD_SOURCE_ENV: &str = "PDPP_OWNER_PASSWORD_SOURCE";
 const OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED: &str = "desktop_generated";
 const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF";
 const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
+const OWNER_SESSION_COOKIE: &str = "pdpp_owner_session";
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,11 +127,34 @@ enum StartupFailureKind {
     Recovery(RecoveryPage),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StartupWindowCopy {
     pub(crate) message: &'static str,
     pub(crate) failed: bool,
+    /// Why this start takes longer than usual, shown under the message while the server prepares a large store.
+    pub(crate) detail: Option<String>,
+}
+
+/// `copy` with the server's "preparing your records" note, only while the app is starting or restarting.
+fn with_preparing_note(
+    mut copy: StartupWindowCopy,
+    status: UnifiedStatus,
+    database_path: Option<&Path>,
+) -> StartupWindowCopy {
+    if matches!(status, UnifiedStatus::Starting | UnifiedStatus::Restarting) {
+        copy.detail = database_path.and_then(crate::startup_wait::preparing_records_note);
+    }
+    copy
+}
+
+fn startup_window_copy_with_note(app: &AppHandle, status: UnifiedStatus) -> StartupWindowCopy {
+    let database_path = unified_database_path(app).ok();
+    with_preparing_note(
+        startup_window_copy(status, startup_failure(app)),
+        status,
+        database_path.as_deref(),
+    )
 }
 
 fn startup_window_copy(
@@ -166,7 +190,11 @@ fn startup_window_copy(
         UnifiedStatus::Quitting => ("Closing DataConnect", false),
         UnifiedStatus::Stopped => ("DataConnect has stopped", false),
     };
-    StartupWindowCopy { message, failed }
+    StartupWindowCopy {
+        message,
+        failed,
+        detail: None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -215,6 +243,7 @@ struct UnifiedRuntimeState {
     status: Mutex<UnifiedStatus>,
     startup_failure: Mutex<Option<StartupFailureKind>>,
     console_origin: Mutex<Option<String>>,
+    console_initialized: Mutex<bool>,
     /// The RI's own loopback origin from the last successful bootstrap --
     /// mirrors `console_origin`'s role, but for the RI's port. Needed
     /// because `HeldNgrok.forward_port` now tracks the CONSOLE's port (the
@@ -239,6 +268,14 @@ struct UnifiedRuntimeState {
     /// owner just adopted stale before the console ever loaded it. See
     /// `reuse_or_start_ngrok_provider`.
     ngrok: Mutex<Option<HeldNgrok>>,
+}
+
+fn set_console_initialized(app: &AppHandle, initialized: bool) -> Result<(), String> {
+    *app.state::<UnifiedRuntimeState>()
+        .console_initialized
+        .lock()
+        .map_err(|_| "Unified runtime state is poisoned".to_string())? = initialized;
+    Ok(())
 }
 
 /// Run a stack lifecycle operation while holding the shared gate.
@@ -326,6 +363,8 @@ struct ShutdownState {
 struct UnifiedStack {
     ri: SupervisorHandle,
     console: SupervisorHandle,
+    // A supervised RI restart uses the same process spec and output directory.
+    _startup_identity_dir: tempfile::TempDir,
     /// Unlike ngrok's `HeldNgrok` (held OUTSIDE `stack` in
     /// `UnifiedRuntimeState.ngrok` so a config-change restart can reuse it
     /// and avoid ngrok's free-tier random-hostname churn), a named
@@ -867,7 +906,7 @@ fn open_startup_window(app: &AppHandle) -> tauri::Result<()> {
 
 #[tauri::command]
 pub(crate) fn startup_window_status(app: AppHandle) -> StartupWindowCopy {
-    startup_window_copy(unified_status(&app), startup_failure(&app))
+    startup_window_copy_with_note(&app, unified_status(&app))
 }
 
 #[tauri::command]
@@ -1111,6 +1150,12 @@ fn ri_process_spec(
 ) -> ProcessSpec {
     env.extend(remote_access.fields.environment());
     add_browser_host_environment(app, &mut env);
+    // The server may build its record lookups once before it listens (see startup_wait.rs). The wait grows with the
+    // database file, so a large store keeps showing "Starting" instead of being killed mid-build and started again.
+    let ri_readiness_deadline = crate::startup_wait::startup_wait_for_database(
+        CONSOLE_WAIT_TIMEOUT,
+        env.get(OsStr::new("PDPP_DB_PATH")).map(Path::new),
+    );
     ProcessSpec {
         label: RI_LABEL.to_string(),
         program: node_binary.to_path_buf(),
@@ -1119,7 +1164,7 @@ fn ri_process_spec(
         env: EnvironmentSpec::cleared(env),
         readiness: Readiness::HttpGet {
             url_from_port: format!("http://127.0.0.1:{{port+1}}{RI_HEALTH_PATH}"),
-            deadline: CONSOLE_WAIT_TIMEOUT,
+            deadline: ri_readiness_deadline,
             host_header: ri_readiness_host_header(&remote_access.fields.trusted_hosts),
         },
         restart: RestartPolicy::Bounded {
@@ -1465,16 +1510,16 @@ impl EventSink for UnifiedEventSink {
         if startup_is_in_progress(&self.app) {
             return;
         }
-        let authenticated = state
-            .session_cookie
+        let console_ready = state
+            .console_initialized
             .lock()
             .ok()
-            .is_some_and(|cookie| cookie.is_some());
+            .is_some_and(|ready| *ready);
         match lifecycle {
             LifecycleState::Restarting | LifecycleState::Exited { .. } => {
                 set_status(&self.app, UnifiedStatus::Restarting)
             }
-            LifecycleState::Ready if should_be_ready && authenticated => {
+            LifecycleState::Ready if should_be_ready && console_ready => {
                 set_status(&self.app, UnifiedStatus::Ready)
             }
             LifecycleState::Stopped => set_status(&self.app, UnifiedStatus::Stopped),
@@ -1488,6 +1533,61 @@ struct ManagedStackStart {
     ngrok: Option<HeldNgrok>,
     ri_origin: String,
     console_url: String,
+    install_owner_sign_in_name: Option<String>,
+    install_owner_sign_in_unavailable: bool,
+}
+
+const STARTUP_IDENTITY_PATH_ENV: &str = "PDPP_DESKTOP_STARTUP_IDENTITY_PATH";
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupIdentity {
+    install_owner_sign_in_name: serde_json::Value,
+    #[serde(default)]
+    install_owner_sign_in_unavailable: bool,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+struct InstallOwnerIdentity {
+    sign_in_name: Option<String>,
+    sign_in_unavailable: bool,
+}
+
+fn create_startup_identity_dir(data_dir: &Path) -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".desktop-startup-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir_in(data_dir)
+        .map_err(|error| format!("Could not create the desktop startup directory: {error}"))
+}
+
+fn consume_startup_identity(path: &Path) -> Result<InstallOwnerIdentity, String> {
+    let record = match fs::read_to_string(path) {
+        Ok(record) => record,
+        // Older staged servers do not publish a result. Their existing
+        // password-only sign-in still goes through the ordinary owner route.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(InstallOwnerIdentity::default());
+        }
+        Err(error) => return Err(format!("Could not read desktop startup identity: {error}")),
+    };
+    let _ = fs::remove_file(path);
+    let identity: StartupIdentity = serde_json::from_str(&record)
+        .map_err(|_| "Personal Server returned an invalid desktop startup identity".to_string())?;
+    let sign_in_name = match identity.install_owner_sign_in_name {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(name) if !name.is_empty() => Some(name),
+        _ => return Err("Personal Server returned an invalid desktop startup identity".to_string()),
+    };
+    Ok(InstallOwnerIdentity {
+        sign_in_name,
+        sign_in_unavailable: identity.install_owner_sign_in_unavailable,
+    })
 }
 
 fn start_managed_stack(
@@ -1548,6 +1648,13 @@ fn start_managed_stack(
         owner_session_reset,
     )?;
 
+    let startup_identity_dir = create_startup_identity_dir(&data_dir)?;
+    let startup_identity_path = startup_identity_dir.path().join("identity.json");
+    ri_env.insert(
+        STARTUP_IDENTITY_PATH_ENV.into(),
+        startup_identity_path.as_os_str().to_os_string(),
+    );
+
     // The console's port is chosen here, before the RI starts, because the RI
     // redirects owners to the console and must be told where it listens. It
     // is persisted on disk, not only remembered for this session: see
@@ -1594,6 +1701,15 @@ fn start_managed_stack(
     .map_err(|error| format!("Failed to start staged RI: {error}"))?;
     let ri_origin = format!("http://127.0.0.1:{}", ri.port());
     let rs_origin = format!("http://127.0.0.1:{}", ri.port().saturating_add(1));
+    let install_owner_identity = match consume_startup_identity(&startup_identity_path) {
+        Ok(identity) => identity,
+        Err(error) => {
+            if let Err(stop_error) = ri.stop() {
+                return Err(format!("{error}; failed to stop staged RI: {stop_error}"));
+            }
+            return Err(error);
+        }
+    };
 
     // The console starts BEFORE the tunnel, unlike the RI, because the
     // tunnel must forward to the CONSOLE's port -- see `start_ngrok_provider`'s
@@ -1729,11 +1845,14 @@ fn start_managed_stack(
         stack: UnifiedStack {
             ri,
             console,
+            _startup_identity_dir: startup_identity_dir,
             cloudflare_tunnel,
         },
         ngrok,
         ri_origin,
         console_url,
+        install_owner_sign_in_name: install_owner_identity.sign_in_name,
+        install_owner_sign_in_unavailable: install_owner_identity.sign_in_unavailable,
     })
 }
 
@@ -2497,7 +2616,10 @@ fn settle_managed_start<T, R>(
     result
 }
 
-fn publish_managed_start(app: &AppHandle, started: ManagedStackStart) -> Result<(String, String), String> {
+fn publish_managed_start(
+    app: &AppHandle,
+    started: ManagedStackStart,
+) -> Result<(String, String, InstallOwnerIdentity), String> {
     let state = app.state::<UnifiedRuntimeState>();
     settle_managed_start(
         &state.shutdown,
@@ -2515,7 +2637,14 @@ fn publish_managed_start(app: &AppHandle, started: ManagedStackStart) -> Result<
             if let Some(held) = started.ngrok {
                 *ngrok = Some(held);
             }
-            Ok((started.ri_origin, started.console_url))
+            Ok((
+                started.ri_origin,
+                started.console_url,
+                InstallOwnerIdentity {
+                    sign_in_name: started.install_owner_sign_in_name,
+                    sign_in_unavailable: started.install_owner_sign_in_unavailable,
+                },
+            ))
         },
         |mut rejected| {
             if let Err(error) = rejected.stack.stop() {
@@ -3282,6 +3411,14 @@ where
         {
             return;
         }
+        if let Err(error) = set_console_initialized(app, false) {
+            handle_bootstrap_failure(
+                app,
+                "Opening DataConnect",
+                BootstrapFailure::at(StartupFailureKind::Window, error),
+            );
+            return;
+        }
         let preserved_path = console_path_before_restart(app);
         set_status(app, UnifiedStatus::Starting);
         if let Err(failure) = bootstrap(preserved_path).await {
@@ -3332,12 +3469,17 @@ async fn bootstrap_and_open_console_with_stack_guard(
         })?
         .map_err(BootstrapFailure::from)?;
 
-    let (ri_origin, console_url, managed) = if attach_mode() {
+    let (ri_origin, console_url, managed, install_owner_identity) = if attach_mode() {
         let reference_status = attach_reference_server(app.clone()).await?;
         let ri_origin = reference_status
             .origin
             .ok_or_else(|| "Reference server reported ready without an origin".to_string())?;
-        (ri_origin, configured_console_url()?, false)
+        (
+            ri_origin,
+            configured_console_url()?,
+            false,
+            InstallOwnerIdentity::default(),
+        )
     } else {
         let password_for_sidecar = password.clone();
         let credential_encryption_key_for_sidecar =
@@ -3350,7 +3492,7 @@ async fn bootstrap_and_open_console_with_stack_guard(
         let app_for_sidecars = app.clone();
         let remote_access_for_sidecars = remote_access.clone();
         let held_ngrok = take_held_ngrok(&app)?;
-        let (ri_origin, console_url) = tokio::task::spawn_blocking(move || {
+        let (ri_origin, console_url, identity) = tokio::task::spawn_blocking(move || {
             let result = start_managed_stack(
                 &app_for_sidecars,
                 &password_for_sidecar,
@@ -3365,12 +3507,12 @@ async fn bootstrap_and_open_console_with_stack_guard(
         })
         .await
         .map_err(|error| format!("Unified sidecar startup task failed: {error}"))??;
-        (ri_origin, console_url, true)
+        (ri_origin, console_url, true, identity)
     };
 
     finish_bootstrap(
         &app,
-        OwnerSignIn::Password(&password),
+        owner_sign_in(&password, &install_owner_identity),
         ri_origin,
         console_url,
         managed,
@@ -3382,11 +3524,30 @@ async fn bootstrap_and_open_console_with_stack_guard(
     .await
 }
 
-/// How `finish_bootstrap` gets the owner session: sign in to the local RI
-/// with the owner password, or use a session a saved pairing holds.
+/// How `finish_bootstrap` opens the Console: sign in to the local RI with the
+/// owner password, use a saved pairing's session, or require ordinary sign-in.
 enum OwnerSignIn<'a> {
-    Password(&'a str),
+    Password {
+        password: &'a str,
+        sign_in_name: Option<&'a str>,
+    },
     Session(String),
+    Required,
+}
+
+fn owner_sign_in<'a>(password: &'a str, identity: &'a InstallOwnerIdentity) -> OwnerSignIn<'a> {
+    if identity.sign_in_unavailable {
+        OwnerSignIn::Required
+    } else {
+        OwnerSignIn::Password {
+            password,
+            sign_in_name: identity.sign_in_name.as_deref(),
+        }
+    }
+}
+
+fn should_open_recovery_password_window(identity: &InstallOwnerIdentity) -> bool {
+    !identity.sign_in_unavailable
 }
 
 /// The shared tail of bootstrap once an RI origin and console URL exist,
@@ -3421,24 +3582,34 @@ async fn finish_bootstrap(
     preserved_path: Option<String>,
     stack_restart_request_id: Option<u64>,
 ) -> Result<(), BootstrapFailure> {
+    if let Err(error) = set_console_initialized(app, false) {
+        teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
+        return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
+    }
     let host_header = ri_readiness_host_header(trusted_hosts);
     let ri_origin_for_state = ri_origin.clone();
+    let requires_sign_in = matches!(&sign_in, OwnerSignIn::Required);
     let session_cookie = match sign_in {
-        OwnerSignIn::Password(password) => match login_reference_server_with_password_and_host(
+        OwnerSignIn::Password {
+            password,
+            sign_in_name,
+        } => match login_reference_server_with_password_and_host(
             ri_origin,
             password,
             host_header.as_deref(),
             Some(DESKTOP_OWNER_SESSION_LABEL),
+            sign_in_name,
         )
         .await
         {
-            Ok(login) => login.session_cookie,
+            Ok(login) => Some(login.session_cookie),
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
                 return Err(BootstrapFailure::at(StartupFailureKind::SignIn, error));
             }
         },
-        OwnerSignIn::Session(session) => session,
+        OwnerSignIn::Session(session) => Some(session),
+        OwnerSignIn::Required => None,
     };
 
     // A slow console is not a broken console. This retries with backoff for
@@ -3467,14 +3638,17 @@ async fn finish_bootstrap(
             return Err(BootstrapFailure::at(StartupFailureKind::Console, error));
         }
     };
-    let owner_cookie = match owner_session_cookie(&console_origin, &session_cookie) {
-        Ok(cookie) => cookie,
-        Err(error) => {
-            teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-            return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
-        }
+    let owner_cookie = match session_cookie.as_deref() {
+        Some(session) => match owner_session_cookie(&console_origin, session) {
+            Ok(cookie) => Some(cookie),
+            Err(error) => {
+                teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
+                return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
+            }
+        },
+        None => None,
     };
-    let reveal_cookie = if managed {
+    let reveal_cookie = if managed && !requires_sign_in {
         match owner_credential_reveal_proof_key().and_then(|proof| owner_credential_reveal_cookie(&console_origin, proof)) {
             Ok(cookie) => Some(cookie),
             Err(error) => {
@@ -3499,7 +3673,7 @@ async fn finish_bootstrap(
         *state
             .session_cookie
             .lock()
-            .map_err(|_| "Unified runtime state is poisoned".to_string())? = Some(session_cookie);
+            .map_err(|_| "Unified runtime state is poisoned".to_string())? = session_cookie;
         Ok(())
     })();
     if let Err(error) = state_update {
@@ -3512,13 +3686,26 @@ async fn finish_bootstrap(
     // just started listening on -- see `console_url_preserving_path`'s doc
     // comment for why the navigation target's scheme/host/port must ALWAYS
     // come from here and never from `preserved_path`.
-    let navigate_to = console_url_preserving_path(&console_origin, preserved_path.as_deref());
-    let mut cookies = vec![owner_cookie];
+    let navigate_to = if requires_sign_in {
+        owner_login_url(&console_origin)
+    } else {
+        console_url_preserving_path(&console_origin, preserved_path.as_deref())
+    };
+    let mut cookies = owner_cookie.into_iter().collect::<Vec<_>>();
     if let Some(cookie) = reveal_cookie {
         cookies.push(cookie);
     }
+    let authentication = if requires_sign_in {
+        ConsoleAuthentication::ordinary_login()
+    } else {
+        ConsoleAuthentication::with_cookies(cookies)
+    };
 
-    if let Err(error) = create_or_update_console_window(app, navigate_to, cookies, should_show).await {
+    if let Err(error) = create_or_update_console_window(app, navigate_to, authentication, should_show).await {
+        teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
+        return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
+    }
+    if let Err(error) = set_console_initialized(app, true) {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
         return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
     }
@@ -3788,7 +3975,7 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
         }
     };
 
-    let (ri_origin, console_url) = match result {
+    let (ri_origin, console_url, install_owner_identity) = match result {
         Ok(value) => value,
         Err(_) => {
             // A marker the RI did not consume must not reach a later normal
@@ -3839,14 +4026,16 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
     // The owner may not know the password this install holds, and the RI
     // has just revoked their sessions: queue "Set your password" before the
     // recovered console opens.
-    if let Err(error) = crate::owner_credential::request_owner_password_window_for_recovery(&app) {
-        teardown_managed_on_error(&app, true, StopReason::VaultKeyRejected);
-        return Err(error);
+    if should_open_recovery_password_window(&install_owner_identity) {
+        if let Err(error) = crate::owner_credential::request_owner_password_window_for_recovery(&app) {
+            teardown_managed_on_error(&app, true, StopReason::VaultKeyRejected);
+            return Err(error);
+        }
     }
 
     finish_bootstrap(
         &app,
-        OwnerSignIn::Password(&password),
+        owner_sign_in(&password, &install_owner_identity),
         ri_origin,
         console_url,
         true,
@@ -3931,6 +4120,7 @@ pub(crate) fn stack_bootstrap_in_flight(app: &AppHandle) -> bool {
 pub(crate) async fn restart_after_remote_access_config(
     app: AppHandle,
     owner_session_reset: Option<OwnerSessionReset>,
+    notice: RestartNotice,
 ) -> Result<(), String> {
     if !remote_access_configuration_supported() {
         return Err("Remote access requires the managed desktop stack".into());
@@ -3940,7 +4130,7 @@ pub(crate) async fn restart_after_remote_access_config(
         if shutdown_has_been_requested(&app) {
             return Err("DataConnect is shutting down".into());
         }
-        restart_managed_stack_with_stack_guard(&app, |preserved_path| {
+        restart_managed_stack_with_stack_guard(&app, notice, |preserved_path| {
             replace_managed_stack(app.clone(), preserved_path, owner_session_reset)
         })
         .await
@@ -3948,8 +4138,74 @@ pub(crate) async fn restart_after_remote_access_config(
     .await
 }
 
+/// What the visible console window says while the managed stack restarts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RestartNotice {
+    /// The owner chose their first password.
+    SignInOn,
+    /// The owner replaced the password, or recovered with a new one.
+    SignInChanged,
+    /// Any other change that the servers read only at start.
+    Settings,
+}
+
+impl RestartNotice {
+    fn message(self) -> &'static str {
+        match self {
+            Self::SignInOn => "Turning on sign-in. A few seconds.",
+            Self::SignInChanged => "Updating sign-in. A few seconds.",
+            Self::Settings => "Applying your change. A few seconds.",
+        }
+    }
+}
+
+const RESTART_COVER_ID: &str = "dataconnect-restart-cover";
+
+/// A full-window cover for the page already on screen. The console server is
+/// about to stop, so the page cannot draw this itself; the window and its
+/// document stay, and the first navigation after the restart replaces both.
+/// `message` is one of the fixed `RestartNotice` strings.
+fn restart_cover_script(message: &str) -> String {
+    let message = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r##"(function () {{
+  var id = "{RESTART_COVER_ID}";
+  var text = {message};
+  var cover = document.getElementById(id);
+  if (!cover) {{
+    var style = document.createElement("style");
+    style.textContent = "#" + id + "{{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#fcfcfc;color:#1a1a1a;font:600 18px/1.4 system-ui,sans-serif;text-align:center;padding:24px}}"
+      + "#" + id + " i{{width:24px;height:24px;border:3px solid #cfcfcf;border-top-color:#1a1a1a;border-radius:50%;animation:" + id + "-spin 1s linear infinite}}"
+      + "@keyframes " + id + "-spin{{to{{transform:rotate(360deg)}}}}"
+      + "@media (prefers-color-scheme:dark){{#" + id + "{{background:#141414;color:#f2f2f2}}#" + id + " i{{border-color:#444;border-top-color:#f2f2f2}}}}"
+      + "@media (prefers-reduced-motion:reduce){{#" + id + " i{{animation:none}}}}";
+    document.head.appendChild(style);
+    cover = document.createElement("div");
+    cover.id = id;
+    cover.setAttribute("role", "status");
+    cover.appendChild(document.createElement("i"));
+    cover.appendChild(document.createElement("p"));
+    document.body.appendChild(cover);
+  }}
+  cover.querySelector("p").textContent = text;
+}})();"##
+    )
+}
+
+/// Cover the console window if it is on screen. False when there is no
+/// console window, it is hidden (in the tray), or the page refused the script:
+/// the caller then falls back to the small restart window.
+fn cover_visible_console<R: Runtime>(app: &AppHandle<R>, notice: RestartNotice) -> bool {
+    let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) else {
+        return false;
+    };
+    window.is_visible().unwrap_or(false)
+        && window.eval(restart_cover_script(notice.message())).is_ok()
+}
+
 async fn restart_managed_stack_with_stack_guard<Fut>(
     app: &AppHandle,
+    notice: RestartNotice,
     restart: impl FnOnce(Option<String>) -> Fut,
 ) -> Result<(), String>
 where
@@ -3957,9 +4213,14 @@ where
 {
     let preserved_path = console_path_before_restart(app);
     set_status(app, UnifiedStatus::Restarting);
-    let startup_opened = open_startup_window(app)
-        .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
-        .is_ok();
+    // A visible console stays on screen under a cover, so the app does not
+    // vanish while the servers restart. Without one, the small restart window
+    // opens and any hidden console stays hidden.
+    let covered = cover_visible_console(app, notice);
+    let startup_opened = !covered
+        && open_startup_window(app)
+            .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
+            .is_ok();
     if let (true, Some(window)) = (startup_opened, app.get_webview_window(CONSOLE_WINDOW_LABEL)) {
         // Wait for the UI thread to hide the window before stopping the server.
         let (hidden, wait_for_hide) = tokio::sync::oneshot::channel();
@@ -3978,6 +4239,13 @@ where
             BootstrapFailure::Recovery { message, .. }
             | BootstrapFailure::Other { message, .. } => message.clone(),
         };
+        if covered {
+            // The cover has nothing left to wait for. Hand the screen to the
+            // error window, as a restart without a cover does.
+            if let Some(console) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
+                let _ = console.hide();
+            }
+        }
         handle_bootstrap_failure(app, "Restarting DataConnect", failure);
         message
     })
@@ -4412,7 +4680,9 @@ pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
             }
             log::info!("Remote-access config changed on disk; restarting the managed stack");
             last_applied = current;
-            if let Err(error) = restart_after_remote_access_config(app.clone(), None).await {
+            if let Err(error) =
+                restart_after_remote_access_config(app.clone(), None, RestartNotice::Settings).await
+            {
                 log::error!(
                     "Automatic restart after a remote-access config change failed: {error}"
                 );
@@ -4850,7 +5120,7 @@ fn owner_session_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>
         .host_str()
         .ok_or_else(|| "Console URL has no cookie host".to_string())?
         .to_string();
-    Ok(Cookie::build(("pdpp_owner_session", value.to_string()))
+    Ok(Cookie::build((OWNER_SESSION_COOKIE, value.to_string()))
         .domain(host)
         .path("/")
         .http_only(true)
@@ -5317,14 +5587,80 @@ fn console_url_preserving_path(
     url
 }
 
+fn owner_login_url(console_origin: &tauri::Url) -> tauri::Url {
+    let mut url = console_origin.clone();
+    url.set_path("/owner/login");
+    url.set_query(Some("return_to=/"));
+    url.set_fragment(None);
+    url
+}
+
+struct ConsoleAuthentication {
+    cookies: Vec<Cookie<'static>>,
+    clear_cookie_names: &'static [&'static str],
+}
+
+impl ConsoleAuthentication {
+    fn with_cookies(cookies: Vec<Cookie<'static>>) -> Self {
+        Self {
+            cookies,
+            clear_cookie_names: &[],
+        }
+    }
+
+    fn ordinary_login() -> Self {
+        Self {
+            cookies: Vec::new(),
+            clear_cookie_names: &[OWNER_SESSION_COOKIE, OWNER_CREDENTIAL_REVEAL_COOKIE],
+        }
+    }
+}
+
+async fn navigate_console_window(
+    window: &tauri::WebviewWindow,
+    url: tauri::Url,
+    authentication: ConsoleAuthentication,
+) -> Result<(), String> {
+    let webview = window.as_ref();
+    for name in authentication.clear_cookie_names {
+        crate::webview_cookies::delete_cookies_named(webview, &url, name)
+            .await
+            .map_err(|error| format!("Could not clear the console's existing sign-in cookies: {error}"))?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    if !authentication.clear_cookie_names.is_empty() {
+        let cookies = webview
+            .cookies_for_url(url.clone())
+            .map_err(|_| "Could not verify the console's existing sign-in cookies were cleared".to_string())?;
+        if cookies
+            .iter()
+            .any(|cookie| authentication.clear_cookie_names.contains(&cookie.name()))
+        {
+            return Err("Could not clear the console's existing sign-in cookies".to_string());
+        }
+    }
+    if authentication.cookies.is_empty() {
+        window
+            .navigate(url)
+            .map_err(|_| "Failed to navigate the console window".to_string())
+    } else {
+        crate::webview_cookies::set_cookies_then_navigate(
+            window.as_ref(),
+            authentication.cookies,
+            url,
+        )
+        .await
+    }
+}
+
 async fn create_or_update_console_window(
     app: &AppHandle,
     url: tauri::Url,
-    cookies: Vec<Cookie<'static>>,
+    authentication: ConsoleAuthentication,
     should_show: bool,
 ) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
-        crate::webview_cookies::set_cookies_then_navigate(window.as_ref(), cookies, url).await?;
+        navigate_console_window(&window, url, authentication).await?;
         if should_show {
             window
                 .show()
@@ -5368,9 +5704,7 @@ async fn create_or_update_console_window(
             .build()
             .map_err(|error| format!("Failed to create console window: {error}"))?;
 
-    if let Err(error) =
-        crate::webview_cookies::set_cookies_then_navigate(window.as_ref(), cookies, url).await
-    {
+    if let Err(error) = navigate_console_window(&window, url, authentication).await {
         // A retry must build a fresh window with the current console origin and handlers.
         window.destroy().map_err(|destroy_error| {
             format!("{error}; failed to destroy unfinished console window: {destroy_error}")
@@ -5548,7 +5882,7 @@ fn set_status(app: &AppHandle, status: UnifiedStatus) {
         *state = status;
     }
     if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
-        let _ = window.emit("startup-status", startup_window_copy(status, startup_failure(app)));
+        let _ = window.emit("startup-status", startup_window_copy_with_note(app, status));
     }
     let Some(tray) = app.tray_by_id(&tray_icon_id()) else {
         return;
@@ -5574,6 +5908,128 @@ mod tests {
     use std::thread;
     use std::time::Instant;
     use tempfile::{tempdir, NamedTempFile};
+
+    #[test]
+    fn desktop_startup_identity_consumes_the_selected_name_and_preserves_single_owner() {
+        let app_data = tempfile::tempdir().expect("scratch app data");
+        let dir = create_startup_identity_dir(app_data.path()).expect("private startup directory");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.path()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let path = dir.path().join("identity.json");
+        assert_eq!(
+            consume_startup_identity(&path).unwrap(),
+            InstallOwnerIdentity::default()
+        );
+
+        fs::write(&path, r#"{"installOwnerSignInName":null}"#).unwrap();
+        assert_eq!(
+            consume_startup_identity(&path).unwrap(),
+            InstallOwnerIdentity::default()
+        );
+        assert!(!path.exists());
+
+        fs::write(
+            &path,
+            r#"{"installOwnerSignInName":null,"installOwnerSignInUnavailable":true}"#,
+        )
+        .unwrap();
+        let unavailable = consume_startup_identity(&path).unwrap();
+        assert_eq!(unavailable.sign_in_name, None);
+        assert!(unavailable.sign_in_unavailable);
+        assert!(matches!(owner_sign_in("pw", &unavailable), OwnerSignIn::Required));
+        assert!(!path.exists());
+
+        fs::write(&path, r#"{"installOwnerSignInName":"install-admin"}"#).unwrap();
+        assert_eq!(
+            consume_startup_identity(&path).unwrap().sign_in_name.as_deref(),
+            Some("install-admin")
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn desktop_startup_identity_rejects_malformed_output_without_retrying_it() {
+        let dir = tempfile::tempdir().expect("private startup directory");
+        let path = dir.path().join("identity.json");
+        fs::write(&path, r#"{"installOwnerSignInName":false}"#).unwrap();
+        assert!(consume_startup_identity(&path).is_err());
+        assert!(!path.exists());
+
+        fs::write(&path, r#"{"installOwnerSignInUnavailable":true}"#).unwrap();
+        assert!(consume_startup_identity(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn inactive_install_identity_uses_plain_login_and_does_not_open_recovery_password_window() {
+        let identity = InstallOwnerIdentity {
+            sign_in_name: None,
+            sign_in_unavailable: true,
+        };
+        assert!(matches!(owner_sign_in("unused", &identity), OwnerSignIn::Required));
+        assert!(!should_open_recovery_password_window(&identity));
+
+        let active = InstallOwnerIdentity::default();
+        assert!(matches!(owner_sign_in("password", &active), OwnerSignIn::Password { .. }));
+        assert!(should_open_recovery_password_window(&active));
+    }
+
+    #[test]
+    fn ordinary_owner_login_stays_same_origin_and_returns_to_console_home() {
+        let origin: tauri::Url = "http://127.0.0.1:4311/settings?old=1#fragment"
+            .parse()
+            .expect("console URL");
+        let login = owner_login_url(&origin);
+        assert_eq!(login.origin(), origin.origin());
+        assert_eq!(login.path(), "/owner/login");
+        assert_eq!(login.query(), Some("return_to=/"));
+        assert_eq!(login.fragment(), None);
+    }
+
+    #[test]
+    fn ordinary_login_deletes_both_auth_cookies_in_order_before_navigation() {
+        let authentication = ConsoleAuthentication::ordinary_login();
+        assert!(authentication.cookies.is_empty(), "ordinary login gets no native cookies");
+        assert_eq!(
+            authentication.clear_cookie_names,
+            [OWNER_SESSION_COOKIE, OWNER_CREDENTIAL_REVEAL_COOKIE]
+        );
+
+        let source = include_str!("unified.rs");
+        let start = source
+            .find("async fn navigate_console_window(")
+            .expect("navigation helper exists");
+        let end = source[start..]
+            .find("\nasync fn create_or_update_console_window(")
+            .map(|offset| start + offset)
+            .expect("navigation helper ends");
+        let navigation = &source[start..end];
+        let delete = navigation
+            .find("delete_cookies_named(")
+            .expect("named cookie deletion happens");
+        assert!(navigation[delete..].contains(".await"), "wait for cookie deletion");
+        let verify = navigation.find("cookies_for_url(").unwrap_or(usize::MAX);
+        let navigate = navigation
+            .find("window\n            .navigate(url)")
+            .expect("navigate after cookie preparation");
+        assert!(delete < navigate, "delete cookies before navigation");
+        assert!(verify < navigate, "verify deletion before navigation on non-Linux");
+
+        let window_creation_end = source[end..]
+            .find("\n/// Show a one-time ")
+            .map(|offset| end + offset)
+            .expect("window helper ends");
+        let window_creation = &source[end..window_creation_end];
+        assert_eq!(
+            window_creation.matches("navigate_console_window(").count(),
+            2,
+            "new and reused windows share the cleanup path"
+        );
+    }
 
     #[cfg(target_os = "linux")]
     fn run_startup_window_test<Fut>(test: impl FnOnce(AppHandle) -> Fut)
@@ -5657,14 +6113,22 @@ mod tests {
         run_startup_window_test(|app| async move {
             let server = FakeHttpServer::start(vec![("/settings", ("200 OK", "Settings"))]);
             let url = server.url("/settings").parse().unwrap();
-            create_or_update_console_window(&app, url, Vec::new(), true)
+            create_or_update_console_window(
+                &app,
+                url,
+                ConsoleAuthentication::with_cookies(Vec::new()),
+                true,
+            )
                 .await
                 .unwrap();
             let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
             wait_for_fixture_window(|| console.url().is_ok_and(|url| url.path() == "/settings"))
                 .await;
 
-            let result = restart_managed_stack_with_stack_guard(&app, |path| {
+            // A console hidden in the tray is restarted behind the small window.
+            console.hide().unwrap();
+            wait_for_fixture_window(|| !console.is_visible().unwrap()).await;
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |path| {
                 let app = app.clone();
                 async move {
                     assert_eq!(path.as_deref(), Some("/settings"));
@@ -5741,14 +6205,21 @@ mod tests {
                 ("/settings", ("200 OK", "Settings")),
             ]);
             let url = server.url("/settings").parse().unwrap();
-            create_or_update_console_window(&app, url, Vec::new(), true)
+            create_or_update_console_window(
+                &app,
+                url,
+                ConsoleAuthentication::with_cookies(Vec::new()),
+                true,
+            )
                 .await
                 .unwrap();
             let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
             wait_for_fixture_window(|| console.url().is_ok_and(|url| url.path() == "/settings"))
                 .await;
 
-            let result = restart_managed_stack_with_stack_guard(&app, |_| async {
+            console.hide().unwrap();
+            wait_for_fixture_window(|| !console.is_visible().unwrap()).await;
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |_| async {
                 Err(BootstrapFailure::at(
                     StartupFailureKind::Server,
                     "fixture failure".into(),
@@ -5818,11 +6289,11 @@ mod tests {
             .unwrap();
         let task = tauri::async_runtime::spawn(async move {
             // WebKitGTK's native cookie builder rejects a cookie without a domain.
-            let cookies = vec![Cookie::new("test_session", "invalid")];
-            let first = create_or_update_console_window(&handle, url.clone(), cookies, false).await;
+            let authentication = ConsoleAuthentication::with_cookies(vec![Cookie::new("test_session", "invalid")]);
+            let first = create_or_update_console_window(&handle, url.clone(), authentication, false).await;
             let destroyed = tokio::time::timeout(Duration::from_secs(3), destruction).await;
             let had_console = handle.get_webview_window(CONSOLE_WINDOW_LABEL).is_some();
-            let retry = create_or_update_console_window(&handle, url, Vec::new(), false).await;
+            let retry = create_or_update_console_window(&handle, url, ConsoleAuthentication::with_cookies(Vec::new()), false).await;
             let has_console = handle.get_webview_window(CONSOLE_WINDOW_LABEL).is_some();
             handle.exit(0);
             (first, destroyed, had_console, retry, has_console)
@@ -5859,6 +6330,61 @@ mod tests {
             startup_window_copy(UnifiedStatus::Starting, None).message,
             "Starting DataConnect on this computer"
         );
+    }
+
+    #[test]
+    fn starting_says_why_it_is_long_only_while_the_server_prepares_records() {
+        let dir = std::env::temp_dir().join(format!("pdpp-startup-note-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("pdpp.sqlite");
+        let sentence = "Preparing your records. This happens once and can take a minute.";
+        let note = dir.join("pdpp.sqlite.preparing-records");
+        let starting = || startup_window_copy(UnifiedStatus::Starting, None);
+        assert_eq!(with_preparing_note(starting(), UnifiedStatus::Starting, Some(&database)).detail, None);
+        fs::write(&note, format!("{sentence}\n")).unwrap();
+        let copy = with_preparing_note(starting(), UnifiedStatus::Starting, Some(&database));
+        assert_eq!(copy.message, "Starting DataConnect on this computer");
+        assert_eq!(copy.detail.as_deref(), Some(sentence));
+        assert!(!copy.failed, "a long start is shown as starting, never as a failure");
+        // Not shown in any other state, and never without a database path.
+        let ready = startup_window_copy(UnifiedStatus::Ready, None);
+        assert_eq!(with_preparing_note(ready, UnifiedStatus::Ready, Some(&database)).detail, None);
+        assert_eq!(with_preparing_note(starting(), UnifiedStatus::Starting, None).detail, None);
+        fs::remove_file(&note).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn restart_notices_say_what_is_happening_and_for_how_long() {
+        assert_eq!(
+            RestartNotice::SignInOn.message(),
+            "Turning on sign-in. A few seconds."
+        );
+        assert_eq!(
+            RestartNotice::SignInChanged.message(),
+            "Updating sign-in. A few seconds."
+        );
+        assert_eq!(
+            RestartNotice::Settings.message(),
+            "Applying your change. A few seconds."
+        );
+    }
+
+    #[test]
+    fn the_restart_cover_carries_the_notice_and_is_reused() {
+        let script = restart_cover_script(RestartNotice::SignInOn.message());
+        assert!(script.contains(r#"var text = "Turning on sign-in. A few seconds.";"#));
+        assert!(script.contains(RESTART_COVER_ID));
+        // A second restart reuses the cover and only changes its words.
+        assert!(script.contains("document.getElementById(id)"));
+        assert!(script.contains("position:fixed;inset:0"));
+    }
+
+    #[test]
+    fn a_console_that_is_not_on_screen_is_not_covered() {
+        let app = tauri::test::mock_app();
+        app.manage(UnifiedRuntimeState::default());
+        assert!(!cover_visible_console(app.handle(), RestartNotice::SignInOn));
     }
 
     #[test]
@@ -6770,6 +7296,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             UnifiedStack {
                 ri,
                 console,
+                _startup_identity_dir: tempfile::tempdir().expect("fake startup directory"),
                 cloudflare_tunnel: None,
             },
             ri_port,
@@ -8384,6 +8911,97 @@ setInterval(() => {}, 1000);
         }
         eprintln!("SKIPPED: {message}");
         None
+    }
+
+    #[tokio::test]
+    async fn a_desktop_restart_signs_in_the_named_install_admin_in_the_real_ri() {
+        let Some(ri_root) = reference_implementation_or_skip() else {
+            return;
+        };
+        let driver = ri_root.join("test/fixtures/desktop-recovery-ri-driver.ts");
+        let dir = tempfile::tempdir().expect("managed scratch directory");
+        let data_dir = dir.path().join("unified");
+        let identity_path = dir.path().join("identity.json");
+        let seed_path = dir.path().join("seed.json");
+        let ready_path = dir.path().join("ready.json");
+        let mut environment = desktop_start_environment(&data_dir, "cred", "db-key", false);
+        environment.insert(
+            STARTUP_IDENTITY_PATH_ENV.into(),
+            identity_path.as_os_str().to_os_string(),
+        );
+
+        let seed = std::process::Command::new(node_on_test_path())
+            .args(["--import", "tsx"])
+            .arg(&driver)
+            .arg("people-seed")
+            .arg(&seed_path)
+            .current_dir(&ri_root)
+            .env_clear()
+            .envs(&environment)
+            .env("AS_PORT", "0")
+            .env("RS_PORT", "0")
+            .output()
+            .expect("enroll a second synthetic admin");
+        assert!(seed.status.success(), "managed enroll fixture failed");
+        assert!(identity_path.exists());
+        assert_eq!(
+            consume_startup_identity(&identity_path).unwrap(),
+            InstallOwnerIdentity::default()
+        );
+
+        let ri = start_ri_with(
+            environment,
+            Some(ri_root),
+            vec![
+                "--import".into(),
+                "tsx".into(),
+                driver.into_os_string(),
+                "people-ready".into(),
+                ready_path.clone().into_os_string(),
+            ],
+            Duration::from_secs(120),
+        )
+        .expect("restart the real managed Personal Server");
+
+        let result = async {
+            let ready: serde_json::Value = serde_json::from_str(
+                &fs::read_to_string(&ready_path).map_err(|error| error.to_string())?,
+            )
+            .map_err(|error| error.to_string())?;
+            let port = ready["asPort"]
+                .as_u64()
+                .ok_or_else(|| "restart fixture did not report its AS port".to_string())?;
+            let origin = format!("http://127.0.0.1:{port}");
+            let identity = consume_startup_identity(&identity_path)?;
+
+            let unnamed = login_reference_server_with_password_and_host(
+                origin.clone(),
+                "owner-password-test-0927",
+                None,
+                Some(DESKTOP_OWNER_SESSION_LABEL),
+                None,
+            )
+            .await;
+            let named = login_reference_server_with_password_and_host(
+                origin,
+                "owner-password-test-0927",
+                None,
+                Some(DESKTOP_OWNER_SESSION_LABEL),
+                identity.sign_in_name.as_deref(),
+            )
+            .await;
+            Ok::<_, String>((identity, unnamed, named))
+        }
+        .await;
+        ri.stop().expect("stop the real managed Personal Server");
+
+        let (identity, unnamed, named) = result.expect("read the managed restart result");
+        assert_eq!(identity.sign_in_name.as_deref(), Some("river-admin"));
+        assert_eq!(
+            unnamed.err().as_deref(),
+            Some("Owner login rejected by reference server: HTTP 401 Unauthorized")
+        );
+        assert!(named.is_ok(), "native named login did not issue a session");
     }
 
     #[test]

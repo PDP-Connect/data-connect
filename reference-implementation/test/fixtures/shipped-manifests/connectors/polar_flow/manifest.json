@@ -9,7 +9,7 @@
 	},
 	"connector_key": "polar-flow",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/polar-flow",
-	"version": "0.1.2",
+	"version": "0.1.10",
 	"display_name": "Polar Flow",
 	"brand": {
 		"icon": "icon.svg",
@@ -266,7 +266,6 @@
 					"distance_m": {
 						"type": ["number", "null"],
 						"minimum": 0,
-						"x_pdpp_role": "amount",
 						"description": "Distance, in metres; null for a session without one."
 					},
 					"calories_kcal": {
@@ -426,7 +425,6 @@
 					"steps": {
 						"type": ["integer", "null"],
 						"minimum": 0,
-						"x_pdpp_role": "amount",
 						"description": "Steps over the day."
 					},
 					"active_time_min": {
@@ -601,7 +599,6 @@
 						"type": "integer",
 						"minimum": 0,
 						"maximum": 172800,
-						"x_pdpp_role": "amount",
 						"description": "From the start to the end of the night, in seconds."
 					},
 					"sleep_score": {
@@ -698,7 +695,6 @@
 						"type": ["integer", "null"],
 						"minimum": 1,
 						"maximum": 6,
-						"x_pdpp_role": "amount",
 						"description": "Nightly Recharge status on Polar's 1 (very poor) to 6 (very good) scale."
 					},
 					"ans_charge": {

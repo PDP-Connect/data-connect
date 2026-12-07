@@ -19,6 +19,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test, { mock } from "node:test";
@@ -149,9 +150,14 @@ test("unused token flow actions are removed", async () => {
 })
 
 async function withFlowStore(flows: Record<string, unknown>[], run: () => void | Promise<void>) {
-  const state = globalThis as typeof globalThis & { __pdppOwnerBootstrapFlows?: Map<string, unknown> };
+  const state = globalThis as typeof globalThis & {
+    __pdppOwnerBootstrapFlows?: Map<string, Map<string, { ownerKey: string; flow: unknown }>>;
+  };
   const previous = state.__pdppOwnerBootstrapFlows;
-  state.__pdppOwnerBootstrapFlows = new Map(flows.map((flow) => [flow.flowId as string, flow]));
+  const key = ownerKey(ownerSessionCookie);
+  state.__pdppOwnerBootstrapFlows = new Map([
+    [key, new Map(flows.map((flow) => [flow.flowId as string, { ownerKey: key, flow }]))],
+  ]);
   try {
     await run();
   } finally {
@@ -170,27 +176,76 @@ function fakeFlow(flowId: string, startedAt: Date, token: string | null) {
 }
 
 mock.module("server-only", { exports: {} });
+const ownerSessionCookie = "pdpp_owner_session=token-page-test";
+mock.module("../../lib/owner-token.ts", {
+  namedExports: {
+    getAsInternalUrl: () => "http://localhost",
+    getOwnerSessionCookieHeader: async () => ownerSessionCookie,
+    getReferencePublicOrigin: async () => "http://localhost",
+    readDashboardOwnerSession: async () => true,
+    ReferenceServerUnreachableError: class extends Error {},
+    withOwnerSessionCookie: async (init: RequestInit = {}) => init,
+  },
+});
+
+function ownerKey(cookie: string): string {
+  return createHash("sha256").update(cookie).digest("hex");
+}
+
+test("registration failures do not put reusable setup credentials in browser-facing errors", async (t) => {
+  const token = "synthetic-registration-credential";
+  const previousToken = process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS;
+  process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS = token;
+  try {
+    const { startOwnerBootstrapFlow } = await import("../../lib/operator-bootstrap.ts");
+    let response = Response.json({ error_description: token }, { status: 401 });
+    const fetchMock = t.mock.method(
+      globalThis,
+      "fetch",
+      async (_input: string | URL | Request, init?: RequestInit) => {
+        assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
+        return response;
+      },
+    );
+    await assert.rejects(
+      startOwnerBootstrapFlow(undefined, "Example credential"),
+      { message: "Client registration failed (401)." },
+    );
+    response = new Response(`{"error_description":"${token}`, {
+      headers: { "Content-Type": "application/json" },
+      status: 201,
+    });
+    await assert.rejects(
+      startOwnerBootstrapFlow(undefined, "Example credential"),
+      { message: "Client registration returned an invalid response." },
+    );
+    assert.equal(fetchMock.mock.callCount(), 2);
+  } finally {
+    if (previousToken === undefined) delete process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS;
+    else process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS = previousToken;
+  }
+});
 
 test("an issued secret is shown once: the second read of the flow gets no token", async () => {
   const { getOwnerBootstrapFlow, takeOwnerBootstrapFlow } = await import("../../lib/operator-bootstrap.ts");
   const token = "placeholder-not-a-real-secret";
-  await withFlowStore([fakeFlow("flow-issued", new Date(), token)], () => {
-    const first = takeOwnerBootstrapFlow("flow-issued");
+  await withFlowStore([fakeFlow("flow-issued", new Date(), token)], async () => {
+    const first = await takeOwnerBootstrapFlow("flow-issued");
     assert.equal(first?.token, token);
-    const second = takeOwnerBootstrapFlow("flow-issued");
+    const second = await takeOwnerBootstrapFlow("flow-issued");
     assert.ok(second, "the flow itself stays so its transcript can still render");
     assert.equal(second.token, null);
     assert.equal(second.tokenResponse, null, "the raw token response also holds the secret");
-    assert.equal(getOwnerBootstrapFlow("flow-issued")?.token, null);
+    assert.equal((await getOwnerBootstrapFlow("flow-issued"))?.token, null);
   });
 });
 
 test("reading a flow before its token is issued does not change it", async () => {
   const { takeOwnerBootstrapFlow } = await import("../../lib/operator-bootstrap.ts");
-  await withFlowStore([fakeFlow("flow-pending", new Date(), null)], () => {
-    const before = takeOwnerBootstrapFlow("flow-pending");
+  await withFlowStore([fakeFlow("flow-pending", new Date(), null)], async () => {
+    const before = await takeOwnerBootstrapFlow("flow-pending");
     assert.equal(before?.status, "pending_approval");
-    assert.equal(takeOwnerBootstrapFlow("flow-pending"), before);
+    assert.equal(await takeOwnerBootstrapFlow("flow-pending"), before);
   });
 });
 
@@ -202,15 +257,17 @@ test("a flow older than 15 minutes is dropped whenever the store is touched", as
   try {
     await withFlowStore(
       [fakeFlow("flow-old", start, "old-placeholder"), fakeFlow("flow-new", new Date(start.getTime() + 60_000), null)],
-      () => {
+      async () => {
         mock.timers.tick(14 * 60 * 1000);
-        assert.equal(getOwnerBootstrapFlow("flow-old")?.token, "old-placeholder");
+        assert.equal((await getOwnerBootstrapFlow("flow-old"))?.token, "old-placeholder");
         mock.timers.tick(60 * 1000 + 1);
         // Reading the newer flow touches the store, which drops the older one.
-        assert.ok(getOwnerBootstrapFlow("flow-new"));
-        const state = globalThis as typeof globalThis & { __pdppOwnerBootstrapFlows?: Map<string, unknown> };
-        assert.equal(state.__pdppOwnerBootstrapFlows?.has("flow-old"), false);
-        assert.equal(getOwnerBootstrapFlow("flow-old"), null);
+        assert.ok(await getOwnerBootstrapFlow("flow-new"));
+        const state = globalThis as typeof globalThis & {
+          __pdppOwnerBootstrapFlows?: Map<string, Map<string, { ownerKey: string; flow: unknown }>>;
+        };
+        assert.equal(state.__pdppOwnerBootstrapFlows?.get(ownerKey(ownerSessionCookie))?.has("flow-old"), false);
+        assert.equal(await getOwnerBootstrapFlow("flow-old"), null);
       }
     );
   } finally {

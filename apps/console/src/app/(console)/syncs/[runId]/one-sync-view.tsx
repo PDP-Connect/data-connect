@@ -26,10 +26,11 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   const sourceHref = practice && m.connection
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
-  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
+  const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
+  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
-  const setAsideSentence = setAsideItemsSentence(m.setAside ?? []);
+  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name });
   const sentence = m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
@@ -50,7 +51,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
       {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
       {m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
-      {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(m.currentSource?.viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
+      {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
     </div>}
     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
     title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}

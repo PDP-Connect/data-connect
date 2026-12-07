@@ -23,6 +23,7 @@
  */
 
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-session-constants.ts";
+import { isMintedReadAuthority } from "./read-authority.ts";
 
 declare const madeByPersonScopeModule: unique symbol;
 
@@ -31,7 +32,7 @@ interface PersonScopeFields {
   /** The person whose rows the call may read or change (the `owner_subject_id`). */
   readonly personId: string;
   /** Which checked credential the person came from. */
-  readonly source: "owner_session" | "bearer" | "owner_token";
+  readonly source: "owner_session" | "bearer" | "owner_token" | "read_authority";
 }
 
 interface SystemScopeFields {
@@ -115,6 +116,34 @@ export function personScopeFromOwnerToken(req: {
   readonly tokenInfo?: { readonly subject_id?: string | null } | null;
 }): PersonScope {
   return personScope(req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_token");
+}
+
+/**
+ * A person the read authority resolved from a checked credential (a session,
+ * an app approval, a person token). An install with several people uses this
+ * maker: it never falls back to a default owner. A server-pages authority has
+ * no data owner and is refused.
+ */
+export function personScopeFromReadAuthority(authority: unknown): PersonScope {
+  if (!isMintedReadAuthority(authority)) {
+    throw new TypeError("a read authority made by resolveReadAuthority is required");
+  }
+  if (authority.access !== "own_data") {
+    throw new TypeError("a server-pages authority has no data owner, so it cannot make a person scope");
+  }
+  return personScope(authority.dataOwner, "read_authority");
+}
+
+/**
+ * The signed-in person of a route that runs behind the read authority middleware, as a scope.
+ * Like `ownDataOwner` in read-authority.ts it throws, rather than choosing someone, on a request
+ * the middleware did not mark or on a server page.
+ */
+export function ownPersonScope(req: { readonly readAuthority?: unknown }): PersonScope {
+  if (!isMintedReadAuthority(req.readAuthority) || req.readAuthority.access !== "own_data") {
+    throw new Error("read authority missing: route is not behind readAuthorityMiddleware");
+  }
+  return personScope(req.readAuthority.dataOwner, "read_authority");
 }
 
 /**

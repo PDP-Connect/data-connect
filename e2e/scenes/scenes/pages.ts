@@ -60,6 +60,7 @@ export const pageScenes = [
           { in: "Apps that can read your data", text: "Checking app access…" },
         ],
         captureFault: "loading-after-eight-seconds",
+        delayRead: "^/_ref/(?:approvals|connectors)(?:\\?|$)",
         expect: "Checking today’s overview…",
         heading: "Today",
         name: "home-heading-first",

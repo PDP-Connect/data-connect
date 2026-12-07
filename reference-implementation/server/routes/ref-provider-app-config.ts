@@ -110,6 +110,8 @@ export interface MountRefProviderAppConfigContext {
   now?: () => string;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  /** Admits only an admin's own session: the settings are shared by everyone on the install. */
+  requireServerAdmin: MiddlewareHandler;
   /** Resolves every manifest sharing the given `provider_identity_group` and
    * returns the group's display label plus the union of their declared
    * `deployment_config` logical fields. Absent/unknown group -> null. */
@@ -179,7 +181,7 @@ async function projectGroupResponse(
 }
 
 export function mountRefProviderAppConfigGet(app: AppLike, ctx: MountRefProviderAppConfigContext): void {
-  app.get("/_ref/provider-app-config", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/provider-app-config", ctx.requireOwnerSession, ctx.requireServerAdmin, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const identityGroup = requestedIdentityGroup(req);
       if (!identityGroup) {
@@ -300,7 +302,7 @@ async function validatedPostRequest(
 }
 
 export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProviderAppConfigContext): void {
-  app.post("/_ref/provider-app-config", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/provider-app-config", ctx.requireOwnerSession, ctx.requireServerAdmin, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const validated = await validatedPostRequest(ctx, res, req);
       if (validated === "rejected") {

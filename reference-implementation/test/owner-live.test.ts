@@ -16,12 +16,30 @@ import test from "node:test"
 
 import { startServer } from "../server/index.ts"
 import { createLiveRevisions, fileRevision, registerDefaultLiveTopics } from "../server/live-revisions.ts"
-import { LIVE_TOPICS } from "../server/live-topics.ts"
+import { LIVE_TOPICS, withoutAdminTopics } from "../server/live-topics.ts"
 import { createOwnerSessionController } from "../server/owner-session.ts"
-import { mountOwnerLiveAs } from "../server/routes/owner-live.ts"
+import { resolveReadAuthority } from "../server/read-authority.ts"
+import { mountOwnerLiveAs, mountOwnerLiveRs } from "../server/routes/owner-live.ts"
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts"
 
 const OWNER_PASSWORD = "live-channel-test-password"
+const LIVE_SUBJECT = "live-channel-test-person"
+
+async function liveRouteRequest() {
+  const req = { headers: {} }
+  const result = await resolveReadAuthority({
+    people: {
+      findBySubject: async (subjectId) => ({
+        createdAt: 0, hasRecoveryCode: false, hasVerifier: true, isAdmin: true,
+        lastSignedInAt: null, name: "Live test person", personId: "live-test-person-id",
+        pausedAt: null, purgedAt: null, removedAt: null, signInName: null, subjectId,
+      }),
+    },
+    readSession: async () => ({ sub: LIVE_SUBJECT }),
+  }, { source: "request", purpose: "person_data", req })
+  assert.ok(result.ok)
+  return { ...req, readAuthority: result.authority }
+}
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "owner-live-"))
@@ -108,7 +126,7 @@ test("registerDefaultLiveTopics gives every shared topic a revision", async () =
       autostartPath: join(dir, "autostart.json"),
       remoteAccessPath: join(dir, "remote-access.json"),
     })
-    assert.deepEqual(Object.keys(await live.snapshot()).sort(), [...LIVE_TOPICS].sort())
+    assert.deepEqual(Object.keys(await live.snapshot(LIVE_SUBJECT)).sort(), [...LIVE_TOPICS].sort())
   })
 })
 
@@ -120,7 +138,7 @@ test("pings are real events on the configured interval", async () => {
     post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
   }
   mountOwnerLiveAs(app, {
-    isOwnerSessionActive: async () => true,
+    readCurrentAuthority: async () => ({ admin: true, subject: LIVE_SUBJECT }),
     live: createLiveRevisions(),
     onSessionLogout: () => () => undefined,
     pdppError: () => undefined,
@@ -130,13 +148,14 @@ test("pings are real events on the configured interval", async () => {
   })
   let minted = { events_path: "" }
   const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
-  await routes.get("POST /_ref/owner-live/sessions")?.({}, jsonRes)
+  const request = await liveRouteRequest()
+  await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
   const token = minted.events_path.split("/")[3] ?? ""
 
   const chunks: string[] = []
   let onClose = () => undefined as void
   await routes.get("GET /_ref/owner-live/:token/events")?.(
-    { headers: {}, params: { token }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
+    { ...request, params: { token }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
     {
       hijack: () => undefined,
       json: () => undefined,
@@ -151,13 +170,165 @@ test("pings are real events on the configured interval", async () => {
   assert.ok(!chunks.some(chunk => chunk.startsWith(":")), "no comment-only keepalives")
 })
 
+test("a snapshot for a person who is not an admin leaves out the install-wide topics", async () => {
+  const live = createLiveRevisions()
+  live.register("desktop.autostart", async () => "autostart-rev")
+  live.register("remote-access", async () => "remote-rev")
+  live.bumpAppReads(LIVE_SUBJECT)
+  const admin = await live.snapshot(LIVE_SUBJECT)
+  assert.deepEqual(Object.keys(admin).sort(), ["app-reads", "desktop.autostart", "remote-access"])
+  const member = withoutAdminTopics(admin)
+  assert.deepEqual(Object.keys(member), ["app-reads"], "a member sees only the revision of their own app reads")
+})
+
+for (const admin of [true, false]) {
+  test(`the live stream ${admin ? "carries" : "withholds"} install-wide topics ${admin ? "for an admin" : "from a member"} and always carries their own`, async () => {
+    type Handler = (req: unknown, res: unknown) => unknown
+    const routes = new Map<string, Handler>()
+    const app = {
+      get: (path: string, ...args: unknown[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
+      post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
+    }
+    const live = createLiveRevisions({ tickMs: 60_000 })
+    live.register("desktop.autostart", async () => "autostart-rev")
+    mountOwnerLiveAs(app, {
+      readCurrentAuthority: async () => ({ admin, subject: LIVE_SUBJECT }),
+      live,
+      onSessionLogout: () => () => undefined,
+      pdppError: () => undefined,
+      pingIntervalMs: 60_000,
+      requireOwnerSession: () => undefined,
+      requireReadAuthority: () => undefined,
+    })
+    let minted = { events_path: "" }
+    const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
+    const request = await liveRouteRequest()
+    await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
+    const chunks: string[] = []
+    let onClose = () => undefined as void
+    await routes.get("GET /_ref/owner-live/:token/events")?.(
+      { ...request, params: { token: minted.events_path.split("/")[3] ?? "" }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
+      {
+        hijack: () => undefined,
+        json: () => undefined,
+        raw: { end: () => undefined, setHeader: () => undefined, statusCode: 0, write: (chunk: string) => chunks.push(chunk) },
+        status: () => undefined,
+      }
+    )
+    await sleep(30)
+    live.bump("desktop.autostart")
+    live.bumpAppReads(LIVE_SUBJECT)
+    // Wait for the events themselves, not for a fixed time: the stream has sent both topics it should, or the deadline passes.
+    const wanted = (topic: string) => chunks.some(chunk => chunk.startsWith("event: invalidate") && chunk.includes(`"topic":"${topic}"`))
+    for (let waited = 0; waited < 2000 && !(wanted("app-reads") && (!admin || wanted("desktop.autostart"))); waited += 10) {
+      await sleep(10)
+    }
+    onClose()
+    const topics = chunks.filter(chunk => chunk.startsWith("event: invalidate")).map(chunk => JSON.parse(chunk.split("data: ")[1] ?? "{}").topic)
+    const hello = JSON.parse(chunks[0]?.split("data: ")[1] ?? "{}") as { revisions: Record<string, string> }
+    assert.deepEqual(Object.keys(hello.revisions).includes("desktop.autostart"), admin)
+    assert.deepEqual(topics.includes("desktop.autostart"), admin)
+    assert.ok(topics.includes("app-reads"), "a person's own app-read revision always arrives")
+  })
+}
+
+test("a person demoted while earlier output is still pending gets no install-wide topic they were authorized for", async () => {
+  type Handler = (req: unknown, res: unknown) => unknown
+  const routes = new Map<string, Handler>()
+  const app = {
+    get: (path: string, ...args: unknown[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
+    post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
+  }
+  let admin = true
+  let releaseSnapshot: (revisions: Record<string, string>) => void = () => undefined
+  let invalidate: (topic: "desktop.autostart" | "app-reads", revision: string) => void = () => undefined
+  const chunks: string[] = []
+  mountOwnerLiveAs(app, {
+    readCurrentAuthority: async () => ({ admin, subject: LIVE_SUBJECT }),
+    live: {
+      bump: () => undefined,
+      bumpAppReads: () => undefined,
+      register: () => undefined,
+      // The first output (the hello) is held here, so everything after it waits in the queue.
+      snapshot: () => new Promise<Record<string, string>>(resolve => { releaseSnapshot = resolve }),
+      subscribe: listener => {
+        invalidate = listener
+        return () => undefined
+      },
+    },
+    onSessionLogout: () => () => undefined,
+    pdppError: () => undefined,
+    pingIntervalMs: 60_000,
+    requireOwnerSession: () => undefined,
+    requireReadAuthority: () => undefined,
+  })
+  let minted = { events_path: "" }
+  const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
+  const request = await liveRouteRequest()
+  await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
+  let onClose = () => undefined as void
+  void routes.get("GET /_ref/owner-live/:token/events")?.(
+    { ...request, params: { token: minted.events_path.split("/")[3] ?? "" }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
+    {
+      hijack: () => undefined,
+      json: () => undefined,
+      raw: { end: () => undefined, setHeader: () => undefined, statusCode: 0, write: (chunk: string) => chunks.push(chunk) },
+      status: () => undefined,
+    }
+  )
+  await sleep(10)
+  // The person is an admin when these are queued behind the held hello. Then they are demoted.
+  invalidate("desktop.autostart", "rev-2")
+  invalidate("app-reads", "rev-3")
+  admin = false
+  releaseSnapshot({ "app-reads": "rev-1", "desktop.autostart": "rev-1" })
+  await sleep(30)
+  onClose()
+  const written = chunks.join("")
+  assert.ok(written.includes("event: hello"), "control: the stream still writes to the person")
+  assert.ok(written.includes('"topic":"app-reads"'), "control: their own topic still arrives")
+  assert.ok(!written.includes("desktop.autostart"), "nothing install-wide went out after the demotion, in the hello or after it")
+})
+
+test("the revisions read judges the role after its snapshot, so a demotion during the read drops the install-wide topics", async () => {
+  type Handler = (req: unknown, res: unknown) => unknown
+  const routes = new Map<string, Handler>()
+  const app = {
+    get: (path: string, ...args: unknown[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
+    post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
+  }
+  let admin = true
+  let releaseSnapshot: (revisions: Record<string, string>) => void = () => undefined
+  mountOwnerLiveRs(app, {
+    callerSeesAdminTopics: async () => admin,
+    live: {
+      bump: () => undefined,
+      bumpAppReads: () => undefined,
+      register: () => undefined,
+      snapshot: () => new Promise<Record<string, string>>(resolve => { releaseSnapshot = resolve }),
+      subscribe: () => () => undefined,
+    },
+    ownerSubjectId: () => LIVE_SUBJECT,
+    requireOwner: () => undefined,
+    requireToken: () => undefined,
+  })
+  let answer: unknown = null
+  const res = { json: (body: unknown) => (answer = body), setHeader: () => undefined }
+  const reading = routes.get("GET /v1/owner/live/revisions")?.({}, res)
+  await sleep(10)
+  admin = false
+  releaseSnapshot({ "app-reads": "rev-1", "desktop.autostart": "rev-1", "remote-access": "rev-1" })
+  await reading
+  assert.deepEqual(answer, { data: { revisions: { "app-reads": "rev-1" } }, object: "owner_live_revisions" })
+})
+
 interface StartedServer {
   asPort: number
   asServer: { close: (cb: () => void) => void; closeAllConnections: () => void }
   rsServer: { close: (cb: () => void) => void; closeAllConnections: () => void }
 }
 
-for (const outcome of ["revoked", "store-error", "logout-during-read"] as const) {
+for (const outcome of ["revoked", "subject-changed", "store-error", "logout-during-read"] as const) {
   test(`idle owner stream ${outcome}: ping revalidates and closes exactly once`, async t => {
     t.mock.timers.enable({ apis: ["setInterval"] })
     type Handler = (req: unknown, res: unknown) => unknown
@@ -168,7 +339,7 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     }
     let readCount = 0
     let expired = false
-    let resolveRead: (active: boolean) => void = () => undefined
+    let resolveRead: (subject: string) => void = () => undefined
     let logout: () => void = () => undefined
     let onClose: () => void = () => undefined
     let invalidate: (topic: "desktop.autostart", revision: string) => void = () => undefined
@@ -177,15 +348,16 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     let ended = 0
     const chunks: string[] = []
     mountOwnerLiveAs(app, {
-      isOwnerSessionActive: async () => {
+      readCurrentAuthority: async () => ({ admin: true, subject: await (async (): Promise<string | null> => {
         readCount += 1
-        if (!expired) return true
+        if (!expired) return LIVE_SUBJECT
         if (outcome === "store-error") throw new Error("session store unavailable")
-        if (outcome === "logout-during-read") return await new Promise<boolean>(resolve => { resolveRead = resolve })
-        return false
-      },
+        if (outcome === "logout-during-read") return await new Promise<string>(resolve => { resolveRead = resolve })
+        return outcome === "subject-changed" ? "other-live-person" : null
+      })() }),
       live: {
         bump: () => undefined,
+        bumpAppReads: () => undefined,
         register: () => undefined,
         snapshot: async () => ({}),
         subscribe: listener => {
@@ -204,10 +376,11 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     })
     let minted = { events_path: "" }
     const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
-    await routes.get("POST /_ref/owner-live/sessions")?.({}, jsonRes)
+    const request = await liveRouteRequest()
+    await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
     const token = minted.events_path.split("/")[3] ?? ""
     await routes.get("GET /_ref/owner-live/:token/events")?.(
-      { headers: {}, params: { token }, raw: { on: (_event: string, listener: () => void) => { onClose = listener } } },
+      { ...request, params: { token }, raw: { on: (_event: string, listener: () => void) => { onClose = listener } } },
       {
         hijack: () => undefined,
         json: () => undefined,
@@ -227,7 +400,7 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     assert.equal(readCount, 2, "an idle stream checks on the ping interval")
     if (outcome === "logout-during-read") {
       logout()
-      resolveRead(true)
+      resolveRead(LIVE_SUBJECT)
       await new Promise(resolve => setImmediate(resolve))
     }
     assert.equal(ended, 1)

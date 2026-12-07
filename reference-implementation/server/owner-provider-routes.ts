@@ -1,0 +1,514 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { readHostedThemeChoiceFromCookieHeader, renderActionRow, renderHostedDocument, renderPageIntro } from "./hosted-ui.ts";
+import { OWNER_CSRF_FIELD_NAME } from "./owner-csrf.ts";
+import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+import type { PeopleRouteApp } from "./owner-people-routes.ts";
+import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRecord } from "./owner-session.ts";
+import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
+import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
+import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
+import {
+	beginOidcTest,
+	enableOidc,
+	findOidcPersonSubject,
+	hasActiveOidcLink,
+	isOidcIdentityLinked,
+	listProviderOnlyNames,
+	readOidcConfig,
+	recordOidcTest,
+	saveOidcDraft,
+} from "./stores/people-oidc-store.ts";
+import { isLiveAdmin, type PeopleStore, type PersonRecord, previewPeopleInvite, redeemPeopleInvite } from "./stores/people-store.ts";
+
+const BASE = "/owner/provider";
+const SETTINGS = "/settings/how-people-sign-in";
+const ATTEMPT_SECONDS = 600;
+const MAX_ATTEMPTS = 256;
+
+type Purpose =
+	| { kind: "test"; admin: OwnerSessionRecord; proofExpires: number }
+	| { kind: "reauth"; admin: OwnerSessionRecord; draftRevision: string }
+	| { kind: "invite"; token: string }
+	| { kind: "login"; returnTo: string };
+
+interface BoundAttempt {
+	browser: string;
+	purpose: Purpose;
+	revision: string;
+	expires: number;
+}
+
+type LoginFailure = "provider_invite_required" | "provider_person_unavailable" | "provider_login_incomplete";
+
+type TestFailure =
+	| "provider_admin_required"
+	| "provider_existing_proof_required"
+	| "provider_password_rate_limited"
+	| "stale_provider_config"
+	| "provider_discovery_failed"
+	| "provider_busy"
+	| "invalid_provider_attempt"
+	| "provider_cancelled"
+	| "invalid_provider_response"
+	| "provider_verification_failed"
+	| "provider_test_conflict";
+
+type InvitePurpose = Extract<Purpose, { kind: "invite" }>;
+
+type Attempt = BoundAttempt & (
+	| { stage: "authorization"; exchange: Awaited<ReturnType<typeof startOidc>>["exchange"] }
+	| { stage: "confirmation"; purpose: InvitePurpose; identity: OidcIdentity }
+	| { stage: "invite-retry"; purpose: InvitePurpose }
+);
+
+interface Request {
+	readonly body?: Record<string, unknown>;
+	readonly headers: { readonly accept?: string; readonly cookie?: string };
+	readonly query?: Record<string, unknown>;
+	readAuthority?: ReadAuthority;
+}
+
+interface Response {
+	end(): void;
+	json(body: Record<string, unknown>): Response;
+	send(body: string): Response;
+	sendNotFound(): Response;
+	setHeader(name: string, value: string): Response;
+	status(code: number): Response;
+}
+
+function field(input: Record<string, unknown> | undefined, key: string): string {
+	const value = input?.[key];
+	return typeof value === "string" ? value : "";
+}
+
+function error(res: Response, status: number, code: string): void {
+	res.status(status).json({ error: { code } });
+}
+
+function isAdminTest(purpose: Purpose): boolean {
+	return purpose.kind === "test" || purpose.kind === "reauth";
+}
+
+function returnsHtml(req: Request): boolean {
+	return req.headers.accept?.includes("text/html") === true;
+}
+
+function returnToSettings(res: Response, outcome: "success" | TestFailure): void {
+	res.status(303).setHeader("Location", `${SETTINGS}?test=${outcome}`).end();
+}
+
+function replyTestFailure(req: Request, res: Response, status: number, failure: TestFailure): void {
+	if (returnsHtml(req)) returnToSettings(res, failure);
+	else error(res, status, failure);
+}
+
+function renderInviteSignIn(
+	req: Request,
+	res: Response,
+	{ title, lede, csrf, proof, confirm = false }: {
+		title: string; lede?: string; csrf: string; proof?: string; confirm?: boolean;
+	},
+): void {
+	const hiddenCsrf = { name: OWNER_CSRF_FIELD_NAME, value: csrf };
+	const actions = proof ? [
+		...(confirm ? [{
+			action: `${BASE}/confirm`, label: "Join DataConnect", variant: "primary",
+			hidden: [hiddenCsrf, { name: "confirmation", value: proof }],
+		}] : []),
+		{
+			action: `${BASE}/invite`, label: "Use a different sign-in", variant: "secondary",
+			hidden: [hiddenCsrf, { name: "retry", value: proof }],
+		},
+	] : [];
+	res.setHeader("Content-Type", "text/html; charset=utf-8").send(renderHostedDocument({
+		title,
+		providerName: "DataConnect",
+		consoleStyle: true,
+		themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
+		body: renderPageIntro({ title, lede }) + renderActionRow(actions),
+	}));
+}
+
+function replyInviteUnavailable(req: Request, res: Response): void {
+	if (!returnsHtml(req)) return error(res, 404, "invite_unavailable");
+	res.status(404);
+	renderInviteSignIn(req, res, {
+		title: "This invite can’t be used any more.",
+		lede: "Ask the person who invited you for a new one.",
+		csrf: "",
+	});
+}
+
+function privateResponse(res: Response): void {
+	res.setHeader("Cache-Control", "no-store");
+	res.setHeader("Referrer-Policy", "no-referrer");
+}
+
+function statusOf(config: Awaited<ReturnType<typeof readOidcConfig>>, sessionHash?: string) {
+	return config && {
+		issuer: config.issuer,
+		clientId: config.client_id,
+		hasClientSecret: config.sealed_client_secret !== null,
+		label: config.label,
+		revision: config.revision,
+		tested: sessionHash !== undefined && config.tested_session_id_hash === sessionHash &&
+			config.tested_person_id !== null && Number(config.tested_until) > Date.now(),
+	};
+}
+
+export function attachOwnerProviderRoutes<R extends Request, S extends Response>(app: PeopleRouteApp<R, S>, deps: {
+	people: PeopleStore;
+	origin: string | null;
+	requestOrigin(req: R): string | undefined;
+	readSession(req: R): Promise<OwnerSessionRecord | null>;
+	csrfAuthorized(req: R, res: S): boolean;
+	ensureCsrfToken(req: R, res: S): string;
+	finishSignIn(req: R, res: S, person: PersonRecord, proof?: OwnerSessionProviderProof): Promise<boolean>;
+	appendCookie(res: S, cookie: string): void;
+	returnTo(input: string): string;
+	renderLoginFailure(req: R, res: S, failure: { error: LoginFailure; returnTo: string; status: number }): Promise<void>;
+	passwordBackedInstallOwner(): string | null;
+	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
+}): void {
+	const callback = `${deps.origin}${BASE}/callback`;
+	const secure = deps.origin?.startsWith("https:") === true;
+	const cookieName = secure ? "__Host-pdpp_people_oidc" : "pdpp_people_oidc";
+	const cookiePath = secure ? "/" : BASE;
+	const attempts = new Map<string, Attempt>();
+	const requireAdmin = readAuthorityMiddleware<R, S>(
+		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
+		{ purpose: "server_page", refuse: (res, refusal) => {
+			if (refusal.code === "not_admin") res.sendNotFound();
+			else error(res, refusal.status, refusal.code);
+		} },
+	);
+
+	function onOrigin(req: R, res: S): boolean {
+		privateResponse(res);
+		if (!deps.origin) {
+			error(res, 404, "provider_origin_unconfigured");
+			return false;
+		}
+		if (deps.requestOrigin(req) === deps.origin) return true;
+		error(res, 400, "provider_origin_mismatch");
+		return false;
+	}
+
+	function browserCookie(res: S, value: string, age: number): void {
+		deps.appendCookie(res, `${cookieName}=${value}; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? "; Secure" : ""}`);
+	}
+
+	async function bindingMatches(req: R, purpose: Purpose): Promise<boolean> {
+		const current = await deps.readSession(req);
+		return purpose.kind === "test" || purpose.kind === "reauth"
+			? current?.idHash === purpose.admin.idHash && current.sub === purpose.admin.sub
+			: current === null;
+	}
+
+	function takeAttempt(req: R, state: string, stage: Attempt["stage"]): Attempt | undefined {
+		const attempt = attempts.get(state);
+		if (!attempt || attempt.stage !== stage || attempt.browser !== parseCookieHeader(req.headers.cookie)[cookieName]) {
+			return undefined;
+		}
+		attempts.delete(state);
+		return attempt.expires > Date.now() ? attempt : undefined;
+	}
+
+	async function replyAttemptError(req: R, res: S, purpose: Purpose, status: number, code: TestFailure): Promise<void> {
+		if (isAdminTest(purpose)) {
+			replyTestFailure(req, res, status, code);
+		} else if (purpose.kind === "login" && returnsHtml(req) && code !== "invalid_provider_attempt") {
+			await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: purpose.returnTo, status });
+		} else {
+			error(res, status, code);
+		}
+	}
+
+	async function begin(
+		req: R,
+		res: S,
+		purpose: Purpose,
+		config: NonNullable<Awaited<ReturnType<typeof readOidcConfig>>>,
+		chooseAccount = false,
+	): Promise<void> {
+		const state = newOidcSecret();
+		const browser = newOidcSecret();
+		let oidc: Awaited<ReturnType<typeof startOidc>>;
+		try {
+			const signIn = purpose.kind === "reauth" ? "reauthenticate" : chooseAccount ? "choose-account" : "default";
+			oidc = await startOidc(config, callback, state, signIn);
+		} catch {
+			if (purpose.kind === "invite" && returnsHtml(req)) {
+				res.status(502);
+				renderInviteSignIn(req, res, {
+					title: "Couldn’t start sign-in.",
+					lede: "Open your invitation again to try another way.",
+					csrf: "",
+				});
+			} else {
+				await replyAttemptError(req, res, purpose, 502, "provider_discovery_failed");
+			}
+			return;
+		}
+		const now = Date.now();
+		for (const [key, attempt] of attempts) {
+			if (attempt.expires <= now) attempts.delete(key);
+		}
+		if (attempts.size >= MAX_ATTEMPTS) {
+			await replyAttemptError(req, res, purpose, 503, "provider_busy");
+			return;
+		}
+		attempts.set(state, {
+			stage: "authorization", browser, purpose, revision: config.revision,
+			expires: now + ATTEMPT_SECONDS * 1000, exchange: oidc.exchange,
+		});
+		browserCookie(res, browser, ATTEMPT_SECONDS);
+		res.status(303).setHeader("Location", oidc.authorization).end();
+	}
+
+	app.get(BASE, async (req, res) => {
+		if (!onOrigin(req, res)) return;
+		const active = await readOidcConfig("active");
+		if (!active) {
+			res.json({ provider: null });
+			return;
+		}
+		res.json({ provider: { label: active.label }, csrfToken: deps.ensureCsrfToken(req, res) });
+	});
+
+	app.get(`${BASE}/config`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res)) return;
+		const [active, draft, session] = await Promise.all([
+			readOidcConfig("active"), readOidcConfig("draft"), deps.readSession(req),
+		]);
+		if (!session) return error(res, 401, "provider_admin_required");
+		const csrfToken = deps.ensureCsrfToken(req, res);
+		const [providerOnlyPeople, canConfirmWithProvider] = active
+			? await Promise.all([
+				listProviderOnlyNames(active.issuer, deps.passwordBackedInstallOwner()),
+				hasActiveOidcLink(active.revision, session.sub),
+			])
+			: [[], false];
+		res.json({ callback, active: statusOf(active), draft: statusOf(draft, session.idHash), csrfToken, providerOnlyPeople, canConfirmWithProvider });
+	});
+
+	app.post(`${BASE}/config`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const issuer = field(req.body, "issuer");
+		const clientId = field(req.body, "clientId");
+		const clientSecret = field(req.body, "clientSecret");
+		const label = field(req.body, "label").trim();
+		if (!isOidcIssuer(issuer) || !clientId || clientId.length > 512 || clientSecret.length > 4096 || !label || label.length > 100) {
+			return error(res, 400, "invalid_provider_config");
+		}
+		try {
+			const revision = await saveOidcDraft(req.readAuthority.reader.subjectId, { issuer, clientId, clientSecret, label });
+			if (!revision) return error(res, 403, "provider_admin_required");
+			res.status(201).json({ revision });
+		} catch (cause) {
+			if (!(cause instanceof CredentialEncryptionError)) throw cause;
+			error(res, 409, cause.code);
+		}
+	});
+
+	app.post(`${BASE}/test`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		const admin = await deps.readSession(req);
+		if (!admin) return replyTestFailure(req, res, 401, "provider_admin_required");
+		const revision = field(req.body, "revision");
+		const person = await deps.people.findBySubject(admin.sub);
+		if (!person || !isLiveAdmin(person)) return replyTestFailure(req, res, 403, "provider_admin_required");
+		if (field(req.body, "proofMethod") === "provider") {
+			const active = await readOidcConfig("active");
+			if (!active) return replyTestFailure(req, res, 401, "provider_existing_proof_required");
+			const draft = await beginOidcTest(revision);
+			if (!draft) return replyTestFailure(req, res, 409, "stale_provider_config");
+			await begin(req, res, { kind: "reauth", admin, draftRevision: draft.revision }, active);
+			return;
+		}
+		const password = await deps.verifyCurrentPassword(req, person, field(req.body, "currentPassword"));
+		if (password.status === "rate_limited") {
+			res.setHeader("Retry-After", String(password.retryAfterSeconds));
+			return replyTestFailure(req, res, 429, "provider_password_rate_limited");
+		}
+		if (password.status !== "ok") return replyTestFailure(req, res, 401, "provider_existing_proof_required");
+		const draft = await beginOidcTest(revision);
+		if (!draft) return replyTestFailure(req, res, 409, "stale_provider_config");
+		await begin(req, res, { kind: "test", admin, proofExpires: Date.now() + ATTEMPT_SECONDS * 1000 }, draft);
+	});
+
+	app.post(`${BASE}/enable`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const session = await deps.readSession(req);
+		if (!session) return error(res, 401, "provider_admin_required");
+		const person = await deps.people.findBySubject(session.sub);
+		if (!person) return error(res, 403, "provider_admin_required");
+		const result = await enableOidc(deps.people, {
+			revision: field(req.body, "revision"), personId: person.personId,
+			sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+		});
+		if (result !== "enabled") return error(res, 409, result);
+		res.status(204).end();
+	});
+
+	for (const kind of ["login", "invite"] as const) {
+		app.post(`${BASE}/${kind}`, async (req, res) => {
+			if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+			if (await deps.readSession(req)) return error(res, 409, "already_signed_in");
+			const active = await readOidcConfig("active");
+			if (!active) return error(res, 404, "provider_disabled");
+			if (kind === "login") {
+				const returnTo = deps.returnTo(field(req.body, "return_to") || "/");
+				const chooseAccount = field(req.body, "choose_account") === "1";
+				await begin(req, res, { kind, returnTo }, active, chooseAccount);
+				return;
+			}
+			const retry = field(req.body, "retry");
+			const previous = retry ? takeAttempt(req, retry, "invite-retry") ?? takeAttempt(req, retry, "confirmation") : undefined;
+			if (retry && (previous?.purpose.kind !== "invite" || previous.revision !== active.revision)) {
+				return error(res, 400, "invalid_provider_attempt");
+			}
+			const token = previous?.purpose.kind === "invite" ? previous.purpose.token : field(req.body, "token");
+			if (!(await previewPeopleInvite(token))) return replyInviteUnavailable(req, res);
+			await begin(req, res, { kind, token }, active, Boolean(previous));
+		});
+	}
+
+	function renderInviteRetry(
+		req: R, res: S, attempt: BoundAttempt & { purpose: InvitePurpose }, title: string, lede?: string,
+	): void {
+		if (attempts.size >= MAX_ATTEMPTS) return error(res, 503, "provider_busy");
+		const proof = newOidcSecret();
+		attempts.set(proof, {
+			stage: "invite-retry", browser: attempt.browser, expires: attempt.expires,
+			purpose: attempt.purpose, revision: attempt.revision,
+		});
+		renderInviteSignIn(req, res, { title, ...(lede === undefined ? {} : { lede }), csrf: deps.ensureCsrfToken(req, res), proof });
+	}
+
+	app.get(`${BASE}/callback`, async (req, res) => {
+		if (!onOrigin(req, res)) return;
+		const state = field(req.query, "state");
+		const attempt = takeAttempt(req, state, "authorization");
+		if (!attempt || attempt.stage !== "authorization") return error(res, 400, "invalid_provider_attempt");
+		const { purpose, revision } = attempt;
+		const slot = purpose.kind === "test" ? "draft" : "active";
+		if (!(await bindingMatches(req, purpose))) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
+		const config = await readOidcConfig(slot);
+		if (!config || config.revision !== revision) return replyAttemptError(req, res, purpose, 409, "stale_provider_config");
+		if (req.query?.error !== undefined) {
+			if (purpose.kind === "invite" && returnsHtml(req)) {
+				if (!(await previewPeopleInvite(purpose.token))) return replyInviteUnavailable(req, res);
+				res.status(400);
+				return renderInviteRetry(req, res, { ...attempt, purpose }, "Sign-in didn’t finish.", "You can still use this invitation.");
+			}
+			return replyAttemptError(req, res, purpose, 400, "provider_cancelled");
+		}
+		const code = field(req.query, "code");
+		if (!code || code.length > 8192 || (req.query?.iss !== undefined && typeof req.query.iss !== "string")) {
+			return replyAttemptError(req, res, purpose, 400, "invalid_provider_response");
+		}
+
+		let identity: OidcIdentity;
+		try {
+			identity = await attempt.exchange(code, typeof req.query?.iss === "string" ? req.query.iss : undefined);
+		} catch {
+			return replyAttemptError(req, res, purpose, 400, "provider_verification_failed");
+		}
+		if (!(await bindingMatches(req, purpose))) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
+		if ((await readOidcConfig(slot))?.revision !== revision) return replyAttemptError(req, res, purpose, 409, "stale_provider_config");
+
+		if (purpose.kind === "reauth") {
+			const subject = await findOidcPersonSubject(identity, revision);
+			const admin = subject === purpose.admin.sub && await deps.people.findBySubject(purpose.admin.sub);
+			if (!admin || !isLiveAdmin(admin)) return replyAttemptError(req, res, purpose, 401, "provider_existing_proof_required");
+			const draft = await readOidcConfig("draft");
+			if (!draft || draft.revision !== purpose.draftRevision) return replyAttemptError(req, res, purpose, 409, "stale_provider_config");
+			await begin(req, res, { kind: "test", admin: purpose.admin, proofExpires: attempt.expires }, draft);
+			return;
+		}
+		if (purpose.kind === "test") {
+			const admin = await deps.people.findBySubject(purpose.admin.sub);
+			if (purpose.proofExpires <= Date.now() || !admin || !await recordOidcTest({
+				revision, identity, personId: admin.personId, sessionHash: purpose.admin.idHash, testedUntil: purpose.proofExpires,
+			})) {
+				return replyAttemptError(req, res, purpose, 409, "provider_test_conflict");
+			}
+			browserCookie(res, "", 0);
+			if (returnsHtml(req)) returnToSettings(res, "success");
+			else res.json({ tested: true, revision, subject: identity.subject, email: identity.email });
+			return;
+		}
+		if (purpose.kind === "login") {
+			const subject = await findOidcPersonSubject(identity, revision);
+			const person = subject && await deps.people.findBySubject(subject);
+			if (!person || !await deps.finishSignIn(req, res, person, { issuer: identity.issuer, subject: identity.subject, revision })) {
+				if (returnsHtml(req)) {
+					const needsInvitation = !subject && !(await isOidcIdentityLinked(identity))
+						&& (await readOidcConfig("active"))?.revision === revision;
+					return deps.renderLoginFailure(req, res, {
+						error: needsInvitation ? "provider_invite_required" : "provider_person_unavailable",
+						returnTo: purpose.returnTo, status: 403,
+					});
+				}
+				return error(res, 403, "provider_person_unavailable");
+			}
+			browserCookie(res, "", 0);
+			res.status(303).setHeader("Location", purpose.returnTo).end();
+			return;
+		}
+
+		const invite = await previewPeopleInvite(purpose.token);
+		if (!invite) return replyInviteUnavailable(req, res);
+		if (await isOidcIdentityLinked(identity)) {
+			if (returnsHtml(req)) {
+				res.status(409);
+				return renderInviteRetry(req, res, { ...attempt, purpose }, `That ${config.label} sign-in already has a DataConnect here.`);
+			}
+			return error(res, 409, "provider_identity_already_linked");
+		}
+		if (attempts.size >= MAX_ATTEMPTS) return error(res, 503, "provider_busy");
+		const confirmation = newOidcSecret();
+		attempts.set(confirmation, {
+			stage: "confirmation", browser: attempt.browser, expires: attempt.expires, purpose, revision, identity,
+		});
+		if (returnsHtml(req)) {
+			renderInviteSignIn(req, res, {
+				title: `Join as ${identity.email ?? identity.subject} from ${config.label}?`,
+				csrf: deps.ensureCsrfToken(req, res), proof: confirmation, confirm: true,
+			});
+		} else {
+			deps.ensureCsrfToken(req, res);
+			res.json({ confirmation, name: invite.name, email: identity.email });
+		}
+	});
+
+	app.post(`${BASE}/confirm`, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		const attempt = takeAttempt(req, field(req.body, "confirmation"), "confirmation");
+		if (!attempt || attempt.stage !== "confirmation" || attempt.purpose.kind !== "invite" ||
+			!(await bindingMatches(req, attempt.purpose))) return error(res, 400, "invalid_provider_attempt");
+		const result = await redeemPeopleInvite({
+			token: attempt.purpose.token,
+			provider: { ...attempt.identity, revision: attempt.revision },
+		});
+		if (result.kind === "identity_taken" && returnsHtml(req)) {
+			const config = await readOidcConfig("active");
+			if (config?.revision === attempt.revision) {
+				res.status(409);
+				return renderInviteRetry(req, res, attempt, `That ${config.label} sign-in already has a DataConnect here.`);
+			}
+		}
+		browserCookie(res, "", 0);
+		if (result.kind === "identity_taken") return error(res, 409, "provider_identity_already_linked");
+		if (result.kind === "stale_provider") return error(res, 409, "stale_provider_config");
+		if (result.kind !== "joined") return replyInviteUnavailable(req, res);
+		if (!await deps.finishSignIn(req, res, result.person)) return error(res, 409, "provider_person_unavailable");
+		res.status(303).setHeader("Location", "/").end();
+	});
+}

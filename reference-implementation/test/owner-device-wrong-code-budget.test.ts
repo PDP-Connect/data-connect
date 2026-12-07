@@ -15,6 +15,7 @@
 // FOR UPDATE) and fires the fifth wrong code at it, so the order is controlled, not hoped for. SQLite runs the
 // write inside one synchronous transaction in this process, so there the two orders are run one after the other.
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -135,7 +136,7 @@ async function runScenarios(backend: Backend) {
     assert.deepEqual(await backend.row(r.deviceCode), { status: "expired", token_id: null, wrong_attempts: 5 });
     assert.equal(await recordOwnerDeviceWrongCode(r.approvalId), null, "a closed request is not counted again");
     assert.equal((await backend.row(r.deviceCode)).wrong_attempts, 5);
-    await rejectsWithNotFound(approveOwnerDeviceAuthorization(r.userCode, "owner_local", { approvalId: r.approvalId }));
+    await rejectsWithNotFound(approveOwnerDeviceAuthorization(r.userCode, scopeFor("owner_local"), { approvalId: r.approvalId }));
     assert.equal(await backend.ownerTokens(), 0, "the right code approves nothing once the request is closed");
   }
 
@@ -145,7 +146,7 @@ async function runScenarios(backend: Backend) {
     await backend.expireByClock(r.deviceCode);
     assert.equal(await recordOwnerDeviceWrongCode(r.approvalId), null);
     assert.equal((await backend.row(r.deviceCode)).wrong_attempts, 0);
-    await rejectsWithNotFound(approveOwnerDeviceAuthorization(r.userCode, "owner_local", { approvalId: r.approvalId }));
+    await rejectsWithNotFound(approveOwnerDeviceAuthorization(r.userCode, scopeFor("owner_local"), { approvalId: r.approvalId }));
     assert.equal(await backend.ownerTokens(), 0);
     assert.equal((await backend.row(r.deviceCode)).status, "expired");
   }
@@ -153,14 +154,14 @@ async function runScenarios(backend: Backend) {
   // 3. A request already approved or denied is not counted either.
   {
     const approved = await startRequest(backend);
-    await approveOwnerDeviceAuthorization(approved.userCode, "owner_local", { approvalId: approved.approvalId });
+    await approveOwnerDeviceAuthorization(approved.userCode, scopeFor("owner_local"), { approvalId: approved.approvalId });
     assert.equal(await recordOwnerDeviceWrongCode(approved.approvalId), null);
     assert.deepEqual(
       { attempts: (await backend.row(approved.deviceCode)).wrong_attempts, status: (await backend.row(approved.deviceCode)).status },
       { attempts: 0, status: "approved" }
     );
     const denied = await startRequest(backend);
-    await denyOwnerDeviceAuthorization(denied.userCode, "owner_local");
+    await denyOwnerDeviceAuthorization(denied.userCode, scopeFor("owner_local"));
     assert.equal(await recordOwnerDeviceWrongCode(denied.approvalId), null);
     assert.equal((await backend.row(denied.deviceCode)).status, "denied");
   }
@@ -178,7 +179,7 @@ async function runScenarios(backend: Backend) {
   {
     const r = await startRequest(backend);
     await wrongCodes(r.approvalId, 4);
-    await approveOwnerDeviceAuthorization(r.userCode, "owner_local", { approvalId: r.approvalId });
+    await approveOwnerDeviceAuthorization(r.userCode, scopeFor("owner_local"), { approvalId: r.approvalId });
     assert.equal(await recordOwnerDeviceWrongCode(r.approvalId), null);
     const after = await backend.row(r.deviceCode);
     assert.equal(after.status, "approved");
@@ -192,7 +193,7 @@ async function runScenarios(backend: Backend) {
     const r = await startRequest(backend);
     await wrongCodes(r.approvalId, 4);
     assert.deepEqual(await recordOwnerDeviceWrongCode(r.approvalId), { closed: true });
-    await rejectsWithNotFound(approveOwnerDeviceAuthorization(r.userCode, "owner_local", { approvalId: r.approvalId }));
+    await rejectsWithNotFound(approveOwnerDeviceAuthorization(r.userCode, scopeFor("owner_local"), { approvalId: r.approvalId }));
     assert.deepEqual(await backend.row(r.deviceCode), { status: "expired", token_id: null, wrong_attempts: 5 });
     assert.equal(await backend.ownerTokens(), tokensBefore);
   }
@@ -203,7 +204,7 @@ async function runScenarios(backend: Backend) {
     const r = await startRequest(backend);
     await wrongCodes(r.approvalId, 4);
     const approve = () =>
-      approveOwnerDeviceAuthorization(r.userCode, "owner_local", { approvalId: r.approvalId }).then(
+      approveOwnerDeviceAuthorization(r.userCode, scopeFor("owner_local"), { approvalId: r.approvalId }).then(
         () => "approved" as const,
         () => "refused" as const
       );
@@ -339,7 +340,7 @@ test("owner-device wrong-code budget on PostgreSQL", {
           const resumed = new Promise<void>((resolve) => {
             release = resolve;
           });
-          const approval = approveOwnerDeviceAuthorization(userCode, "owner_local", {
+          const approval = approveOwnerDeviceAuthorization(userCode, scopeFor("owner_local"), {
             faultHook: async (stage) => {
               if (stage === "before_token_insert") {
                 reachedLock();
@@ -393,14 +394,14 @@ test("owner-device wrong-code budget on PostgreSQL", {
           const early = await startRequest(pgBackend);
           assert.deepEqual(await recordOwnerDeviceWrongCode(early.approvalId), { closed: false }, "counted inside its lifetime");
           mock.timers.tick(60_000);
-          await approveOwnerDeviceAuthorization(early.userCode, "owner_local");
+          await approveOwnerDeviceAuthorization(early.userCode, scopeFor("owner_local"));
           assert.equal((await pgBackend.row(early.deviceCode)).status, "approved");
 
           const late = await startRequest(pgBackend);
           mock.timers.tick(6 * 60_000);
           assert.equal(await recordOwnerDeviceWrongCode(late.approvalId), null, "past its lifetime by the server's clock");
           await assert.rejects(
-            approveOwnerDeviceAuthorization(late.userCode, "owner_local"),
+            approveOwnerDeviceAuthorization(late.userCode, scopeFor("owner_local")),
             (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found"
           );
         } finally {

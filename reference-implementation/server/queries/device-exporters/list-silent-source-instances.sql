@@ -67,6 +67,7 @@ SELECT dsi.source_instance_id,
        dsi.device_id,
        dsi.connector_id,
        dsi.connector_instance_id,
+       de.owner_subject_id,
        dsi.last_heartbeat_at,
        dsi.last_heartbeat_status,
        dsi.records_pending

@@ -412,3 +412,28 @@ test("owned harness preserves a nonzero result and removes its scratch directory
   assert.ok(root)
   await assert.rejects(stat(root), { code: "ENOENT" })
 })
+
+test("the CI Console reuse option rejects missing or mismatched output before launch", async t => {
+  const consoleDir = await mkdtemp(join(tmpdir(), "pdpp-console-reuse-test-"))
+  t.after(() => rm(consoleDir, { recursive: true, force: true }))
+  const options = {
+    args: ["--reuse-ci-console-build=ci-build-id"],
+    consoleDir,
+    env: {},
+    wrapper: [join(consoleDir, "never-launch")],
+  }
+  await assert.rejects(main(options), /CI Console build is incomplete/)
+  const output = join(consoleDir, ".next")
+  const standalone = join(output, "standalone/apps/console")
+  await mkdir(standalone, { recursive: true })
+  await writeFile(join(output, "BUILD_ID"), "different-build")
+  await writeFile(join(output, "prerender-manifest.json"), "{}")
+  await writeFile(join(standalone, "server.js"), "")
+  await assert.rejects(main(options), /CI Console build ID does not match/)
+  await writeFile(join(output, "BUILD_ID"), "ci-build-id\n")
+  await assert.rejects(main(options), /never-launch.*missing/)
+  await assert.rejects(main({
+    ...options,
+    args: [...options.args, "--console-dev"],
+  }), /cannot be used with --console-dev/)
+})

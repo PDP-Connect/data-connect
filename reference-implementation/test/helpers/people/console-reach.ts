@@ -194,6 +194,15 @@ function fileOf(key: string, files: Map<string, string>): string {
 	throw new Error(`no file for ${key}`);
 }
 
+/** The file an inventory key lives in, and the function it names (`null` for a page or a route handler). */
+export function consoleEntry(key: string): { file: string; names: string[] | null } {
+	const file = fileOf(key, appFiles());
+	const name = key.startsWith("console action ") ? key.split("#")[1] : undefined;
+	return { file, names: name ? [name] : null };
+}
+
+export const CONSOLE_ALIAS_ROOT = join(CONSOLE, "src");
+
 /** Reach of every console page, route handler and server action in the inventory. */
 export function consoleReach(): Map<string, Reach> {
 	const files = appFiles();
@@ -238,11 +247,25 @@ export interface SeamObservation {
 }
 
 /**
+<<<<<<< HEAD
  * One response, read for what it shows. The body is searched for the person's marker whatever the
  * status: a 200 that carries it is a read, and any other answer that carries it (a refusal-shaped
  * reply, an error page) is `marker_in_error`: the marker got out, so it is never a refusal and never
  * an outage. Without the marker, a 200, 401, 403 or 404 kept the reader out; any other status, or no
  * answer, is an outage and says nothing about who may read what.
+=======
+ * Whether the console hands B a bearer that reads A's records. That alone is
+ * the leak: whether B's bearer is the same string as A's does not matter, a
+ * separate bearer that reads both people's records gives B the same reach.
+ */
+export function seamLeaks(seam: Pick<SeamObservation, "bearerReadsA">): boolean {
+	return seam.bearerReadsA;
+}
+
+/**
+ * A's console request mints the owner bearer first; then B's console request
+ * asks for one. Whatever B is handed is then used against both people's records.
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
  */
 export function classifySeamRead(status: number | "error", body: string, marker: string): SeamRead {
 	if (status === "error") return "unavailable";
@@ -350,10 +373,26 @@ export async function readAsSeam(url: string, bearer: string, marker: string): P
  */
 export async function driveConsoleSeam(world: PeopleWorld): Promise<SeamObservation> {
 	const harness = await startConsoleHarness(world);
+<<<<<<< HEAD
 	const bearerA = await harness.asRequest("A", () => harness.ownerToken.getOwnerToken());
 	const bearerB = await harness.asRequest("B", () => harness.ownerToken.getOwnerToken());
 	const reads = (bearer: string, connectionId: string, marker: string): Promise<SeamRead> =>
 		readAsSeam(`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`, bearer, marker);
+=======
+	const bearerA = await harness.asRequest("A", () =>
+		harness.ownerToken.getOwnerToken(),
+	);
+	const bearerB = await harness.asRequest("B", () =>
+		harness.ownerToken.getOwnerToken(),
+	);
+	const reads = async (connectionId: string, needle: string) => {
+		const response = await fetch(
+			`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`,
+			{ headers: { Authorization: `Bearer ${bearerB}` } },
+		);
+		return response.status === 200 && (await response.text()).includes(needle);
+	};
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 	return {
 		aReadsA: await reads(bearerA, world.people.A.connectionId, "private to a"),
 		bHoldsAsBearer: bearerA === bearerB,

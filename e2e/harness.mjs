@@ -4,7 +4,7 @@ import { spawn } from "node:child_process"
 import { createRequire } from "node:module"
 import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, Socket } from "node:net"
 import { createInterface } from "node:readline"
 import { homedir, tmpdir } from "node:os"
@@ -309,7 +309,7 @@ const reachabilityModes = new Map([
   ["--reachability", "unknown"],
 ])
 
-async function startStack({ root, launch, signal, ownCleanup }, args) {
+async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuildId) {
   const reachabilityMode = reachabilityModes.get(args.find(arg => reachabilityModes.has(arg)))
   args = args.filter(arg => !reachabilityModes.has(arg))
   // `--console-dev` serves `next dev` so the dev-only `?demo=` routes render;
@@ -376,7 +376,9 @@ async function startStack({ root, launch, signal, ownCleanup }, args) {
   if (reachabilityMode) {
     await requireDiskFloor(process.env, repo, 110_000_000_000)
   }
-  if (!consoleDev) {
+  if (reuseBuildId) {
+    console.log(`Reusing verified CI Console build ${reuseBuildId}`)
+  } else if (!consoleDev) {
     const buildStarted = performance.now()
     const build = launch([next, "build", "--webpack"], consoleOptions)
     if ((await build.completion) !== 0)
@@ -399,6 +401,8 @@ async function startStack({ root, launch, signal, ownCleanup }, args) {
       output: true,
       extraEnv: {
         E2E_BASE_URL: origin,
+        E2E_AS_URL: shared.PDPP_AS_URL,
+        E2E_RS_URL: shared.PDPP_RS_URL,
         E2E_DATA_DIR: data,
         E2E_OWNER_PASSWORD: password,
         E2E_HARNESS_ROOT: root,
@@ -499,6 +503,21 @@ export async function main({
   refuseExternalTargets(env)
   refuseConsoleEnvFiles(consoleDir)
   args = [...args]
+  const reusePrefix = "--reuse-ci-console-build="
+  const reuseOptions = args.filter(arg => arg.startsWith(reusePrefix))
+  const reuseBuildId = reuseOptions[0]?.slice(reusePrefix.length)
+  if (reuseOptions.length) {
+    if (reuseOptions.length !== 1 || !/^[a-z0-9_-]{1,128}$/i.test(reuseBuildId ?? ""))
+      throw new Error("Specify one CI Console build ID")
+    if (args.includes("--console-dev"))
+      throw new Error("A CI Console build cannot be used with --console-dev")
+    const output = join(consoleDir, ".next")
+    const buildId = join(output, "BUILD_ID")
+    for (const path of [buildId, join(output, "prerender-manifest.json"), join(output, "standalone/apps/console/server.js")])
+      if (!existsSync(path)) throw new Error(`CI Console build is incomplete: ${path}`)
+    if ((await readFile(buildId, "utf8")).trim() !== reuseBuildId)
+      throw new Error("CI Console build ID does not match the artifact receipt")
+  }
   const reexeced = args[0] === "--isolated"
   if (reexeced) args.shift()
   // In-place mode trusts the caller. test-sandbox exports TEST_SANDBOX_ACTIVE=1
@@ -516,8 +535,8 @@ export async function main({
     try {
       // `--harness-minutes=N` lifts the 10-minute ceiling for long photo runs.
       const minutes = Number(args.find(arg => arg.startsWith("--harness-minutes="))?.split("=")[1])
-      args = args.filter(arg => !arg.startsWith("--harness-minutes="))
-      return await runOwnedHarness(state => startStack(state, args), Number.isFinite(minutes) && minutes > 0 ? { timeoutMs: minutes * 60_000 } : {})
+      args = args.filter(arg => !arg.startsWith("--harness-minutes=") && !arg.startsWith(reusePrefix))
+      return await runOwnedHarness(state => startStack(state, args, reuseBuildId), Number.isFinite(minutes) && minutes > 0 ? { timeoutMs: minutes * 60_000 } : {})
     } finally {
       stopReceiving()
     }

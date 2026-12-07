@@ -33,7 +33,7 @@ const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /path\.startsWith\(pre
 const SERVICE_WORKER_UNIQUE_TEST_TAG_PATTERN = /pdpp-test-notification-\$\{suffix\}/;
 const SERVICE_WORKER_TEST_RENOTIFY_PATTERN = /renotify:\s*isTestNotification/;
 const SERVICE_WORKER_MATCH_CLIENTS_PATTERN = /clients\.matchAll/;
-const SERVICE_WORKER_OPEN_WINDOW_PATTERN = /clients\.openWindow\(url\)/;
+const SERVICE_WORKER_OPEN_WINDOW_PATTERN = /clients\.openWindow\(url\.href\)/;
 const SENSITIVE_WORD_PATTERN = /password|cookie|token|otp|answer/i;
 const SERVICE_WORKER_REGISTER_PATTERN = /navigator\.serviceWorker\.register\("\/pdpp-dashboard-sw\.js"\)/;
 const SERVICE_WORKER_LOOKUP_PATTERN = /navigator\.serviceWorker\.getRegistration\("\/"\)/;
@@ -205,6 +205,9 @@ test("dashboard test notification button posts to /_ref/web-push/test and gates 
   assert.match(src, DIAGNOSTICS_SEND_TEST_BUTTON_PATTERN);
   assert.match(src, DIAGNOSTICS_SEND_DISABLED_PATTERN);
   assert.match(src, DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN);
+  assert.match(src, /failed\?: boolean/);
+  assert.match(src, /else if \(body\.failed\)\s*\{\s*setTestStatus\("Push provider did not accept the test notification/);
+  assert.ok(src.indexOf("else if (body.failed)") < src.indexOf("else if ((body.attempted ?? 0) === 0)"));
 });
 
 // After a successful send-test, the status line would otherwise read

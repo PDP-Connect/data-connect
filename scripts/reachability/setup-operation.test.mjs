@@ -144,9 +144,10 @@ test("browser return observes pending, and denial or expiry survives a new owner
       const handoffPath = `${f.path}/handoff`
       const command = f.command(pending)
       const { handoff } = await f.registry.readWorld()
+      // Signed out, the server checks the CSRF pair first and refuses 403, as for every install route.
       assert.equal(
         (await f.api.request(handoffPath, command, { anonymous: true })).status,
-        401
+        403
       )
       assert.equal(
         (await f.api.request(handoffPath, command, { noCsrf: true })).status,

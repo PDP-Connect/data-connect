@@ -35,6 +35,7 @@ import {
   type BrowserSurfaceReadinessProbeResult,
   createMidWaitSurfaceLossDetector,
 } from "../browser-surface-readiness.ts";
+import type { HostStopBrowserSurfaceRequest } from "../host-browser-surface-allocator.ts";
 import type { ConnectorManifest, RunNowOptions, RunNowResult } from "../run-contracts.ts";
 import { readBrowserSurfaceProfileKey } from "./profile-key.ts";
 import { createReplacementLifecycleHooks } from "./replacement-lifecycle-hooks.ts";
@@ -713,12 +714,32 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   // ─── Allocator operations ─────────────────────────────────────────────────
 
-  async function stopFailedAllocatorSurface(surfaceId: string, failure: string): Promise<void> {
+  /**
+   * Who a stop is for: the host lease the caller read from `surface`, and the
+   * run that gave up on it, when it has one. An allocator that keys its state
+   * by lease and run (the host allocator) then stops only that lease and
+   * releases only that run, and leaves alone whatever the surface was handed
+   * to while the caller awaited. Other allocators ignore both.
+   */
+  function stopOwner(surface: BrowserSurface | undefined, runId?: string): Pick<HostStopBrowserSurfaceRequest, "expectedHostSurfaceId" | "runId"> {
+    const hostSurfaceId = surface?.allocator_metadata?.host_surface_id;
+    return {
+      ...(hostSurfaceId === undefined ? {} : { expectedHostSurfaceId: hostSurfaceId }),
+      ...(runId === undefined ? {} : { runId }),
+    };
+  }
+
+  async function stopFailedAllocatorSurface(
+    surfaceId: string,
+    failure: string,
+    owner: Pick<HostStopBrowserSurfaceRequest, "expectedHostSurfaceId" | "runId"> = {}
+  ): Promise<void> {
     if (!replacementAwareAllocator) {
       return;
     }
+    const stopRequest: HostStopBrowserSurfaceRequest = { reason: "surface_failed", surfaceId, ...owner };
     await runBestEffort(
-      () => replacementAwareAllocator.stopSurface({ reason: "surface_failed", surfaceId }),
+      () => replacementAwareAllocator.stopSurface(stopRequest),
       (message) =>
         log.warn?.(`[controller] allocator stopSurface(${surfaceId}) after ${failure} failed: ${message}`)
     );
@@ -743,7 +764,11 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (invalidated.surface) {
       await persistInvalidatedBrowserSurface(invalidated.surface);
     }
-    await stopFailedAllocatorSurface(surfaceId, `probe ${probeCode}`);
+    await stopFailedAllocatorSurface(
+      surfaceId,
+      `probe ${probeCode}`,
+      stopOwner(invalidated.surface, lease.run_id)
+    );
   }
 
   async function invalidateIdleSurfaceAfterProbeFailure(surface: BrowserSurface, probeCode: string): Promise<void> {
@@ -756,7 +781,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (invalidated.surface) {
       await persistInvalidatedBrowserSurface(invalidated.surface);
     }
-    await stopFailedAllocatorSurface(surface.surface_id, `probe ${probeCode}`);
+    await stopFailedAllocatorSurface(surface.surface_id, `probe ${probeCode}`, stopOwner(surface));
   }
 
   /**
@@ -925,10 +950,12 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
   /** One allocator stopSurface attempt. Returns the caught error message, or undefined on success. */
   async function attemptStopSurface(surface: BrowserSurface): Promise<string | undefined> {
     try {
-      await replacementAwareAllocator?.stopSurface({
+      const stopRequest: HostStopBrowserSurfaceRequest = {
         reason: "capacity_pressure",
         surfaceId: surface.surface_id,
-      });
+        ...stopOwner(surface),
+      };
+      await replacementAwareAllocator?.stopSurface(stopRequest);
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }
@@ -1374,7 +1401,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       if (readyResult.lease.surface_id) {
         await stopFailedAllocatorSurface(
           readyResult.lease.surface_id,
-          `start ${readyResult.lease.wait_reason ?? "failure"}`
+          `start ${readyResult.lease.wait_reason ?? "failure"}`,
+          stopOwner(undefined, runId)
         );
       }
       if (browserSurfaceFailure) {

@@ -32,6 +32,7 @@ interface WebPushUpsertMetadata {
   readonly device_label: string | null;
   readonly platform: string | null;
   readonly user_agent: string | null;
+  readonly web_origin: string | null;
 }
 
 interface WebPushStore {
@@ -42,12 +43,14 @@ interface WebPushStore {
   upsert: (
     ownerSubjectId: string,
     subscription: unknown,
-    meta: WebPushUpsertMetadata
+    meta: WebPushUpsertMetadata,
+    ownerSessionHash?: string | null
   ) => Promise<WebPushSubscriptionRecord> | WebPushSubscriptionRecord;
 }
 
 interface FanoutTestResult {
   readonly attempted: number;
+  readonly failureReasons?: readonly string[];
   readonly sent: number;
   readonly unavailable?: boolean | null;
 }
@@ -77,9 +80,12 @@ interface AppLike {
 }
 
 export interface MountRefWebPushContext {
+  configuredWebBaseUrl?: () => string | null;
   fanoutTestWebPush: FanoutTestWebPush;
+  getOwnerSessionIdHash?: (req: unknown) => Promise<string | null>;
   getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
+  ownerAuthEnabled?: boolean;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
   webPushConfig: WebPushConfig;
@@ -95,8 +101,13 @@ export function mountRefWebPushConfig(app: AppLike, ctx: MountRefWebPushContext)
   // when web push is configured; otherwise reports the cause code and its
   // operator message.
   app.get("/_ref/web-push/config", ctx.requireOwnerSession, (_req: RouteRequest, res: RouteResponse) => {
+    const configured = URL.parse(ctx.configuredWebBaseUrl?.() ?? "");
+    const origin = configured?.protocol === "https:" && !configured.username && !configured.password
+      ? configured.origin
+      : null;
     res.json({
       enabled: ctx.webPushConfig.enabled,
+      ...(origin ? { current_web_origin: origin } : {}),
       object: "web_push_config",
       public_key: ctx.webPushConfig.enabled ? ctx.webPushConfig.publicKey : null,
       unavailable_cause: ctx.webPushConfig.enabled ? null : ctx.webPushConfig.unavailableCause,
@@ -129,6 +140,11 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
         return;
       }
       const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSessionIdHash = await ctx.getOwnerSessionIdHash?.(req) ?? null;
+      if (ctx.ownerAuthEnabled && !ownerSessionIdHash) {
+        ctx.pdppError(res, 401, "owner_session_required", "Sign in to register this browser.");
+        return;
+      }
       const body = bodyOf(req);
       // Matches the original `req.body?.subscription || req.body` shape:
       // accept either a top-level subscription envelope or the bare
@@ -140,7 +156,9 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
         device_label: deviceLabel,
         platform,
         user_agent: req.get("user-agent") || null,
-      });
+        // The page origin is metadata, not subscription or session authority.
+        web_origin: req.get("origin") || null,
+      }, ownerSessionIdHash);
       res.status(201).json({ object: "web_push_subscription", subscription: record });
     } catch (err) {
       const e = err as { status?: number; code?: string; message?: string } | null;
@@ -189,6 +207,7 @@ export function mountRefWebPushTest(app: AppLike, ctx: MountRefWebPushContext): 
       });
       res.json({
         attempted: result.attempted,
+        failed: Boolean(result.failureReasons?.length),
         object: "web_push_test_notification",
         sent: result.sent,
         unavailable: Boolean(result.unavailable),

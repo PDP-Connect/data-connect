@@ -31,6 +31,7 @@ import {
   BY_OWNER_COLUMN,
   INSTALL_WIDE,
   NEEDS_OWNER_PATH,
+  RETIRED,
 } from "../server/person-scope-tables.ts";
 import {
   BASELINE_PATH,
@@ -145,6 +146,7 @@ const CLASSES = {
   BY_OWNER_COLUMN,
   INSTALL_WIDE,
   NEEDS_OWNER_PATH,
+  RETIRED,
 };
 
 test("each table is in exactly one class", () => {

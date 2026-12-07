@@ -1145,11 +1145,8 @@ function ownerFacingConnectorLabel(label: string | null | undefined, fallbackKey
 }
 
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */
-export function createConsentSourceNameLookup(
-  caps: ConsentPickerCapabilities,
-  ownerSubjectId: string
-): ConsentSourceNameLookup {
-  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName }) => {
+export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): ConsentSourceNameLookup {
+  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName }, ownerSubjectId) => {
     if (consentSourceName && !connectionId) return consentSourceName;
     const declares = (candidate: { source_declaration?: unknown } | null | undefined): boolean => {
       const declared = (candidate?.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source;
@@ -1695,18 +1692,23 @@ export interface PendingGrant {
 
 export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; iconSvg?: string } | null;
 
-export type ConsentSourceNameLookup = (source: {
-  consentSourceName?: string;
-  matchSourceDeclaration?: boolean;
-  sourceKind?: string | null;
-  connectorId: string;
-  connectionId: string | null;
-}) => Promise<ConsentSourceName>;
+/** Names one source for the person reading the page; connection names are read for that person only. */
+export type ConsentSourceNameLookup = (
+  source: {
+    consentSourceName?: string;
+    matchSourceDeclaration?: boolean;
+    sourceKind?: string | null;
+    connectorId: string;
+    connectionId: string | null;
+  },
+  ownerSubjectId: string
+) => Promise<ConsentSourceName>;
 
 /** Resolves owner-facing names from the source and connection ids on a pending request. */
 export async function resolvePendingSourceNames(
   pending: PendingGrant,
-  resolve: ConsentSourceNameLookup
+  resolve: ConsentSourceNameLookup,
+  ownerSubjectId: string
 ): Promise<ConsentSourceName[]> {
   const resolveSource = async (
     source: { id?: string | null; kind?: string | null } | null | undefined,
@@ -1724,7 +1726,7 @@ export async function resolvePendingSourceNames(
     ))];
     try {
       const fallbackName = display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
-      const resolved = await resolve({ consentSourceName: fallbackName, connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
+      const resolved = await resolve({ consentSourceName: fallbackName, connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) }, ownerSubjectId);
       return typeof resolved === "object" && resolved !== null
         ? { ...resolved, name: resolved.name || fallbackName }
         : resolved || fallbackName;
@@ -3667,7 +3669,7 @@ export async function renderHostedMcpSourceSelection(
   ).join("")}.</noscript>`;
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note><a href="#hosted-mcp-sources" data-hosted-mcp-jump>${approvalPickerNeedsSource}</a>${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3788,6 +3790,11 @@ export async function renderHostedMcpSourceSelection(
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
+}
+[data-hosted-mcp-picker-selection-note] a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
@@ -4058,6 +4065,28 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   let currentSelection = { count: 0, hasSelection: false };
 
+  // With nothing ticked the note is the way to the list: the list can sit below the fold. The click
+  // is cancelled only once there is a list to go to; without one the link keeps its ordinary jump.
+  // Focus goes to the first source the person can tick, or to the list heading when there is none.
+  const jumpToSources = (event) => {
+    const list = document.getElementById("hosted-mcp-sources");
+    if (!list) return;
+    event.preventDefault();
+    list.scrollIntoView?.({ block: "start" });
+    // Not a choice inside a disabled fieldset (:disabled), nor one that is hidden or collapsed.
+    const choice = sourceBoxes().find((box) => box.matches(":not(:disabled)") && (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")));
+    (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
+  };
+  const showNeedsSource = () => {
+    if (!summary) return;
+    const link = document.createElement("a");
+    link.href = "#hosted-mcp-sources";
+    link.setAttribute("data-hosted-mcp-jump", "");
+    link.textContent = needsSource;
+    link.addEventListener("click", jumpToSources);
+    summary.replaceChildren(link);
+  };
+
   const durationSentenceFor = (chosen) => {
     const length = chosen?.dataset.length || "";
     if (!length) return "";
@@ -4080,9 +4109,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      summary.textContent = currentSelection.hasSelection && sentence
-        ? currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase())
-        : needsSource;
+      if (currentSelection.hasSelection && sentence) {
+        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
+      } else {
+        showNeedsSource();
+      }
     }
   };
 
@@ -4360,8 +4391,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               ${validationBanner}
               ${duration}
               ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
-              <section class="hosted-ui-picker-sources" aria-label="Data sources">
-                <h2 class="pdpp-title">Choose data sources</h2>
+              <section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
+                <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
                 <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}
               </section>

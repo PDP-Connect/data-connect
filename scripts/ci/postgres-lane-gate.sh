@@ -7,15 +7,21 @@
 # its diff from the first parent. With POSTGRES_LANE_GATE_PATHS=stdin it reads
 # the changed paths from standard input instead (for the test).
 # Schedule, manual and push runs always run the lane. A pull request runs it when
+<<<<<<< HEAD
 # its base is integration, a design/set1-on-integration-* branch, feat/people or a
 # feat/people-* branch, or when it changes one of the lane's or People's inputs
 # below, whatever its base. Console source counts as a People input (see people_inputs): the
 # access replay reads the Console's page, route and action tree and its import graph, and neither
 # it nor the regular reference lane runs for a change that touches only apps/console.
+=======
+# its base is integration, feat/people, a feat/people-* or people/* branch or a
+# design/set1-on-integration-* branch, or when it changes one of the lane's
+# inputs below, whatever its base.
+>>>>>>> 8663d4fe163beae88caba4566aa4ca3a5ef704c0
 set -euo pipefail
 event="$1"
 base="$2"
-if [[ "$event" != pull_request || "$base" == integration || "$base" == design/set1-on-integration-* ]]; then
+if [[ "$event" != pull_request || "$base" == integration || "$base" == feat/people || "$base" == feat/people-* || "$base" == people/* || "$base" == design/set1-on-integration-* ]]; then
   echo run=true
   exit 0
 fi

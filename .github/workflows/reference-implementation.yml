@@ -266,6 +266,32 @@ jobs:
           TEST_SANDBOX_DISABLE: "1"
         run: node scripts/ci-test-resource-sampler.mjs -- npm --prefix reference-implementation run test
 
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts). It runs here, once, on SQLite. The hosted
+      # runner's AppArmor policy blocks the unprivileged namespace the vendored sandbox needs, so sudo creates
+      # an empty network namespace and raises loopback in it; setpriv then returns to the runner user with no
+      # capabilities before node starts. sudo is the only reason this step needs it, and the test code never
+      # runs as root. If the namespace has any other interface, this step and the fixture's own guard fail.
+      - name: Test the files that need a private network
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          PDPP_TEST_PROFILE: "memory-default"
+          PDPP_TEST_TIMING: "1"
+          TEST_SANDBOX_DISABLE: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            # `unshare --net` does not remount sysfs, so /sys/class/net would still describe the host
+            # network. Ask the kernel through netlink, as `ip` does, from inside this namespace.
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:private-network
+          '
+
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -368,6 +394,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+
+      # --freshness loads the installer core that verifies the published catalog.
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
 
       - name: Check vendored connector-manifests tarball matches its pin
         run: node scripts/check-polyfill-connectors-tarball-freshness.mjs

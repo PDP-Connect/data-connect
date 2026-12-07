@@ -80,6 +80,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
     providerName: "PDPP",
     requireCsrf: (() => undefined) as never,
     requireOwnerSession: (() => undefined) as never,
+    resolveOwnerSubjectId: async () => "owner_local",
     resolveIssuer: () => "http://as.example",
     resolvePublicUrl: () => "http://as.example",
     selectionParsers: {
@@ -106,7 +107,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
           streamName: "declared_stream",
         }),
       },
-      ownerAuth: { subjectId: "owner_test" },
+      consentSubjectId: "owner_test",
     },
     {}
   );
@@ -216,6 +217,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
     providerName: "PDPP",
     requireCsrf: (() => undefined) as never,
     requireOwnerSession: (() => undefined) as never,
+    resolveOwnerSubjectId: async () => "owner_local",
     resolveIssuer: () => "http://as.example",
     resolvePublicUrl: () => "http://as.example",
     revokeGrantPackage: async (id) => {
@@ -247,7 +249,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
           streamName: "declared_stream",
         }),
       },
-      ownerAuth: { subjectId: "owner_test" },
+      consentSubjectId: "owner_test",
     },
     {}
   );

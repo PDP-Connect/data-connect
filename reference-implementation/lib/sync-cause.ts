@@ -17,6 +17,8 @@ export function tryAgainOnItsOwn(coming = ""): string {
 
 /** What the words of a stopped sync depend on. */
 export interface StopFacts {
+  /** The source is a file export (source kind "manual"): its words never promise a retry or a sync again. */
+  fileExport?: boolean;
   /** Records the server saved before the sync stopped, when known. */
   copied: number | null;
   /** A scheduled check will run again by itself. A sync the person started does not. */
@@ -31,6 +33,12 @@ export interface StopFacts {
 export interface WordedStop {
   /** The first sentence. */
   head: (name: string, retryByItself: boolean) => string;
+  /** The whole sentence for a file export, which cannot sync again on its own; it already says what was kept. */
+  exportHead?: string;
+  /** Supporting copy that does not quote the connector. */
+  detail?: (name: string) => string;
+  /** The connector-reported terminal reason is excluded by the scheduler classifier. */
+  connectorTerminal?: true;
   /** The one-line form for a list of syncs. */
   list: (retryByItself: boolean) => string;
   /** The short outcome label of a row that spells out the sentence below it. The row's own outcome word when absent. */
@@ -53,8 +61,9 @@ export function keptSentence(copied: number | null): string | null {
 }
 
 /** The sentence for a stopped sync: head, then KEPT, then RETRY. */
-export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself }: StopFacts): string {
-  return [stop.head(name, retryByItself), stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
+export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself, fileExport }: StopFacts): string {
+  if (fileExport && stop.exportHead) return stop.exportHead;
+  return [stop.head(name, retryByItself), stop.detail?.(name) ?? null, stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
 }
 
 /** The button after a stop, when it is offered: "Sync again to copy the rest." once something was kept. */
@@ -72,13 +81,23 @@ export const STOPPED_SYNC = "This sync was stopped.";
 
 const STOPS = {
   busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true },
-  closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
+  closed: { head: () => "DataConnect closed while this sync was running.", exportHead: "DataConnect closed while this export was being copied. What it copied is kept.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
   saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
   /** The same fault with nothing promised: the scheduler does not retry it by itself. */
   faultNoRetry: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: false, button: true, failure: true },
   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
   /** The connector's own status carries the cause, which only the technical details show. */
   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
+  connectorReported: {
+    head: () => "The last sync couldn’t finish. Your records are kept.",
+    detail: (name) => `DataConnect ran into a problem while copying from ${name || "the source"}. What it recorded is under Technical details.`,
+    connectorTerminal: true,
+    list: () => "Stopped: couldn’t finish copying.",
+    kept: false,
+    retry: false,
+    button: true,
+    failure: true,
+  },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
   stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
   /** Anyone else reading the history, or a stop no person asked for. */
@@ -163,6 +182,24 @@ export function unknownSyncStop(_name: string): string {
   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 }
 
+function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Readonly<Record<string, unknown>> : undefined;
+}
+
+/**
+ * Whether DataConnect will retry this run: the gated answer stored on the run's gap. A connector's own
+ * retryable claim never counts; the scheduler does not retry on it either.
+ */
+export function runFailureRetryability(gaps: unknown): boolean | null {
+  if (!Array.isArray(gaps)) {
+    return null;
+  }
+  const gap = gaps.map(recordOf).find((entry) => entry?.kind === "run_failed");
+  const retryable = recordOf(gap?.recovery_hint)?.retryable;
+  return typeof retryable === "boolean" ? retryable : null;
+}
+
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
 export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseViewer = {}): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
@@ -199,6 +236,11 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
+  // A connector error arrives as an object from the run summary, or as its bare message when the run carried no code.
+  const connectorMessage = typeof evidence.connector_error === "string" ? evidence.connector_error : recordOf(evidence.connector_error)?.message;
+  if (typedReason === "connector_reported_failed" && typeof connectorMessage === "string" && connectorMessage.trim()) {
+    return stopCause(STOPS.connectorReported, name);
+  }
   for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return stopCause(STOP_CODES[code]!, name);
   return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }

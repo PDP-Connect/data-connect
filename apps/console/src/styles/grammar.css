@@ -984,6 +984,17 @@ button.rr-g-chip:focus-visible {
 /* Record fields read as text, including multi-paragraph source content. */
 .rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 
+/* A record's children read in order: who wrote each, then the text. */
+.rr-g-reading__list { list-style: none; margin: 0; padding: 0; }
+.rr-g-reading__item { padding-block: var(--pad-block); border-bottom: var(--hairline) solid var(--border); scroll-margin-block: var(--anchor-offset); }
+.rr-g-reading__item:last-child { border-bottom: 0; }
+.rr-g-reading__item[data-focus] { padding-inline: var(--gap-stack); margin-inline: calc(var(--gap-stack) * -1); background: var(--accent); border-radius: var(--gap-inline); }
+.rr-g-reading__who, .rr-g-record-author { margin: 0 0 var(--gap-tight); font-size: var(--text-second); font-weight: var(--weight-label); line-height: var(--leading-second); color: var(--muted-foreground); }
+.rr-g-reading__notice { margin: 0; padding-block: var(--pad-block); font-size: var(--text-second); line-height: var(--leading-second); color: var(--muted-foreground); }
+.rr-g-reading__steps { padding-block: var(--gap-tight); }
+.rr-g-reading__step { margin-block: var(--gap-tight); padding-inline-start: var(--gap-stack); border-inline-start: var(--hairline) solid var(--border); color: var(--muted-foreground); }
+.rr-g-reading__step[data-focus] { background: var(--accent); }
+
 /* Read-only record fields keep the same vertical rhythm as ordinary rows. */
 .rr-g-group__body > .rr-g-field { padding-block: var(--pad-block); }
 
@@ -1002,6 +1013,21 @@ button.rr-g-chip:focus-visible {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
+  }
+  /* A currency figure or long date must not take the record title's entire
+     column. Scope this to record rows: action and switch trails keep their size. */
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  }
+  .rr-g-row[data-mark]:has(> .rr-g-row__text .rr-g-record-name) {
+    grid-template-columns: var(--row-mark) minmax(0, 1fr) minmax(0, 40%);
+  }
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) > .rr-g-row__trail .rr-g-row__time {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: end;
   }
 }
 
@@ -1114,4 +1140,14 @@ button.rr-g-chip:focus-visible {
   .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
   .rr-g-need-row > .rr-g-need-action,
   .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
+}
+
+/* A run of records that would all read the same date fallback: one row that opens to the records. */
+.rr-g-run > .rr-g-run__summary { cursor: pointer; list-style: none; }
+.rr-g-run > .rr-g-run__summary::-webkit-details-marker { display: none; }
+.rr-g-run + .rr-g-row,
+.rr-g-row + .rr-g-run,
+.rr-g-run + .rr-g-run,
+.rr-g-run > .rr-g-run__summary + .rr-g-row {
+  border-top: var(--hairline) solid var(--border);
 }
