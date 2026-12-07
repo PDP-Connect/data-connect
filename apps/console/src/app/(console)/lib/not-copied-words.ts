@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDateShort, type PersonZone } from "../history/day-cut.ts";
-import type { StreamManifestEntry } from "@pdpp/display";
+import { personDate, personDay, type PersonZone } from "../history/day-cut.ts";
+import { streamSingularLabel, type StreamManifestEntry } from "@pdpp/display";
 import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client.ts";
 import { joinHuman } from "./join-human.ts";
 import { sourceKindLine } from "./source-kind-line.ts";
@@ -31,9 +31,19 @@ function roughly(count: number): string {
   return `${rounded === count ? "" : "About "}${rounded.toLocaleString("en-US")}`;
 }
 
-/** The kind as a plural noun after a number ("attachments", "text of your emails"), and its singular. */
-function countNoun(name: string, count: number, words: Words): string {
-  const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), words.serviceName ? { displayName: words.serviceName } : undefined) ?? name).replace(/^the\s+/i, "");
+/**
+ * The kind as a noun after a number. One item: the stream's declared singular label, else the display helper's
+ * singular of its label, with "Your" dropped and the first word lowered (the service's own name keeps its case).
+ * Several: the plural label the same way.
+ */
+export function countNoun(name: string, count: number, words: Words): string {
+  const service = words.serviceName ? { displayName: words.serviceName } : undefined;
+  const entry = words.streams?.find(stream => stream.name === name);
+  if (count === 1 && entry?.display?.label) {
+    const singular = midSentenceKind(streamSingularLabel(entry) ?? null, service)?.replace(/^the\s+/i, "");
+    if (singular) return singular;
+  }
+  const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), service) ?? name).replace(/^the\s+/i, "");
   return count === 1 ? singularNoun(plural) ?? "item" : plural;
 }
 
@@ -96,7 +106,8 @@ export function gapDetailSentences(source: RefConnectorSummary, words: Words & {
   const untried: { at: string; text: string }[] = [];
   const tried: { count: number; noun: (count: number) => string }[] = [];
   const stale: string[] = [];
-  const date = (at: string) => personDateShort(at, words.zone, words.now.getTime());
+  // The source page's own date helper and year rule (see sourceDateLabel in sources/[connector]/source-dates.ts).
+  const date = (at: string) => personDate(at, words.zone, personDay(at, words.zone).slice(0, 4) !== personDay(words.now.getTime(), words.zone).slice(0, 4));
   for (const entry of entries) {
     const { permanent: lost } = missingItems(entry);
     if (lost > 0) {

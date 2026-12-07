@@ -7,7 +7,7 @@ import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-vie
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { readFileSync } from "node:fs";
-import { gapDetailSentences } from "./not-copied-words.ts";
+import { countNoun, gapDetailSentences } from "./not-copied-words.ts";
 import { CUT_OFF_BY_CLOSE, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -1336,7 +1336,7 @@ test("Gmail with 3 attachments lost and 2 items waiting says only when it last s
   assert.equal(answer.action, null);
   assert.deepEqual(detailWords(value), [
     "3 attachments could not be copied.",
-    "1 text of your email was not copied on 5 Sep.",
+    "1 text of your email was not copied on 5 Sept.",
     "1 message was not copied on 17 Nov.",
   ]);
 });
@@ -1351,7 +1351,7 @@ test("a tried item still failing after more than 30 days says since when, and is
   assert.deepEqual(detailWords(gmailCase(true)), [
     "3 attachments could not be copied.",
     "1 message is still being tried.",
-    "1 text of your email has not copied since 5 Sep. DataConnect still tries now and then.",
+    "1 text of your email has not copied since 5 Sept. DataConnect still tries now and then.",
   ]);
 });
 
@@ -1404,9 +1404,22 @@ test("no gap fact makes no Details sentence", () => {
   assert.deepEqual(detailWords(finishedSource("Gmail", [gapEntry("messages", "complete")], GMAIL_COUNTS)), []);
 });
 
-test("Details dates read as a fixed short month, with the year only when it is not this year", () => {
+test("Details dates use the source page\'s date helper, with the year only when it is not this year", () => {
   const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sep 2025."]);
+  assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sept 2025."]);
   const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sep."]);
+  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sept."]);
+});
+
+test("a count noun is the declared singular label, else the display helper's singular, without Your and lower-cased", () => {
+  const noun = (connector: string, name: string, count: number, service: string) => countNoun(name, count, { serviceName: service, streams: shippedStreams(connector) });
+  assert.equal(noun("gmail", "messages", 1, "Gmail"), "message");
+  assert.equal(noun("gmail", "attachments", 1, "Gmail"), "attachment");
+  assert.equal(noun("gmail", "attachments", 3, "Gmail"), "attachments");
+  assert.equal(noun("gmail", "message_bodies", 1, "Gmail"), "text of your email");
+  assert.equal(noun("usaa", "transactions", 1, "USAA"), "USAA transaction");
+  assert.equal(noun("usaa", "transactions", 2, "USAA"), "USAA transactions");
+  assert.equal(noun("chase", "transactions", 1, "Chase"), "Chase transaction");
+  const declared = [{ name: "message_bodies", display: { label: "Your email texts", singular_label: "Your email text" } }] as never;
+  assert.equal(countNoun("message_bodies", 1, { serviceName: "Gmail", streams: declared }), "email text");
 });
