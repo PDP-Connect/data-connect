@@ -525,3 +525,21 @@ test("a bound is valid for the order field's kind: a date for a date field, a pl
   assert.equal(validReadingBound(dated, undefined), false);
   assert.equal(validReadingBound(dated, "2026-12-04T12:00:00.000Z".repeat(20)), false);
 });
+
+test("only the selected body field's Markdown declaration reaches the message", () => {
+  const streams = chatgptStreams();
+  const messages = streams.find((stream) => stream.name === "messages");
+  const properties = messages?.schema?.properties;
+  assert.ok(properties?.content && properties.role);
+  Object.assign(properties.role, { contentMediaType: "text/markdown" });
+  const records = [{ id: "m", data: { content: "*literal*", role: "assistant" } }];
+  const literal = readingViewEdge(streams as never, "conversations");
+  assert.ok(literal);
+  assert.equal(readingEntries(records, literal)[0]?.kind, "message");
+  assert.ok(!("markdown" in readingEntries(records, literal)[0]!));
+  Object.assign(properties.content, { contentMediaType: "text/markdown" });
+  const declared = readingViewEdge(streams as never, "conversations");
+  assert.ok(declared);
+  assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMarkdown, true);
+  assert.equal("markdown" in readingEntries(records, declared)[0]!, true);
+});
