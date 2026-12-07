@@ -920,6 +920,25 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
   }
 });
 
+// A source whose records are only profile-style facts: the manifest still declares event-time
+// kinds, so the event-time filter matches nothing — but the source HAS records, so Newest
+// records shows them (newest first, in the order the read returned) instead of saying
+// "No records yet." Only a source with zero records is empty.
+test("newest records keeps a source's undated records when the timed kinds hold none", async () => {
+  const { selectNewestRecords } = await import("./newest-records.ts");
+  const declarations = [
+    { name: "messages", schema: { properties: { sent: { format: "date-time", x_pdpp_role: "event-time" } } } },
+    { name: "contacts", schema: { properties: { name: { format: "string" } } } },
+  ];
+  const records = [
+    { stream: "contacts", recordId: "newest" },
+    { stream: "contacts", recordId: "older" },
+  ];
+  assert.deepEqual(selectNewestRecords(records, declarations, 12), records);
+  // A truly empty source still settles to empty, so it is the one that says "No records yet.".
+  assert.deepEqual(selectNewestRecords([], declarations, 12), []);
+});
+
 test("Browse records is available only when the source has records", async () => {
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("status-22")), /Browse records/);
   assert.match(visibleOutsideDetails(await renderDemo("status-20")), /Browse records/);
