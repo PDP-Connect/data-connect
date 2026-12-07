@@ -27,5 +27,9 @@ export function selectNewestRecords<T extends { readonly stream: string }>(
   // tell events from facts by, so the list stays as it was rather than claiming there are no records.
   if (timedKinds.size === 0) return records.slice(0, limit);
   // A storage cursor, date column, or ingest timestamp is not an event declaration.
-  return records.filter((record) => timedKinds.has(record.stream)).slice(0, limit);
+  const timed = records.filter((record) => timedKinds.has(record.stream));
+  // Kinds can exist while this source's records are only undated facts (a profile, a contact
+  // list): the timed filter would empty a list that has records, so the list stays as it was
+  // rather than claiming there are no records. Only a source with zero records is empty.
+  return (timed.length > 0 ? timed : records).slice(0, limit);
 }
