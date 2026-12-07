@@ -286,10 +286,25 @@ function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number
   return { bursts, day, label: dayLabel(day, nowMs, offset), singles, units: orderDayUnits(orderedUnits) };
 }
 
+/** Replace a parent row only when its one declared child is itself present in this view. */
+function withoutSingletonParents(feed: readonly ExplorerFeedEntry[]): readonly ExplorerFeedEntry[] {
+  const key = (e: ExplorerFeedEntry, stream: string, id: string) =>
+    JSON.stringify([e.connectorId, e.timelineInstanceId, stream, id]);
+  const collapsed = new Set<string>();
+  for (const entry of feed) {
+    const facts = entry.parentFacts;
+    if (entry.timelineInstanceId && facts?.childCount === 1 &&
+        (facts.stream !== entry.stream || facts.recordKey !== entry.recordId)) {
+      collapsed.add(key(entry, facts.stream, facts.recordKey));
+    }
+  }
+  return feed.filter(entry => !collapsed.has(key(entry, entry.stream, entry.recordId)));
+}
+
 /** Group entries into ordered day buckets (insertion order preserved → already-sorted feed). */
 function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
-  for (const entry of feed) {
+  for (const entry of withoutSingletonParents(feed)) {
     const day = entryDay(entry, offset);
     const bucket = dayMap.get(day) ?? [];
     bucket.push(entry);
@@ -327,7 +342,7 @@ export function groupFeedDaysNoBursts(
   offset: ViewerTimeZone = 0
 ): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
-  for (const entry of feed) {
+  for (const entry of withoutSingletonParents(feed)) {
     const day = entryDay(entry, offset);
     const bucket = dayMap.get(day) ?? [];
     bucket.push(entry);
@@ -373,7 +388,7 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
   const cutoff = todayKey(nowMs, offset);
   const futureEntries: ExplorerFeedEntry[] = [];
   const pastEntries: ExplorerFeedEntry[] = [];
-  for (const entry of feed) {
+  for (const entry of withoutSingletonParents(feed)) {
     const day = entryDay(entry, offset);
     if (day !== "" && day > cutoff) {
       futureEntries.push(entry);
