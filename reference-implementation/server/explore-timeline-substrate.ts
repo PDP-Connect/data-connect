@@ -176,10 +176,17 @@ const POSTGRES_OWNER_TIMELINE_KIND = ownerTimelineKindPredicate(
   "SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind WHERE kind->>'name' = records.stream"
 );
 
-const BROWSE_MANIFEST_LOOKUP = `SELECT registered.manifest
-  FROM connector_instances AS instance
-  JOIN connectors AS registered ON registered.connector_id = instance.connector_id
-  WHERE instance.connector_instance_id =`;
+function browseManifestLookup(person: PersonScope, instance: string, backend: "sqlite" | "postgres") {
+  const [connectionParam, ownerParam] = backend === "sqlite" ? ["?", "?"] : ["$1", "$2"];
+  return {
+    sql: `SELECT registered.manifest
+          FROM connector_instances AS instance
+          JOIN connectors AS registered ON registered.connector_id = instance.connector_id
+          WHERE instance.connector_instance_id = ${connectionParam}
+            AND instance.owner_subject_id = ${ownerParam}`,
+    params: [instance, person.personId],
+  };
+}
 
 function browseStreamFromManifest(raw: unknown, stream: string): unknown {
   const manifest = (typeof raw === "string" ? JSON.parse(raw) : raw) as { streams?: { name?: unknown }[] } | null;
@@ -194,7 +201,8 @@ function sqliteBrowseDeclarations(enabled: boolean, person: PersonScope): Timeli
   return (instance, stream) => {
     if (!enabled) return undefined;
     if (!cache.has(instance)) {
-      const row = getDb().prepare(`${BROWSE_MANIFEST_LOOKUP} ? AND instance.owner_subject_id = ?`).get(instance, person.personId) as { manifest?: unknown } | undefined;
+      const { sql, params } = browseManifestLookup(person, instance, "sqlite");
+      const row = getDb().prepare(sql).get(...params) as { manifest?: unknown } | undefined;
       cache.set(instance, row?.manifest);
     }
     return browseStreamFromManifest(cache.get(instance), stream);
@@ -207,7 +215,8 @@ function postgresBrowseDeclarations(enabled: boolean, person: PersonScope): Asyn
     if (!enabled) return undefined;
     let manifest = cache.get(instance);
     if (!manifest) {
-      manifest = postgresQuery(`${BROWSE_MANIFEST_LOOKUP} $1 AND instance.owner_subject_id = $2`, [instance, person.personId]).then(({ rows }) => rows[0]?.manifest);
+      const { sql, params } = browseManifestLookup(person, instance, "postgres");
+      manifest = postgresQuery(sql, params).then(({ rows }) => rows[0]?.manifest);
       cache.set(instance, manifest);
     }
     return browseStreamFromManifest(await manifest, stream);
