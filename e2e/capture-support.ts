@@ -30,7 +30,7 @@ export async function doctor(page: Page): Promise<void> {
   await assertHarnessOwnership()
   await assertOwnedServices()
   await loginAsOwner(page)
-  await page.goto(`${BASE_URL}/sources`, { waitUntil: "networkidle" })
+  await page.goto(`${BASE_URL}/data-sources`, { waitUntil: "networkidle" })
   await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible()
   const visible = await page.locator("main").innerText()
   expect(visible.trim(), "the Sources page must render owner content").not.toBe(
@@ -185,21 +185,22 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
   page: Page,
   routes: T[]
 ): Promise<T[]> {
-  await page.goto(`${BASE_URL}/sources`, { waitUntil: "domcontentloaded" })
+  await page.goto(`${BASE_URL}/data-sources`, { waitUntil: "domcontentloaded" })
   const sourceHref = await page
-    .locator('a[href^="/sources/cin_"]')
+    .locator('a[href^="/data-sources/cin_"]')
     .filter({ hasText: /spotify/i })
     .first()
     .getAttribute("href")
-  const connectionId = sourceHref?.match(/^\/sources\/([^/]+)/)?.[1]
+  const connectionId = sourceHref?.match(/^\/data-sources\/([^/]+)/)?.[1]
   let recordHref: string | undefined
   let runHref: string | undefined
   if (sourceHref) {
     await page.goto(`${BASE_URL}${sourceHref}/top_artists`, {
       waitUntil: "domcontentloaded",
     })
+    const legacySourceHref = sourceHref.replace(/^\/data-sources\//, "/sources/")
     const recordLinks = await page
-      .locator(`a[href^="${sourceHref}/top_artists/"]`)
+      .locator(`a[href^="${sourceHref}/top_artists/"], a[href^="${legacySourceHref}/top_artists/"]`)
       .evaluateAll(elements =>
         elements.map(element => element.getAttribute("href"))
       )
@@ -207,7 +208,7 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
       recordLinks.find(href => href && !href.endsWith("/health")) ?? undefined
     runHref =
       (await page
-        .locator('a[href^="/syncs/run_"]')
+        .locator('a[href^="/sync-history/run_"]')
         .first()
         .getAttribute("href")) ?? undefined
   }
@@ -231,7 +232,7 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
     if (runHref)
       path = path.replaceAll(
         "baseline-missing-run",
-        runHref.slice("/syncs/".length).split("/")[0]
+        runHref.slice("/sync-history/".length).split("/")[0]
       )
     if (traceHref)
       path = path.replace(

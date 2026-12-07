@@ -18,7 +18,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../server-checks/page.tsx`;
 
 const CONNECT_AGENT_CARD_RE = /ConnectAgentCard/;
 
@@ -33,7 +33,7 @@ test("deployment page does not repeat the connect-an-AI-app card", async () => {
 test("deployment page leaves the sibling links to For developers and goes back through it", async () => {
   // The pages for someone who runs a server are listed once, on /settings/developers.
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.doesNotMatch(src, /href="\/deployment\/tokens"/);
+  assert.doesNotMatch(src, /href="\/server-checks\/access-for-scripts-and-tools"/);
   assert.match(src, /developersTrail\(\{ label: "Server checks" \}\)/);
 });
 
@@ -46,12 +46,12 @@ test("server page leads with reachability and folds diagnostics under Details", 
   assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
   assert.doesNotMatch(src, /<details/);
   // GRAMMAR.md 1: the page kind draws the Technical details foot.
-  assert.match(src, /technical="\/deployment\/technical"/);
+  assert.match(src, /technical="\/server-checks\/technical"/);
 });
 
 test("the Details fold opens when the rebuild action returns, so its result is seen", async () => {
   // RAISE-RULES.md 6: a failed action shows its sentence; the rebuild notice and
   // error render inside Details, so the fold must open on ?notice= / ?error=.
-  const src = await readFile(`${HERE}technical/page.tsx`, "utf8");
+  const src = await readFile(`${HERE}../server-checks/technical/page.tsx`, "utf8");
   assert.match(src, /open=\{\s*Boolean\(params\.error\) \|\| params\.notice === "dataset_summary_rebuilt"\s*\}/);
 });

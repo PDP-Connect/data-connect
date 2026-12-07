@@ -14,7 +14,7 @@ Object.assign(globalThis, { React });
 
 mock.module("next/navigation", {
   namedExports: {
-    usePathname: () => "/sources",
+    usePathname: () => "/data-sources",
     useRouter: () => ({ refresh() {} }),
   },
 });

@@ -556,7 +556,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const restored = await authorize(await post("/owner/provider/login", {}), "maya");
 		const restoredLogin = await get(restored.callback, restored.browser);
 		assert.equal(restoredLogin.status, 303, "the restored person can sign in");
-		assert.equal(await setPersonAdmin(ownerSubject, memberPerson.personId, true), "changed");
+		assert.equal((await setPersonAdmin(ownerSubject, memberPerson.personId, true)).kind, "changed");
 		const pendingDraft = await saveOidcDraft(memberPerson.subjectId, {
 			issuer: fixture.issuer, clientId: fixture.clientId, clientSecret: "", label: "Maya's draft",
 		});

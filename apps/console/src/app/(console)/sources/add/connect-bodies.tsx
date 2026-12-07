@@ -43,6 +43,8 @@ interface ServiceFacts {
   readonly connectorKey: string;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly name: string;
+  /** The service's own name, for sentences; `name` is the connector's label, for the title. */
+  readonly serviceName?: string | undefined;
   readonly tier: string | null;
 }
 
@@ -271,13 +273,15 @@ export function FileConnectBody({
   title?: string | undefined;
 }) {
   const { name } = service;
+  // The label (`name`) is the title's; the sentences name the service once.
+  const words = service.serviceName ?? name;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
-        description={fileCopy.lead(name)}
+        description={fileCopy.lead(words)}
         icon={service.icon}
         name={name}
-        promise={savesDataLine(name, dataHome())}
+        promise={savesDataLine(words, dataHome())}
         title={title}
     >
       <div className="grid max-w-2xl gap-6 py-4">

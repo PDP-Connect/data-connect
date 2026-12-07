@@ -57,13 +57,13 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
           {ownerSessions.isAdmin ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
-          <Row href="/settings/sign-in" name="Password and sign-in" second={signInWords} />
+          <Row href="/settings/password-and-sign-in" name="Password and sign-in" second={signInWords} />
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
         <RowGroup label="Updates">
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-          {ownerSessions.isAdmin ? <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
+          {ownerSessions.isAdmin ? <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
         </RowGroup>
         {ownerSessions.isAdmin ? (
           <RowGroup label="Server">
@@ -71,7 +71,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           </RowGroup>
         ) : null}
         <RowGroup label="More">
-          <Row href="/settings/developers" name="For developers" second={developersSecond(ownerSessions.isAdmin)} />
+          <Row href="/settings/for-developers" name="For developers" second={developersSecond(ownerSessions.isAdmin)} />
           {ownerSessions.isAdmin ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof && ownerSessions.isAdmin ? (

@@ -9,12 +9,22 @@ import { type PublicError, publicError } from "./reachability-errors.ts";
 export const REQUEST_DEADLINE_MS = 15_000;
 const ROUTE = "/api/reachability";
 
+/**
+ * `options.signal` lets the caller stop waiting early (its screen moved on). Aborting ends only this
+ * request's wait: a request the host already received may still take effect, so a caller that sent a
+ * positive request reconciles it by its id instead of assuming it was cancelled.
+ */
 export async function requestReachability(
   path: string,
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  options: { signal?: AbortSignal } = {}
 ): Promise<{ ok: true; data: unknown } | ({ ok: false } & PublicError)> {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), REQUEST_DEADLINE_MS);
+  const { signal } = options;
+  const stop = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", stop, { once: true });
   try {
     const response = await fetch(`${ROUTE}${path}`, {
       signal: controller.signal,
@@ -39,5 +49,6 @@ export async function requestReachability(
     return { ok: false, ...publicError(controller.signal.aborted ? "reachability_unavailable" : "service_unreachable") };
   } finally {
     clearTimeout(deadline);
+    signal?.removeEventListener("abort", stop);
   }
 }

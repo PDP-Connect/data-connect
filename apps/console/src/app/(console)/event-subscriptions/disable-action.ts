@@ -22,7 +22,7 @@ import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { disableClientEventSubscription } from "../lib/ref-client.ts";
 
-const PAGE_PATH = "/event-subscriptions";
+const PAGE_PATH = "/webhooks";
 const MAX_REASON_BYTES = 256;
 
 function asString(value: FormDataEntryValue | null): string {
@@ -49,7 +49,7 @@ function validateReason(raw: string): { ok: true; value: string | null } | { ok:
 }
 
 function buildReturnHref(subscriptionId: string, returnTo: "list" | "detail", error?: string): string {
-  const base = returnTo === "detail" ? `/event-subscriptions/${encodeURIComponent(subscriptionId)}` : PAGE_PATH;
+  const base = returnTo === "detail" ? `/webhooks/${encodeURIComponent(subscriptionId)}` : PAGE_PATH;
   const params = new URLSearchParams(returnTo === "list" ? { peek: subscriptionId } : {});
   if (error) {
     params.set("disable_error", error);

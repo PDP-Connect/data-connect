@@ -165,14 +165,14 @@ test("a whole app removes its packages through the package revoke and loose acce
     ["package_id", "pkg-1"],
     ["grant_id", "grant-loose"],
     ["confirm_revoke", "yes"],
-    ["return_to", "/connect"],
+    ["return_to", "/connect-an-app"],
   ]);
   assert.deepEqual(calls.packages, ["pkg-1"]);
   assert.deepEqual(
     calls.fetches.map((call) => call.url),
     [`${AS_URL}/grants/grant-loose/revoke`]
   );
-  assert.equal(target, "/connect?access_removed=yes");
+  assert.equal(target, "/connect-an-app?access_removed=yes");
 });
 
 test("an unknown return address falls back to Apps", async () => {

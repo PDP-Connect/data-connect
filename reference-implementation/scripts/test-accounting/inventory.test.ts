@@ -4,8 +4,13 @@
 // Receipt summaries, named-skip accounting, and storage-profile tests.
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { discoverTestFiles, PRIVATE_NETWORK_TEST_FILES } from "../run-tests-discovery.ts";
 import { storageProfileEnvironment } from "../test-profile-env.ts";
+import { filesEmittingRow, GENERATED_ROW_FILES, namedSkipRowsOwedBy } from "./named-skip-files.ts";
 import {
   assertNamedSkipMappingsFullyConsumed,
   POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS,
@@ -438,4 +443,46 @@ test("keeps every device-silence PostgreSQL skip title in the exact receipt mapp
     names.filter((name) => POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS.includes(name)),
     names
   );
+});
+
+test("a run of some files owes only the named-skip rows those files emit, and a stale row of a selected file still fails", () => {
+  const sources = new Map([
+    ["test/a.test.ts", 'test("alpha", { skip: true });'],
+    ["test/b.test.ts", 'test("beta", { skip: true });'],
+  ]);
+  const configured = ["alpha", "beta", "orphan"];
+  // The run selected only a.test.ts: beta belongs to a file it did not run. The orphan row is emitted by no
+  // file, so every run owes it.
+  const owed = namedSkipRowsOwedBy(configured, new Set(["test/a.test.ts"]), sources);
+  assert.deepEqual(owed, ["alpha", "orphan"]);
+  assert.doesNotThrow(() => assertNamedSkipMappingsFullyConsumed(["alpha", "alpha"], configured, ["alpha"]));
+  // alpha is owed and was not consumed: the partial run fails, as a full run would.
+  assert.throws(() => assertNamedSkipMappingsFullyConsumed([], configured, owed), STALE_NAMED_SKIP_MAPPING_PATTERN);
+  // A row nothing emits fails every run, selected or not.
+  assert.throws(
+    () => assertNamedSkipMappingsFullyConsumed(["alpha"], configured, owed),
+    /orphan/
+  );
+  // The unconfigured-identity arm still reads the whole configured set, not just the owed rows.
+  assert.doesNotThrow(() => assertNamedSkipMappingsFullyConsumed(["alpha", "beta"], configured, ["alpha"]));
+  assert.throws(
+    () => assertNamedSkipMappingsFullyConsumed(["alpha", "gamma"], configured, ["alpha"]),
+    UNCONFIGURED_NAMED_SKIP_MAPPING_PATTERN
+  );
+});
+
+test("every configured named-skip row is emitted by a test file, so no run can leave one unowed", async () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const sources = new Map<string, string>();
+  for (const file of [...(await discoverTestFiles(root, join(root, "test"))), ...PRIVATE_NETWORK_TEST_FILES]) {
+    sources.set(file, await readFile(join(root, file), "utf8"));
+  }
+  for (const profile of ["memory-default", "postgres"]) {
+    for (const row of riConfiguredNamedSkipMappingIdentities(profile)) {
+      assert.notDeepEqual(filesEmittingRow(row, sources), [], `no test file emits the ${profile} row: ${row}`);
+    }
+  }
+  for (const [titleStart, file] of GENERATED_ROW_FILES) {
+    assert.ok(sources.get(file)?.includes(titleStart), `${file} no longer builds titles starting "${titleStart}"`);
+  }
 });

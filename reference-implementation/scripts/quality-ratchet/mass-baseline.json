@@ -68,7 +68,6 @@
     "server/connector-summary-reconcile-observability.ts": 13,
     "server/contract-validation.ts": 4,
     "server/core-source-authorization.ts": 32,
-    "server/dataset-summary-read-model.ts": 56,
     "server/db.ts": 112,
     "server/dcr-configuration.ts": 16,
     "server/deployment-diagnostics.ts": 70,

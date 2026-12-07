@@ -28,6 +28,15 @@ import { assertRemoteControlSupported as assertPlacementSupported } from "../con
 // positionally, so the structural shape is intentionally permissive.
 export type MiddlewareHandler = (...args: unknown[]) => unknown;
 
+// A guard left out of a route's context would mount the route with no check in front of it, and the
+// transport accepts that without complaint. Mounting stops instead, so an open route cannot be an omission.
+export function assertRouteGuards(family: string, ctx: object, names: readonly string[]): void {
+  const missing = names.filter((name) => typeof (ctx as Record<string, unknown>)[name] !== "function");
+  if (missing.length > 0) {
+    throw new Error(`${family} routes need ${missing.join(", ")} before they can be mounted; a route with no guard is open to anyone.`);
+  }
+}
+
 // Args accepted by `app.get/post/...` in registration order: an optional
 // config object (e.g. `{ contract: 'opId' }`), zero or more middlewares, and
 // the final handler. `H` is the adapter's own route-handler type, which is

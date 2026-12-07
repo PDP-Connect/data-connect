@@ -74,7 +74,12 @@ export interface RouteSegments {
 const LEGACY_SEGMENTS: RouteSegments = { grants: "grants", records: "records", runs: "runs", traces: "traces" };
 
 /** Clean owner-route segment names for the live console. */
-export const CONSOLE_SEGMENTS: RouteSegments = { grants: "apps", records: "sources", runs: "syncs", traces: "activity" };
+export const CONSOLE_SEGMENTS: RouteSegments = {
+  grants: "apps",
+  records: "data-sources",
+  runs: "sync-history",
+  traces: "activity",
+};
 
 /** The live console owner routes are clean top-level nouns off root. */
 export const CONSOLE_BASE_PATH = "";
@@ -130,7 +135,17 @@ function makeRoutes(basePath: string, opts: { overview?: string; segments?: Rout
  * Live console owner routes: clean top-level nouns off root, with
  * Apps/Sources/Syncs/Activity segments. The overview is `/`.
  */
-export const dashboardRoutes: Routes = makeRoutes(CONSOLE_BASE_PATH, { segments: CONSOLE_SEGMENTS });
+const liveRoutes = makeRoutes(CONSOLE_BASE_PATH, { segments: CONSOLE_SEGMENTS });
+export const dashboardRoutes: Routes = {
+  ...liveRoutes,
+  section: {
+    ...liveRoutes.section,
+    connect: "/connect-an-app",
+    deployment: "/server-checks",
+    deploymentTokens: "/server-checks/access-for-scripts-and-tools",
+    eventSubscriptions: "/webhooks",
+  },
+};
 
 /**
  * Sandbox routes resolve to `/sandbox/*` and keep the legacy

@@ -632,7 +632,7 @@ function SyncGroupSchedule({
 
 function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIconMap; group: SyncGroup }) {
   const healthy = group.health === "ok";
-  const activeRunHref = group.activeRunId ? `/syncs/${encodeURIComponent(group.activeRunId)}` : null;
+  const activeRunHref = group.activeRunId ? `/sync-history/${encodeURIComponent(group.activeRunId)}` : null;
   // Reserve an accurate placeholder height for content-visibility so off-screen
   // groups do not shift the page when scrolled into view. ~52px per stream row
   // plus the group header/last-run block.
@@ -705,7 +705,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data. Details for someone helping you with a problem." : "Details for someone helping you with a problem."} title={title} trail={navTrail("/syncs", { label: "Technical details" })}>
+    <TechnicalPage intro={seeded ? "Sample data. Details for someone helping you with a problem." : "Details for someone helping you with a problem."} title={title} trail={navTrail("/sync-history", { label: "Technical details" })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}

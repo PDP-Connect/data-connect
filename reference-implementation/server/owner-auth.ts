@@ -85,7 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
@@ -1790,7 +1790,7 @@ export function createOwnerAuthPlaceholder({
       res.setHeader("Content-Type", "application/json").status(200).json({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
-        is_admin: person?.isAdmin === true,
+        is_admin: isLiveAdmin(person),
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
         // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
         credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
@@ -1990,7 +1990,7 @@ export function createOwnerAuthPlaceholder({
       res
         .setHeader("Content-Type", "application/json")
         .status(200)
-        .json({ object: "owner_sessions", sessions, bearers, isAdmin: person?.isAdmin === true });
+        .json({ object: "owner_sessions", sessions, bearers, isAdmin: isLiveAdmin(person) });
     });
 
     app.post("/owner/sessions/revoke-others", async (req, res) => {

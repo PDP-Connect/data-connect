@@ -145,9 +145,9 @@ test("settings keeps the required section order and leaves the developer pages t
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-  assert.match(html, /href="\/settings\/developers"[\s\S]*?For developers/)
+  assert.match(html, /href="\/settings\/for-developers"[\s\S]*?For developers/)
   // Tokens, webhooks, sign-in apps, collectors and server checks are one row away, not on this page.
-  for (const gone of ["/deployment/tokens", "/event-subscriptions", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
+  for (const gone of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
     assert.ok(!html.includes(gone), gone)
   }
 })
@@ -162,7 +162,7 @@ test("only an admin can open the server sign-in settings", async () => {
 
 test("the Experimental data sources switch lives on For developers, not on Settings", async () => {
   const settings = readFileSync(new URL("./page.tsx", import.meta.url), "utf8")
-  const developers = readFileSync(new URL("./developers/page.tsx", import.meta.url), "utf8")
+  const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8")
   assert.ok(!settings.includes("DeveloperModeSetting"))
   assert.ok(developers.includes("<DeveloperModeSetting />"))
 })

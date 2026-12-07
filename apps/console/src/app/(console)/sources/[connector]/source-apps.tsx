@@ -2,42 +2,91 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
-import { personDate } from "../../history/day-cut.ts";
+import { historyRange, personDate } from "../../history/day-cut.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
-import { listAppAccess } from "../../lib/ref-client.ts";
-export async function SourceApps({ connectionId }: { connectionId: string }) {
-  const read = await readServerData(listAppAccess());
-  if (!read.available) return <RowGroup label="Apps that can read this"><p role="alert"><StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark></p></RowGroup>;
-  const apps = groupGrantAccessByApp(read.data.data);
-  return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
+import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
+import { loadSourceNames } from "../../apps/load-source-names.ts";
+import { appSecondLine } from "../../apps/app-rows.tsx";
+import { appOriginLine } from "../../apps/app-access-words.ts";
+import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
+
+const SOURCE_APPS_PREVIEW = 3;
+const COULD_NOT_CHECK = (
+  <RowGroup label="Apps that can read this">
+    <p role="alert">
+      <StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark>
+    </p>
+  </RowGroup>
+);
+
+/**
+ * The apps reading one data source, by the same grouping, inputs and rule as the Apps page. The source-name inventory
+ * filters the grouping, so an inventory that does not hold this data source (partial, or still loading elsewhere) cannot
+ * say which apps read it: that is "could not check", never "no access".
+ */
+export function appsReadingSource(
+  registrations: Parameters<typeof groupGrantAccessByApp>[0],
+  inventory: ReadonlyMap<string, string>,
+  connectionId: string,
+  now = Date.now()
+): AppAccess[] | null {
+  if (!inventory.has(connectionId)) return null;
+  return groupGrantAccessByApp(registrations, now, [], inventory).filter((app) => app.state === "reading");
 }
-export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAccess[]; connectionId: string;offset?:number }) {
-  const allowed = apps.flatMap((app) => {
-    const sources = app.sourceAccess.filter(
-      (row) => row.in_force && (row.source.connection_id === connectionId || row.connection_ids?.includes(connectionId))
-    );
-    return sources.length ? [{ app, since: sources.map((row) => row.first_issued_at).sort()[0] }] : [];
-  });
+
+export async function SourceApps({ connectionId }: { connectionId: string }) {
+  const offset = await readPersonOffset();
+  const [read, inventory, lastReads] = await Promise.all([
+    readServerData(listAppAccess()),
+    readServerData(loadSourceNames()),
+    readServerData(listAppLastReads(historyRange(offset))),
+  ]);
+  if (!(read.available && inventory.available)) return COULD_NOT_CHECK;
+  const apps = appsReadingSource(read.data.data, inventory.data, connectionId);
+  if (!apps) return COULD_NOT_CHECK;
+  // Per-connection history ranks the apps; without it they rank by
+  // first_issued_at, never by a merged row's last_read_at.
+  return (
+    <SourceAppsList
+      apps={apps}
+      connectionId={connectionId}
+      lastReads={lastReads.available ? lastReads.data : undefined}
+      offset={offset}
+    />
+  );
+}
+export function SourceAppsList({ apps, connectionId, lastReads, offset = 0 }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number }) {
+  const allowed = sourceAppRecency(apps, connectionId, lastReads);
+  const renderApp = ({ app, since }: (typeof allowed)[number]) => (
+    <Row
+      href={`/apps/${encodeURIComponent(app.hrefId)}`}
+      key={app.hrefId}
+      label="app"
+      name={app.name}
+      second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset)}` : ""].filter(Boolean).join(" · "))}
+    />
+  );
   return (
     <RowGroup label="Apps that can read this">
       {allowed.length ? (
-        allowed.map(({ app, since }) => (
-          <Row
-            href={`/apps/${encodeURIComponent(app.hrefId)}`}
-            key={app.hrefId}
-            label="app"
-            name={app.name}
-            second={[
-              app.place && app.place !== "no address given" && app.place !== app.name ? app.place : "",
-              since ? `since ${personDate(since,offset)}` : "",
-            ].filter(Boolean).join(" · ") || undefined}
-          />
-        ))
+        <>
+          {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
+          {allowed.length > SOURCE_APPS_PREVIEW ? (
+            // The link goes to the account-wide Apps page, so the label promises that,
+            // and the second line carries this source's count.
+            <Row
+              href="/apps"
+              label="apps"
+              name="See all apps"
+              second={`${allowed.length.toLocaleString("en-US")} apps can read this`}
+            />
+          ) : null}
+        </>
       ) : (
-        <EmptyRows add={{ href: "/connect", label: "Connect an app" }} note="No app can read this yet." />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note="No app can read this yet." />
       )}
     </RowGroup>
   );

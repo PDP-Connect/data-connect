@@ -24,6 +24,11 @@ type TestServer = Awaited<ReturnType<typeof startServer>>;
 // referenced after the test has reported its result.
 const trackedTestServers = new Set<TestServer>();
 
+/** startServer for the one person the fixtures' owner tokens and connections belong to. */
+export function startOwnedServer(opts: Parameters<typeof startServer>[0] = {}) {
+  return startServer({ ownerAuthSubjectId: DEFAULT_TEST_OWNER_SUBJECT_ID, ...opts });
+}
+
 export async function startTestServer(opts: Parameters<typeof startServer>[0] = {}): Promise<TestServer> {
   const server = await startServer({
     ownerAuthSubjectId: DEFAULT_TEST_OWNER_SUBJECT_ID,
@@ -532,7 +537,7 @@ export async function setupConnector(_server: TestServer, asPort: number, manife
     connectorInstanceId: `cin_collection_${connectorId}`,
     createdAt: now,
     displayName: `${manifest.connector_id} test account`,
-    ownerSubjectId: "test_user",
+    ownerSubjectId: DEFAULT_TEST_OWNER_SUBJECT_ID,
     sourceBinding: { fixture: "collection-profile" },
     sourceBindingKey: "collection-profile",
     sourceKind: "account",
@@ -540,7 +545,7 @@ export async function setupConnector(_server: TestServer, asPort: number, manife
     updatedAt: now,
   });
 
-  const ownerToken = await issueOwnerToken(asUrl, "test_user");
+  const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
   return { connectorId: manifest.connector_id, ownerToken, sourceId: testSourceIdForConnector(manifest.connector_id) };
 }

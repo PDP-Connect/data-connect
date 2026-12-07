@@ -20,7 +20,7 @@ export async function installConnectorForSourceAction(
   connectorKey: string,
   routeId: string
 ): Promise<InstallConnectorForSourceResult> {
-  await requireDashboardAccess(`/sources/${encodeURIComponent(routeId)}`);
+  await requireDashboardAccess(`/data-sources/${encodeURIComponent(routeId)}`);
   const key = connectorKey.trim();
   if (!key) {
     return { message: "The connector to install is missing. Reload the page and try again.", ok: false };
@@ -30,7 +30,7 @@ export async function installConnectorForSourceAction(
   } catch (err) {
     return { message: err instanceof Error ? err.message : String(err), ok: false };
   }
-  revalidatePath("/sources");
-  revalidatePath(`/sources/${encodeURIComponent(routeId)}`);
+  revalidatePath("/data-sources");
+  revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);
   return { ok: true };
 }

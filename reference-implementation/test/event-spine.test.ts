@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -955,7 +956,7 @@ test("event spine", async (t) => {
         const denied = await begin();
         const deniedCode = parsePendingConsentRequestUri(denied.request_uri);
         assert.ok(deniedCode);
-        await denyGrant(deniedCode);
+        await denyGrant(deniedCode, { scope: scopeFor("owner_local") });
         await assert.rejects(exchangeGrantScopedDeviceCode({
           clientId: "concert_recommendation_app",
           deviceCode: deniedCode,

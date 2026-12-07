@@ -9,7 +9,7 @@
 	},
 	"connector_key": "reddit",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/reddit",
-	"version": "0.4.8",
+	"version": "0.4.18",
 	"display_name": "Reddit",
 	"brand": {
 		"icon": "icon.svg",
@@ -131,6 +131,7 @@
 						"type": ["boolean", "null"]
 					},
 					"created_utc": {
+						"x_pdpp_role": "event-time",
 						"type": "string",
 						"format": "date-time"
 					}
@@ -177,8 +178,7 @@
 						"type": "string"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"num_comments": {
 						"type": ["integer", "null"]
@@ -258,6 +258,7 @@
 						"type": ["string", "null"]
 					},
 					"created_utc": {
+						"x_pdpp_role": "event-time",
 						"type": "string",
 						"format": "date-time"
 					}
@@ -304,8 +305,7 @@
 						"type": "string"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"gilded": {
 						"type": ["integer", "null"]
@@ -503,8 +503,7 @@
 						"type": "string"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"num_comments": {
 						"type": ["integer", "null"]
@@ -628,8 +627,7 @@
 						"type": "string"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"num_comments": {
 						"type": ["integer", "null"]
@@ -753,8 +751,7 @@
 						"type": "string"
 					},
 					"score": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"num_comments": {
 						"type": ["integer", "null"]

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "icloud-notes",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/icloud-notes",
-	"version": "0.1.47",
+	"version": "0.1.54",
 	"display_name": "iCloud Notes",
 	"brand": {
 		"icon": "icon.svg",
