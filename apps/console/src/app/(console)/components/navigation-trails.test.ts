@@ -17,12 +17,12 @@ const APP = join(ROOT, "..");
 // finding a trail in one cannot establish that a menu route renders it. The page-head
 // render test below checks the shared frame, not the complete destination routes.
 const MENU_VIEWS: Record<string, string> = {
-  "/": "components/views/standing-overview.tsx", "/sources": "sources/page.tsx", "/explore": "explore/page.tsx",
-  "/apps": "apps/page.tsx", "/settings": "settings/page.tsx", "/syncs": "syncs/daily-syncs-view.tsx",
+  "/": "components/views/standing-overview.tsx", "/data-sources": "data-sources/page.tsx", "/explore": "explore/page.tsx",
+  "/apps": "apps/page.tsx", "/settings": "settings/page.tsx", "/sync-history": "syncs/daily-syncs-view.tsx",
   "/schedules": "schedules/page.tsx", "/device-exporters": "device-exporters/page.tsx",
-  "/connect": "connect/connect-page.tsx", "/activity": "activity/activity-view.tsx",
-  "/event-subscriptions": "event-subscriptions/page.tsx", "/notifications": "notifications/page.tsx",
-  "/deployment": "deployment/page.tsx", "/search": "search/page.tsx",
+  "/connect-an-app": "connect/connect-page.tsx", "/activity": "activity/activity-view.tsx",
+  "/webhooks": "webhooks/page.tsx", "/notifications": "notifications/page.tsx",
+  "/server-checks": "server-checks/page.tsx", "/search": "search/page.tsx",
 };
 
 function inspectSource(file: string, visit: (node: ts.Node) => void, text = readFileSync(file, "utf8")) {
@@ -68,6 +68,7 @@ function assertSharedTrail(file: string, value: ts.Expression | undefined) {
     "components/named-page-loading.tsx": "breadcrumbs ? [...breadcrumbs] : undefined",
     "components/titled-detail-loading.tsx": "[...breadcrumbs]",
     "components/row.tsx": "trail",
+    "components/record-page.tsx": "trail",
     "settings/remote-access-setting.tsx": "frame.trail",
   };
   const text = value?.getText() ?? "";

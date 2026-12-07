@@ -30,7 +30,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../grant-packages/[packageId]/page.tsx`;
 const ACTION_FILE = `${HERE}revoke-action.ts`;
 const REF_CLIENT_FILE = fileURLToPath(new URL("../../../lib/ref-client.ts", import.meta.url));
 
@@ -38,7 +38,7 @@ const FORM_ACTION_RE = /action=\{revokePackageAction\}/;
 const CONFIRM_FIELD_RE = /name="confirm_revoke"/;
 const CHILD_HREF_RE = /\/apps\/\$\{encodeURIComponent\(child\.grant_id\)\}/;
 const FORBIDDEN_FIELDS_RE = /\b(access_token|refresh_token|token_hash|package_secret|client_secret)\b/;
-const PACKAGE_ID_DECODE_RE = /decodeURIComponent\(raw\)/;
+const ROUTE_PARAM_DECODE_RE = /decodeURIComponent\(/;
 const PACKAGE_SOURCE_NAMES = /appSourceName\(child\.source, sourceNames\)/g;
 
 const SERVER_DIRECTIVE_RE = /^"use server"/;
@@ -55,8 +55,8 @@ const PARTIAL_FAILURE_COPY_RE = /Access remains active/;
 const CUMULATIVE_FETCH_RE = /getCumulativeClientAccess\(packageId\)/;
 const CUMULATIVE_SECTION_RE = /title="Cumulative client access"/;
 const CUMULATIVE_EXPERIMENTAL_RE = /Reference-experimental/;
-const CUMULATIVE_LINEAGE_LINK_RE = /\/apps\/packages\/\$\{encodeURIComponent\(member\.package_id\)\}/;
-const PARENT_LINK_RE = /\/apps\/packages\/\$\{encodeURIComponent\(pkg\.parent_package_id\)\}/;
+const CUMULATIVE_LINEAGE_LINK_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(member\.package_id\)\}/;
+const PARENT_LINK_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(pkg\.parent_package_id\)\}/;
 const CUMULATIVE_IFACE_RE = /export interface CumulativeClientAccess/;
 const CUMULATIVE_FN_RE = /export async function getCumulativeClientAccess/;
 const PARENT_FIELD_RE = /parent_package_id: string \| null/;
@@ -93,9 +93,9 @@ test("package page displays the returned lifecycle and active access count", asy
   assert.match(src, /active access/);
 });
 
-test("package detail page round-trips the package id through decodeURIComponent on the URL segment", async () => {
+test("source: package detail page does not decode the route param a second time (Next already did)", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, PACKAGE_ID_DECODE_RE);
+  assert.doesNotMatch(src, ROUTE_PARAM_DECODE_RE);
 });
 
 test("package detail page links children to grant detail pages with encodeURIComponent", async () => {

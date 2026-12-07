@@ -1,4 +1,4 @@
-import { Suspense, type ComponentProps, type CSSProperties } from "react";
+import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
 import { cookies } from "next/headers";
@@ -6,10 +6,10 @@ import { ConnectorMark } from "./components/connector-mark.tsx";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { readDashboardOwnerAccountScope } from "./lib/owner-account-scope.ts";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
-import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
+import { HOME_RECORD_SAMPLE, homeTodayRecords, NewRecords } from "./components/views/new-records.tsx";
+import { homeActivityLine } from "./components/views/home-activity.ts";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
-import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
 import { loadApps } from "./apps/load-apps.ts";
 import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
@@ -27,6 +27,7 @@ import {
   buildHomeViewModel,
   APPS_NOT_READ,
   homeHasVisibleSource,
+  homeActivityApps,
   homeSummaryFeedback,
   type HomeSummaryRead,
   type HomeAppsReads,
@@ -40,7 +41,7 @@ import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
-import { todayHomeInputs } from "./lib/today-choices.ts";
+import { todayHomeInputs, type HiddenTodayKind } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
   type AppAccess,
@@ -202,16 +203,24 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
 
 type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
 
-async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset, timeZone }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number | null; timeZone?: string }) {
-  const settled = await timeline;
+/** What the newest-records read settled to; the records section and the subtitle both read it, so the page asks once. */
+type HomeRecordsRead =
+  | { kind: "choices-unavailable" }
+  | { kind: "ready"; entries: Awaited<ReturnType<typeof presentTimelineRecords>>; failed: boolean; hasMore: boolean; hiddenKinds: readonly HiddenTodayKind[] };
+
+async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInputs["sourcePage"]["sources"]): Promise<HomeRecordsRead> {
+  const [choices, settled] = await Promise.all([readTodayKindChoices(), timeline]);
+  const today = todayHomeInputs(choices);
+  if (today.todayChoicesUnavailable) return { kind: "choices-unavailable" };
   if (settled.kind === "error") throw settled.error;
   const page = settled.read.value;
   const recent = page === null ? { value: [], issue: settled.read.issue }
     : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
-  // A failed read of the kinds' names only leaves bare titles as they were.
-  const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
-    kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
-  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+  return { kind: "ready", entries: recent.value, failed: recent.issue !== null, hasMore: page?.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
+}
+
+function HomeRecentRecords({ read, sources, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
@@ -245,13 +254,15 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
 function HomePending() {
   return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
     <div className="rr-g-split">
-      <div className="min-w-0">
+      <div className="rr-g-split__lead">
         <RowGroup label="Needs you"><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
         <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
-        <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
       </div>
-      <div className="min-w-0">
+      <div className="rr-g-split__aside">
         <RowGroup label="Apps that can read your data"><p aria-busy="true" className="rr-g-group__note">Checking app access…</p></RowGroup>
+      </div>
+      <div className="rr-g-split__rest">
+        <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
       </div>
     </div>
   </ListPage>;
@@ -265,18 +276,39 @@ function RecordsPending({ rows }: { rows: number }) {
   </div>;
 }
 
-async function HomeRecordsRegion({ timeline, inputs, now, timezoneOffset, timeZone }: {
-  timeline: Promise<HomeTimeline>;
-  inputs: HomeInputs;
+async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZone }: {
+  records: Promise<HomeRecordsRead>;
+  sources: HomeInputs["sourcePage"]["sources"];
   now: number;
   timezoneOffset: number | null;
   timeZone?: string;
 }) {
-  const today = todayHomeInputs(await readTodayKindChoices());
-  if (today.todayChoicesUnavailable) {
+  const read = await records;
+  if (read.kind === "choices-unavailable") {
     return <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup>;
   }
-  return <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+  return <HomeRecentRecords read={read} sources={sources} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+}
+
+/**
+ * Home's subtitle, in its own boundary: it needs the apps and the newest records, both slower than the first
+ * heading, so it streams in after them and never holds the first paint. Until then the counts stand in, and any
+ * read that failed leaves them.
+ */
+async function HomeActivityLine({ apps, records, counts, now, offset, clock }: {
+  apps: Promise<HomeAppsReads> | null;
+  records: Promise<HomeRecordsRead> | null;
+  counts: string | null;
+  now: number;
+  offset: number | null;
+  clock: ReturnType<typeof reportedPersonClock>;
+}) {
+  const [appsRead, recordsRead] = await Promise.all([apps?.catch(() => null) ?? null, records?.catch(() => null) ?? null]);
+  const appGroups = appsRead === null ? null : homeActivityApps(appsRead, now);
+  const today = recordsRead?.kind === "ready" && !recordsRead.failed
+    ? homeTodayRecords(recordsRead.entries, { offset, timeZone: clock?.timeZone, hiddenKinds: recordsRead.hiddenKinds, hasMore: recordsRead.hasMore, now })
+    : null;
+  return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock })}</>;
 }
 
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
@@ -291,30 +323,39 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
   const timezoneOffset = offset === null ? null : -offset;
   const account = await readDashboardOwnerAccountScope();
-  const serverOwner = account?.kind === "signed" ? account.serverOwner : null;
+  const serverOwner = account?.kind === "signed" ? (account.serverOwner ?? null) : null;
   let inputs = standingInputs;
-  let data = buildHomeViewModel({ ...inputs, offset, clock, serverOwner });
+  let data = buildHomeViewModel({ ...inputs, offset, clock });
   // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
   const appsAfterPaint = appsRead !== null && !data.needsApps;
   if (appsRead !== null && !appsAfterPaint) {
     inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
-    data = buildHomeViewModel({ ...inputs, offset, clock, serverOwner });
+    data = buildHomeViewModel({ ...inputs, offset, clock });
   }
   // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
-  const recordsSlot = notice || data.firstRun || data.noSources ? undefined : (
+  const showsRecords = !notice && !data.firstRun && !data.noSources;
+  // Started once the source list is known (record labels need it); the records section and the subtitle share it.
+  const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
+  void recordsRead?.catch(() => {});
+  const recordsSlot = recordsRead === null ? undefined : (
     <div className="rr-g-group rr-home-records">
       <Suspense fallback={<RecordsPending rows={data.recordPlaceholderRows} />}>
-        <HomeRecordsRegion timeline={timeline} inputs={inputs} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+        <HomeRecordsRegion records={recordsRead} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
       </Suspense>
     </div>
   );
+  const activitySlot = setup || notice ? undefined : (
+    <Suspense fallback={<span aria-busy="true">{data.subtitle ?? "Checking recent activity…"}</span>}>
+      <HomeActivityLine apps={appsRead} records={recordsRead} counts={data.subtitle} now={inputs.now.getTime()} offset={offset} clock={clock} />
+    </Suspense>
+  );
   return <>
     <DayCut />
-    {setup ? <HomeSetup data={data} serverOwner={serverOwner} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+    {setup ? <HomeSetup data={data} serverOwner={serverOwner} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }
 

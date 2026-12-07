@@ -33,7 +33,7 @@ test("round 5: current owner action leads history; recovered failures stay ordin
     React.createElement(HistoryRuns, { rows: history.data, sources, offset: 0 })
   )
   assert.ok(html.indexOf("Needs you") < html.indexOf('data-row="sync"'))
-  assert.match(html, /href="\/sources\/practice-source-0"/)
+  assert.match(html, /href="\/data-sources\/practice-source-0"/)
   assert.doesNotMatch(html, /<button|pdpp-btn|Your Venmo/)
   sources[0]!.currentAnswer = { ...answer, needsYou: false }
   const recovered = renderToStaticMarkup(
@@ -94,7 +94,7 @@ test("the daily fold opens the source's separate syncs and identifies a partial 
       "Checked once · Nothing to copy · 1 could not start · Latest syncs only"
     )
     const url = new URL(summary.getAttribute("href")!, "https://console.example")
-    assert.equal(url.pathname, "/syncs/day")
+    assert.equal(url.pathname, "/sync-history/day")
     assert.deepEqual(Object.fromEntries(url.searchParams), {
       day, connection_id: quiet.connection_id, demo: "history-day", fixture: "mixed",
     })

@@ -81,9 +81,9 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-export function TechnicalDisclosure({ label, children }: { label: string; children: ReactNode }) {
+export function TechnicalDisclosure({ label, children, open }: { label: string; children: ReactNode; open?: boolean }) {
   return (
-    <details className="rr-g-technical">
+    <details className="rr-g-technical" open={open || undefined}>
       <summary>{label}</summary>
       {children}
     </details>

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { appendSqliteBrowsePredicate, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
@@ -18,10 +19,20 @@ import type { ComputedSemanticEntries } from "./search-semantic.ts";
 // records module stays decoupled from the subscriptions store; the host
 // adapter installs the real implementation in `startServer`.
 let __clientEventEnqueueHook: ClientEventEnqueueHook | null = null;
+let __recordIngestedObserverForTest: ((change: ClientEventChange) => void) | null = null;
 export function setClientEventEnqueueHook(fn: unknown): void {
   __clientEventEnqueueHook = isClientEventEnqueueHook(fn) ? fn : null;
 }
+/** Observe a durable record ingest from a test without polling the database. */
+export function __setRecordIngestedObserverForTest(observer: unknown): void {
+  __recordIngestedObserverForTest = typeof observer === "function" ? (observer as (change: ClientEventChange) => void) : null;
+}
 function __invokeClientEventEnqueueHook(change: ClientEventChange): void {
+  try {
+    __recordIngestedObserverForTest?.(change);
+  } catch {
+    /* A test observer must not change the committed ingest result. */
+  }
   if (!__clientEventEnqueueHook) {
     return;
   }
@@ -74,8 +85,8 @@ import {
   lockConnectorManifestPublication,
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
-import { applyDatasetSummaryRecordDelta, markDatasetSummaryProjectionStale } from "./dataset-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -139,9 +150,10 @@ import {
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
 } from "./record-filters.ts";
+import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   applyRetainedSizeRecordDelta,
-  markRetainedSizeConnectionDirty,
+  markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -275,6 +287,8 @@ interface RecordIngestOutcome {
     recordHistoryJsonBytesDelta: number;
     stream: string;
   };
+  /** The size delta committed with the write (PostgreSQL); it is not added again after the commit. */
+  retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
   version?: number;
 }
@@ -351,6 +365,7 @@ interface VisibleRecordRow {
   sortPosition: Required<LogicalPosition>;
 }
 interface FetchVisibleRecordsArgs {
+  browseText?: boolean;
   compiledFilters?: readonly CompiledFilter[];
   connectorId: string;
   connectorInstanceId: string;
@@ -358,6 +373,7 @@ interface FetchVisibleRecordsArgs {
   effective: EffectiveReadScope;
   limit: number;
   manifestStream: ManifestStream | null | undefined;
+  manifestStreams: readonly unknown[];
   order: PageOrder;
   stream: string;
 }
@@ -365,7 +381,7 @@ interface RecordIdentity {
   connectionId?: string;
   displayName?: string;
 }
-interface ResponseRecord {
+export interface ResponseRecord {
   connection_id?: string;
   connector_instance_id?: string;
   data?: RecordData;
@@ -605,15 +621,6 @@ interface ConnectorManifestRow {
   manifest: string | null;
 }
 type StoredManifest = ReadManifest & { connector_id?: unknown; connector_key?: unknown };
-interface SqliteDatasetProjectionRow {
-  connector_id: string;
-  dirty_record_time_bounds: number;
-  earliest_ingested_at: string | null;
-  latest_ingested_at: string | null;
-  record_count: number | string;
-  record_json_bytes: number | string;
-  stream: string;
-}
 type CodedReadError = Error & {
   available_connections?: unknown[];
   code: string;
@@ -628,7 +635,8 @@ interface ReadRequestBindingsArgs {
   grant: ReadGrant | null;
   nativeProviderStorage?: boolean;
   ownerRead?: boolean;
-  ownerSubjectId?: string;
+  /** The person whose connections an owner read may span (server/person-scope.ts). */
+  person: PersonScope;
   requestParams: RequestParams;
   storageBinding?: StorageBinding | null;
   streamName: string | null;
@@ -2123,6 +2131,7 @@ function toRecordIngestOutcome(outcome: {
   accepted: boolean;
   changed: boolean;
   retainedSizeDelta?: RecordData;
+  retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
   version?: number;
 }): RecordIngestOutcome {
@@ -2130,6 +2139,7 @@ function toRecordIngestOutcome(outcome: {
     accepted: outcome.accepted,
     changed: outcome.changed,
     ...(isRetainedSizeDelta(outcome.retainedSizeDelta) ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
+    ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(typeof outcome.self_healed === "boolean" ? { self_healed: outcome.self_healed } : {}),
     ...(typeof outcome.version === "number" ? { version: outcome.version } : {}),
   };
@@ -2147,11 +2157,8 @@ async function ingestPostgresRecord(
   );
   if (isChangedRecordIngestOutcome(outcome)) {
     const { stream } = record;
-    if (outcome.retainedSizeDelta) {
-      await applyRetainedSizeRecordDelta(outcome.retainedSizeDelta);
-    } else {
-      await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
-    }
+    // The write's size delta, or the mark that says it is missing, committed with the record.
+    await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
     // Colocated with the retained-size delta: a changed record write moved
     // this connection's count/stream evidence, so the maintained
     // connector-summary read model for this exact connection is now stale.
@@ -2219,9 +2226,7 @@ interface HistoryPruneDeltas {
 interface IngestDeltaArgs {
   connectorId: string;
   connectorInstanceId: string;
-  consentTimeField: string | null;
   current: CurrentRecordRow | null;
-  effectiveEmittedAt: string;
   insertedChangeJsonBytes: number;
   op: "upsert" | "delete";
   prunedBytesForDelta: number;
@@ -2236,28 +2241,16 @@ function applyIngestRecordDeltas({
   stream,
   op,
   current,
-  effectiveEmittedAt,
   recordJson,
   insertedChangeJsonBytes,
   prunedBytesForDelta,
   prunedRowsForDelta,
-  consentTimeField,
 }: IngestDeltaArgs): void {
   const countDelta = recordCountDelta(op, current);
   const jsonBytesDelta =
     op === "delete"
       ? -byteLength(current?.record_json)
       : byteLength(recordJson) - (current && !current.deleted ? byteLength(current.record_json) : 0);
-  applyDatasetSummaryRecordDelta({
-    connectorId,
-    consentTimeField,
-    dirtyRecordTimeBounds: true,
-    emittedAt: effectiveEmittedAt,
-    recordChangesJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
-    recordCountDelta: countDelta,
-    recordJsonBytesDelta: jsonBytesDelta,
-    stream,
-  });
   applyRetainedSizeRecordDelta({
     connectorId,
     connectorInstanceId,
@@ -2470,11 +2463,7 @@ async function ingestSqliteRecord(
     applyIngestRecordDeltas({
       connectorId,
       connectorInstanceId,
-      consentTimeField: options.attemptContext
-        ? (attemptStreamFacts?.consentTimeField ?? null)
-        : getManifestConsentTimeField(connectorId, stream),
       current,
-      effectiveEmittedAt,
       insertedChangeJsonBytes,
       op,
       prunedBytesForDelta,
@@ -3871,8 +3860,7 @@ function jsonExtractExpr(field: string): string {
 
 function sqliteTopLevelJsonExpr(field: string): string {
   assertNonEmptyJsonField(field, "json_extract");
-  const path = jsonPathForTopLevelField(field).replace(/'/g, "''");
-  return `json_extract(record_json, '${path}')`;
+  return sqliteRecordJsonTextExpression(field);
 }
 
 function appendSqliteGrantTimeConstraint(
@@ -4079,9 +4067,11 @@ function sqliteRecordOrder(
  */
 function fetchVisibleRecordRowsInMemory({
   connectorInstanceId,
+  browseText,
   stream,
   effective,
   manifestStream,
+  manifestStreams,
   compiledFilters = [],
   cursorPosition,
   limit,
@@ -4097,6 +4087,8 @@ function fetchVisibleRecordRowsInMemory({
     whereParts.push(`record_key IN (${placeholders})`);
     whereBinds.push(...effective.resources);
   }
+
+  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
   const sql = `
     SELECT record_key, record_json, emitted_at
@@ -4175,9 +4167,11 @@ function buildPaginatedSqlParts(
 function fetchVisibleRecordRowsPaginated({
   connectorId,
   connectorInstanceId,
+  browseText,
   stream,
   effective,
   manifestStream,
+  manifestStreams,
   compiledFilters = [],
   cursorPosition,
   limit,
@@ -4192,6 +4186,7 @@ function fetchVisibleRecordRowsPaginated({
   if (!sqlSupport.supported) {
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
+      browseText: browseText === true,
       compiledFilters,
       connectorId,
       connectorInstanceId,
@@ -4199,6 +4194,7 @@ function fetchVisibleRecordRowsPaginated({
       effective,
       limit,
       manifestStream,
+      manifestStreams,
       order,
       stream,
     });
@@ -4212,6 +4208,8 @@ function fetchVisibleRecordRowsPaginated({
     cursorPosition,
     order
   );
+
+  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
   const whereSqlPart = `WHERE ${whereParts.join(" AND ")} ${seekSql}`;
   const orderBySql = `ORDER BY ${orderByParts.join(", ")}`;
@@ -5164,6 +5162,7 @@ async function buildPagedRecordsPage({
 }> {
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
+    browseText: browseTextRequested(requestParams),
     compiledFilters,
     connectorId,
     connectorInstanceId,
@@ -5173,6 +5172,7 @@ async function buildPagedRecordsPage({
     effective,
     limit,
     manifestStream,
+    manifestStreams: manifest?.streams ?? [],
     order,
     stream,
   });
@@ -6184,7 +6184,9 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
     if (outcome.changed) {
       const connectorId = connectorIdForStorageTarget(storageTarget);
       const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-      if ("retainedSizeDelta" in outcome && outcome.retainedSizeDelta) {
+      if ("retainedSizeDeltaApplied" in outcome && outcome.retainedSizeDeltaApplied) {
+        await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
+      } else if ("retainedSizeDelta" in outcome && outcome.retainedSizeDelta) {
         await applyRetainedSizeRecordDelta(outcome.retainedSizeDelta);
       } else {
         await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
@@ -6262,16 +6264,6 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       nextVersion,
       changeHistoryLimit
     );
-    applyDatasetSummaryRecordDelta({
-      connectorId,
-      consentTimeField: getManifestConsentTimeField(connectorId, stream),
-      dirtyRecordTimeBounds: true,
-      emittedAt: now,
-      recordChangesJsonBytesDelta: byteLength(current.record_json) - prunedBytesForDelta,
-      recordCountDelta: -1,
-      recordJsonBytesDelta: -byteLength(current.record_json),
-      stream,
-    });
     applyRetainedSizeRecordDelta({
       connectorId,
       connectorInstanceId,
@@ -6414,7 +6406,6 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
   });
   if (deletedRecordCount > 0) {
-    markDatasetSummaryProjectionStale("bulk stream record delete bypassed exact dataset summary projection deltas");
     await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
     // Colocated with the retained-size delta: a bulk stream delete moved this
     // connection's count/stream evidence, so its maintained connector-summary
@@ -6534,11 +6525,6 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     })
   );
   crashPoint("connector-teardown:after-instances");
-  if (deletedCount > 0) {
-    markDatasetSummaryProjectionStale("bulk connector record delete bypassed exact dataset summary projection deltas");
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
-  }
-
   return { deletedCount, streams };
 }
 
@@ -6675,14 +6661,6 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
     })
   );
   crashPoint("connector-teardown:after-instances");
-
-  if (deletedCount > 0) {
-    // Postgres dashboard summary reads from the retained-size projection
-    // (see `getRetainedSizeDatasetSummaryProjection` in server/index.js).
-    // The SQLite `dataset_summary_projection` is unused in Postgres mode,
-    // so only the retained-size projection is marked dirty here.
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
-  }
 
   return { deletedCount, streams };
 }
@@ -6974,18 +6952,11 @@ export async function teardownConnectionSearchProjection({
   connectorId,
   connectorInstanceId,
   streams,
-  deletedRecordCount,
 }: ConnectionTeardown) {
   await mapWithConcurrency([...streams], 1, async (stream) => {
     await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
   });
-  if (deletedRecordCount > 0) {
-    if (!isPostgresStorageBackend()) {
-      markDatasetSummaryProjectionStale("connection delete erased a connection's records across all streams");
-    }
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
-  }
 }
 
 /**
@@ -7923,6 +7894,7 @@ function fanInQueryShape(requestParams: RequestParams, order: PageOrder): Record
   delete shape.order;
   delete shape.sort;
   shape.order = order;
+  if (browseTextRequested(requestParams)) shape.consoleBrowseText = true;
   return shape;
 }
 
@@ -8870,7 +8842,7 @@ export async function getStreamDetailAcrossBindings(
  * constraint preserves cross-connection (fan-in) semantics.
  */
 export async function resolveReadRequestBindings({
-  ownerSubjectId,
+  person,
   storageBinding,
   grant,
   requestParams,
@@ -8887,6 +8859,7 @@ export async function resolveReadRequestBindings({
   // getConnectorManifestRow, which already accepts the URL alias at the
   // boundary and resolves canonically. See canonicalize-connector-keys
   // Decision 1: storage bindings and grants key by connector_key.
+  const { personId: ownerSubjectId } = requirePersonScope(person);
   const rawConnectorId = storageBinding?.connector_id || null;
   const connectorId = rawConnectorId ? (canonicalConnectorKey(rawConnectorId) ?? rawConnectorId) : null;
   if (nativeProviderStorage && connectorId) {
@@ -8922,7 +8895,7 @@ export async function resolveReadRequestBindings({
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
-    ? (await listActiveBindingsForGrant({ connectorId, ownerSubjectId: ownerSubjectId ?? null })).map(
+    ? (await listActiveBindingsForGrant({ connectorId, ownerSubjectId })).map(
         (binding) => binding.connectorInstanceId
       )
     : streamName
@@ -9100,55 +9073,6 @@ export function listDatasetTopConnectorCandidates() {
   return candidates;
 }
 
-export function listDatasetSummaryStreamProjectionSeeds(subjectId?: string) {
-  if (isPostgresStorageBackend()) {
-    return [];
-  }
-
-  const streamRows = getDb()
-    .prepare(
-      `SELECT connector_id,
-              stream,
-              COUNT(*) AS record_count,
-              COALESCE(SUM(LENGTH(CAST(record_json AS BLOB))), 0) AS record_json_bytes,
-              MIN(emitted_at) AS earliest_ingested_at,
-              MAX(emitted_at) AS latest_ingested_at,
-              0 AS dirty_record_time_bounds
-         FROM records
-        WHERE deleted = 0
-          AND (? IS NULL OR connector_instance_id IN (
-            SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?
-          ))
-        GROUP BY connector_id, stream`
-    )
-    .all<SqliteDatasetProjectionRow>(subjectId ?? null, subjectId ?? null)
-    .map((row) => seedDatasetSummaryStreamProjection(row, subjectId));
-  return streamRows;
-}
-
-export function getDatasetSummaryStreamRecordTimeBounds(connectorId: string, stream: string, consentTimeField: string, { subjectId }: { subjectId?: string | undefined; signal?: AbortSignal | undefined } = {}) {
-  if (isPostgresStorageBackend()) {
-    return { earliest: null, latest: null };
-  }
-  if (!consentTimeField) {
-    throw new Error("consent_time_field is required for dataset summary stream reconciliation");
-  }
-
-  const jsonPath = jsonPathForTopLevelField(consentTimeField);
-  const result = getOne<DatasetTimeBoundsRow>(referenceQueries.recordsDatasetGetStreamTimeBounds, [
-    jsonPath,
-    jsonPath,
-    connectorId,
-    stream,
-    subjectId ?? null,
-    subjectId ?? null,
-  ]);
-  return {
-    earliest: typeof result?.min_time === "string" ? result.min_time : null,
-    latest: typeof result?.max_time === "string" ? result.max_time : null,
-  };
-}
-
 /**
  * Compute the real-world earliest/latest record timestamps across all streams
  * whose manifest declares a `consent_time_field`. Streams without that field
@@ -9226,47 +9150,6 @@ function getRealWorldTimeBounds() {
   }
 
   return { earliest, latest };
-}
-
-function seedDatasetSummaryStreamProjection(row: SqliteDatasetProjectionRow, subjectId?: string) {
-  const consentTimeField = getManifestConsentTimeField(row.connector_id, row.stream);
-  const recordTimeBounds = consentTimeField
-    ? getDatasetSummaryStreamRecordTimeBounds(row.connector_id, row.stream, consentTimeField, { subjectId })
-    : { earliest: null, latest: null };
-  return {
-    connector_id: row.connector_id,
-    consent_time_field: consentTimeField,
-    dirty_record_time_bounds: 0,
-    earliest_ingested_at: row.earliest_ingested_at || null,
-    earliest_record_time: recordTimeBounds.earliest,
-    latest_ingested_at: row.latest_ingested_at || null,
-    latest_record_time: recordTimeBounds.latest,
-    record_count: Number(row.record_count || 0),
-    record_json_bytes: Number(row.record_json_bytes || 0),
-    stream: row.stream,
-  };
-}
-
-function getManifestConsentTimeField(connectorId: string, streamName: string): string | null {
-  const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
-  if (!row?.manifest) {
-    return null;
-  }
-
-  let manifest: StoredManifest;
-  try {
-    manifest = JSON.parse(row.manifest);
-  } catch {
-    return null;
-  }
-  const stream = Array.isArray(manifest?.streams)
-    ? manifest.streams.find((candidate) => candidate?.name === streamName)
-    : null;
-  const field = stream?.consent_time_field;
-  if (typeof field !== "string" || !field) {
-    return null;
-  }
-  return field;
 }
 
 // Compute the SEMANTIC time (when the thing happened) to stamp on a record at

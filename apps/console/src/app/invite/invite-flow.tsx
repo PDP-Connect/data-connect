@@ -198,17 +198,22 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
  * A person who is signed in after this tab sent that token to the sign-in service has joined with it,
  * so that token ends too; a signed-in person who sent nothing keeps it (an admin trying their own link).
  */
-async function previewAndRemember(token: string, signal?: AbortSignal): Promise<PreviewScreen> {
-  const result = await previewInvite(token, signal);
+async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
+  const screen = await previewInvite(token, signal);
+  const keepToken = Boolean(token) && screen.kind !== "unavailable"
+    && !(screen.kind === "signed-in" && sentToProvider() === token);
   if (token && !signal?.aborted) {
-    if (result.kind === "unavailable" || (result.kind === "signed-in" && sentToProvider() === token)) forgetToken(token);
-    else rememberToken(token);
+    if (keepToken) rememberToken(token);
+    else forgetToken(token);
   }
-  return result;
+  return { screen, keepToken };
 }
 
 export function InviteFlow() {
-  const token = useRef("");
+  // The invite token is state: the hidden field of the provider form renders from it. The ref only holds
+  // the first address or tab-storage value, because React may replay the effect after the address is cleared.
+  const [token, setToken] = useState("");
+  const tokenFromAddress = useRef<string | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -217,19 +222,26 @@ export function InviteFlow() {
 
   useEffect(() => {
     const { hash, pathname, search } = window.location;
-    if (hash) {
-      token.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
-      window.history.replaceState(window.history.state, "", pathname + search);
-      // An address that names a token but has none ends the saved invite.
-      if (!token.current) forgetToken();
-    } else {
-      token.current = rememberedToken();
+    if (tokenFromAddress.current === null) {
+      if (hash) {
+        tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+        window.history.replaceState(window.history.state, "", pathname + search);
+        if (!tokenFromAddress.current) forgetToken();
+      } else {
+        tokenFromAddress.current = rememberedToken();
+      }
     }
+    const inviteToken = tokenFromAddress.current;
+    setToken(inviteToken);
     const request = new AbortController();
-    previewAndRemember(token.current, request.signal).then(
+    previewAndRemember(inviteToken, request.signal).then(
       (next) => {
         if (!request.signal.aborted) {
-          setScreen(next);
+          if (!next.keepToken) {
+            tokenFromAddress.current = "";
+            setToken("");
+          }
+          setScreen(next.screen);
         }
       },
       () => {
@@ -285,10 +297,18 @@ export function InviteFlow() {
     setScreen({ kind: "password", invite });
   }
 
+  function clearInviteToken() {
+    forgetToken(token);
+    tokenFromAddress.current = "";
+    setToken("");
+  }
+
   async function retryPreview() {
     setScreen({ kind: "loading" });
     try {
-      setScreen(await previewAndRemember(token.current));
+      const next = await previewAndRemember(token);
+      if (!next.keepToken) clearInviteToken();
+      setScreen(next.screen);
     } catch {
       setScreen({ kind: "preview-failed" });
     }
@@ -323,7 +343,7 @@ export function InviteFlow() {
     const fields = new FormData(event.currentTarget);
     try {
       const response = await postOwner("/owner/invite/accept", {
-        token: token.current,
+        token,
         name: fields.get("name"),
         signInName: fields.get("signInName"),
         password: fields.get("password"),
@@ -336,8 +356,7 @@ export function InviteFlow() {
             return;
           case "invite_unavailable":
           case "owner_auth_disabled":
-            forgetToken(token.current);
-            token.current = "";
+            clearInviteToken();
             setScreen({ kind: "unavailable" });
             return;
           case "sign_in_name_taken":
@@ -358,8 +377,7 @@ export function InviteFlow() {
       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
         throw new Error("Invalid invite acceptance");
       }
-      forgetToken(token.current);
-      token.current = "";
+      clearInviteToken();
       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
     } catch {
       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
@@ -427,27 +445,33 @@ export function InviteFlow() {
         >
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
-              <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token.current)}>
-                <input name="_csrf" type="hidden" value={provider.csrfToken} />
-                <input name="token" type="hidden" value={token.current} />
-                <button className={buttonClass({ tone: "filled" })} type="submit">
-                  Continue with {provider.label}
-                </button>
-              </form>
-            ) : provider.kind === "failed" ? (
-              <div className="rr-g-stack">
-                <p role="status">Couldn’t check whether a sign-in service is set up.</p>
-                <Button onClick={() => void retryProvider(screen.invite)}>Try again</Button>
-              </div>
-            ) : provider.kind === "loading" ? (
-              <p role="status">Checking for a sign-in service…</p>
-            ) : null}
-            <Button
-              onClick={() => makePassword(screen.invite)}
-              tone={provider.kind === "available" ? "outlined" : "filled"}
-            >
-              Set a password
-            </Button>
+              <>
+                <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
+                  <input name="_csrf" type="hidden" value={provider.csrfToken} />
+                  <input name="token" type="hidden" value={token} />
+                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                    Continue with {provider.label}
+                  </button>
+                </form>
+                <Button onClick={() => makePassword(screen.invite)} tone="outlined">
+                  Set a password
+                </Button>
+              </>
+            ) : (
+              <>
+                {provider.kind === "failed" ? (
+                  <div className="rr-g-stack">
+                    <p role="status">Couldn’t check whether a sign-in service is set up.</p>
+                    <Button onClick={() => void retryProvider(screen.invite)} tone="outlined">
+                      Try again
+                    </Button>
+                  </div>
+                ) : provider.kind === "loading" ? (
+                  <p role="status">Checking for a sign-in service…</p>
+                ) : null}
+                <Button onClick={() => makePassword(screen.invite)}>Set a password</Button>
+              </>
+            )}
           </div>
         </TaskPage>
       );

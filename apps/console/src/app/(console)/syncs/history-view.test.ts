@@ -122,12 +122,12 @@ test("filter options are links that apply at once, so a portaled popup cannot dr
   const params = { connector_id: "amazon", page_cursor: "p2", run_cursor: "r9", status: "failed" };
   assert.equal(
     recentSyncsFilterHref(params, "status", "succeeded"),
-    "/syncs?connector_id=amazon&page_cursor=p2&status=succeeded"
+    "/sync-history?connector_id=amazon&page_cursor=p2&status=succeeded"
   );
-  assert.equal(recentSyncsFilterHref(params, "status", ""), "/syncs?connector_id=amazon&page_cursor=p2");
+  assert.equal(recentSyncsFilterHref(params, "status", ""), "/sync-history?connector_id=amazon&page_cursor=p2");
   assert.equal(
     recentSyncsFilterHref(params, "connector_id", "github"),
-    "/syncs?connector_id=github&page_cursor=p2&status=failed"
+    "/sync-history?connector_id=github&page_cursor=p2&status=failed"
   );
   const view = await readFile(new URL("history-source-filter.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(view, /type="radio"/);
@@ -135,20 +135,20 @@ test("filter options are links that apply at once, so a portaled popup cannot dr
 });
 
 test("failed History reads use a plain retry sentence without a technical fold", async () => {
-  const source = await readFile(new URL("page.tsx", import.meta.url), "utf8");
+  const source = await readFile(new URL("../sync-history/page.tsx", import.meta.url), "utf8");
   assert.match(source, /Couldn’t load sync history\.[\s\S]*?Reload/);
   assert.doesNotMatch(source, /<details/);
 });
 
 test("selected filter rows expose current state on their link", async () => {
   const {Row} = await import("../components/row.tsx");
-  const html = renderToStaticMarkup(React.createElement(Row, {href:"/syncs?connection_id=chosen",name:"Chosen", "aria-current":"true"}));
+  const html = renderToStaticMarkup(React.createElement(Row, {href:"/sync-history?connection_id=chosen",name:"Chosen", "aria-current":"true"}));
   assert.match(html, /<a[^>]*aria-current="true"/);
 });
 
 test("source options keep date and problems while clearing paging, with current state on the selected option", async () => {
   const {RecentSyncsFilterPopover}=await import("./history-source-filter.tsx");
-  const tree=RecentSyncsFilterPopover({path:"/syncs",currentValue:"chosen",label:"Data source",name:"connection_id",options:[{value:"",label:"All data sources"},{value:"chosen",label:"Chosen"},{value:"other",label:"Other"}],params:{connection_id:"chosen",date:"2026-11-29",only_problems:"true",before:"2026-11-20",cursor:"old"}});
+  const tree=RecentSyncsFilterPopover({path:"/sync-history",currentValue:"chosen",label:"Data source",name:"connection_id",options:[{value:"",label:"All data sources"},{value:"chosen",label:"Chosen"},{value:"other",label:"Other"}],params:{connection_id:"chosen",date:"2026-11-29",only_problems:"true",before:"2026-11-20",cursor:"old"}});
   const options=tree.props.options as readonly {href:string;label:string;selected:boolean}[];
   assert.equal(options.length,3);
   for(const [index,expected] of ["","chosen","other"].entries()) {

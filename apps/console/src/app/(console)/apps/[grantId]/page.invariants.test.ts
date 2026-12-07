@@ -7,8 +7,8 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 test("every record keeps its filtered subscription and package links on the technical page", () => {
   const source = read("./technical/page.tsx");
   assert.match(source, /app.grantIds.map/);
-  assert.match(source, /event-subscriptions\?grant_id=\$\{encodeURIComponent\(id\)\}/);
-  assert.match(source, /apps\/packages\/\$\{encodeURIComponent\(packageId\)\}/);
+  assert.match(source, /webhooks\?grant_id=\$\{encodeURIComponent\(id\)\}/);
+  assert.match(source, /apps\/grant-packages\/\$\{encodeURIComponent\(packageId\)\}/);
   assert.match(source, /Parent access package/);
 });
 test("the app page asks before removing all registrations or one source", () => {
@@ -39,5 +39,5 @@ test("the app page lists the rows deriveAppReadingView returns, not its own filt
 
 test("removal is an action row in its own final group", () => {
   const source = read("./app-page.tsx");
-  assert.match(source, /<RowGroup label="Remove">\s*<Row[\s\S]*?name="Remove access"/);
+  assert.match(source, /<RowGroup label="Remove">\s*<Row[\s\S]*?name=\{removeAllLabel\}/);
 });

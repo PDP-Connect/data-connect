@@ -31,40 +31,40 @@ import { fileURLToPath } from "node:url";
 const DASHBOARD = fileURLToPath(new URL("..", import.meta.url));
 
 const LOADING_FILES = [
-  "sources/loading.tsx",
-  "sources/[connector]/loading.tsx",
-  "syncs/loading.tsx",
-  "syncs/[runId]/loading.tsx",
+  "data-sources/loading.tsx",
+  "data-sources/[connector]/loading.tsx",
+  "sync-history/loading.tsx",
+  "sync-history/[runId]/loading.tsx",
   "apps/loading.tsx",
   "activity/loading.tsx",
-  "event-subscriptions/loading.tsx",
+  "webhooks/loading.tsx",
   "schedules/loading.tsx",
   "device-exporters/loading.tsx",
-  "deployment/loading.tsx",
+  "server-checks/loading.tsx",
   "explore/loading.tsx",
   "search/loading.tsx",
-  "sources/[connector]/[stream]/[recordKey]/loading.tsx",
-  "sources/[connector]/[stream]/health/loading.tsx",
+  "data-sources/[connector]/[stream]/[recordKey]/loading.tsx",
+  "data-sources/[connector]/[stream]/health/loading.tsx",
   "activity/[traceId]/loading.tsx",
   "settings/loading.tsx",
-  "settings/sign-in/loading.tsx",
-  "settings/packages/loading.tsx",
+  "settings/password-and-sign-in/loading.tsx",
+  "settings/data-source-updates/loading.tsx",
   "settings/remote-access/loading.tsx",
   "settings/technical/loading.tsx",
-  "deployment/tokens/loading.tsx",
-  "deployment/provider-apps/loading.tsx",
+  "server-checks/access-for-scripts-and-tools/loading.tsx",
+  "server-checks/sign-in-apps-for-data-sources/loading.tsx",
   "notifications/loading.tsx",
   "privacy/loading.tsx",
-  "connect/loading.tsx",
-  "sources/add/loading.tsx",
-  "sources/add/[connector]/loading.tsx",
+  "connect-an-app/loading.tsx",
+  "data-sources/add/loading.tsx",
+  "data-sources/add/[connector]/loading.tsx",
 ] as const;
 
 const DASHBOARD_SHELL_RE = /RecordroomShellWithPalette/;
 // Any relative depth up to the dashboard `components/` directory (one to four
 // `../` hops, since the deepest covered segment is sources/[connector]/[stream]/…).
 // Data sources and Sync history use their own skeletons (the page header and rows of the real page).
-const SHARED_SKELETON_IMPORT_RE = /from "(?:(?:\.\.\/)+components\/route-loading\.ts|\.\/(?:sources-loading|sync-history-loading)-skeleton\.tsx|(?:\.\.\/)+components\/titled-detail-loading\.tsx|(?:\.\.\/)+components\/named-page-loading\.tsx)/;
+const SHARED_SKELETON_IMPORT_RE = /from "(?:(?:\.\.\/)+components\/route-loading\.ts|\.\.\/(?:sources\/sources-loading|syncs\/sync-history-loading)-skeleton\.tsx|(?:\.\.\/)+components\/titled-detail-loading\.tsx|(?:\.\.\/)+components\/named-page-loading\.tsx)/;
 const ROLE_STATUS_RE = /role="status"/;
 const ARIA_BUSY_RE = /aria-busy="true"/;
 const ARIA_HIDDEN_RE = /aria-hidden/;

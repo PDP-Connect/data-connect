@@ -7,7 +7,7 @@ import { liveDashboardDataSource } from "./data-source.ts";
 import { ResourceServerHttpError } from "./owner-token.ts";
 import { listRecentAppRecords } from "./ref-client.ts";
 import { resolveReadRecords } from "./resolve-read-records.ts";
-import { getRecord } from "./rs-client.ts";
+import { getRecord, OwnerRecordConnectionEndedError, OwnerRecordHandleUnavailableError } from "./rs-client.ts";
 
 const reader = {
   ...liveDashboardDataSource,
@@ -16,6 +16,10 @@ const reader = {
       return await getRecord(...args);
     } catch (error) {
       if (error instanceof ResourceServerHttpError && (error.status === 404 || error.status === 410)) {
+        return null;
+      }
+      // One record whose connection ended or has no address must not take down the whole list of recent reads.
+      if (error instanceof OwnerRecordConnectionEndedError || error instanceof OwnerRecordHandleUnavailableError) {
         return null;
       }
       throw error;

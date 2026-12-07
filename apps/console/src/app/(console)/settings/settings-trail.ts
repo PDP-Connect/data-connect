@@ -10,5 +10,5 @@ export function settingsTrail(page: string): { href?: string; label: string }[] 
 
 /** The pages "For developers" lists: "Settings / For developers / <page>". */
 export function developersTrail(...pages: { href?: string; label: string }[]): { href?: string; label: string }[] {
-  return navTrail("/settings", { href: "/settings/developers", label: "For developers" }, ...pages);
+  return navTrail("/settings", { href: "/settings/for-developers", label: "For developers" }, ...pages);
 }

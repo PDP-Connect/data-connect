@@ -19,6 +19,7 @@ import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 // server-consent.md #1: the batch screen uses the console's plain source-choice heading.
 const REGEXP_1 = /Choose data sources/;
@@ -430,14 +431,12 @@ test("batch consent terminal decision is exclusive across approval and denial", 
     assert.equal(review.status, 200);
     const revision = ((await review.json()) as { approval_review_revision: string }).approval_review_revision;
     const pause = createDecisionPause();
-    const denial = denyGrant(code, { beforeCasHook: pause.hook });
+    const denial = denyGrant(code, { scope: scopeFor("owner_local"), beforeCasHook: pause.hook });
     await pause.paused;
     const approval = await approveGrant(code, "owner_local", { approval_review_revision: revision });
     pause.release();
-    await assert.rejects(
-      denial,
-      (error: unknown) => error instanceof Error && "code" in error && error.code === "approval_conflict"
-    );
+    // A person's denial that loses to an approval changes nothing and says so.
+    assert.equal(await denial, false);
     assert.equal(typeof approval.token, "string");
     assert.equal(countConsentEvents(code, "consent.denied"), 0);
     assert.equal(countRows("SELECT COUNT(*) AS n FROM grant_packages"), 1);
@@ -460,7 +459,7 @@ test("batch consent terminal decision is exclusive across approval and denial", 
       method: "POST",
     });
     const revision2 = ((await review2.json()) as { approval_review_revision: string }).approval_review_revision;
-    assert.equal(await denyGrant(code2), true);
+    assert.equal(await denyGrant(code2, { scope: scopeFor("owner_local") }), true);
     await assert.rejects(
       approveGrant(code2, "owner_local", { approval_review_revision: revision2 }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === "approval_conflict"
@@ -666,7 +665,7 @@ test("batch consent gate: approved sources become independent child grants under
     assert.equal(new Set(members.map((member) => member.token_id)).size, 2);
     assert.ok(!members.some((member) => member.token_id === unwrapBody(approved).token));
 
-    const owned = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 50 })) as {
+    const owned = (await listGrantPackagesForOwner({ scope: scopeFor("owner_local"), limit: 50 })) as {
       data: { package_id: string; member_count: number }[];
     };
     const listed = owned.data.find((entry) => entry.package_id === unwrapBody(approved).package_id);

@@ -7,6 +7,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { WithConfirmedOwnerAccount } from "../components/confirmed-owner-account.tsx";
 import { buildAddSourceList } from "../sources/add/add-source-list-model.ts";
 import { AddSourceList } from "../sources/add/add-source-list.tsx";
 import { appleHealth, claudeCode } from "../sources/add/add-flow-fixtures.ts";
@@ -289,12 +290,12 @@ test("a busy catalog without saved results keeps known services and shows a fail
 });
 
 test("Add Source shows the internet instruction immediately when the registry is unreachable", async (t) => {
-  const { default: Page } = await import("../sources/add/page.tsx");
+  const { default: Page } = await import("../data-sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   failingRoutes = { "/catalog?bounded=1": 503 };
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, await Page({ searchParams: Promise.resolve({}) }))));
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, await Page({ searchParams: Promise.resolve({}) })))));
     assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
     assert.ok(html.includes("Try again"));
   } finally { failingRoutes = {}; }
@@ -306,7 +307,7 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
   const { join } = await import("node:path");
   const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
   const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
-  const { default: Page } = await import("../sources/add/page.tsx");
+  const { default: Page } = await import("../data-sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const dir = mkdtempSync(join(tmpdir(), "catalog-page-deadline-"));
   let starts = 0;
@@ -324,7 +325,7 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
     }
   };
   const page = () => Page({ searchParams: Promise.resolve({}) });
-  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element))));
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const first = page();
@@ -367,7 +368,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
     const { join } = await import("node:path");
     const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
     const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
-    const { default: Page } = await import("../sources/add/page.tsx");
+    const { default: Page } = await import("../data-sources/add/page.tsx");
     const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
     const dir = mkdtempSync(join(tmpdir(), "catalog-page-clock-"));
     const fileStore = createFileConnectorInstallStore(dir);
@@ -386,7 +387,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
       }
     };
     const page = () => Page({ searchParams: Promise.resolve({}) });
-    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element))));
     t.mock.timers.enable({ apis: ["setTimeout"] });
     try {
       if (scenario === "fresh-install") {

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "instinct",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/instinct",
-	"version": "0.1.10",
+	"version": "0.1.18",
 	"display_name": "Instinct",
 	"brand": {
 		"icon": "icon.svg",
@@ -274,6 +274,7 @@
 						"description": "Per-service grants inside this connection, each as {service_id, label, connected, read_only, notification_issue}. Google Workspace only."
 					},
 					"connected_at": {
+						"x_pdpp_role": "event-time",
 						"type": ["string", "null"],
 						"format": "date-time",
 						"description": "When the connection was made, as Instinct reports it (ISO 8601). Instinct reports it only for the local iMessage relay; null for every other connection."
@@ -306,7 +307,8 @@
 				},
 				"aggregations": {
 					"count": true,
-					"group_by": ["provider"]
+					"group_by": ["provider"],
+					"group_by_time": ["connected_at"]
 				}
 			},
 			"coverage_strategy": "full_inventory",

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -17,6 +18,7 @@ import {
   initiateOwnerDeviceAuthorization,
   introspect,
   type OwnerDeviceApprovalFaultHook,
+  recordOwnerDeviceWrongCode,
   registerDynamicClient,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
@@ -136,7 +138,7 @@ test("owner-device approval rolls back when token insertion has not started", as
   const started = await startOwnerDeviceAuth();
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, "owner_local", {
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"), {
       faultHook: throwingHook("before_token_insert"),
     }),
     FORCED_BEFORE_TOKEN_INSERT_RE
@@ -152,7 +154,7 @@ test("owner-device approval rolls back token insert and events on mid-transactio
   const started = await startOwnerDeviceAuth();
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, "owner_local", {
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"), {
       faultHook: throwingHook("after_token_insert"),
     }),
     FORCED_AFTER_TOKEN_INSERT_RE
@@ -169,12 +171,12 @@ test("owner-device approval retry after rollback mints exactly one introspectabl
   const started = await startOwnerDeviceAuth();
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, "owner_local", {
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"), {
       faultHook: throwingHook("after_token_insert"),
     }),
     FORCED_AFTER_TOKEN_INSERT_RE
   );
-  const approved = await approveOwnerDeviceAuthorization(started.user_code, "owner_local");
+  const approved = await approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"));
   assert.equal(typeof approved.access_token, "string");
 
   assert.deepEqual(ownerDeviceRow(started.device_code), {
@@ -203,7 +205,7 @@ test("trusted runtime approval with a captured null verifier cannot cross a pass
   const replacementVerifier = await createOwnerPasswordVerifier("replacement runtime owner password");
   await passwordStore.write(replacementVerifier);
   await assert.rejects(
-    approveOwnerDeviceAuthorization(stalePending.user_code, subjectId, {
+    approveOwnerDeviceAuthorization(stalePending.user_code, scopeFor(subjectId), {
       authorizationFence: { credentialRevision: null },
     }),
     (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
@@ -244,7 +246,7 @@ test("trusted runtime approval with a captured verifier cannot cross a password 
   );
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, subjectId, {
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor(subjectId), {
       authorizationFence: { credentialRevision: capturedVerifier.revision },
     }),
     (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
@@ -271,14 +273,14 @@ test("owner-device dynamic client binding rolls back with failed approval", asyn
   assert.equal(clientIssuerSubject(clientId), null);
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, "owner_A", {
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_A"), {
       faultHook: throwingHook("after_token_insert"),
     }),
     FORCED_AFTER_TOKEN_INSERT_RE
   );
 
   assert.equal(clientIssuerSubject(clientId), null, "dynamic subject stamp rolls back with approval failure");
-  const recovered = await approveOwnerDeviceAuthorization(started.user_code, "owner_A");
+  const recovered = await approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_A"));
   assert.equal(clientIssuerSubject(clientId), "owner_A", "retry binds dynamic client in the successful transaction");
   assert.equal(recovered.subject_id, "owner_A");
 });
@@ -288,14 +290,14 @@ test("owner-device approval is idempotent across concurrent approval and respons
   const started = await startOwnerDeviceAuth();
 
   const approvals = await Promise.all(
-    Array.from({ length: 16 }, () => approveOwnerDeviceAuthorization(started.user_code, "owner_local"))
+    Array.from({ length: 16 }, () => approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local")))
   );
   const tokens = new Set(approvals.map((approval) => approval.access_token));
   assert.equal(tokens.size, 1, "all concurrent approvals return the same bound token");
   const token = approvals[0]?.access_token;
   assert.equal(typeof token, "string");
 
-  const retry = await approveOwnerDeviceAuthorization(started.user_code, "owner_local");
+  const retry = await approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"));
   assert.equal(retry.access_token, token, "retry after lost response returns the original token");
   assert.equal(countOwnerTokensForClient(), 1, "no remint on concurrent calls or retry");
   assert.equal(countOwnerDeviceEvents(started.device_code, "consent.approved"), 1, "approval event is emitted once");
@@ -312,11 +314,11 @@ test("owner-device approval recovery rejects a different authenticated subject",
   await setupSqliteAuth();
   const started = await startOwnerDeviceAuth();
 
-  const ownerA = await approveOwnerDeviceAuthorization(started.user_code, "owner_A");
+  const ownerA = await approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_A"));
   assert.equal(ownerA.subject_id, "owner_A");
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, "owner_B"),
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_B")),
     (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found"
   );
 
@@ -337,7 +339,7 @@ test("owner-device approval allows only the claimed subject under mixed concurre
 
   const attempts = await Promise.allSettled(
     Array.from({ length: 16 }, (_, index) =>
-      approveOwnerDeviceAuthorization(started.user_code, index % 2 === 0 ? "owner_A" : "owner_B")
+      approveOwnerDeviceAuthorization(started.user_code, scopeFor(index % 2 === 0 ? "owner_A" : "owner_B"))
     )
   );
   const approvals = attempts
@@ -365,7 +367,7 @@ test("owner-device approval rejects expired rows before owner token issuance", a
     .run(new Date(Date.now() - 1000).toISOString(), started.device_code);
 
   await assert.rejects(
-    approveOwnerDeviceAuthorization(started.user_code, "owner_local"),
+    approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local")),
     (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found"
   );
 
@@ -373,11 +375,36 @@ test("owner-device approval rejects expired rows before owner token issuance", a
   assert.equal(countOwnerTokensForClient(), 0, "expired approval does not mint");
 });
 
+// Risk: expiry was judged by SQLite's own clock, so a server whose clock is not the machine's (the scene runner moves
+// it) refused every approval as expired, and a first sync never started. Oracle: with the process clock far from the
+// machine's, a request made and approved a moment apart is approved, and a wrong code still counts against it.
+test("owner-device approval and wrong-code counting follow the server clock on SQLite", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2020-01-01T00:00:00Z") });
+  await setupSqliteAuth();
+  const started = await startOwnerDeviceAuth();
+  const approvalId = (getDb()
+    .prepare("SELECT approval_id FROM owner_device_auth WHERE device_code = ?")
+    .get(started.device_code) as { approval_id: string }).approval_id;
+
+  assert.deepEqual(await recordOwnerDeviceWrongCode(approvalId), { closed: false });
+  t.mock.timers.tick(60_000);
+  await approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"));
+  assert.equal(ownerDeviceRow(started.device_code).status, "approved");
+
+  t.mock.timers.tick(10 * 60_000);
+  const late = await startOwnerDeviceAuth();
+  t.mock.timers.tick(6 * 60_000);
+  await assert.rejects(
+    approveOwnerDeviceAuthorization(late.user_code, scopeFor("owner_local")),
+    (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found"
+  );
+});
+
 test("owner-device denial persists one rejection event and is terminal", async () => {
   await setupSqliteAuth();
   const started = await startOwnerDeviceAuth();
 
-  await denyOwnerDeviceAuthorization(started.user_code);
+  await denyOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"));
 
   assert.deepEqual(ownerDeviceRow(started.device_code), { status: "denied", subject_id: null, token_id: null });
   assert.equal(countOwnerTokensForClient(), 0, "denial does not mint an owner token");
@@ -389,11 +416,11 @@ test("owner-device approval wins a denial race without contradictory rejection",
   await setupSqliteAuth();
   const started = await startOwnerDeviceAuth();
   const pause = createPause();
-  const denial = denyOwnerDeviceAuthorization(started.user_code, "owner_local", {
+  const denial = denyOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"), {
     beforeCasHook: pause.hook,
   });
   await pause.paused;
-  const approved = await approveOwnerDeviceAuthorization(started.user_code, "owner_local");
+  const approved = await approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"));
   pause.release();
 
   await assert.rejects(
@@ -415,16 +442,16 @@ test("owner-device denial wins before approval and denial event rolls back on fa
     }
   };
   await assert.rejects(
-    denyOwnerDeviceAuthorization(rollback.user_code, "owner_local", { faultHook }),
+    denyOwnerDeviceAuthorization(rollback.user_code, scopeFor("owner_local"), { faultHook }),
     FORCED_DENIAL_EVENT_RE
   );
   assert.equal(ownerDeviceRow(rollback.device_code).status, "pending");
   assert.equal(countOwnerDeviceEvents(rollback.device_code, "request.rejected"), 0);
 
   const denied = await startOwnerDeviceAuth();
-  await denyOwnerDeviceAuthorization(denied.user_code, "owner_local");
+  await denyOwnerDeviceAuthorization(denied.user_code, scopeFor("owner_local"));
   await assert.rejects(
-    approveOwnerDeviceAuthorization(denied.user_code, "owner_local"),
+    approveOwnerDeviceAuthorization(denied.user_code, scopeFor("owner_local")),
     (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
   );
   assert.equal(countOwnerTokensForClient(), 0);
@@ -441,8 +468,8 @@ test("owner-device mixed approval and denial contention has one durable terminal
     await Promise.allSettled(
       Array.from({ length: 16 }, (_, index) =>
         index % 2 === 0
-          ? approveOwnerDeviceAuthorization(started.user_code, "owner_local")
-          : denyOwnerDeviceAuthorization(started.user_code, "owner_local")
+          ? approveOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"))
+          : denyOwnerDeviceAuthorization(started.user_code, scopeFor("owner_local"))
       )
     );
     const row = ownerDeviceRow(started.device_code);
@@ -506,7 +533,7 @@ test(
         const resetVerifier = await createOwnerPasswordVerifier("replacement PostgreSQL owner password");
         assert.equal(await passwordStore.writeAndRevokeAccess(resetVerifier, subjectId), true);
         await assert.rejects(
-          approveOwnerDeviceAuthorization(pending.user_code, subjectId, {
+          approveOwnerDeviceAuthorization(pending.user_code, scopeFor(subjectId), {
             authorizationFence: {
               credentialRevision: initialVerifier.revision,
               sessionIdHash: staleSession.idHash,
@@ -515,7 +542,7 @@ test(
           (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
         );
         await assert.rejects(
-          approveOwnerDeviceAuthorization(runtimePending.user_code, subjectId, {
+          approveOwnerDeviceAuthorization(runtimePending.user_code, scopeFor(subjectId), {
             authorizationFence: { credentialRevision: initialVerifier.revision },
           }),
           (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
@@ -532,7 +559,7 @@ test(
         assert.ok(currentVerifier);
         const currentSession = sessionRecord("postgres-current-session");
         assert.equal(await sessionStore.createSession(currentSession, currentVerifier.revision), true);
-        const approved = await approveOwnerDeviceAuthorization(pending.user_code, subjectId, {
+        const approved = await approveOwnerDeviceAuthorization(pending.user_code, scopeFor(subjectId), {
           authorizationFence: {
             credentialRevision: currentVerifier.revision,
             sessionIdHash: currentSession.idHash,

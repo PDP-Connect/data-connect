@@ -33,7 +33,8 @@ export function homeMoreRecords(
 	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more from ${name}`;
 }
 
-export function homeNeedsTitle(sources: number, requests: number): string {
+/** The one quiet line for needs that began more than a week ago; they stay listed on the Data sources page. */
+export function homeWaitingLongLine(sources: number, requests: number): string {
 	const counts = [
 		sources
 			? `${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}`
@@ -42,7 +43,19 @@ export function homeNeedsTitle(sources: number, requests: number): string {
 			? `${requests.toLocaleString("en-US")} request${requests === 1 ? "" : "s"}`
 			: "",
 	].filter(Boolean);
-	return `${counts.join(" and ")} ${sources + requests === 1 ? "needs" : "need"} you`;
+	return `${counts.join(" and ")} ${sources + requests === 1 ? "has" : "have"} been waiting more than a week`;
+}
+
+/** What the newest app read said: "ChatGPT read your Slack 34 minutes ago." */
+export function homeAppReadLine(app: string, sources: readonly string[], when: string): string {
+	const what = sources.length === 0 ? "your data" : sources.length <= 2 ? `your ${sources.join(" and ")}` : `${sources.length.toLocaleString("en-US")} of your data sources`;
+	return `${app} read ${what} ${when}.`;
+}
+
+/** "127 new records today from 6 data sources." Home reads one page of records, so a page that may be cut short is a floor: "At least 33 new records…". */
+export function homeRecordsTodayLine(records: number, sources: number, partial: boolean): string {
+	const count = `${records.toLocaleString("en-US")} new record${records === 1 ? "" : "s"}`;
+	return `${partial ? "At least " : ""}${count} today from ${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}.`;
 }
 
 export function homeLastSyncedLine(when: string): string {

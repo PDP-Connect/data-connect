@@ -56,10 +56,95 @@ function runNodeTests(
 }
 
 async function assertFocusedTestsPass(file: string, testNames: readonly string[]): Promise<void> {
-  const output = await runNodeTests(file, testNames);
+  const output = await runSharedFocusedRun(file, testNames);
   for (const required of testNames) {
     assert.match(output, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
+}
+
+const SHARED_FOCUSED_RUNS = [
+  {
+    file: "test/owner-device-approval-atomicity.test.ts",
+    key: "owner-device-approval",
+    names: [
+      "owner-device approval rolls back when token insertion has not started",
+      "owner-device approval rolls back token insert and events on mid-transaction failure",
+      "owner-device approval retry after rollback mints exactly one introspectable owner token",
+      "owner-device dynamic client binding rolls back with failed approval",
+      "owner-device approval is idempotent across concurrent approval and response-loss retry",
+      "owner-device approval recovery rejects a different authenticated subject",
+      "owner-device approval allows only the claimed subject under mixed concurrent calls",
+      "owner-device approval wins a denial race without contradictory rejection",
+      "owner-device denial wins before approval and denial event rolls back on failure",
+      "owner-device mixed approval and denial contention has one durable terminal outcome",
+    ],
+  },
+  {
+    file: "test/auth-consent-device-postgres-path.test.ts",
+    key: "auth-consent-device-postgres",
+    names: [
+      "owner device authorization: approve and deny arbitrate one terminal decision on postgres",
+      "pending consent: approve and deny arbitrate atomically with rollback on postgres",
+      "consent handoff: concurrent Postgres redemption converges on one persisted token",
+      "consent handoff: Postgres package delivery works and revocation fails closed",
+    ],
+  },
+  {
+    file: "test/batch-consent-per-source-gate.test.ts",
+    key: "batch-consent",
+    names: [
+      "batch consent terminal decision is exclusive across approval and denial",
+      "batch consent gate: HTML approval hands off the package token durably",
+      "batch consent gate: a revoked package is not delivered by a stored exchange code",
+    ],
+  },
+  {
+    file: "test/agent-cli.test.ts",
+    key: "agent-cli-sqlite",
+    names: [
+      "agent-connect: approval committed before completion recovers at poll time",
+      "agent-connect: registration 201 carries credential no-store headers",
+      "agent-connect: owner denial returns bounded access_denied",
+      "agent-connect: approval_id denial projects to polling",
+      "agent-connect: denial completion failure is reconciled during polling",
+      "agent-connect: expired consent projects to bounded expired_token polling",
+      "agent-connect: crash-completed approval that expires before poll revokes committed token",
+      "agent-connect: cleanup miss racing approval commit revokes the committed token",
+      "agent-connect: approval after cleanup second miss before tombstone is revoked",
+      "agent-connect: approval completion after tombstone revokes its token",
+      "agent-connect: owner approval completes polling without exposing owner token",
+      "agent-connect: expired polling handle returns bounded expired_token",
+      "agent-connect: approved attempt that expires before delivery revokes the stranded bearer",
+      "agent-connect: approved attempt fails closed when the grant is revoked before delivery",
+      "agent-connect: schema verification fails cleanly for invalid bearer",
+    ],
+  },
+  {
+    file: "test/agent-cli.test.ts",
+    key: "agent-cli-postgres",
+    names: [
+      "agent-connect: live Postgres denial projects and recovers after completion failure",
+      "agent-connect: live Postgres approved expiry and revocation fail closed before delivery",
+      "agent-connect: live Postgres response-loss retry survives unrelated registration",
+      "agent-connect: live Postgres crash-completed expiry and prune revoke committed tokens",
+      "agent-connect: live Postgres cleanup miss racing approval commit revokes committed token",
+      "agent-connect: live Postgres expiry CAS interleavings revoke committed tokens",
+    ],
+  },
+] as const;
+
+const sharedFocusedOutputs = new Map<string, Promise<string>>();
+
+function runSharedFocusedRun(file: string, requiredNames: readonly string[]): Promise<string> {
+  const shared = SHARED_FOCUSED_RUNS.find(
+    (candidate) => candidate.file === file && requiredNames.every((name) => candidate.names.includes(name as never))
+  );
+  if (!shared) return runNodeTests(file, requiredNames);
+  const existing = sharedFocusedOutputs.get(shared.key);
+  if (existing) return existing;
+  const output = runNodeTests(shared.file, shared.names);
+  sharedFocusedOutputs.set(shared.key, output);
+  return output;
 }
 
 async function assertFocusedNestedTestsPass(

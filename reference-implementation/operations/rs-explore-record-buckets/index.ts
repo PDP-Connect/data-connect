@@ -9,6 +9,17 @@
  * HTTP framework or storage backend directly.
  */
 
+import {
+  bucketStartMsInZone,
+  dayStartMsInZone,
+  hourBucketEndMsInZone,
+  hourBucketRunStartMsInZone,
+  isRealCalendarDay,
+  isValidTimeZone,
+  nextBucketStartMsInZone,
+  parseStoredInstantMs,
+} from "./zone.ts";
+
 export const EXPLORE_RECORD_BUCKET_GRANULARITIES = ["hour", "day", "week", "month", "quarter", "year"] as const;
 
 export type ExploreRecordBucketGranularity = (typeof EXPLORE_RECORD_BUCKET_GRANULARITIES)[number];
@@ -32,7 +43,8 @@ export interface ExploreRecordBucketQueryInput {
   readonly granularity: ExploreRecordBucketGranularity | "auto";
   readonly since?: string;
   readonly streams?: readonly string[];
-  readonly timeZone: "UTC";
+  /** The IANA zone whose calendar the buckets follow ("UTC" when the caller named none). */
+  readonly timeZone: string;
   readonly until: string;
 }
 
@@ -62,11 +74,15 @@ export interface ExploreRecordBucketsOutput {
   readonly extent: {
     readonly start: string | null;
     readonly end: string | null;
+    /**
+     * Every record counted. A record whose stored time is not a date (old data) is counted here and is in no bucket,
+     * so the buckets can hold fewer than this.
+     */
     readonly count: number;
   };
   readonly granularity: ExploreRecordBucketGranularity;
   readonly object: "explore_record_buckets";
-  readonly time_zone: "UTC";
+  readonly time_zone: string;
 }
 
 export class InvalidExploreRecordBucketsRequestError extends Error {
@@ -101,22 +117,37 @@ function normalizeGranularity(raw: ExploreRecordBucketsInput["granularity"]): Ex
   );
 }
 
-function normalizeUtcInstant(raw: string | null | undefined, boundary: "start" | "end"): string | undefined {
+/**
+ * A `since`/`until` bound as an ISO instant. A bare date is a calendar day in the
+ * caller's zone: its first instant for `since`, its last millisecond for `until`.
+ */
+function normalizeInstant(raw: string | null | undefined, boundary: "start" | "end", timeZone: string): string | undefined {
   if (raw === null || raw === undefined || raw === "") {
     return;
   }
   const value = String(raw).trim();
   // biome-ignore lint/performance/useTopLevelRegex: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
-  const candidate = /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? `${value}T${boundary === "start" ? "00:00:00.000" : "23:59:59.999"}Z`
-    : value;
-  const ms = Date.parse(candidate);
+  const isDay = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (isDay && !isRealCalendarDay(value)) {
+    throw new InvalidExploreRecordBucketsRequestError(
+      `${boundary === "start" ? "since" : "until"} must be a date that exists (YYYY-MM-DD), got ${value}`
+    );
+  }
+  const ms = isDay
+    ? boundary === "start"
+      ? dayStartMsInZone(value, timeZone)
+      : nextDayStartMs(value, timeZone) - 1
+    : Date.parse(value);
   if (!Number.isFinite(ms)) {
     throw new InvalidExploreRecordBucketsRequestError(
       `${boundary === "start" ? "since" : "until"} must be a date or date-time`
     );
   }
   return new Date(ms).toISOString();
+}
+
+function nextDayStartMs(day: string, timeZone: string): number {
+  return nextBucketStartMsInZone(dayStartMsInZone(day, timeZone), "day", timeZone);
 }
 
 function normalizeNow(raw: string | null | undefined): string {
@@ -130,81 +161,106 @@ function normalizeNow(raw: string | null | undefined): string {
   return new Date(ms).toISOString();
 }
 
-function floorUtc(date: Date, granularity: ExploreRecordBucketGranularity): Date {
-  const d = new Date(date.getTime());
-  d.setUTCMinutes(0, 0, 0);
-  if (granularity === "hour") {
-    return d;
-  }
-  d.setUTCHours(0, 0, 0, 0);
-  if (granularity === "day") {
-    return d;
-  }
-  if (granularity === "week") {
-    const day = d.getUTCDay();
-    const diff = (day + 6) % 7;
-    d.setUTCDate(d.getUTCDate() - diff);
-    return d;
-  }
-  d.setUTCDate(1);
-  if (granularity === "month") {
-    return d;
-  }
-  if (granularity === "quarter") {
-    d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3, 1);
-    return d;
-  }
-  d.setUTCMonth(0, 1);
-  return d;
-}
-
-function addUtc(date: Date, granularity: ExploreRecordBucketGranularity): Date {
-  const d = new Date(date.getTime());
-  if (granularity === "hour") {
-    d.setUTCHours(d.getUTCHours() + 1);
-  } else if (granularity === "day") {
-    d.setUTCDate(d.getUTCDate() + 1);
-  } else if (granularity === "week") {
-    d.setUTCDate(d.getUTCDate() + 7);
-  } else if (granularity === "month") {
-    d.setUTCMonth(d.getUTCMonth() + 1);
-  } else if (granularity === "quarter") {
-    d.setUTCMonth(d.getUTCMonth() + 3);
-  } else {
-    d.setUTCFullYear(d.getUTCFullYear() + 1);
-  }
-  return d;
-}
-
 function denseBuckets(
   rows: readonly ExploreRecordBucketSparseRow[],
-  granularity: ExploreRecordBucketGranularity
-): readonly ExploreRecordBucket[] {
+  granularity: ExploreRecordBucketGranularity,
+  timeZone: string
+): { buckets: readonly ExploreRecordBucket[]; unplaced: number } {
   // biome-ignore lint/style/useDestructuring: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
   const first = rows[0];
   if (!(first?.extentStart && first.extentEnd) || first.extentCount === 0) {
-    return [];
+    return { buckets: [], unplaced: 0 };
   }
 
+  // Every counted record is in exactly one place: rows with the same bucket add up (none overwrites another), and a
+  // row with no bucket is a record whose time cannot be read: it is counted in the extent and in no bucket. The
+  // response says nothing more about it (its shape is the published one); this check is what makes that safe: what
+  // the buckets hold plus those records must add up to what the database counted for the whole extent, so any other
+  // record that is missing is an error, here, before the answer leaves.
   const counts = new Map<string, number>();
+  let unplaced = 0;
   for (const row of rows) {
-    if (row.bucketStart) {
-      counts.set(new Date(row.bucketStart).toISOString(), Number(row.count ?? 0));
+    if (!row.bucketStart) {
+      unplaced += Number(row.count ?? 0);
+      continue;
     }
+    const key = new Date(row.bucketStart).toISOString();
+    counts.set(key, (counts.get(key) ?? 0) + Number(row.count ?? 0));
+  }
+  const measured = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  if (measured + unplaced !== Number(first.extentCount)) {
+    throw new Error(
+      `bucket counts do not add up to the extent in ${timeZone} (${granularity}): ${measured} placed and ${unplaced} unplaced of ${Number(first.extentCount)}`
+    );
+  }
+  if (counts.size === 0) {
+    return { buckets: [], unplaced };
   }
 
-  const start = floorUtc(new Date(first.extentStart), granularity);
-  const end = floorUtc(new Date(first.extentEnd), granularity);
+  // The extent's earliest and latest are stored text, and either can be one of the unreadable values: then the walk
+  // runs from the first bucket that exists to the last.
+  const keys = [...counts.keys()].map((key) => Date.parse(key)).sort((a, b) => a - b);
+  const parsedStartMs = parseStoredInstantMs(first.extentStart);
+  const parsedEndMs = parseStoredInstantMs(first.extentEnd);
+  const extentStartMs = Number.isNaN(parsedStartMs) ? (keys[0] as number) : parsedStartMs;
+  const extentEndMs = Number.isNaN(parsedEndMs) ? (keys.at(-1) as number) : parsedEndMs;
   const buckets: ExploreRecordBucket[] = [];
-  for (let cursor = start; cursor.getTime() <= end.getTime(); cursor = addUtc(cursor, granularity)) {
+  // `key` is how the database grouped the records (an instant, internal); `startMs`/`endMs` are the bucket's true
+  // bounds, which is what the response returns. They differ only across a clock change shorter than an hour.
+  let lastKey: number | null = null;
+  const push = (key: number, startMs: number, endMs: number) => {
+    const previous = buckets.at(-1);
+    if (previous && lastKey === key) {
+      // Two runs of local hours the grouping cuts to one key (a 45-minute zone across its clock change): one bucket.
+      buckets[buckets.length - 1] = { ...previous, end: new Date(endMs).toISOString() };
+      return;
+    }
     if (buckets.length >= MAX_DENSE_BUCKETS) {
       throw new InvalidExploreRecordBucketsRequestError(`bucket response would exceed ${MAX_DENSE_BUCKETS} buckets`);
     }
-    const next = addUtc(cursor, granularity);
-    const key = cursor.toISOString();
-    buckets.push({ count: counts.get(key) ?? 0, end: next.toISOString(), start: key });
+    if (previous && !(startMs >= Date.parse(previous.end) && (lastKey === null || key > lastKey))) {
+      throw new Error(`bucket bounds overlap or go backwards in ${timeZone} at ${new Date(startMs).toISOString()} (${granularity})`);
+    }
+    lastKey = key;
+    buckets.push({
+      count: counts.get(new Date(key).toISOString()) ?? 0,
+      end: new Date(endMs).toISOString(),
+      start: new Date(startMs).toISOString(),
+    });
+  };
+
+  if (granularity === "hour") {
+    // A local hour ends at the next local :00 or at a clock change, whichever is first, so the hours are walked
+    // from instants with the same boundaries the grouping uses: they are not always one hour apart.
+    let cursor = extentStartMs;
+    while (cursor <= extentEndMs) {
+      const end = hourBucketEndMsInZone(cursor, timeZone);
+      if (!(end > cursor)) {
+        throw new Error(`bucket boundary did not advance in ${timeZone} at ${new Date(cursor).toISOString()} (hour)`);
+      }
+      push(bucketStartMsInZone(cursor, "hour", timeZone), hourBucketRunStartMsInZone(cursor, timeZone), end);
+      cursor = end;
+    }
+  } else {
+    const endMs = bucketStartMsInZone(extentEndMs, granularity, timeZone);
+    let cursor = bucketStartMsInZone(extentStartMs, granularity, timeZone);
+    while (cursor <= endMs) {
+      const next = nextBucketStartMsInZone(cursor, granularity, timeZone);
+      if (!(next > cursor)) {
+        // A step that does not move forward would never end: that is a bug in the boundary math, not a request.
+        throw new Error(`bucket boundary did not advance in ${timeZone} at ${new Date(cursor).toISOString()} (${granularity})`);
+      }
+      push(cursor, cursor, next);
+      cursor = next;
+    }
   }
-  return buckets;
+
+  // No count may be lost by the fill: every bucket the database returned has to be one of the dense buckets.
+  const filled = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+  if (filled !== measured) {
+    throw new Error(`bucket fill lost records in ${timeZone} (${granularity}): ${filled} of ${measured}`);
+  }
+  return { buckets, unplaced };
 }
 
 export async function executeExploreRecordBuckets(
@@ -215,12 +271,12 @@ export async function executeExploreRecordBuckets(
     input.timeZone === null || input.timeZone === undefined || input.timeZone === ""
       ? "UTC"
       : String(input.timeZone).trim();
-  if (timeZone !== "UTC") {
-    throw new InvalidExploreRecordBucketsRequestError("time_zone must be UTC");
+  if (!isValidTimeZone(timeZone)) {
+    throw new InvalidExploreRecordBucketsRequestError("time_zone must be an IANA time zone name such as UTC or America/Chicago");
   }
 
-  const since = normalizeUtcInstant(input.since, "start");
-  const until = normalizeUtcInstant(input.until, "end") ?? normalizeNow(input.now);
+  const since = normalizeInstant(input.since, "start", timeZone);
+  const until = normalizeInstant(input.until, "end", timeZone) ?? normalizeNow(input.now);
   if (since && Date.parse(since) > Date.parse(until)) {
     throw new InvalidExploreRecordBucketsRequestError("since must be before until");
   }
@@ -236,7 +292,7 @@ export async function executeExploreRecordBuckets(
     ...(excludeStreams ? { excludeStreams } : {}),
     ...(since ? { since } : {}),
     granularity: normalizeGranularity(input.granularity),
-    timeZone: "UTC",
+    timeZone,
     until,
   };
 
@@ -245,8 +301,9 @@ export async function executeExploreRecordBuckets(
   const first = rows[0];
   const granularity = first?.granularity ?? (queryInput.granularity === "auto" ? "day" : queryInput.granularity);
 
+  const { buckets } = denseBuckets(rows, granularity, timeZone);
   return {
-    buckets: denseBuckets(rows, granularity),
+    buckets,
     extent: {
       count: Number(first?.extentCount ?? 0),
       end: first?.extentEnd ?? null,
@@ -254,6 +311,6 @@ export async function executeExploreRecordBuckets(
     },
     granularity,
     object: "explore_record_buckets",
-    time_zone: "UTC",
+    time_zone: timeZone,
   };
 }

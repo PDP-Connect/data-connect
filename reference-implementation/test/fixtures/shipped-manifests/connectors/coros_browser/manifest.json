@@ -9,7 +9,7 @@
 	},
 	"connector_key": "coros-browser",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/coros-browser",
-	"version": "0.1.2",
+	"version": "0.1.10",
 	"display_name": "COROS (Browser Sign-In)",
 	"brand": {
 		"icon": "icon.svg",
@@ -231,7 +231,6 @@
 							"null"
 						],
 						"minimum": 0,
-						"x_pdpp_role": "amount",
 						"description": "Distance, in metres; null for an activity without one."
 					},
 					"calories_kcal": {
@@ -433,7 +432,6 @@
 						],
 						"exclusiveMinimum": 0,
 						"exclusiveMaximum": 1000,
-						"x_pdpp_role": "amount",
 						"description": "Average overnight heart rate variability, in milliseconds; null for a night without a reading."
 					},
 					"hrv_normal_low_ms": {

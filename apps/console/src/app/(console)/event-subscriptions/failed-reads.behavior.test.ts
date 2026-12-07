@@ -19,7 +19,7 @@ mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, { namedExport
 } });
 mock.module(new URL("./webhook-view.tsx", import.meta.url).href, { namedExports: { WebhookList: ({ rows }: { rows: unknown[] }) => React.createElement("p", null, `${rows.length} webhook`) } });
 test("a failed selected webhook read keeps the list and retries the same selection", async () => {
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../webhooks/page.tsx");
   const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ peek: "sub/a", status: "active", client_id: "app" }) }));
   assert.match(html, /1 webhook/);
   assert.match(html, /Could not load this webhook/);
@@ -34,13 +34,13 @@ test("a failed selected webhook read keeps the list and retries the same selecti
 });
 
 test("ordinary webhook rows distinguish unavailable scope from absent scope", async () => {
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../webhooks/page.tsx");
   labelFailed = false;
   detailFailure = Object.assign(Error("offline"), { name: "ReferenceServerUnreachableError" });
   const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ status: "active" }) }));
   assert.match(html, /1 webhook/);
   assert.match(html, /Could not load scope for some webhooks/);
-  assert.match(html, /href="\/event-subscriptions\?status=active"/);
+  assert.match(html, /href="\/webhooks\?status=active"/);
   detailFailure = null;
   const absent = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
   assert.doesNotMatch(absent, /Could not load scope/);

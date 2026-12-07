@@ -34,7 +34,7 @@ test("the add-source read and list disclose an existing account outside the cata
   const dom = new JSDOM(renderToStaticMarkup(React.createElement(AddSourceList, { model: buildAddSourceList(read), query: "" })));
   try {
     assert.match(dom.window.document.body.textContent ?? "", /Some connected sources aren't in this catalog/);
-    assert.equal(dom.window.document.querySelector('a[href="/sources"]')?.textContent, "View Sources");
+    assert.equal(dom.window.document.querySelector('a[href="/data-sources"]')?.textContent, "View Sources");
     assert.deepEqual(read.existingConnectionIds.retired, ["retired-account"]);
     assert.equal(read.existingConnectionCounts.retired, 1);
     includeRetired = false;

@@ -276,7 +276,7 @@ interface SchedulerRuntime {
   readonly notifiedNeedsHumanSkips: Set<string>;
   readonly notifiedNotReadySkips: Map<string, string>;
   running: boolean;
-  readonly timers: NodeJS.Timeout[];
+  readonly timers: ReturnType<typeof globalThis.setInterval>[];
 }
 
 function buildRuntime(): SchedulerRuntime {
@@ -399,7 +399,11 @@ export function createProductionScheduler(
  * Create a scheduler that manages periodic connector runs.
  */
 export function createScheduler(opts: SchedulerOptions): Scheduler {
+  if ((opts.setInterval === undefined) !== (opts.clearInterval === undefined)) {
+    throw new Error("scheduler interval injection requires both setInterval and clearInterval");
+  }
   const {
+    clearInterval: clearDispatchInterval = globalThis.clearInterval,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
     admitRunConnection = null,
@@ -433,6 +437,17 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     maxRunWallClockMs,
     dispatchLivenessCeilingMs,
     registerRunCancellation,
+    onDispatchSettled,
+    onRunSettledForTest,
+    onStartDecisionForTest,
+    onConnectorSpawnedForTest,
+    retryBackoffForTest,
+    dispatchLivenessTimers,
+    ingestRetrySleepForTest,
+    onProgressForTest,
+    watchdogTimers,
+    setInterval: setDispatchInterval = globalThis.setInterval,
+    now: schedulerNow = Date.now,
     resolveStaticSecretRunEnv = null,
     runManagedConnectorViaController = null,
     admitLaunch = null,
@@ -607,6 +622,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     markNeedsHuman,
     maxRunWallClockMs: schedulerMaxRunWallClockMs,
     onInteraction,
+    ...(onConnectorSpawnedForTest ? { onConnectorSpawnedForTest } : {}),
+    ...(retryBackoffForTest ? { retryBackoffForTest } : {}),
+    ...(dispatchLivenessTimers ? { dispatchLivenessTimers } : {}),
+    ...(ingestRetrySleepForTest ? { ingestRetrySleepForTest } : {}),
+    ...(onProgressForTest ? { onProgressForTest } : {}),
     onRunComplete,
     persistLastRunTime,
     recordAndNotify,
@@ -620,6 +640,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     schedulerStore,
     setState,
     dispatchStillValid,
+    ...(watchdogTimers ? { watchdogTimers } : {}),
   });
 
   // Settles a gate decision that ends the dispatch. A skip is a side effect of
@@ -721,6 +742,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       });
     } finally {
       runtime.activeRuns.delete(key);
+      try {
+        onRunSettledForTest?.(key);
+      } catch {
+        // A test observer cannot change scheduler behavior.
+      }
     }
   }
 
@@ -740,6 +766,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   function start(): void {
+    try {
+      onStartDecisionForTest?.(runtime.running);
+    } catch {
+      // A test observer cannot change scheduler behavior.
+    }
     if (runtime.running) {
       return;
     }
@@ -852,7 +883,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       }
       let dispatch: Awaited<ReturnType<typeof dispatchGovernor.evaluateBackoffDispatch>>;
       try {
-        dispatch = await dispatchGovernor.evaluateBackoffDispatch(schedule, Date.now(), ticket);
+        dispatch = await dispatchGovernor.evaluateBackoffDispatch(schedule, schedulerNow(), ticket);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[scheduler] failed to evaluate back-off for ${schedule.connectorId}: ${message}`);
@@ -882,10 +913,20 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     // would otherwise surface as an unhandled rejection out of the interval
     // callback — swallow it here, matching the `executeRun` stance.
     const tick = (schedule: ConnectorSchedule): void => {
-      dispatchIfDue(schedule).catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`[scheduler] dispatch tick failed for ${schedule.connectorId}: ${message}`);
-      });
+      const pendingDispatch = dispatchIfDue(schedule)
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(`[scheduler] dispatch tick failed for ${schedule.connectorId}: ${message}`);
+        });
+      if (onDispatchSettled) {
+        void pendingDispatch.finally(() => {
+          try {
+            onDispatchSettled();
+          } catch {
+            // A test observer cannot change dispatch behavior.
+          }
+        });
+      }
     };
 
     for (const schedule of connectors) {
@@ -894,7 +935,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // not bypass a connector's configured interval.
       tick(schedule);
 
-      const timer = setInterval(
+      const timer = setDispatchInterval(
         () => {
           if (!runtime.running) {
             return;
@@ -915,7 +956,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     runtime.running = false;
     for (const timer of runtime.timers) {
-      clearInterval(timer);
+      clearDispatchInterval(timer);
     }
     runtime.timers.length = 0;
     return true;

@@ -841,13 +841,12 @@ interface MarkRetainedSizeStreamDirtyDirectInput {
 
 interface RegclassRow {
   c: string | null;
-  g: string | null;
   s: string | null;
 }
 
 /**
  * Mark the retained-size read model dirty for the scoped stream and its
- * connection, plus the global projection, using direct SQL. This mirrors
+ * connection using direct SQL. This mirrors
  * markRetainedSizeStreamDirty in retained-size-read-model.js without
  * importing the server module (which would bootstrap a DB connection and
  * pull in the SQLite default). All writes are guarded by table existence
@@ -861,10 +860,9 @@ async function markRetainedSizeStreamDirtyDirect({
 }: MarkRetainedSizeStreamDirtyDirectInput): Promise<void> {
   const exists = await pool.query<RegclassRow>(
     `SELECT to_regclass('public.retained_size_stream') AS s,
-            to_regclass('public.retained_size_connection') AS c,
-            to_regclass('public.retained_size_global') AS g`
+            to_regclass('public.retained_size_connection') AS c`
   );
-  const reg = exists.rows[0] ?? { c: null, g: null, s: null };
+  const reg = exists.rows[0] ?? { c: null, s: null };
   if (reg.s) {
     await pool.query("UPDATE retained_size_stream SET dirty = 1 WHERE connector_instance_id = $1 AND stream = $2", [
       connectorInstanceId,
@@ -875,9 +873,6 @@ async function markRetainedSizeStreamDirtyDirect({
     await pool.query("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = $1", [
       connectorInstanceId,
     ]);
-  }
-  if (reg.g) {
-    await pool.query(`UPDATE retained_size_global SET dirty = 1 WHERE projection_key = 'global'`);
   }
 }
 

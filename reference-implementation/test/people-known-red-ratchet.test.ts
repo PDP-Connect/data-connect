@@ -115,12 +115,11 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
-	"open-install-live-token-stops-when-a-second-person-joins",
-
 	"sign-out-removes-this-browsers-push-registration",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 ];
 const GREEN_GUARD_BASELINE = [
+	"open-install-live-token-stops-when-a-second-person-joins",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"webhook-transport-removal-window",
 	"P6-silent-collector-alert-goes-to-its-owner",
@@ -138,6 +137,7 @@ const GREEN_GUARD_BASELINE = [
 	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
 	"provider-setup-and-invite-issue-person-sessions",
+	"home-reads-answer-for-the-person-signed-in",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",

@@ -19,7 +19,7 @@ mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, { namedE
 mock.module(new URL("./revoke-action.ts", import.meta.url).href, { namedExports: { revokePackageAction: async () => {} } });
 mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 test("linked package access stays visibly unavailable rather than absent after an outage", async () => {
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../../grant-packages/[packageId]/page.tsx");
   const props = { params: Promise.resolve({ packageId: "pkg" }), searchParams: Promise.resolve({}) };
   const html = renderToStaticMarkup(await Page(props));
   assert.match(html, /pkg/);
@@ -33,7 +33,7 @@ test("linked package access stays visibly unavailable rather than absent after a
 test("package access remains usable when connector details cannot be read", async () => {
   manifestFailure = true;
   failure = null;
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../../grant-packages/[packageId]/page.tsx");
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg" }), searchParams: Promise.resolve({}) }));
   assert.match(html, /pkg/);
   assert.match(html, /Connector details could not be loaded\./);
@@ -42,7 +42,7 @@ test("package access remains usable when connector details cannot be read", asyn
 test("package access reports unreadable individual connector details", async () => {
   manifestFailure = false;
   unreadableConnectorIds = ["connector"];
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../../grant-packages/[packageId]/page.tsx");
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg" }), searchParams: Promise.resolve({}) }));
   assert.match(html, /Connector details could not be loaded\./);
 });

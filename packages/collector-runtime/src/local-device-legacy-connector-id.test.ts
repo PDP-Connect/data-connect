@@ -6,7 +6,8 @@ import { test } from "node:test";
 
 import { hashCanonicalJson } from "./local-device-envelope.ts";
 import { legacyUnderscoreSpelling, migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
-import { LocalDeviceOutbox, type LocalDeviceOutboxKind } from "./local-device-outbox.ts";
+import type { LocalDeviceOutboxKind } from "./local-device-outbox.ts";
+import { LocalDeviceOutbox } from "./local-device-outbox.ts";
 
 const LEGACY = "claude_code";
 const KEY = "claude-code";
@@ -171,7 +172,7 @@ test("migrateLegacyConnectorIdSpelling rewrites every sendable row to the manife
       assert.ok(item);
       const payload = item.payload as Record<string, unknown>;
       assert.equal(payload.connectorId ?? payload.connector_id, KEY, id);
-      assert.doesNotMatch(JSON.stringify(item.payload), /claude_code/, id);
+      assert.doesNotMatch(JSON.stringify(item.payload), /claude_code/u, id);
       assert.equal(item.body_hash, hashCanonicalJson(item.payload), `${id} body_hash follows the payload`);
       assert.equal(item.status, before.get(id)?.status, `${id} keeps its status`);
     }
@@ -200,7 +201,7 @@ test("a rewritten record_batch is internally consistent: envelope ids, body hash
       records: ReturnType<typeof envelope>[];
     };
     assert.notEqual(payload.batchId, original.batchId, "the server may already hold a reservation under the old id");
-    assert.match(payload.batchId, /^local-batch:[0-9a-f]{64}$/);
+    assert.match(payload.batchId, /^local-batch:[0-9a-f]{64}$/u);
     for (const record of payload.records) {
       assert.equal(record.batch_id, payload.batchId);
       assert.equal(record.connector_id, KEY);

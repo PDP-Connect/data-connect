@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
+
 /**
  * Who can see what on a shared server. The promise and its exception sit together in the open text;
  * the fold holds only the technical detail. With `admin` (the person who invited you, as an invite
@@ -14,7 +16,7 @@
  */
 export type KitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data";
 
-export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: string; kit?: KitScope }) {
+export function HouseholdPrivacy({ admin, kit = "saved-sign-ins", children }: { admin?: string; kit?: KitScope; children?: ReactNode }) {
   return (
     <section className="rr-g-prose">
       <h2>Who can see your data</h2>
@@ -38,6 +40,7 @@ export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: st
           </p>
         </>
       )}
+      {children ?? (
       <details className="rr-g-stack">
         <summary>What that means</summary>
         <div className="rr-g-stack">
@@ -64,6 +67,7 @@ export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: st
           )}
         </div>
       </details>
+      )}
     </section>
   );
 }
