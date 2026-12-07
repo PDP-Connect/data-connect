@@ -30,6 +30,7 @@ import {
   type GrantPackageAccess,
   type RegisteredClient,
 } from "./hosted-mcp-oauth.fixture.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 // Opens the real picker branch and reads back the `reviewDigest` the owner's
 // surface is served — the exact snapshot digest
@@ -321,7 +322,7 @@ test("POST /oauth/authorize/mcp-package rejects a tampered review_digest and min
     const state = "digest-tampered";
     const challenge = pkceChallenge(verifier);
 
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
     const params = buildHostedMcpPickerForm({
       challenge,
       client,
@@ -351,7 +352,7 @@ test("POST /oauth/authorize/mcp-package rejects a tampered review_digest and min
       "the re-rendered digest must not echo the tampered one back"
     );
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore,
       "a rejected tampered-digest submission must not create a package"
     );
@@ -391,7 +392,7 @@ test("POST /oauth/authorize/mcp-package rejects a stale review_digest after a co
       updatedAt: new Date().toISOString(),
     });
 
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
     const params = buildHostedMcpPickerForm({
       challenge,
       client,
@@ -409,7 +410,7 @@ test("POST /oauth/authorize/mcp-package rejects a stale review_digest after a co
       "rejection must tell the owner the request changed since page-load"
     );
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore,
       "a rejected drifted submission must not create a package"
     );
@@ -460,7 +461,7 @@ test("POST /oauth/authorize/mcp-package/cancel redirects with error=access_denie
     await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
     const state = "refusal-state";
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     const params = new URLSearchParams();
     params.append("client_id", client.client_id);
@@ -486,7 +487,7 @@ test("POST /oauth/authorize/mcp-package/cancel redirects with error=access_denie
     assert.equal(location.searchParams.get("code"), null, "a refusal must never carry an authorization code");
 
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore,
       "a refusal must mint nothing"
     );
@@ -570,7 +571,7 @@ test("the picker renders Cancel as a first-class action beside Allow", async () 
     await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
     const state = "cancel-is-first-class";
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     // GAP: the picker's own Cancel button — that it posts to the refusal
     // route, is labelled "Cancel" and not "Deny", sits beside "Allow access",
@@ -597,7 +598,7 @@ test("the picker renders Cancel as a first-class action beside Allow", async () 
     assert.equal(redirectUrl.searchParams.get("state"), state, "the client's state round-trips on a refusal");
     assert.equal(redirectUrl.searchParams.get("code"), null, "a refusal must never carry an authorization code");
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore,
       "refusing with nothing selected mints nothing"
     );
@@ -640,7 +641,7 @@ test("the picker renders a live summary of the decision as the approval artifact
     const model = await fetchPickerConsentModel(asUrl, challenge);
     const source = mustExist(model.sources[0], "the model must publish a source to approve");
     assert.ok(source.streams.length >= 2, `this test needs a source with at least two streams: ${source.streams.length}`);
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     // What moved: the review panel ("What you're allowing", its empty state,
     // the scope/duration/expiry/retention lines) is composed by the console
@@ -672,7 +673,7 @@ test("the picker renders a live summary of the decision as the approval artifact
     assert.equal(status, 400, JSON.stringify(body));
     assert.equal(typeof body.error, "string", "the rejection is a typed error, not a silent mint");
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore,
       "an approval that does not bind the decision it grants must mint nothing"
     );
@@ -698,7 +699,7 @@ test("the picker renders a live summary of the decision as the approval artifact
     );
     assert.equal(bound.status, 200, JSON.stringify(bound.body));
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore + 1,
       "a correctly bound approval mints exactly one package"
     );
@@ -716,7 +717,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     const params = buildHostedMcpPickerForm({
       challenge: pkceChallenge(randomBytes(32).toString("base64url")),
@@ -741,7 +742,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
       /We couldn&#39;t confirm what you approved/,
       "the owner is sent back to review, not silently approved"
     );
-    assert.equal(await countGrantPackagesForOwner("owner_local"), packageCountBefore, "nothing was minted");
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);
   }
@@ -757,7 +758,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     const params = buildHostedMcpPickerForm({
       challenge: pkceChallenge(randomBytes(32).toString("base64url")),
@@ -786,7 +787,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
     assert.equal(resp.status, 400, "a decision wider than the one reviewed must not mint");
     assert.equal(resp.headers.get("location"), null, "no authorization code reaches the client");
     assert.match(await resp.text(), /This request changed since you reviewed it/);
-    assert.equal(await countGrantPackagesForOwner("owner_local"), packageCountBefore, "nothing was minted");
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);
   }
@@ -802,7 +803,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     const params = buildHostedMcpPickerForm({
       accessMode: "single_use",
@@ -822,7 +823,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     });
 
     assert.equal(resp.status, 400, "a mode the owner did not review must not mint");
-    assert.equal(await countGrantPackagesForOwner("owner_local"), packageCountBefore, "nothing was minted");
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);
   }
@@ -836,7 +837,7 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     const params = buildHostedMcpPickerForm({
       challenge: pkceChallenge(randomBytes(32).toString("base64url")),
@@ -857,7 +858,7 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
     const callback = new URL(mustExist(resp.headers.get("location"), "must carry a Location header"));
     assert.ok(callback.searchParams.get("code"), "the client receives an authorization code");
     assert.equal(
-      await countGrantPackagesForOwner("owner_local"),
+      await countGrantPackagesForOwner(scopeFor("owner_local")),
       packageCountBefore + 1,
       "exactly one package is minted"
     );

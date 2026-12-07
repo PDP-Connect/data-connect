@@ -28,7 +28,7 @@ const component = (async () => {
   mock.module("next/navigation", {
     namedExports: {
       redirect: () => {},
-      usePathname: () => "/sources",
+      usePathname: () => "/data-sources",
       useRouter: () => ({ refresh: () => {} }),
     },
   });

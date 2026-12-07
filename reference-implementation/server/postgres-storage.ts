@@ -40,6 +40,7 @@ import {
   type PostgresCatalogQueryable,
   readPostgresTemplateCloneState,
 } from "./postgres-bootstrap-fingerprint.ts";
+import { RELATION_KEY_INDEX_NAME_PATTERN } from "./relation-key-index-declarations.ts";
 import {
   advancePostgresMigrationCursor,
   blockPostgresMigration,
@@ -57,6 +58,7 @@ import {
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -131,7 +133,9 @@ let activeDatabaseUrl: string | null = null;
  * single-process deployment. `max_connections` on this instance is 100, so
  * 8 + 3 + 1 is nowhere near the server ceiling; the point is not to conserve
  * connections but to make the interactive lane's supply independent of bulk
- * demand.
+ * demand. A refresh run's deadline cancel (`bounded-pg-statement.ts`) opens a
+ * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
+ * in the process, so the process holds at most 8 + 3 + 1 + 4.
  */
 const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
@@ -472,9 +476,14 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+// The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
+// connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
+// ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
+// starts alike.
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
   ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
   ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+  ignoredTableIndexPatterns: [{ namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" }],
 };
 
 /** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
@@ -914,6 +923,32 @@ async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client
   `);
 }
 
+// Wrong user codes typed against an owner-device request; existing rows start at zero.
+// A NOT NULL column with a constant default is catalog-only (no table rewrite), but the ALTER still needs a
+// momentary ACCESS EXCLUSIVE lock, which queues behind any open transaction on the table and blocks everything
+// behind it. So it runs only when the column is missing (a booted database never takes the lock again), and
+// with a bounded lock wait, like the run_history ALTER at boot: a contended table fails boot with a lock
+// timeout instead of stalling live traffic.
+async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): Promise<void> {
+  const present = await client.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'owner_device_auth' AND column_name = 'wrong_attempts'`
+  );
+  if (present.rowCount) {
+    return;
+  }
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30s'");
+    await client.query("ALTER TABLE owner_device_auth ADD COLUMN IF NOT EXISTS wrong_attempts INTEGER NOT NULL DEFAULT 0");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
   // Legacy claims remain spent. Nullable columns are deliberate: an old row
   // cannot be safely upgraded into terminal evidence, so the store rejects it
@@ -1055,15 +1090,29 @@ async function migratePostgresConfigRevisionRejectedStatus(client: PoolClient): 
   }
 }
 
+async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
+  await client.query(`
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS consent_time_field TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS bounds_dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0
+  `);
+}
+
 async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): Promise<void> {
   const existingColumn = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
-        AND table_name = 'retained_size_global'
+        AND table_name = 'retained_size_connection'
         AND column_name = 'record_rejection_payload_bytes'`
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -1090,10 +1139,7 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
     SELECT connector_instance_id, MAX(connector_id), 1
       FROM record_rejections
      GROUP BY connector_instance_id
-    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections)
+    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1
   `);
 }
 
@@ -1555,30 +1601,24 @@ export type PostgresTransactionClient = PoolClient;
 
 export async function withPostgresTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
-  options?: { lockConnectorInstanceId?: string; lockConnectorInstanceIds?: readonly string[] }
-): Promise<T> {
-  const client = await getPostgresPool().connect();
-  try {
-    await client.query("BEGIN");
-    if (options?.lockConnectorInstanceId) {
-      await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
-    }
-    if (options?.lockConnectorInstanceIds) {
-      await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
-    }
-    const value = await fn(client);
-    await client.query("COMMIT");
-    return value;
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original transaction error.
-    }
-    throw err;
-  } finally {
-    client.release();
+  options?: {
+    lockConnectorInstanceId?: string;
+    lockConnectorInstanceIds?: readonly string[];
+    /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
+    bounds?: PostgresTransactionBounds | undefined;
   }
+): Promise<T> {
+  return await runPostgresTransaction(getPostgresPool(), fn, {
+    bounds: options?.bounds,
+    prepare: async (client) => {
+      if (options?.lockConnectorInstanceId) {
+        await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
+      }
+      if (options?.lockConnectorInstanceIds) {
+        await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
+      }
+    },
+  });
 }
 
 /**
@@ -2117,6 +2157,16 @@ async function bootstrapPostgresSchemaOnce({
         ON connector_instance_groups(owner_subject_id);
       CREATE INDEX IF NOT EXISTS idx_pg_connector_instance_groups_canonical
         ON connector_instance_groups(canonical_connector_instance_id);
+
+      -- Postgres mirror of the SQLite client_domain_verifications table (see
+      -- server/db.ts): a recorded re-validation of an https client's metadata.
+      CREATE TABLE IF NOT EXISTS client_domain_verifications (
+        client_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status = 'domain_control_verified'),
+        method TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        verified_at TEXT NOT NULL
+      );
 
       -- Reset-safe record-source checkpoint: incremented by a supported
       -- stream/connector-wide reset over the distinct stream namespaces it
@@ -2913,10 +2963,17 @@ async function bootstrapPostgresSchemaOnce({
         request_id TEXT,
         trace_id TEXT,
         scenario_id TEXT,
-        approval_id TEXT UNIQUE
+        approval_id TEXT UNIQUE,
+        wrong_attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_owner_device_auth_status_expires
         ON owner_device_auth(status, expires_at);
+
+      CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+        owner_subject_id TEXT PRIMARY KEY,
+        window_started_at BIGINT NOT NULL,
+        reserved INTEGER NOT NULL CHECK (reserved >= 0)
+      );
 
       CREATE TABLE IF NOT EXISTS owner_sessions (
         id_hash TEXT PRIMARY KEY,
@@ -3025,11 +3082,13 @@ async function bootstrapPostgresSchemaOnce({
         platform TEXT,
         device_label TEXT,
         owner_session_hash TEXT,
-        registration_revision TEXT NOT NULL DEFAULT ''
+        registration_revision TEXT NOT NULL DEFAULT '',
+        web_origin TEXT
       );
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
-      DO $$ BEGIN
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+      DO $ BEGIN
         IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
           ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
         END IF;
@@ -3916,7 +3975,10 @@ async function bootstrapPostgresSchemaOnce({
         blob_count                BIGINT NOT NULL DEFAULT 0,
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
-        computed_at               TEXT
+        computed_at               TEXT,
+        blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
+        generation                BIGINT NOT NULL DEFAULT 0,
+        initialised               INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_retained_size_connection_connector
         ON retained_size_connection(connector_id);
@@ -3935,6 +3997,13 @@ async function bootstrapPostgresSchemaOnce({
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
+        earliest_ingested_at      TEXT,
+        latest_ingested_at        TEXT,
+        earliest_record_time      TEXT,
+        latest_record_time        TEXT,
+        consent_time_field        TEXT,
+        bounds_dirty              INTEGER NOT NULL DEFAULT 1,
+        generation                BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -4454,6 +4523,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresRecordRejectionBytePayload(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(client);
+    await migratePostgresRetainedSizeStoredFigureColumns(client);
     await migratePostgresSpineSourceColumns(client);
     await migratePostgresDeviceExporterColumns(client);
     await migratePostgresManifestWriteViolations(client);
@@ -4506,6 +4576,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
     await migratePostgresStreamEvidenceRunRegistry(client);
+    await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);

@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { normalizeConnectorManifestForStorage, registerConnector } from "../server/auth.ts";
 import {
   assertConnectorManifestStreamRevisionSync,
@@ -1015,6 +1014,7 @@ async function withFencePostgres(run: () => Promise<void>): Promise<void> {
   );
 }
 
+// Exception: this real PostgreSQL lock-order test keeps a deadlock guard; it observes pg_stat_activity.
 test("PostgreSQL: live publication overlaps lexical repair without a tuple/publication deadlock", {
   skip: !configuredPostgresTestUrl,
   timeout: 30_000,
@@ -1061,16 +1061,12 @@ test("PostgreSQL: live publication overlaps lexical repair without a tuple/publi
       // advisory locks. Old live code holds a lexical tuple while waiting on
       // publication; fixed live code waits on instance before touching tuples.
       let waitingQuery: string | undefined;
-      const deadline = Date.now() + 5000;
-      while (!waitingQuery && Date.now() < deadline) {
+      for (let attempt = 0; attempt < 500 && !waitingQuery; attempt += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: observe the ordered lock handoff before releasing repair.
         const waiting = await postgresQuery<{ query: string }>(`SELECT query FROM pg_stat_activity
           WHERE datname=current_database() AND pid<>pg_backend_pid()
             AND wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock%'`);
         waitingQuery = waiting.rows[0]?.query;
-        if (!waitingQuery) {
-          await delay(10);
-        }
       }
       assert.ok(waitingQuery, "live publication must overlap repair at an advisory lock");
       resume.release();

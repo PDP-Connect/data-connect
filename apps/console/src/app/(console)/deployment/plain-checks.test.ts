@@ -47,7 +47,7 @@ test("address repair matches desktop and server capabilities", () => {
 test("the missing-password repair opens the sign-in page", () => {
   const model = buildServerPractice("blocked")!;
   const password = plainServerChecks(model.inputs, null, model.probe, true)[0]!;
-  assert.equal(password.href, "/settings/sign-in");
+  assert.equal(password.href, "/settings/password-and-sign-in");
 });
 
 test("a search check that could not run is not reported as working", () => {

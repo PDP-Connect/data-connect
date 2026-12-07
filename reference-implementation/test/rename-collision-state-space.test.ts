@@ -55,7 +55,7 @@ test("empty synthetic pairs have bounded planner table reads", async t => {
     } finally { closeDb(); }
   }
   const url = configuredPostgresTestUrl;
-  if (url) await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_cost_${process.pid}`, closeConnections: closePostgresStorage }, async databaseUrl => {
+  if (url) await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_cost_${process.pid}`, closeConnections: closePostgresStorage, templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null }, async databaseUrl => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     const client = await getPostgresPool().connect();
     try {
@@ -124,7 +124,7 @@ test("synthetic rename pairs reuse every unique-key collision policy", async t =
   }
   t.diagnostic(`${syntheticShapes.length} SQLite synthetic shapes ran`);
   const url = configuredPostgresTestUrl;
-  if (url) await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_synthetic_${process.pid}`, closeConnections: closePostgresStorage }, async databaseUrl => {
+  if (url) await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_synthetic_${process.pid}`, closeConnections: closePostgresStorage, templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null }, async databaseUrl => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     const pool = getPostgresPool();
     const client = await pool.connect();

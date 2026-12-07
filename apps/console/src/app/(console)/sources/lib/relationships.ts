@@ -66,7 +66,7 @@ export interface ReverseChildListLink {
 }
 
 function recordsBasePath(connectionId: string): string {
-  return `/sources/${encodeURIComponent(connectionId)}`;
+  return `/data-sources/${encodeURIComponent(connectionId)}`;
 }
 
 /**

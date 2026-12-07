@@ -54,46 +54,23 @@ function expiryLabel(expiresAt: number, now: number) {
 
 type RosterPerson = PeopleRosterModel["people"][number];
 
-/** What the "…" menu offers for a person. Remove is always here, never a link beside the menu. */
-function menuChoices(person: RosterPerson): { change: PeopleChange; label: string }[] {
-  if (person.state === "active") {
-    return [
-      person.role === "admin"
-        ? { change: "remove-admin", label: "Remove admin" }
-        : { change: "make-admin", label: "Make admin" },
-      { change: "pause", label: "Pause" },
-      { change: "remove", label: "Remove" },
-    ];
-  }
-  return person.state === "paused" ? [{ change: "remove", label: "Remove" }] : [];
+interface MenuChoice {
+  label: string;
+  onChoose: () => void;
 }
 
-function ActionMenu({
-  name,
-  choices,
-  pending,
-  onChange,
-}: {
-  name: string;
-  choices: { change: PeopleChange; label: string }[];
-  pending: boolean;
-  onChange: (change: PeopleChange) => void;
-}) {
+/** A row's "…" menu. A row's destructive action lives here, never as a button in the row. */
+function ActionMenu({ label, choices, pending }: { label: string; choices: readonly MenuChoice[]; pending: boolean }) {
   return (
     <Menu.Root>
-      <Menu.Trigger
-        aria-label={`More actions for ${name}`}
-        className={styles.menuTrigger}
-        disabled={pending}
-        type="button"
-      >
+      <Menu.Trigger aria-label={label} className={styles.menuTrigger} disabled={pending} type="button">
         …
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="z-50" sideOffset={6}>
           <Menu.Popup className={styles.menuPopup}>
             {choices.map((choice) => (
-              <Menu.Item className={styles.menuItem} key={choice.change} onClick={() => onChange(choice.change)}>
+              <Menu.Item className={styles.menuItem} key={choice.label} onClick={choice.onChoose}>
                 {choice.label}
               </Menu.Item>
             ))}
@@ -117,15 +94,35 @@ function PersonActions({
   if (person.current) {
     return null;
   }
-  const choices = menuChoices(person);
+  const label = `More actions for ${person.name}`;
+  if (person.state === "active") {
+    return (
+      <ActionMenu
+        choices={[
+          {
+            label: person.role === "admin" ? "Remove admin" : "Make admin",
+            onChoose: () => onChange(person.role === "admin" ? "remove-admin" : "make-admin"),
+          },
+          { label: "Pause", onChoose: () => onChange("pause") },
+          { label: "Remove", onChoose: () => onChange("remove") },
+        ]}
+        label={label}
+        pending={pending}
+      />
+    );
+  }
+  const restore = person.canRestore ? (
+    <Button disabled={pending} onClick={() => onChange("restore")} tone="outlined">
+      {person.state === "paused" ? "Let back in" : "Bring back"}
+    </Button>
+  ) : null;
+  if (person.state === "being removed") {
+    return restore;
+  }
   return (
     <>
-      {person.state !== "active" && person.canRestore ? (
-        <Button disabled={pending} onClick={() => onChange("restore")} tone="outlined">
-          {person.state === "paused" ? "Let back in" : "Bring back"}
-        </Button>
-      ) : null}
-      {choices.length ? <ActionMenu choices={choices} name={person.name} onChange={onChange} pending={pending} /> : null}
+      {restore}
+      <ActionMenu choices={[{ label: "Remove", onChoose: () => onChange("remove") }]} label={label} pending={pending} />
     </>
   );
 }
@@ -237,9 +234,11 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                   <p className={styles.name}>{invite.name}</p>
                   <p className={styles.signInName}>{expiryLabel(invite.expiresAt, roster.now)}</p>
                 </div>
-                <Button disabled={pending} onClick={() => run(() => cancelInvite(invite.id))} tone="link" type="button">
-                  Cancel
-                </Button>
+                <ActionMenu
+                  choices={[{ label: "Cancel invitation", onChoose: () => run(() => cancelInvite(invite.id)) }]}
+                  label={`More actions for the invitation to ${invite.name}`}
+                  pending={pending}
+                />
               </li>
             ))}
           </ul>

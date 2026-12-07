@@ -9,7 +9,7 @@
 	},
 	"connector_key": "github",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/github",
-	"version": "0.7.7",
+	"version": "0.7.11",
 	"display_name": "GitHub",
 	"brand": {
 		"icon": "icon.svg",
@@ -115,8 +115,7 @@
 					},
 					"created_at": {
 						"type": ["string", "null"],
-						"format": "date-time",
-						"x_pdpp_role": "event-time"
+						"format": "date-time"
 					},
 					"updated_at": {
 						"type": ["string", "null"],
@@ -451,7 +450,7 @@
 			"description": "Issues and pull requests across all repos the user has access to, authored by or assigned to them. GitHub's /issues endpoint returns both issues and PRs; the is_pull_request flag lets downstream consumers split them.",
 			"display": {
 				"label": "Your issues and PRs",
-				"detail": "Issue/PR number, title, body (capped at 20000 chars), labels, assignees, milestone, reactions, comment count, repository, state, timestamps, and a flag indicating which are pull requests."
+				"detail": "Issue/PR number, title, body, labels, assignees, milestone, reactions, comment count, repository, state, timestamps, and a flag indicating which are pull requests."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -779,6 +778,9 @@
 								},
 								"raw_url": {
 									"type": ["string", "null"]
+								},
+								"truncated": {
+									"type": "boolean"
 								}
 							}
 						}
@@ -805,6 +807,7 @@
 				"required": ["id"]
 			},
 			"primary_key": ["id"],
+			"required": false,
 			"cursor_field": "updated_at",
 			"consent_time_field": "created_at",
 			"selection": {
@@ -834,10 +837,10 @@
 		{
 			"name": "events",
 			"required": true,
-			"description": "The authenticated user's public activity (pushes, PRs, issues, stars, releases, and similar). GitHub's Events API only retains roughly the last 90 days; history older than that is not available from GitHub to any caller and is not a gap in this connector.",
+			"description": "The authenticated user's public activity (pushes, PRs, issues, stars, releases, and similar). GitHub.com's public events timeline returns at most 300 events from the past 30 days; older history is not available from GitHub to any caller and is not a gap in this connector.",
 			"display": {
 				"label": "Your recent activity",
-				"detail": "Event type, timestamp, and repository for each public activity event, limited to GitHub's ~90-day retention window."
+				"detail": "Event type, timestamp, and repository for each public activity event, limited to at most 300 events from the past 30 days."
 			},
 			"semantics": "append_only",
 			"schema": {

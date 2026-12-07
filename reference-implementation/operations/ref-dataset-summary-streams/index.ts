@@ -73,8 +73,7 @@ export interface RefDatasetSummaryStreamsDependencies {
   getProjectionMetadata: () => Promise<RefDatasetSummaryProjectionMetadata> | RefDatasetSummaryProjectionMetadata;
   /**
    * Read the per-`(connector_id, stream)` projection rows. The host
-   * implementation reads `dataset_summary_stream_projection` directly
-   * (SQLite) or the equivalent Postgres retained-size projection. The
+   * implementation derives them from the caller's own records. The
    * operation owns the envelope assembly; the dependency owns the
    * substrate read and the deterministic sort by
    * `(connector_id, stream)`.

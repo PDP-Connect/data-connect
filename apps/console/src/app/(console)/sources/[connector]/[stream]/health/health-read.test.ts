@@ -32,7 +32,7 @@ const setup = (async () => {
   mock.module(new URL("../../../connection-route.ts", import.meta.url).href, { namedExports: {
     ...route, resolveConnectionForRecordsRoute: async () => ({ connection_id: "account-2", connector_id: "archive", connector_instance_id: "instance-2", display_name: "Second account" }),
   } });
-  return import("./page.tsx");
+  return import("../../../../data-sources/[connector]/[stream]/health/page.tsx");
 })();
 test("a missing icon catalog keeps the exact account's successful health report", async () => {
   const { default: Page } = await setup;
@@ -50,7 +50,7 @@ test("missing records still show the bounded unavailable health state", async ()
   healthStatus = 404;
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
   assert.ok(html.includes("Couldn’t check what arrived for Orders"));
-  assert.ok(html.includes('href="/sources/account-2">this data source'));
+  assert.ok(html.includes('href="/data-sources/account-2">this data source'));
 });
 
 test("icon-service 5xx responses keep healthy records visible", async () => {

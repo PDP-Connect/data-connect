@@ -38,6 +38,7 @@ import {
   type PickerConsentModel,
   type RegisteredClient,
 } from "./hosted-mcp-oauth.fixture.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 
 interface PinRecordEnvelope {
   data: Record<string, unknown>;
@@ -994,7 +995,7 @@ test("hosted MCP picker freezes streams[].instance_ids for a selected sibling an
     // reproduce the original bug as a green check.
     const { bindings } = await resolveReadRequestBindings({
       grant: member.grant,
-      ownerSubjectId: "owner_local",
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner_local" } }),
       requestParams: {},
       storageBinding: member.grant_storage_binding,
       streamName: PIN_STREAM,
@@ -1050,7 +1051,7 @@ test("hosted MCP picker freezes the sole eligible instance for a single-connecti
     // Fan-in over a set of one still resolves and reads the sole connection.
     const { bindings } = await resolveReadRequestBindings({
       grant: member.grant,
-      ownerSubjectId: "owner_local",
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner_local" } }),
       requestParams: {},
       storageBinding: member.grant_storage_binding,
       streamName: PIN_STREAM,

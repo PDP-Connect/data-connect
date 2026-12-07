@@ -10,9 +10,9 @@ import test from "node:test";
 import { isolatedGitEnv, runGit } from "./git-runner.mjs";
 import { createArtifactTestFixture } from "./package-artifact-fixture.mjs";
 
-const COMMIT_FIRST_ERROR = /commit first/i;
-const NEEDS_CWD_ERROR = /needs a cwd/;
-const ASSUME_UNCHANGED_LINE = /^h /m;
+const COMMIT_FIRST_ERROR = /commit first/iu;
+const NEEDS_CWD_ERROR = /needs a cwd/u;
+const ASSUME_UNCHANGED_LINE = /^h /mu;
 const CALLER_REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 const SCRIPT_PATHS = [
   "packages/connector-protocol/scripts/package-artifact.mjs",

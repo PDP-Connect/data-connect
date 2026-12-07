@@ -34,7 +34,7 @@ test("a finished sync does not offer the source's current retry", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("needs-you", Date.now())!;
-  const model = { ...base, outcome: "finished", retryHref: "/sources/venmo", currentSource: { currentAnswer: { action: { kind: "sync_now", label: "Try again" } } } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
+  const model = { ...base, outcome: "finished", retryHref: "/data-sources/venmo", currentSource: { currentAnswer: { action: { kind: "sync_now", label: "Try again" } } } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
   assert.doesNotMatch(html, /Try again/);
 });

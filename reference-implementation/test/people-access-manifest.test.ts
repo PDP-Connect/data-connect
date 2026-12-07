@@ -10,6 +10,9 @@
  * too. Entries marked `evidence: "replayed"` are also replayed against the
  * running two-person world, so a `known_red` route that stops leaking, or a
  * `refused` route that stops refusing, fails until its entry is updated.
+ * The `protocol_credential` check is a request-citation ratchet (see the comment where it runs): it keeps each
+ * route's citation of a test that sends the request in place. The proof of whose data came back is the cited
+ * two-person test, executed.
  * Evidence binder limits: it trusts an identifier anywhere in an assertion,
  * does not prove the assertion checks the response, misses runtime template
  * interpolation, does not treat string concatenation as one route, and DOES
@@ -21,7 +24,9 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import ts from "typescript";
 
-import { replayRoutes } from "./helpers/people/access-replay.ts";
+import { loadManifest } from "./helpers/people/access-manifest.ts";
+import { CANNOT_DRIVE_CODES } from "./helpers/people/generic-replay.ts";
+import { requestsInTest, sendsAssertedRequest, testAssertsText } from "./helpers/people/request-cites.ts";
 import {
 	consoleKeys,
 	readAuthorityRouteKeys,
@@ -37,87 +42,7 @@ import {
 	unclaimedServerRoutes,
 } from "./helpers/people/world.ts";
 
-/** Who the route acts for. An admin route must never show another person's content. */
-type RouteClass = "person" | "admin" | "public";
-
-type Entry = {
-	class?: RouteClass;
-	/**
-	 * How a server route reaches the read authority function (server/read-authority.ts).
-	 * `function`: its middleware chain includes it, checked against the route table.
-	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
-	 */
-	readAuthority?: "function" | "pending:S2" | "pending:S3";
-	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
-	upstream?: string;
-	/** An admin route on the resource server: `bearer` (owner bearer) or `session` (own sign-in). people-admin-gate.test.ts replays it. */
-	adminGate?: "bearer" | "session";
-} & (
-	| {
-			kind?: string;
-			evidence?: string;
-			note?: string;
-			result: "refused";
-			status: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			reason: string;
-			result: "not_applicable";
-			status?: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			note: string;
-			result: "known_red";
-			slice: string;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** Why the route acts only on the caller's own rows. */
-			reason: string;
-			result: "green_guard";
-			status?: number;
-			/** The two-person test that proves it: a file under test/ and a test name in that file. */
-			test: { file: string; name: string };
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** Why the route is believed to act only on the caller's own rows. No two-person test names it yet. */
-			reason: string;
-			result: "claimed_not_tested";
-			status?: number;
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			question: string;
-			result: "needs_decision";
-	  }
-	| {
-			kind?: string;
-			evidence?: string;
-			/** What this admin route returns that names a person's content or use. */
-			exposes: string;
-			result: "conflict";
-	  }
-);
-
-interface Manifest {
-	entries: Record<string, Entry>;
-	jobKinds: string[];
-}
-
-const manifest = JSON.parse(
-	readFileSync(
-		new URL("./fixtures/people/access-manifest.json", import.meta.url),
-		"utf8",
-	),
-) as Manifest;
+const manifest = loadManifest();
 
 /**
  * The reviewed red budget. Adding a known_red, conflict or needs_decision
@@ -133,18 +58,41 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
 ];
 const PEOPLE_TEST_START = ["people", "Test"].join("");
 
-const RED_BUDGET = { conflict: 0, known_red: 17, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 1, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 14,
+	cannot_drive: 131,
+	green_guard: 180,
+	not_applicable: 103,
+	refused: 189,
+};
 
-	green_guard: 249,
-	not_applicable: 131,
-	refused: 192,
+/** How many entries each class holds. A route cannot change class without a reviewer changing this. */
+const CLASS_BUDGET = { admin: 86, person: 443, public: 75 };
+
+/**
+ * Entries the generic replay could not send a request to, by reason code. The
+ * list is short, explicit and checked: a new `cannot_drive` entry needs a
+ * reviewer to raise its count here, and its reason must be the code's text.
+ */
+const CANNOT_DRIVE_BUDGET: Record<string, number> = {
+ "capability_token": 24,
+ "console_session_forward": 71,
+ "needs_app_managed_password": 2,
+ "needs_credential_key": 1,
+ "needs_csrf_form_token": 1,
+ "needs_install_service": 4,
+ "needs_installed_connector": 1,
+ "needs_live_interaction": 10,
+ "needs_mcp_session": 2,
+ "needs_other_connector_kind": 2,
+ "needs_unclaimed_install": 2,
+ "protocol_credential": 10,
+ "webhook_signature": 1
 };
 
 /**
@@ -153,7 +101,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 86, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 160, "pending:S2": 156, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -200,14 +148,19 @@ test("every route, console page and action, and job has a manifest entry, and no
 	);
 });
 
-test("every entry states its result with the field that result requires", () => {
+test("every entry has a class, and states its result with the field that result requires", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
+		assert.ok(
+			["person", "admin", "public"].includes(entry.class as string),
+			`${key}: class is required and must be person, admin or public (choose person when unsure)`,
+		);
 		switch (entry.result) {
 			case "refused":
 				assert.ok(
 					Number.isInteger(entry.status),
 					`${key}: refused needs a status`,
 				);
+				assert.notEqual(entry.class, "public", `${key}: a public route has nothing to refuse`);
 				break;
 			case "not_applicable":
 				assert.ok(
@@ -221,29 +174,73 @@ test("every entry states its result with the field that result requires", () => 
 					/^S[0-6]$/,
 					`${key}: known_red needs the slice that fixes it`,
 				);
+				assert.ok(entry.reads.length > 5, `${key}: known_red names the store it reads`);
+				assert.ok(entry.note.length > 10, `${key}: known_red states what was observed`);
+				assert.notEqual(entry.class, "public", `${key}: a route that leaks is not public`);
 				break;
 			case "green_guard":
-				assert.equal(
-					entry.class,
-					"person",
-					`${key}: a green guard is a person route`,
-				);
+				// A console entry proved at the seam may be an admin one: the server routes it calls are replayed under their own class.
+				if (entry.evidence !== "seam")
+					assert.equal(
+						entry.class,
+						"person",
+						`${key}: a green guard is a person route`,
+					);
 				assert.ok(
 					entry.reason.length > 10,
-					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
+					`${key}: green_guard needs the reason it answers only the caller's own rows`,
 				);
 				break;
-			case "claimed_not_tested":
-				assert.equal(
-					entry.class,
-					"person",
-					`${key}: a claimed route is a person route`,
+			case "cannot_drive": {
+				const code = entry.code as keyof typeof CANNOT_DRIVE_CODES;
+				assert.ok(
+					code in CANNOT_DRIVE_CODES,
+					`${key}: cannot_drive needs a code from CANNOT_DRIVE_CODES`,
 				);
 				assert.ok(
-					entry.reason.length > 10,
-					`${key}: claimed_not_tested needs the reason it is believed to act only on the caller's own rows`,
+					entry.reason.startsWith(CANNOT_DRIVE_CODES[code]),
+					`${key}: the reason must start with the text of code ${code}`,
 				);
+				if (code === "protocol_credential") {
+					// A request-citation ratchet, not a proof. A `protocol_credential` entry must say which key carries
+					// the person and cite a test. This check shows only that each route cites a test that exists, sends a
+					// request with this method and path and uses the answer in an assertion, and that each named `asserts`
+					// snippet sits inside an assert in that test. It cannot show whose data came back: a status check
+					// passes the first gate and an unrelated identity assertion passes the second.
+					// The proof of whose data came back is the cited two-person test, executed (for the sign-in-by-code
+					// routes: people-protocol-credentials.test.ts for the token, introspection and consent routes,
+					// people-name-rule.test.ts for the pairing code, people-risks.test.ts for the enrollment code,
+					// people-provider-auth-callback.test.ts for the provider callback).
+					// Rule: every protocol_credential proof file must contain a test that acts as person B against
+					// person A's resource, and that test must fail when the binding is broken. If a cited proof lacks
+					// that, fix the proof, not this check.
+					assert.ok(entry.keyedBy && entry.keyedBy.length > 30, `${key}: name the key that carries the person`);
+					assert.ok(entry.reason.includes(entry.keyedBy), `${key}: the reason must state the key`);
+					assert.ok(entry.proof?.length, `${key}: name the test that proves it`);
+					for (const proof of entry.proof ?? []) {
+						let text: string;
+						try {
+							text = readFileSync(new URL(`../${proof.file}`, import.meta.url), "utf8");
+						} catch {
+							assert.fail(`${key}: proof file ${proof.file} does not exist`);
+						}
+						assert.ok(requestsInTest(text, proof.name), `${proof.file} has no test titled "${proof.name}"`);
+						assert.ok(
+							sendsAssertedRequest(text, proof.name, key),
+							`${key}: the test "${proof.name}" in ${proof.file} never sends a request to the route and asserts on the answer`,
+						);
+						assert.ok(proof.asserts.length > 0, `${key}: name what the proof asserts`);
+						for (const snippet of proof.asserts) {
+							assert.ok(
+								testAssertsText(text, proof.name, snippet),
+								`${key}: no assert call in "${proof.name}" holds \`${snippet}\`, the binding the entry names`,
+							);
+						}
+						assert.ok(entry.reason.includes(proof.name), `${key}: the reason must name the proof "${proof.name}"`);
+					}
+				}
 				break;
+			}
 			case "needs_decision":
 				assert.ok(
 					entry.question.length > 15 && !entry.question.includes("\n"),
@@ -260,11 +257,10 @@ test("every entry states its result with the field that result requires", () => 
 			default:
 				assert.fail(`${key}: unknown result`);
 		}
-		if (entry.class !== undefined)
-			assert.ok(
-				["person", "admin", "public"].includes(entry.class),
-				`${key}: class must be person, admin or public`,
-			);
+		assert.ok(
+			["person", "admin", "public"].includes(entry.class),
+			`${key}: class must be person, admin or public`,
+		);
 	}
 });
 
@@ -331,7 +327,7 @@ test("the reviewed settled counts hold", () => {
 			.length;
 	assert.deepEqual(
 		{
-			claimed_not_tested: count("claimed_not_tested"),
+			cannot_drive: count("cannot_drive"),
 			green_guard: count("green_guard"),
 			not_applicable: count("not_applicable"),
 			refused: count("refused"),
@@ -371,85 +367,24 @@ test("each of the six background job kinds has an entry, and every job names its
 	}
 });
 
-test("replayed entries still behave as recorded when B acts on A's things", async () => {
-	const replayedKeys = Object.entries(manifest.entries)
-		.filter(
-			([key, entry]) => entry.evidence === "replayed" && /^(AS|RS) /.test(key),
-		)
-		.map(([key]) => key);
-	const results = await replayRoutes(world, replayedKeys);
-	const problems: string[] = [];
-	for (const key of replayedKeys) {
-		const entry = manifest.entries[key] as Entry;
-		const seen = results.get(key);
-		if (!seen) {
-			problems.push(`${key}: replay produced no result`);
-			continue;
-		}
-		const ok2xx =
-			typeof seen.status === "number" &&
-			seen.status >= 200 &&
-			seen.status < 300;
-		// A GET that A's own call finds nothing for proves nothing about B.
-		if (
-			entry.evidence === "replayed" &&
-			(entry.result === "green_guard" || entry.result === "refused") &&
-			seen.ownStatus !== undefined
-		) {
-			if (seen.ownStatus < 200 || seen.ownStatus >= 300) {
-				problems.push(
-					`${key}: vacuous, A's own request answers ${seen.ownStatus}; use evidence "read" with the code that scopes it`,
-				);
-			} else if (entry.result === "green_guard" && seen.ownSaw.length === 0) {
-				problems.push(
-					`${key}: vacuous, A's own answer holds none of A's names, so B finding none proves nothing; seed A's row or use evidence "read"`,
-				);
-			}
-		}
-		switch (entry.result) {
-			case "known_red":
-				if (!((ok2xx && seen.leaked.length > 0) || seen.changedA)) {
-					problems.push(
-						`${key}: known_red no longer leaks or changes A's things (status ${seen.status}). ${entry.slice} fixed it: flip the entry.`,
-					);
-				}
-				break;
-			case "refused":
-				if (
-					seen.status !== entry.status ||
-					seen.leaked.length > 0 ||
-					seen.changedA
-				) {
-					problems.push(
-						`${key}: expected refused ${entry.status}, got ${seen.status}${seen.leaked.length ? ` and leaked ${seen.leaked}` : ""}${seen.changedA ? " and changed A's things" : ""}`,
-					);
-				}
-				break;
-			case "green_guard":
-			case "claimed_not_tested":
-			case "not_applicable":
-				// A request error or a server error proves nothing, so it is not accepted.
-				if (
-					seen.status === "error" ||
-					seen.status >= 500 ||
-					(entry.status !== undefined && seen.status !== entry.status)
-				) {
-					problems.push(
-						`${key}: expected ${entry.status ?? "a non-error answer"}, got ${seen.status}`,
-					);
-				}
-				if (seen.leaked.length > 0) {
-					problems.push(`${key}: answered B with A's objects: ${seen.leaked}`);
-				}
-				if (seen.changedA) {
-					problems.push(`${key}: changed A's things`);
-				}
-				break;
-			default:
-				break;
-		}
+test("the class counts hold, and cannot_drive stays short and explicit", () => {
+	const classes = { admin: 0, person: 0, public: 0 };
+	const codes: Record<string, number> = {};
+	for (const entry of Object.values(manifest.entries)) {
+		classes[entry.class] += 1;
+		if (entry.result === "cannot_drive")
+			codes[entry.code] = (codes[entry.code] ?? 0) + 1;
 	}
-	assert.deepEqual(problems, []);
+	assert.deepEqual(
+		classes,
+		CLASS_BUDGET,
+		"the number of entries in a class changed: a reviewer must change CLASS_BUDGET in this file",
+	);
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(codes).sort()),
+		CANNOT_DRIVE_BUDGET,
+		"the cannot_drive entries changed: a reviewer must change CANNOT_DRIVE_BUDGET in this file",
+	);
 });
 
 test("a server route that reads a person's data goes through the read authority function, and the manifest says so truthfully", () => {
@@ -458,12 +393,7 @@ test("a server route that reads a person's data goes through the read authority 
 	const counts: Record<string, number> = {};
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (!/^(AS|RS) /.test(key)) continue;
-		const readsData =
-			entry.class === "person" ||
-			entry.class === "admin" ||
-			entry.result === "known_red" ||
-			entry.result === "claimed_not_tested" ||
-			entry.result === "green_guard";
+		const readsData = entry.class !== "public";
 		if (!readsData) {
 			if (entry.readAuthority !== undefined)
 				problems.push(`${key}: reads no person data, so it needs no readAuthority`);
@@ -524,6 +454,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/grants/:grantId/timeline",
 		"AS GET /_ref/inbox/:runId",
 		"AS GET /_ref/inbox/:runId.json",
+		"AS GET /_ref/owner-live/:token/events",
 		"AS GET /_ref/provider-app-config",
 		"AS GET /_ref/records/timeline",
 		"AS GET /_ref/records/version-stats",
@@ -582,6 +513,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /consent/review",
 		"AS POST /device/approve",
 		"AS POST /device/deny",
+		"AS POST /device/lookup",
 		"AS POST /oauth/owner_bearer",
 		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",
@@ -763,8 +695,11 @@ test("a green entry names a test that asserts a request to its route", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "green_guard") continue;
 		const named = (entry as { test?: { file?: string; name?: string } }).test;
+		// A replayed green needs no named test: people-access-replay.test.ts sends
+		// the request, and people-access-replay.test.ts checks the console seam. Only a green that names a test is held to that test.
 		if (!named?.file || !named.name) {
-			problems.push(`${key}: green names no test; name one, or mark it claimed_not_tested`);
+			if (!["replayed", "seam"].includes((entry as { evidence?: string }).evidence ?? ""))
+				problems.push(`${key}: green names no test and is not replayed`);
 			continue;
 		}
 		let text: string;
@@ -797,4 +732,133 @@ test("a green entry names a test that asserts a request to its route", () => {
 			problems.push(`${key}: ${named.file} does not assert a request to this route in test "${named.name}"`);
 	}
 	assert.deepEqual(problems, []);
+});
+
+test("a proof counts only a request its test sends and asserts on", () => {
+	const title = "a proof";
+	const wrap = (body: string, before = "") => `${before}\ntest("${title}", async () => { ${body} });`;
+	const sends = (source: string, route: string) => sendsAssertedRequest(source, title, route);
+	const send = `async function send(p, i = {}) { return fetch(p, { method: i.method ?? (i.body !== undefined ? "POST" : "GET") }); }`;
+	const post = "AS POST /oauth/token";
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 200);`), post), true);
+	// The wrong method, a path in a comment, an answer nothing asserts on, and another path do not count.
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/token"); assert.equal(r.status, 200);`), post), false);
+	assert.equal(sends(wrap(`// fetch("/oauth/token", { method: "POST" })\nassert.equal(1, 1);`), post), false);
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(1, 1);`), post), false);
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/other", { method: "POST" }); assert.equal(r.status, 200);`), post), false);
+	// A constant, a wrapper whose method comes from its argument, a loop over literal paths, and new URL(...).pathname.
+	assert.equal(sends(wrap(`const u = "/oauth/token"; const r = await fetch(u, { method: "POST" }); assert.equal(r.status, 200);`), post), true);
+	assert.equal(sends(wrap(`const r = await send("/oauth/token", { body: 1 }); assert.equal(r.status, 200);`, send), post), true);
+	assert.equal(sends(wrap(`const r = await send("/oauth/token"); assert.equal(r.status, 200);`, send), post), false);
+	assert.equal(sends(wrap(`for (const p of ["/a", "/oauth/token"]) { const r = await send2(p); assert.equal(r.status, 1); }`, `const send2 = (p) => fetch(p, { method: "POST" });`), post), true);
+	assert.equal(sends(wrap(`const b = new URL("/oauth/token", base); const r = await fetch(b.pathname + b.search, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
+	// A request in a branch that cannot run, or in a callback nothing calls, is not sent.
+	assert.equal(sends(wrap(`if (false) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), false);
+	assert.equal(sends(wrap(`const on = false; if (on) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), false);
+	assert.equal(sends(wrap(`const r = true ? 1 : await fetch("/oauth/token", { method: "POST" }); assert.equal(r, 1);`), post), false);
+	assert.equal(sends(wrap(`const r = false && fetch("/oauth/token", { method: "POST" }); assert.equal(r, 1);`), post), false);
+	assert.equal(sends(wrap(`register(async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); });`), post), false);
+	assert.equal(sends(wrap(`const unused = async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); };`), post), false);
+	// A callback its caller is known to run, an immediately invoked function and a branch that may run do count.
+	assert.equal(sends(wrap(`await Promise.all([1].map(async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }));`), post), true);
+	assert.equal(sends(wrap(`await (async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); })();`), post), true);
+	// A branch it cannot prove runs, is not cited: an unknown condition may skip it.
+	assert.equal(sends(wrap(`if (flag()) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), false);
+	// A request that must fail has no answer to assert on.
+	assert.equal(sends(wrap(`await assert.rejects(() => fetch("/oauth/token", { method: "POST" }));`), post), false);
+	// A name that is assigned again is read at its new value; a conditional assignment leaves both.
+	assert.equal(sends(wrap(`let p = "/oauth/token"; p = "/oauth/other"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`let p = "/oauth/other"; p = "/oauth/token"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
+	// After an assignment on a branch it cannot decide, the name is not one value: neither path is cited.
+	assert.equal(sends(wrap(`let p = "/oauth/other"; if (flag()) { p = "/oauth/token"; } const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`let p = "/oauth/token"; if (flag()) { p = "/oauth/other"; } const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`let p = "/oauth/token"; [1].forEach(() => { p = "/oauth/other"; }); const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`let p = "/oauth/token"; unknown(() => { p = "/oauth/other"; }); const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`const p = flag() ? "/oauth/token" : "/oauth/other"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`let p = "/oauth/token"; p += "/x"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	// The title may be a constant; another title is another test.
+	assert.equal(sends(`const T = "a proof"; test(T, async () => { const r = await fetch("/x"); assert.equal(r.status, 1); });`, "AS GET /x"), true);
+	assert.equal(sends(`test("other", async () => { const r = await fetch("/x"); assert.equal(r.status, 1); });`, "AS GET /x"), false);
+	assert.equal(requestsInTest(`test("other", async () => {});`, title), null);
+	// The named binding must be in an assert call, not a comment.
+	assert.equal(testAssertsText(wrap(`assert.equal(seen.subject_id, B.subject);`), title, "seen.subject_id, B.subject"), true);
+	assert.equal(testAssertsText(wrap(`// assert.equal(seen.subject_id, B.subject);`), title, "seen.subject_id, B.subject"), false);
+});
+
+test("a proof counts a request only where the walk can prove it runs", () => {
+	const title = "a proof";
+	const wrap = (body: string) => `test("${title}", async () => { ${body} });`;
+	const sends = (body: string) => sendsAssertedRequest(wrap(body), title, "AS POST /oauth/token");
+	const call = `const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1);`;
+	// A callback on an empty array never runs, however the array is named.
+	assert.equal(sends(`[].forEach(async () => { ${call} });`), false);
+	assert.equal(sends(`const none = []; await Promise.all(none.map(async () => { ${call} }));`), false);
+	assert.equal(sends(`for (const p of []) { ${call} }`), false);
+	// An array changed after it was written is no longer the literal.
+	assert.equal(sends(`const list = ["a"]; list.pop(); list.forEach(() => { ${call} });`), false);
+	assert.equal(sends(`const list = ["a"]; list.length = 0; for (const p of list) { ${call} }`), false);
+	assert.equal(sends(`const list = ["a"]; list[0] = "b"; list.forEach(() => { ${call} });`), false);
+	// A non-empty literal runs its callback and its loop body once for each item.
+	assert.equal(sends(`["a"].forEach(() => { ${call} });`), true);
+	assert.equal(sends(`for (const p of ["a", "b"]) { ${call} }`), true);
+	// A list it cannot see, a loop it cannot bound and a callback it does not know may run zero times.
+	assert.equal(sends(`for (const p of list()) { ${call} }`), false);
+	assert.equal(sends(`while (more()) { ${call} }`), false);
+	assert.equal(sends(`register(async () => { ${call} });`), false);
+	assert.equal(sends(`setup().catch(async () => { ${call} });`), false);
+	// A condition it cannot decide, in either branch or either side of a logical operator.
+	assert.equal(sends(`if (flag()) { ${call} } else { ${call} }`), false);
+	assert.equal(sends(`const ok = flag() && (await fetch("/oauth/token", { method: "POST" })); assert.equal(ok, 1);`), false);
+	assert.equal(sends(`const ok = flag() || (await fetch("/oauth/token", { method: "POST" })); assert.equal(ok, 1);`), false);
+	assert.equal(sends(`const ok = lookup() ?? (await fetch("/oauth/token", { method: "POST" })); assert.equal(ok, 1);`), false);
+	assert.equal(sends(`switch (flag()) { case 1: ${call} }`), false);
+	assert.equal(sends(`try { ${call} } catch (error) { ${call} }`), false);
+	// Straight-line code, a branch decided by a constant, and a try with no catch run.
+	assert.equal(sends(`const on = true; if (on) { ${call} }`), true);
+	assert.equal(sends(`try { ${call} } finally { cleanup(); }`), true);
+	// After code that may return, throw, break or continue, the rest may not run.
+	assert.equal(sends(`if (flag()) { return; } ${call}`), false);
+	assert.equal(sends(`if (flag()) { throw new Error("x"); } ${call}`), false);
+	assert.equal(sends(`for (const p of ["a", "b"]) { if (flag()) { break; } } ${call}`), true);
+	assert.equal(sends(`for (const p of ["a", "b"]) { if (flag()) { break; } ${call} }`), false);
+	// An assertion that may not run does not read the answer.
+	assert.equal(sends(`const r = await fetch("/oauth/token", { method: "POST" }); if (flag()) { assert.equal(r.status, 1); }`), false);
+	assert.equal(sends(`const r = await fetch("/oauth/token", { method: "POST" }); if (false) { assert.equal(r.status, 1); }`), false);
+	assert.equal(sends(`const r = await fetch("/oauth/token", { method: "POST" }); [].forEach(() => assert.equal(r.status, 1));`), false);
+});
+
+test("a request counts only as a plain call whose answer is bound with const and asserted through that const", () => {
+	const title = "a proof";
+	const sends = (body: string) => sendsAssertedRequest(`test("${title}", async () => { ${body} });`, title, "AS POST /oauth/token");
+	const fetchIt = `fetch("/oauth/token", { method: "POST" })`;
+	// The plain shape counts.
+	assert.equal(sends(`const r = await ${fetchIt}; assert.equal(r.status, 1);`), true);
+	assert.equal(sends(`const { status } = await ${fetchIt}; assert.equal(status, 1);`), true);
+	assert.equal(sends(`const r = await client.post("/oauth/token", {}); assert.equal(r.status, 1);`), true);
+	// A `?.` in the callee or the receiver: the call may send nothing.
+	assert.equal(sends(`const r = await client?.post("/oauth/token", {}); assert.equal(r?.status, 1);`), false);
+	assert.equal(sends(`const r = await client?.api.post("/oauth/token", {}); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const r = await (client?.api).post("/oauth/token", {}); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const r = await fetch?.("/oauth/token", { method: "POST" }); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const send = (p) => fetch(p, { method: "POST" }); const r = await send?.("/oauth/token"); assert.equal(r.status, 1);`), false);
+	// A promise callback runs later, or not at all, and its request is not the answer a const holds.
+	assert.equal(sends(`await ready().then(async () => { const r = await ${fetchIt}; assert.equal(r.status, 1); });`), false);
+	assert.equal(sends(`await ready().catch(async () => { const r = await ${fetchIt}; assert.equal(r.status, 1); });`), false);
+	assert.equal(sends(`await ready().finally(async () => { const r = await ${fetchIt}; assert.equal(r.status, 1); });`), false);
+	assert.equal(sends(`const body = await ${fetchIt}.then((r) => r.json()); assert.equal(body.token, 1);`), false);
+	// Only `const`: a name a later line may rebind is not the answer the assertion reads.
+	assert.equal(sends(`let r = await ${fetchIt}; assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`var r = await ${fetchIt}; assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`let r = await ${fetchIt}; r = await other(); assert.equal(r.status, 1);`), false);
+	// A namesake in another scope is not the bound name, before or after the assertion.
+	assert.equal(sends(`const r = await ${fetchIt}; { const r = await other(); assert.equal(r.status, 1); }`), false);
+	assert.equal(sends(`{ const r = await ${fetchIt}; } const r = await other(); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const r = await ${fetchIt}; [1].forEach((r) => { assert.equal(r, 1); });`), false);
+	assert.equal(sends(`const r = await ${fetchIt}; assert.equal(other.r, 1);`), false);
+	// The same name still counts in a nested scope that does not redeclare it.
+	assert.equal(sends(`const r = await ${fetchIt}; { assert.equal(r.status, 1); }`), true);
+	// A request inside the call that is bound is not the bound answer.
+	assert.equal(sends(`const r = await wrap(await ${fetchIt}); assert.equal(r.status, 1);`), false);
+	// An answer asserted inline holds no name and is not cited: bind it with const.
+	assert.equal(sends(`assert.equal((await ${fetchIt}).status, 1);`), false);
 });

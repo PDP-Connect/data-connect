@@ -24,6 +24,8 @@
  * working after the palette was unified.
  */
 
+import { CONSOLE_SEGMENTS, dashboardRoutes } from "./views/routes.ts";
+
 export type DashboardMode = "live" | "mock-owner";
 
 /**
@@ -47,9 +49,6 @@ export interface DashboardSegments {
  * routes stay `records`/`runs`/`traces`). Sandbox callers pass this explicitly.
  */
 export const LEGACY_SEGMENTS: DashboardSegments = { grants: "grants", records: "records", runs: "runs", traces: "traces" };
-
-/** Clean owner-console segments (Apps/Sources/Syncs/Activity) for the live console. */
-const CONSOLE_SEGMENTS: DashboardSegments = { grants: "apps", records: "sources", runs: "syncs", traces: "activity" };
 
 /**
  * Resolve the overview href. An empty `basePath` (the clean console root) maps
@@ -146,7 +145,7 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
     },
     {
       description: "How this DataConnect is running, and its access tokens.",
-      href: `${basePath}/deployment`,
+      href: basePath ? `${basePath}/deployment` : dashboardRoutes.section.deployment,
       id: "nav-deployment",
       keywords: ["server", "deployment", "deploy", "tokens", "owner"],
       kind: "jump",
@@ -179,7 +178,7 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
     {
       description:
         "Let an app or assistant read the data you choose. To add data, use Data sources.",
-      href: `${basePath}/connect`,
+      href: basePath ? `${basePath}/connect` : dashboardRoutes.section.connect,
       id: "nav-connect",
       keywords: ["connect", "ai apps", "read access", "mcp", "claude", "codex", "chatgpt", "agent", "client", "setup"],
       kind: "jump",
@@ -197,7 +196,7 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
     },
     {
       description: "Experimental. Event notices sent to apps.",
-      href: `${basePath}/event-subscriptions`,
+      href: basePath ? `${basePath}/event-subscriptions` : dashboardRoutes.section.eventSubscriptions,
       id: "nav-event-subscriptions",
       keywords: ["event", "subscription", "subscriptions", "webhook"],
       kind: "jump",
@@ -220,7 +219,7 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
     },
     {
       description: "Make a token so a program of yours can read your data.",
-      href: `${basePath}/deployment/tokens`,
+      href: basePath ? `${basePath}/deployment/tokens` : dashboardRoutes.section.deploymentTokens,
       id: "quick-owner-token",
       keywords: ["access token", "owner token", "device flow", "bootstrap", "token", "login", "personal access token"],
       kind: "action",

@@ -378,6 +378,8 @@ export function buildSourcesDemoSummaries(scenario: SourcesDemoScenario): RefCon
     GMAIL,
     SIGNAL_RENAMED,
     SPOTIFY_REVOKED,
+    // A source that needs the person, backed by the server's own required action (a stop row on a finished sync no longer does).
+    CHASE,
     ...([1, 3, 7, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24] as const).map(statusSample),
   ];
 }

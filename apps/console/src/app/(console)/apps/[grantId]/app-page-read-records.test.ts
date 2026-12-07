@@ -48,7 +48,7 @@ test("app detail shows latest records above the day rows only when records resol
     },
   });
   assert.ok(withRecords.includes("Latest records it read"));
-  const recordPosition = withRecords.indexOf("/sources/cin_notes/field_notes/note-1");
+  const recordPosition = withRecords.indexOf("/data-sources/cin_notes/field_notes/note-1");
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 

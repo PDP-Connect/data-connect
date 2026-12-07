@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 import { once } from "node:events"
 import { setTimeout as delay } from "node:timers/promises"
 import { requireDiskFloor } from "../scripts/reachability/disk-floor.mjs"
+import { createOwnedConsoleBuild } from "../scripts/test-scratch/console-build-output.mjs"
 import {
   assertLoopbackOnly,
   MARKER,
@@ -108,9 +109,9 @@ export async function stopProcess(child) {
 async function settleOrTimeout(work, timeoutMs) {
   let timeout
   try {
-    await Promise.race([
-      work,
-      new Promise(resolve => { timeout = setTimeout(resolve, timeoutMs) }),
+    return await Promise.race([
+      Promise.resolve(work).then(() => true),
+      new Promise(resolve => { timeout = setTimeout(() => resolve(false), timeoutMs) }),
     ])
   } finally {
     clearTimeout(timeout)
@@ -120,14 +121,21 @@ async function settleOrTimeout(work, timeoutMs) {
 /** Own all mutable state and process groups, including partial startup failures. */
 export async function runOwnedHarness(
   start,
-  { timeoutMs = 600_000, onState = () => {} } = {}
+  { timeoutMs = 600_000, onState = () => {}, stopProcessFn = stopProcess } = {}
 ) {
   const controller = new AbortController()
   const owned = []
+  const cleanups = []
+  let teardownStarted = false
   let root
   let failure
   let work
   let exitCode = 1
+  const reportUnreaped = (reason, recovery = {}) => {
+    console.error(
+      `Preserved Console build at ${recovery.path ?? "unknown path"}: ${reason}; ownership receipt: ${recovery.receiptPath ?? "unavailable"}`
+    )
+  }
   const interrupt = signal => controller.abort(interruption(signal))
   const sigint = () => interrupt("SIGINT")
   const sigterm = () => interrupt("SIGTERM")
@@ -212,22 +220,46 @@ export async function runOwnedHarness(
       onState({ root, pid: child.pid })
       return child
     }
+    const ownCleanup = (cleanup, recovery) => {
+      if (teardownStarted) {
+        reportUnreaped("artifact registered after teardown began", recovery)
+        return
+      }
+      cleanups.push({ cleanup, recovery })
+    }
     onState({ root })
     work = Promise.resolve(
-      start({ root, launch, signal: controller.signal, env })
+      start({ root, launch, signal: controller.signal, env, ownCleanup })
     )
     exitCode = await Promise.race([work, aborted])
   } catch (error) {
     failure = error
   } finally {
+    teardownStarted = true
     controller.abort(new Error("E2E teardown"))
     clearTimeout(timeout)
-    const results = await Promise.allSettled(owned.reverse().map(stopProcess))
+    const results = await Promise.allSettled(owned.reverse().map(stopProcessFn))
     // Readiness observes abort; a test process completes once its group exits.
-    if (work) await settleOrTimeout(work.catch(() => {}), 1000)
+    const workSettled = work ? await settleOrTimeout(work.catch(() => {}), 1000) : true
     const cleanupErrors = results
       .filter(result => result.status === "rejected")
       .map(result => result.reason)
+    const failedStops = cleanupErrors.length > 0
+    if (failedStops || !workSettled) {
+      const reason = failedStops
+        ? "an owned process group did not stop cleanly"
+        : "startup or acquisition was still running after bounded teardown"
+      for (const item of cleanups) reportUnreaped(reason, item.recovery)
+    } else {
+      for (const item of cleanups.reverse()) {
+        try {
+          await item.cleanup()
+        } catch (error) {
+          cleanupErrors.push(error)
+          reportUnreaped(`cleanup failed: ${error.message}`, item.recovery)
+        }
+      }
+    }
     try {
       if (root)
         await rm(root, {
@@ -277,7 +309,7 @@ const reachabilityModes = new Map([
   ["--reachability", "unknown"],
 ])
 
-async function startStack({ root, launch, signal }, args, reuseBuildId) {
+async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuildId) {
   const reachabilityMode = reachabilityModes.get(args.find(arg => reachabilityModes.has(arg)))
   args = args.filter(arg => !reachabilityModes.has(arg))
   // `--console-dev` serves `next dev` so the dev-only `?demo=` routes render;
@@ -324,9 +356,22 @@ async function startStack({ root, launch, signal }, args, reuseBuildId) {
   // stageConsoleStack is a follow-up. `next start` prints a warning because
   // next.config.ts sets `output: "standalone"`; it still serves the build.
   const next = join(repo, "node_modules/next/dist/bin/next")
+  const consoleBuild = consoleDev
+    ? null
+    : await createOwnedConsoleBuild(join(repo, "apps/console"))
+  if (consoleBuild) {
+    ownCleanup(consoleBuild.cleanup, {
+      path: consoleBuild.directory,
+      receiptPath: consoleBuild.receiptPath,
+    })
+  }
   const consoleOptions = {
     cwd: join(repo, "apps/console"),
-    extraEnv: { ...shared, NEXT_TELEMETRY_DISABLED: "1" },
+    extraEnv: {
+      ...shared,
+      ...(consoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: consoleBuild.distDir } : {}),
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
   }
   if (reachabilityMode) {
     await requireDiskFloor(process.env, repo, 110_000_000_000)

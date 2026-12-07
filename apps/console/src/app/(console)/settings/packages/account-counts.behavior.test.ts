@@ -12,7 +12,7 @@ mock.module(new URL("./package-table.tsx", import.meta.url).href, { namedExports
 mock.module(new URL("../owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: true, sessions: [] }) } });
 mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 test("unknown account counts leave package information visible", async () => {
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../data-source-updates/page.tsx");
   const html = renderToStaticMarkup(await Page());
   assert.match(html, /table-with-counts/);
   unavailable = false;

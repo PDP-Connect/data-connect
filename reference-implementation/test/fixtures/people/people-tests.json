@@ -6,6 +6,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"home-reads-answer-for-the-person-signed-in": {
+			"file": "people-risks.test.ts",
+			"reason": "Home reads the apps and the data sources through the console client with no person id. Each person's answer holds only their own apps and sources, and a new person with nothing connected gets none, so the admin's apps never complete another person's setup step.",
+			"slice": "S2",
+			"status": "green_guard"
+		},
 		"sign-out-removes-this-browsers-push-registration": {
 			"failsWith": "sign-out left this browser's push registration active",
 			"file": "people-risks.test.ts",
@@ -183,11 +189,10 @@
 			"status": "green_guard"
 		},
 		"open-install-live-token-stops-when-a-second-person-joins": {
-			"failsWith": "open-install live token or stream survived a second person",
 			"file": "people-live-open.test.ts",
-			"reason": "A live token minted with sign-in off can attach or keep delivering after the install gains a second active person.",
+			"reason": "A live token minted with sign-in off stops attaching and delivering once the install gains a second active person.",
 			"slice": "S2 lane 2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-credential-reveal-requires-admin": {
 			"file": "people-risks.test.ts",

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "chatgpt",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/chatgpt",
-	"version": "0.3.15",
+	"version": "0.3.30",
 	"protocol_capabilities": ["BLOB"],
 	"display_name": "ChatGPT",
 	"brand": {
@@ -83,7 +83,8 @@
 					},
 					"update_time": {
 						"type": ["string", "null"],
-						"format": "date-time"
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
 					},
 					"is_archived": {
 						"type": ["boolean", "null"]
@@ -194,7 +195,8 @@
 					},
 					"create_time": {
 						"type": ["string", "null"],
-						"format": "date-time"
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
 					},
 					"finish_reason": {
 						"type": ["string", "null"]
@@ -1054,7 +1056,7 @@
 									},
 									"truncated": {
 										"type": "boolean",
-										"description": "True when the run-wide budget (100 projects, 400 project pages) left projects or pages unread."
+										"description": "True when an explicit caller budget left projects or pages unread. By default all sidebar projects and their cursor pages are read; source failures, cursor cycles and the run wall-clock stop are reported separately."
 									},
 									"conversations_added": {
 										"type": "integer",
@@ -1599,6 +1601,7 @@
 		"not_available": "This data isn't available through the current connection",
 		"pagination_cap_truncated": "There were more ChatGPT results than we could safely page through in one run, so we stopped early",
 		"parse_error": "ChatGPT sent back a response we couldn't read",
-		"shape_check_failed": "The data didn't look like we expected"
+		"shape_check_failed": "The data didn't look like we expected",
+		"shared_conversations_page_repeated": "ChatGPT kept sending back shared links we had already read, so we stopped early and will try again"
 	}
 }

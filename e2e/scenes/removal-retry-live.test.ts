@@ -64,7 +64,7 @@ for (const mode of ["list", "erase"] as const) {
           await signIn(owner, stack)
           await seedScene(scene, stack, owner)
           const page = await owner.newPage()
-          await page.goto(`${stack.baseUrl}/sources`, { waitUntil: "networkidle" })
+          await page.goto(`${stack.baseUrl}/data-sources`, { waitUntil: "networkidle" })
           const nameInput = page.getByRole("textbox", { name: "Type the data source name to confirm deletion" })
           const confirmation = mode === "list"
             ? page.getByRole("checkbox", { name: /Stop syncing this data source/ })
