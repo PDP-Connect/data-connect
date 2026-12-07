@@ -154,6 +154,8 @@ interface InitiateGrantOptions {
   /** Required when nativeManifest supplies storage only for an accepted provider-native revision. */
   nativeManifestMode?: "fulfillment_only" | "local_operator_provisioning";
   onCimdTransportFailure?: (event: CimdTransportFailureEvent) => void;
+  /** Server-only route provenance; PAR cannot authenticate a person when it stages a request. */
+  publicPar?: boolean;
   scenarioId?: string;
 }
 
@@ -208,6 +210,7 @@ interface PendingRequestClient {
 
 interface PendingRequest {
   device_authorization?: "issued" | "consumed";
+  public_par?: true;
   client: PendingRequestClient;
   manifest_version?: string | undefined;
   request_kind: string;
@@ -229,6 +232,7 @@ interface BatchEntry {
 
 interface StagedBatchRequest {
   device_authorization?: "issued" | "consumed";
+  public_par?: true;
   client: PendingRequestClient;
   entries: BatchEntry[];
   entry_count: number;
@@ -1013,6 +1017,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "device_authorization",
   "client",
   "manifest_version",
+  "public_par",
   "request_kind",
   "request_version",
   "selection",
@@ -4276,7 +4281,7 @@ export async function getPendingConsentRowByApprovalId(approvalId: unknown): Pro
 export async function getPersonalPendingConsent(
   selector: { deviceCode: string } | { approvalId: string },
   scope: PersonScope,
-  { allowUnbound }: { allowUnbound: boolean | "single-person" }
+  { allowUnbound, forApprovalList = false }: { allowUnbound: boolean | "single-person"; forApprovalList?: boolean }
 ): Promise<PendingConsentRow | null> {
   const subjectId = requirePersonScope(scope).personId;
   const postgres = isPostgresStorageBackend();
@@ -4290,6 +4295,14 @@ export async function getPersonalPendingConsent(
     ? "pending.approval_review_json #>> '{subject,id}'"
     : "json_extract(pending.approval_review_json, '$.subject.id')";
   const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
+  // A public PAR can carry an untrusted instance id. That may constrain which signed-in
+  // person can open the private request URI, but cannot enroll it in anyone's shared dashboard.
+  const publicPar = postgres
+    ? "pending.params_json @> '{\"public_par\":true}'::jsonb"
+    : `json_type(${sqliteReadableParams}, '$.public_par') = 'true'`;
+  const listGuard = forApprovalList
+    ? `AND (NOT COALESCE(${publicPar}, FALSE) OR (SELECT COUNT(*) FROM people) = 1)`
+    : "";
   const explicitConnections = postgres
     // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
     ? `SELECT connection_id
@@ -4311,6 +4324,7 @@ export async function getPersonalPendingConsent(
           ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
           OR EXISTS (SELECT 1 FROM explicit_connections)
         )
+          ${listGuard}
           AND NOT EXISTS (
             SELECT 1 FROM explicit_connections requested
              WHERE requested.connection_id <> COALESCE(${configured}, '')
@@ -4402,7 +4416,7 @@ export async function readPendingConsentForRegistration(deviceCode: string): Pro
 export async function canReadPendingConsent(
   deviceCode: string,
   scope: PersonScope,
-  options: { allowUnbound: boolean | "single-person" }
+  options: { allowUnbound: boolean | "single-person"; forApprovalList?: boolean }
 ): Promise<boolean> {
   return Boolean(await getPersonalPendingConsent({ deviceCode }, scope, options));
 }
@@ -7335,6 +7349,9 @@ export async function initiateGrant(
     if (preparedOpts.deviceAuthorization === true) {
       normalized.device_authorization = "issued";
     }
+    if (preparedOpts.publicPar) {
+      normalized.public_par = true;
+    }
     await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
     const requestEventData = {
       access_mode: normalized.selection.access_mode || null,
@@ -7469,6 +7486,9 @@ async function initiateStagedGrantBatch(
 
     if (opts.deviceAuthorization === true) {
       batch.device_authorization = "issued";
+    }
+    if (opts.publicPar) {
+      batch.public_par = true;
     }
     await createPendingConsent(deviceCode, userCode, batch, expiresAt);
     await emitSpineEvent({

@@ -1566,9 +1566,8 @@
 		"AS POST /oauth/par": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's call changed A's things. The route is anonymous by protocol and is accepted whatever connection it names, and the person whose connection it names sees the request in their own pending list; the replay compares A's pages and stored rows after B's call, and A's pending list grew. A decision is needed on whether a request naming another person's connection should reach that person's list.",
-			"slice": "S2",
+			"result": "green_guard",
+			"reason": "Public staging does not put a request in another person’s pending list based on its app-supplied connection hint. The signed-in review binds the request.",
 			"reads": "pending grant requests (pending consents)",
 			"readAuthority": "pending:S2"
 		},

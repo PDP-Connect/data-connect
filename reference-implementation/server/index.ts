@@ -7174,6 +7174,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       (consentStore as unknown as Record<string, (...args: unknown[]) => unknown>).initiateGrant?.(body, {
         ...(opts2 && typeof opts2 === "object" ? opts2 : {}),
+        publicPar: true,
         ...(opts.acceptedProviderNativeRevision &&
         requestSelectsSource(body, opts.acceptedProviderNativeRevision.sourceId)
           ? {

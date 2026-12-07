@@ -566,7 +566,7 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 	);
 });
 
-test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
+test("a pushed request does not reveal connection existence and only the signed-in reviewer sees it in their list", async () => {
 	const parBody = (instanceId: string, purpose: string) => ({
 		authorization_details: [{
 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
@@ -581,7 +581,7 @@ test("a pushed authorization request names a person's connection: only that pers
 	const seen = async (who: typeof a, purpose: string) => JSON.stringify((await who.as("/_ref/approvals")).body).includes(purpose);
 	const post = (body: Record<string, unknown>) => actAs(world, personActor(world, "B")).as("/oauth/par", { method: "POST", body });
 	const forA = await post(parBody(A().connectionId, "par-marker-for-a"));
-	await post(parBody(B().connectionId, "par-marker-for-b"));
+	const forB = await post(parBody(B().connectionId, "par-marker-for-b"));
 	const forNobody = await post(parBody("cin_nobody_has_this_connection", "par-marker-for-nobody"));
 	const shape = (reply: { status: number; body: unknown }) => JSON.stringify({
 		status: reply.status,
@@ -590,10 +590,20 @@ test("a pushed authorization request names a person's connection: only that pers
 	});
 	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
 	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
-	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
+	assert.equal(await seen(a, "par-marker-for-a"), false, "a connection hint cannot list a request before review");
+	assert.equal(await seen(b, "par-marker-for-b"), false, "the PAR cookie does not bypass the signed-in review");
+	const review = async (who: typeof a, pushed: typeof forA) => {
+		assert.equal(pushed.status, 201, pushed.text);
+		const { request_uri } = pushed.body as { request_uri: string };
+		const response = await who.as("/consent/review", { body: { request_uri }, method: "POST" });
+		assert.equal(response.status, 200, response.text);
+	};
+	await review(a, forA);
+	await review(b, forB);
+	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request A reviewed");
 	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
 	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
-	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
+	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request B reviewed");
 });
 
 test("rebuilding the search index covers each person's own connection and invents no other", async () => {

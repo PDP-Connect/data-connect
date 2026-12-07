@@ -10065,7 +10065,7 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
   async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
     const [consentRows, deviceRows] = await Promise.all([
       Promise.all(consents.map(async (row) =>
-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound })) ? buildConsentApproval(row) : null
+        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, forApprovalList: true })) ? buildConsentApproval(row) : null
       )),
       Promise.all(devices.map(async (row) => {
         if (!row.approval_id) {
