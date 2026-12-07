@@ -19,8 +19,10 @@ export interface SourceAutoUpdateView {
   readonly installFailed: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
   /** When a failed first sync could not be undone: that update may be the cause. */
   readonly mayBeCause: { readonly at: string } | null;
-  /** The release that stopped a sync and was rolled back. It is never offered or installed again. */
+  /** The newest release that stopped a sync and was rolled back; the sentences date it. */
   readonly skipped: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
+  /** Every release that was skipped, newest or not. A release in this set is never offered or installed again. */
+  readonly skippedDigests: readonly string[];
   readonly updatedAt: string | null;
   readonly updatedVersion: string | null;
 }
@@ -80,6 +82,12 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
       installFailed: failedAt && failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
       mayBeCause: cause ? { at: cause } : null,
       skipped: skippedAt && skippedDigest ? { at: skippedAt, digest: skippedDigest, version: text(skipped?.version) } : null,
+      skippedDigests: [
+        ...new Set([
+          ...(Array.isArray(row.skipped_digests) ? row.skipped_digests.map((entry) => text(record(entry)?.digest)) : []),
+          skippedDigest,
+        ].filter((digest): digest is string => digest !== null)),
+      ],
       updatedAt: text(row.updated_at),
       updatedVersion: text(row.updated_version),
     });

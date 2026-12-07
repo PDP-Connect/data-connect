@@ -35,7 +35,7 @@ export async function buildSourceUpdateModel(
 
   // A release that stopped a sync is never offered again. With updates on their own, only a held update needs the person.
   const auto = autoUpdateFor(autoUpdate, connectorId, target.connector_key, current.connector_id);
-  if (auto?.skipped?.digest === target.digest) return null;
+  if (auto?.skippedDigests.includes(target.digest)) return null;
   const held = auto?.held && auto.held.digest === target.digest ? auto.held : null;
   if (autoUpdate?.enabled === true && !held) return null;
 

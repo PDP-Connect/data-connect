@@ -148,6 +148,7 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   connector_activation_source_identity_evidence: "connector manifest activation history, per connector type",
   connector_activations: "connector manifest activations, per connector type",
   connector_install_catalog_state: "connector install catalog",
+  connector_auto_update_state: "automatic connector update state",
   connector_installs: "installed connector packages",
   connector_lifecycle_locks: "process locks",
   connector_maintenance_cursor: "maintenance sweep position",

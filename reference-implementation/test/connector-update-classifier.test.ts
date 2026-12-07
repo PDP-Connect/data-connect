@@ -180,3 +180,40 @@ test("precedence is explicit and one reason is given: removal, then sign-in, the
     "new_streams"
   );
 });
+
+test("allow-list: a key the classifier does not know, added or changed, holds as unplaceable (real amazon 0.2.18, minimal edits)", () => {
+  const before = released("amazon-0.2.18");
+  for (const edit of [
+    (m: Manifest) => { m.some_new_top_level_key = { anything: true }; },
+    (m: Manifest) => { m.mobile = { added: true }; },
+    (m: Manifest) => { m.profiles = [{ name: "changed" }]; },
+    (m: Manifest) => { m.capabilities = { ...m.capabilities, refresh_policy: { recommended_mode: "manual" } }; },
+    (m: Manifest) => { m.streams[0].some_new_stream_key = 1; },
+    (m: Manifest) => { m.streams[0].coverage_strategy = "changed"; },
+    (m: Manifest) => { m.streams[0].query = { search: { lexical_fields: ["x"] } }; },
+  ]) {
+    const verdict = classifyUpdate(before, edited("amazon-0.2.18", edit));
+    assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });
+  }
+});
+
+test("allow-list: an existing schema property whose type changes holds; a property added alongside does not make it safe", () => {
+  const property = Object.keys(released("amazon-0.2.18").streams[0].schema.properties)[0] as string;
+  const verdict = classifyUpdate(
+    released("amazon-0.2.18"),
+    edited("amazon-0.2.18", (m) => {
+      m.streams[0].schema.properties[property] = { type: "integer", changed: true };
+      m.streams[0].schema.properties.brand_new = { type: "string" };
+    })
+  );
+  assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });
+});
+
+test("allow-list: the exact candidate bytes decide: the same classification of a manifest is the same for equal bytes, and differs for a changed copy", () => {
+  const before = released("amazon-0.2.17");
+  const after = released("amazon-0.2.18");
+  assert.deepEqual(classifyUpdate(before, structuredClone(after)), { action: "auto" });
+  const tampered = structuredClone(after);
+  tampered.streams[0].primary_key = [...tampered.streams[0].primary_key, "extra"];
+  assert.equal(classifyUpdate(before, tampered).action, "hold");
+});

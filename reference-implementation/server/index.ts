@@ -104,7 +104,7 @@ import {
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
-import { startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
+import { connectorHasActiveRun, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -7265,6 +7265,7 @@ function createOwnerConnectorInstallService(
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
     ...registryDependencies,
+    hasActiveRun: connectorHasActiveRun,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()

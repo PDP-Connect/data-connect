@@ -77,7 +77,7 @@ function view(enabled: boolean, connectors: Record<string, Partial<SourceAutoUpd
     connectors: new Map(
       Object.entries(connectors).map(([key, row]) => [
         autoUpdateKey(key),
-        { held: null, installFailed: null, mayBeCause: null, skipped: null, updatedAt: null, updatedVersion: null, ...row },
+        { held: null, installFailed: null, mayBeCause: null, skipped: null, skippedDigests: row.skipped ? [row.skipped.digest] : [], updatedAt: null, updatedVersion: null, ...row },
       ])
     ),
     enabled,
@@ -205,6 +205,15 @@ test("with updates on their own, an update that is not held gets no line and no 
   assert.match(renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: off, displayName: "Claude Code", version: null })), /An update for Claude Code is ready\./);
   const unknown = await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(null));
   assert.ok(unknown && unknown !== "unavailable", "when the server cannot say, the update waits for the person");
+});
+
+test("a set of skipped releases: every one is hidden, an older skipped one does not hide a newer release", async () => {
+  const { buildSourceUpdateModel } = await components;
+  const auto = view(true, { "claude-code": { skipped: { at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" }, skippedDigests: ["sha256:older", SNAP_NEW] } });
+  assert.equal(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(auto)), null, "a digest in the set is not offered even when the newest skipped one is another");
+  const rows = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", digest: "sha256:older", version: "1.2.0" }, skippedDigests: ["sha256:older", NEW_DIGEST] } }));
+  assert.equal(rows.count, 0);
+  assert.equal(rows.rows.every((row) => !row.canUpdate), true);
 });
 
 test("a skipped release is never offered, whatever the switch says", async () => {

@@ -3,13 +3,19 @@
 
 /**
  * Decides whether a connector update may install without the owner. It compares the installed manifest
- * with the manifest of the update. The answer is conservative: any difference it cannot place in the
- * "safe" list below, and any manifest it cannot read, holds the update.
+ * with the manifest of the update, and it works from an allow-list: a manifest is installed on its own only
+ * when every difference between the two is one of the few listed below. Any other difference, a key this
+ * list does not know, and any manifest it cannot read, holds the update.
  *
- * An update is held when it changes sign-in, the permissions it requests (`runtime_requirements`), or
- * the stream set. A stream's removal or rename makes reads under an existing grant return 404, so those
- * updates are always held. A change to the declaration text (labels, descriptions, brand, reason
- * messages) or a field added to a stream keeps every grant's access and installs on its own.
+ * Allowed to differ (none of them changes what a grant can read or what the source asks of the person):
+ *   - top level: `version`, `manifest_uri`, `display_name`, `brand`, `reason_display_messages`;
+ *   - per stream: `display` and `description` (words), and properties ADDED to `schema.properties` (an
+ *     existing property must stay the same).
+ * Held with a reason the person can read: a changed `setup` or `capabilities.auth` (sign_in), a changed
+ * `runtime_requirements` (permissions), an added stream (new_streams), a removed or renamed stream
+ * (removed_streams; reads under an existing grant return 404). Everything else is `unknown`.
+ *
+ * The caller passes the exact manifest of the candidate digest it is about to install.
  */
 import { isDeepStrictEqual } from "node:util";
 
@@ -73,22 +79,49 @@ function labelOf(stream: Json): string {
   return String(stream.name);
 }
 
-function propertyNames(stream: Json): string[] | null {
-  const schema = stream.schema;
-  if (!isRecord(schema)) return null;
-  return isRecord(schema.properties) ? Object.keys(schema.properties) : [];
+const FREE_TOP_LEVEL_KEYS = new Set(["version", "manifest_uri", "display_name", "brand", "reason_display_messages"]);
+const FREE_STREAM_KEYS = new Set(["display", "description"]);
+
+/** True when `after` keeps everything `before` declared in the schema; properties may be added. */
+function schemaOnlyGrows(before: unknown, after: unknown): boolean {
+  if (!isRecord(before) || !isRecord(after)) return isDeepStrictEqual(before, after);
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    if (key === "properties") {
+      const was = before.properties;
+      const now = after.properties;
+      if (!isRecord(was) || !isRecord(now)) {
+        if (!isDeepStrictEqual(was, now)) return false;
+        continue;
+      }
+      for (const [name, declared] of Object.entries(was)) {
+        if (!isDeepStrictEqual(declared, now[name])) return false;
+      }
+    } else if (!isDeepStrictEqual(before[key], after[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
-/** What a stream's existing readers and grants rely on: its identity fields and the fields it already served. */
-function streamShapeChanged(before: Json, after: Json): boolean {
-  for (const key of ["primary_key", "cursor_field", "consent_time_field", "required"]) {
-    if (!isDeepStrictEqual(before[key], after[key])) return true;
+/** Whether a stream present on both sides differs in anything but the allow-listed words and added properties. */
+function streamChangedBeyondAllowList(before: Json, after: Json): boolean {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    if (FREE_STREAM_KEYS.has(key)) continue;
+    if (key === "schema") {
+      if (!schemaOnlyGrows(before.schema, after.schema)) return true;
+    } else if (!isDeepStrictEqual(before[key], after[key])) {
+      return true;
+    }
   }
-  const was = propertyNames(before);
-  const now = propertyNames(after);
-  if (was === null || now === null) return true;
-  const kept = new Set(now);
-  return was.some((name) => !kept.has(name));
+  return false;
+}
+
+function withoutAuth(capabilities: unknown): unknown {
+  if (!isRecord(capabilities)) return capabilities;
+  const { auth: _auth, ...rest } = capabilities;
+  return rest;
 }
 
 export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
@@ -103,20 +136,25 @@ export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
   const added = newStreams.filter((stream) => !oldByName.has(String(stream.name))).map(labelOf);
   if (removed.length) reasons.add("removed_streams");
   if (added.length) reasons.add("new_streams");
-  if (before.connector_id !== after.connector_id || !isDeepStrictEqual(before.source, after.source)) {
-    reasons.add("unknown");
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (FREE_TOP_LEVEL_KEYS.has(key) || key === "streams") continue;
+    if (key === "setup") {
+      if (!isDeepStrictEqual(withoutText(before.setup), withoutText(after.setup))) reasons.add("sign_in");
+    } else if (key === "runtime_requirements") {
+      if (!isDeepStrictEqual(before.runtime_requirements, after.runtime_requirements)) reasons.add("permissions");
+    } else if (key === "capabilities") {
+      if (!isDeepStrictEqual(isRecord(before.capabilities) ? before.capabilities.auth : undefined,
+        isRecord(after.capabilities) ? after.capabilities.auth : undefined)) {
+        reasons.add("sign_in");
+      }
+      if (!isDeepStrictEqual(withoutAuth(before.capabilities), withoutAuth(after.capabilities))) reasons.add("unknown");
+    } else if (!isDeepStrictEqual(before[key], after[key])) {
+      reasons.add("unknown");
+    }
   }
-  if (
-    !isDeepStrictEqual(withoutText(before.setup), withoutText(after.setup)) ||
-    !isDeepStrictEqual(isRecord(before.capabilities) ? before.capabilities.auth : undefined,
-      isRecord(after.capabilities) ? after.capabilities.auth : undefined)
-  ) {
-    reasons.add("sign_in");
-  }
-  if (!isDeepStrictEqual(before.runtime_requirements, after.runtime_requirements)) reasons.add("permissions");
   for (const [name, stream] of oldByName) {
     const next = newByName.get(name);
-    if (next && streamShapeChanged(stream, next)) reasons.add("unknown");
+    if (next && streamChangedBeyondAllowList(stream, next)) reasons.add("unknown");
   }
   const reason = HOLD_PRECEDENCE.find((candidate) => reasons.has(candidate));
   if (!reason) return { action: "auto" };

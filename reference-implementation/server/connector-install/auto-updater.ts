@@ -4,47 +4,66 @@
 /**
  * Installs connector updates on their own, behind the same install path as the manual Update press.
  *
- * One connector's state machine (persisted in `AutoUpdateStateStore`):
+ * One connector's state machine (persisted in `AutoUpdateStateStore`, formally modelled: see the PR):
  *
  *   idle --check--> held                       (the classifier would not install it unattended)
- *   idle --check--> installing --> verifying-first-sync
- *   verifying-first-sync --first sync ok--> idle
- *   verifying-first-sync --first sync failed, the sync before it worked--> rollback (once)
+ *   idle --check--> [intent] --> verifying-first-sync
+ *   verifying-first-sync --a source's first run ok--> idle
+ *   verifying-first-sync --a source's first run failed, that source synced before--> rollback
  *        rollback ok  --> verifying-rollback-sync
- *             next sync ok     --> idle, the update's version is skipped for good
- *             next sync failed --> idle, it was not the update: nothing is skipped
+ *             a source's first run ok --> idle, the update's digest is skipped for good
+ *             every source settled, none ok --> idle, not blamed; a retry waits for the old version to sync ok again
  *        rollback failed --> idle, "maybe the cause" is recorded
- *   verifying-first-sync --first sync failed, the sync before it did not work--> idle (not blamed, no rollback)
+ *   verifying-first-sync --every source settled, no blamable failure--> idle
  *
- * Guards: an update never starts while a sync of that connector runs; it runs behind the install lock (a held
- * lock skips this round); it is skipped when the catalog cannot be reached. Signature and digest checks are the
- * manual path's: `update` is the same call. A failed attempt is remembered by digest and is not tried again, and
- * a held or skipped digest is never installed, so nothing here loops.
+ * What counts as a first run (the evidence): per source, the first settled run that started at or after the swap
+ * began, kept in the phase once seen. The swap runs under the connector's lifecycle lock with no sync in flight and
+ * sync launch re-checks the install under the same lock, so a run that started after the swap began ran on the new
+ * digest. A run that `succeeded` counts as success even with known gaps; a `failed` run counts as a failure unless it
+ * was a refusal before launch (the install changed, the connector was not installed, the run was cancelled before it
+ * started or by the owner); `cancelled`, `skipped` and `abandoned` runs say nothing about a version.
+ *
+ * Retries: a digest is installed unattended at most twice. The second try waits until a sync of the older version
+ * succeeded again after the rollback; a second rollback of one digest skips it. A failed install is not retried.
+ * Every swap re-checks the digest it planned on, the owner's switch, the attempt count and the absence of a running
+ * sync under the lifecycle lock (`ConnectorInstallService.update` / `rollbackToPrevious`), and fails closed on state it
+ * cannot read.
  */
-import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord } from "./index.ts";
-import type { AutoUpdateStateStore, ConnectorAutoUpdateState } from "./auto-update-state.ts";
+import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
+import { UnattendedSwapRefusedError } from "./index.ts";
+import {
+  AutoUpdateStateUnreadableError,
+  isSkippedDigest,
+  type AutoUpdateStateStore,
+  type ConnectorAutoUpdateState,
+  type FirstRunEvidence,
+} from "./auto-update-state.ts";
+import { isDeepStrictEqual } from "node:util";
 import { classifyUpdate } from "./update-classifier.ts";
 
-/** A sync outcome the updater cares about: the newest settled run of a connector, any of its sources. */
-export interface SettledSync {
-  readonly startedAtMs: number;
+/** A settled run that says something about the version it ran on. */
+export interface SettledRun {
+  readonly runId: string | null;
+  readonly sourceId: string;
+  readonly startedAt: string;
   readonly status: "failed" | "succeeded";
 }
 
 export interface AutoUpdaterDeps {
   /** Fresh catalog or null when it cannot be reached (offline). */
   readonly catalog: () => Promise<ConnectorCatalogView | null>;
-  /** The signed manifest of the catalog's latest release for the connector. */
-  readonly candidateManifest: (connectorId: string) => Promise<Record<string, unknown> | null>;
+  /** The signed manifest of exactly this release of the connector. */
+  readonly candidateManifest: (connectorId: string, digest: string) => Promise<Record<string, unknown> | null>;
   readonly installed: () => Promise<readonly ConnectorInstallRecord[]>;
-  readonly isSyncRunning: (connectorId: string) => Promise<boolean>;
   readonly now?: () => Date;
   readonly onChanged?: (connectorId: string) => void;
-  readonly rollback: (connectorId: string) => Promise<ConnectorInstallRecord>;
-  /** Settled (succeeded or failed) syncs of any source of the connector, newest first. */
-  readonly settledSyncs: (connectorId: string) => Promise<readonly SettledSync[]>;
+  /** Settles what a stopped process left behind. A failure ends the round. */
+  readonly reconcile: () => Promise<void>;
+  readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
+  /** Settled runs of the connector that started at or after `sinceIso` (all of them when null), oldest first. */
+  readonly settledRuns: (connectorId: string, sinceIso: string | null) => Promise<readonly SettledRun[]>;
   readonly state: AutoUpdateStateStore;
-  readonly update: (connectorId: string, expectDigest: string) => Promise<ConnectorInstallRecord>;
+  readonly update: (connectorId: string, expectDigest: string, plan: UnattendedSwap) => Promise<ConnectorInstallRecord>;
 }
 
 export type AutoUpdateRound =
@@ -58,143 +77,251 @@ function latestOf(entries: readonly ConnectorCatalogEntry[], connectorId: string
   return entries.find((entry) => entry.connector_id === connectorId && entry.latest === true);
 }
 
-function firstSyncSince(syncs: readonly SettledSync[], since: string): SettledSync | undefined {
-  const sinceMs = Date.parse(since);
-  return syncs.filter((sync) => sync.startedAtMs >= sinceMs).at(-1);
+/** The first settled run of each source. */
+function firstPerSource(runs: readonly SettledRun[]): Map<string, FirstRunEvidence> {
+  const first = new Map<string, FirstRunEvidence>();
+  for (const run of runs) {
+    if (!first.has(run.sourceId)) first.set(run.sourceId, { runId: run.runId, startedAt: run.startedAt, status: run.status });
+  }
+  return first;
+}
+
+/** Did the sync before the swap succeed, per source: the newest settled run of each. */
+function previousSucceededPerSource(runs: readonly SettledRun[]): Record<string, boolean> {
+  const latest = new Map<string, SettledRun>();
+  for (const run of runs) latest.set(run.sourceId, run);
+  return Object.fromEntries([...latest].map(([sourceId, run]) => [sourceId, run.status === "succeeded"]));
 }
 
 export function createAutoUpdater(deps: AutoUpdaterDeps) {
   const now = () => (deps.now ?? (() => new Date()))().toISOString();
-  const save = (connectorId: string, next: ConnectorAutoUpdateState) => {
-    deps.state.write(connectorId, next);
-    deps.onChanged?.(connectorId);
-  };
+  const changed = (connectorId: string) => deps.onChanged?.(connectorId);
 
-  /** Moves a connector forward when its post-update sync has settled. */
-  async function verify(record: ConnectorInstallRecord, state: ConnectorAutoUpdateState): Promise<AutoUpdateRound | null> {
+  /** Moves a connector forward when its post-swap first runs have settled. */
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One verdict per phase, in the order the model checks.
+  async function verify(record: ConnectorInstallRecord): Promise<AutoUpdateRound | null> {
     const connectorId = record.connectorId;
+    const { state, version } = await deps.state.read(connectorId);
     const phase = state.phase;
-    if (!phase) return null;
-    if (phase.name === "verifying-first-sync" && record.digest !== phase.digest) {
-      // The owner installed something else meanwhile: this check no longer applies.
-      save(connectorId, { ...state, phase: undefined });
+    if (!phase || state.intent) return null;
+    if (record.digest !== phase.digest) {
+      // Another swap happened since: the evidence belongs to a digest that is no longer active.
+      await deps.state.mutate(connectorId, (fresh) => (fresh.phase?.digest === phase.digest ? { ...fresh, phase: undefined } : fresh));
       return { connectorId, outcome: "skipped", why: "install changed" };
     }
-    const first = firstSyncSince(await deps.settledSyncs(connectorId), phase.since);
-    if (!first) return { connectorId, outcome: "skipped", why: "no sync since" };
-    if (phase.name === "verifying-rollback-sync") {
-      if (first.status === "succeeded") {
-        save(connectorId, {
-          ...state,
-          phase: undefined,
-          skipped: { at: phase.updatedAt, digest: phase.digest, version: phase.version },
-        });
-      } else {
-        // The older version fails too, so the update is not the cause: no blame, nothing skipped.
-        const { skipped: _drop, ...rest } = state;
-        save(connectorId, { ...rest, phase: undefined });
+    const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since));
+    const evidence: Record<string, FirstRunEvidence> = { ...phase.evidence };
+    let learned = false;
+    for (const [sourceId, run] of seen) {
+      // Evidence is written once per source and never replaced.
+      if (!evidence[sourceId]) {
+        evidence[sourceId] = run;
+        learned = true;
       }
-      return { connectorId, outcome: "skipped", why: "rollback settled" };
     }
-    if (first.status === "succeeded" || !phase.previousSucceeded || !state.previous) {
-      save(connectorId, { ...state, phase: undefined });
-      return { connectorId, outcome: "skipped", why: "first sync settled" };
+    const sources = new Set([...Object.keys(phase.previousSucceeded), ...Object.keys(evidence)]);
+    const succeeded = Object.values(evidence).some((run) => run.status === "succeeded");
+    const blamable = Object.entries(evidence).some(([sourceId, run]) => run.status === "failed" && phase.previousSucceeded[sourceId] === true);
+    const allSettled = Object.keys(evidence).length > 0 && [...sources].every((sourceId) => evidence[sourceId]);
+    const settleWith = async (next: (fresh: ConnectorAutoUpdateState) => ConnectorAutoUpdateState) => {
+      await deps.state.mutate(connectorId, (fresh) =>
+        fresh.phase?.digest === phase.digest && fresh.phase.name === phase.name && fresh.phase.since === phase.since && !fresh.intent
+          ? next(fresh)
+          : fresh
+      );
+      changed(connectorId);
+    };
+    const keepEvidence = (fresh: ConnectorAutoUpdateState): ConnectorAutoUpdateState =>
+      fresh.phase ? { ...fresh, phase: { ...fresh.phase, evidence } } : fresh;
+
+    if (phase.name === "verifying-rollback-sync") {
+      if (succeeded) {
+        await settleWith((fresh) => ({
+          ...fresh,
+          phase: undefined,
+          skipped: isSkippedDigest(fresh, phase.fromDigest)
+            ? fresh.skipped
+            : [...(fresh.skipped ?? []), { at: phase.updatedAt, digest: phase.fromDigest, version: phase.version }],
+        }));
+        return { connectorId, outcome: "skipped", why: "rollback settled" };
+      }
+      if (allSettled) {
+        // The older version fails too, so the update is not the cause: no blame. A retry waits for the old version to sync again.
+        await settleWith((fresh) => ({
+          ...fresh,
+          attempts: {
+            ...fresh.attempts,
+            [phase.fromDigest]: { awaitingOldSuccess: true, count: fresh.attempts?.[phase.fromDigest]?.count ?? 1, since: now() },
+          },
+          phase: undefined,
+        }));
+        return { connectorId, outcome: "skipped", why: "rollback settled" };
+      }
+    } else {
+      if (succeeded) {
+        await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+        return { connectorId, outcome: "skipped", why: "first sync settled" };
+      }
+      if (blamable) {
+        if (!state.previous) {
+          await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+          return { connectorId, outcome: "skipped", why: "first sync settled" };
+        }
+        try {
+          await deps.rollback(connectorId, phase.digest);
+          changed(connectorId);
+          return { connectorId, outcome: "rolled-back" };
+        } catch (error) {
+          if (error instanceof UnattendedSwapRefusedError) {
+            return { connectorId, outcome: "skipped", why: `rollback waits: ${error.why}` };
+          }
+          await settleWith((fresh) => ({ ...fresh, maybeCause: { at: phase.updatedAt, digest: phase.digest }, phase: undefined }));
+          return { connectorId, outcome: "rollback-failed" };
+        }
+      }
+      if (allSettled) {
+        await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+        return { connectorId, outcome: "skipped", why: "first sync settled" };
+      }
     }
-    if (await deps.isSyncRunning(connectorId)) return { connectorId, outcome: "skipped", why: "sync running" };
-    try {
-      await deps.rollback(connectorId);
-      // Re-read: the rollback spent the history row in the same store.
-      const after = deps.state.connector(connectorId);
-      save(connectorId, {
-        ...after,
-        phase: { digest: phase.digest, name: "verifying-rollback-sync", since: now(), updatedAt: phase.updatedAt, version: phase.version },
-      });
-      return { connectorId, outcome: "rolled-back" };
-    } catch {
-      save(connectorId, { ...state, maybeCause: { at: phase.updatedAt, digest: phase.digest }, phase: undefined });
-      return { connectorId, outcome: "rollback-failed" };
+    if (learned) {
+      // Written under the version this round read, so a concurrent writer is not overwritten.
+      await deps.state.compareAndWrite(connectorId, version, keepEvidence(state));
     }
+    return { connectorId, outcome: "skipped", why: "no sync since" };
   }
 
-  async function consider(
-    record: ConnectorInstallRecord,
-    view: ConnectorCatalogView
-  ): Promise<AutoUpdateRound | null> {
+  /** After a rollback whose old version also failed: a retry of that digest waits for a sync of the old version to succeed. */
+  async function releaseRetryGates(record: ConnectorInstallRecord, state: ConnectorAutoUpdateState): Promise<void> {
+    const waiting = Object.entries(state.attempts ?? {}).filter(([, attempt]) => attempt.awaitingOldSuccess && attempt.since);
+    if (!waiting.length) return;
+    const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null);
+    await deps.state.mutate(record.connectorId, (fresh) => {
+      const attempts = { ...fresh.attempts };
+      let touched = false;
+      for (const [digest, attempt] of Object.entries(attempts)) {
+        if (!attempt.awaitingOldSuccess || !attempt.since) continue;
+        const since = Date.parse(attempt.since);
+        if (runs.some((run) => run.status === "succeeded" && Date.parse(run.startedAt) >= since)) {
+          attempts[digest] = { awaitingOldSuccess: false, count: attempt.count };
+          touched = true;
+        }
+      }
+      return touched ? { ...fresh, attempts } : fresh;
+    });
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The gates before an unattended install, in order.
+  async function consider(record: ConnectorInstallRecord, view: ConnectorCatalogView): Promise<AutoUpdateRound | null> {
     const connectorId = record.connectorId;
-    const state = deps.state.connector(connectorId);
+    const state = await deps.state.connector(connectorId);
     const candidate = latestOf(view.entries, connectorId);
     if (!candidate || candidate.digest === record.digest) {
-      if (state.held || state.failedAttempt) save(connectorId, { ...state, failedAttempt: undefined, held: undefined });
+      if (state.held || state.failedAttempt) {
+        await deps.state.mutate(connectorId, (fresh) => ({ ...fresh, failedAttempt: undefined, held: undefined }));
+        changed(connectorId);
+      }
       return null;
     }
-    if (state.skipped?.digest === candidate.digest) {
-      return { connectorId, outcome: "skipped", why: "skipped version" };
-    }
+    if (state.blocked) return { connectorId, outcome: "skipped", why: "blocked" };
+    if (isSkippedDigest(state, candidate.digest)) return { connectorId, outcome: "skipped", why: "skipped version" };
     if (state.held?.digest === candidate.digest) return { connectorId, outcome: "held" };
     if (state.failedAttempt?.digest === candidate.digest) return { connectorId, outcome: "skipped", why: "failed before" };
+    const attempt = state.attempts?.[candidate.digest];
+    if (attempt && (attempt.count >= 2 || (attempt.count >= 1 && attempt.awaitingOldSuccess))) {
+      return { connectorId, outcome: "skipped", why: "attempt limit" };
+    }
     let manifest: Record<string, unknown> | null;
     try {
-      manifest = await deps.candidateManifest(connectorId);
+      // The exact release about to be installed, by digest, never "whatever is latest now".
+      manifest = await deps.candidateManifest(connectorId, candidate.digest);
     } catch {
       return { connectorId, outcome: "skipped", why: "manifest unavailable" };
     }
     const verdict = classifyUpdate(record.manifest, manifest);
     if (verdict.action === "hold") {
-      save(connectorId, {
-        ...state,
+      await deps.state.mutate(connectorId, (fresh) => ({
+        ...fresh,
         held: { at: now(), digest: candidate.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
-      });
+      }));
+      changed(connectorId);
       return { connectorId, outcome: "held" };
     }
-    if (await deps.isSyncRunning(connectorId)) return { connectorId, outcome: "skipped", why: "sync running" };
-    const syncs = await deps.settledSyncs(connectorId);
-    const previousSucceeded = syncs[0]?.status === "succeeded";
+    const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null));
     try {
-      const installed = await deps.update(connectorId, candidate.digest);
-      const at = now();
-      const after = deps.state.connector(connectorId);
-      save(connectorId, {
-        ...after,
-        maybeCause: undefined,
-        phase: {
-          digest: installed.digest, name: "verifying-first-sync", previousSucceeded, since: at, updatedAt: at,
-          version: installed.version,
-        },
-        skipped: undefined,
-      });
+      const installed = await deps.update(connectorId, candidate.digest, { fromDigest: record.digest, previousSucceeded });
+      changed(connectorId);
+      if (installed.digest !== candidate.digest || !isDeepStrictEqual(installed.manifest, manifest)) {
+        // What installed is not what was classified. Go back at once; the release is not tried again.
+        await deps.state.mutate(connectorId, (fresh) => ({
+          ...fresh,
+          failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null },
+        }));
+        await deps.rollback(connectorId, installed.digest).catch(() => undefined);
+        changed(connectorId);
+        return { connectorId, outcome: "skipped", why: "installed bytes differ from the classified manifest" };
+      }
       return { connectorId, outcome: "installed" };
     } catch (error) {
+      if (error instanceof UnattendedSwapRefusedError) return { connectorId, outcome: "skipped", why: error.why };
       // A held install lock only postpones this round. Any other failure is remembered by digest: the same release is
       // not retried by a later round, so a release that cannot install does not loop.
       if (error instanceof Error && INSTALL_BUSY.test(error.message)) {
         return { connectorId, outcome: "skipped", why: "install lock held" };
       }
-      save(connectorId, { ...deps.state.connector(connectorId), failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null } });
+      await deps.state.mutate(connectorId, (fresh) => ({
+        ...fresh,
+        failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null },
+      }));
+      changed(connectorId);
       return { connectorId, outcome: "skipped", why: "install did not run" };
     }
   }
 
   /** One round over every installed connector. Idle when the owner turned the switch off. */
   async function runOnce(): Promise<readonly AutoUpdateRound[]> {
+    try {
+      await deps.reconcile();
+    } catch {
+      return [];
+    }
     const records = await deps.installed();
     const rounds: AutoUpdateRound[] = [];
     // A connector that was being verified this round is not offered a release in the same round.
     const verified = new Set<string>();
-    for (const record of records) {
-      const state = deps.state.connector(record.connectorId);
-      if (state.phase) {
-        verified.add(record.connectorId);
-        const round = await verify(record, state);
-        if (round) rounds.push(round);
+    const safely = async (record: ConnectorInstallRecord, work: () => Promise<AutoUpdateRound | null>) => {
+      try {
+        return await work();
+      } catch (error) {
+        // State that cannot be read or written: nothing is changed for this connector (fail closed).
+        if (error instanceof AutoUpdateStateUnreadableError) return { connectorId: record.connectorId, outcome: "skipped", why: "state unreadable" } as const;
+        throw error;
       }
+    };
+    for (const record of records) {
+      // biome-ignore lint/performance/noAwaitInLoops: One connector at a time.
+      const state = await safely(record, async () => {
+        const read = await deps.state.connector(record.connectorId);
+        if (read.phase) {
+          verified.add(record.connectorId);
+          return await verify(record);
+        }
+        await releaseRetryGates(record, read);
+        return null;
+      });
+      if (state) rounds.push(state);
     }
-    if (!deps.state.enabled()) return rounds;
+    if (!(await deps.state.enabled())) return rounds;
     const view = await deps.catalog().catch(() => null);
     if (!view?.fresh) return rounds;
     for (const record of records) {
-      const state = deps.state.connector(record.connectorId);
-      if (state.phase || verified.has(record.connectorId)) continue;
-      const round = await consider(record, view);
+      if (verified.has(record.connectorId)) continue;
+      // biome-ignore lint/performance/noAwaitInLoops: One connector at a time.
+      const round = await safely(record, async () => {
+        const state = await deps.state.connector(record.connectorId);
+        if (state.phase || state.intent) return null;
+        return await consider(record, view);
+      });
       if (round) rounds.push(round);
     }
     return rounds;

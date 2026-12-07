@@ -79,7 +79,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       : accounts > 0 ? packagesCopy.uninstallInUse(accounts) : null;
     const auto = autoUpdateFor(input.autoUpdate ?? null, model.connectorId, entry.connectorKey, lifecycle.installed.connector_id);
     // A release that stopped a sync is never offered again: no Update button, no count.
-    const skipped = auto?.skipped && model.action?.digest === auto.skipped.digest ? auto.skipped : null;
+    const skipped = auto && model.action?.digest !== undefined && auto.skippedDigests.includes(model.action.digest) ? auto : null;
     const offered = model.action?.kind === "update" && !skipped;
     const held = offered && auto?.held && auto.held.digest === model.action?.digest ? auto.held : null;
     const skippedAt = auto?.skipped?.at;

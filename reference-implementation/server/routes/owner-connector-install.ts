@@ -7,6 +7,7 @@ import type {
   ConnectorInstallService,
 } from "../connector-install/index.ts";
 import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import { newestSkipped } from "../connector-install/auto-update-state.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -63,10 +64,12 @@ function projectStatus(record: ConnectorInstallRecord): Record<string, unknown> 
 }
 
 /** What the owner's pages may read of the automatic-update state. The history row (install paths, manifest) stays server-side. */
-function projectAutoUpdate(service: ConnectorInstallService): Record<string, unknown> {
-  const file = service.autoUpdateState?.read() ?? { connectors: {} };
+async function projectAutoUpdate(service: ConnectorInstallService): Promise<Record<string, unknown>> {
+  const store = service.autoUpdateState;
+  const states = store ? await store.all() : {};
   const connectors: Record<string, unknown> = {};
-  for (const [connectorId, state] of Object.entries(file.connectors)) {
+  for (const [connectorId, state] of Object.entries(states)) {
+    const newest = newestSkipped(state);
     connectors[connectorId] = {
       install_failed: state.failedAttempt
         ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
@@ -75,12 +78,14 @@ function projectAutoUpdate(service: ConnectorInstallService): Record<string, unk
         ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
         : null,
       may_be_cause: state.maybeCause ? { at: state.maybeCause.at } : null,
-      skipped: state.skipped ? { at: state.skipped.at, digest: state.skipped.digest, version: state.skipped.version } : null,
+      // `skipped` is the newest skipped release (the one the sentences date); `skipped_digests` is the whole set.
+      skipped: newest ? { at: newest.at, digest: newest.digest, version: newest.version } : null,
+      skipped_digests: (state.skipped ?? []).map((entry) => ({ at: entry.at, digest: entry.digest, version: entry.version })),
       updated_at: state.updatedAt ?? null,
       updated_version: state.updatedVersion ?? null,
     };
   }
-  return { connectors, enabled: file.autoInstall !== false };
+  return { connectors, enabled: store ? await store.enabled() : true };
 }
 
 function projectLocalSource(record: LocalConnectorSourceRecord): Record<string, unknown> {
@@ -193,15 +198,14 @@ export function mountOwnerConnectorInstall(
       options.handleError(res, error);
     }
   };
-  const autoUpdateHandler: Handler = (_req, res) => {
+  const autoUpdateHandler: Handler = async (_req, res) => {
     try {
-      res.json({ data: projectAutoUpdate(options.service), object: "connector_auto_update" });
+      res.json({ data: await projectAutoUpdate(options.service), object: "connector_auto_update" });
     } catch (error) {
       options.handleError(res, error);
     }
-    return Promise.resolve();
   };
-  const autoUpdateSettingsHandler: Handler = (req, res) => {
+  const autoUpdateSettingsHandler: Handler = async (req, res) => {
     try {
       const enabled = req.body?.enabled;
       if (typeof enabled !== "boolean") {
@@ -209,13 +213,12 @@ export function mountOwnerConnectorInstall(
       } else if (!options.service.autoUpdateState) {
         options.pdppError(res, 501, "unsupported", "Automatic updates are unavailable.", "enabled");
       } else {
-        options.service.autoUpdateState.setEnabled(enabled);
-        res.json({ data: projectAutoUpdate(options.service), object: "connector_auto_update" });
+        await options.service.autoUpdateState.setEnabled(enabled);
+        res.json({ data: await projectAutoUpdate(options.service), object: "connector_auto_update" });
       }
     } catch (error) {
       options.handleError(res, error);
     }
-    return Promise.resolve();
   };
   const installHandler = (mode: "add" | "pinned"): Handler => async (req, res) => {
     try {

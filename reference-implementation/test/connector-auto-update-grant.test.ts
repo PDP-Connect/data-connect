@@ -15,7 +15,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { registerConnector } from "../server/auth.ts";
-import { createAutoUpdater } from "../server/connector-install/auto-updater.ts";
+import { createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import {
   type ConnectorCatalogEntry,
   createConnectorInstallService,
@@ -158,16 +158,16 @@ test("a grant's reads still succeed after a declaration-only update installs on 
       store: createFileConnectorInstallStore(dataDir),
     });
     await service.install(runtime.connector_key, v1.digest);
-    const syncs: { startedAtMs: number; status: "failed" | "succeeded" }[] = [];
+    const syncs: SettledRun[] = [];
     const updater = createAutoUpdater({
-      candidateManifest: async () => manifests.get(entries[0]?.digest ?? "") ?? null,
+      candidateManifest: async (_id, digest) => manifests.get(digest) ?? null,
       catalog: async () => ({ entries, fetchedAt: null, fresh: true }),
       installed: () => service.status(),
-      isSyncRunning: async () => false,
-      rollback: (id) => service.rollbackToPrevious!(id),
-      settledSyncs: async () => syncs,
+      reconcile: () => service.reconcileAutoUpdate!(),
+      rollback: (id, fromDigest) => service.rollbackToPrevious!(id, fromDigest),
+      settledRuns: async (_id, since) => syncs.filter((run) => since === null || Date.parse(run.startedAt) >= Date.parse(since)),
       state: service.autoUpdateState!,
-      update: (id, expectDigest) => service.update(id, { expectDigest }),
+      update: (id, expectDigest, unattended) => service.update(id, { expectDigest, unattended }),
     });
 
     // A declaration-only update: the stream's label and detail change, a field is added.
@@ -182,7 +182,7 @@ test("a grant's reads still succeed after a declaration-only update installs on 
     assert.deepEqual(after.body.data.map((r: any) => ({ data: r.data, id: r.id })), before.body.data.map((r: any) => ({ data: r.data, id: r.id })));
 
     // The first sync after the update works, so the update is settled.
-    syncs.push({ startedAtMs: Date.now() + 1000, status: "succeeded" });
+    syncs.push({ runId: "run_1", sourceId: instance, startedAt: new Date(Date.now() + 1000).toISOString(), status: "succeeded" });
     await updater.runOnce();
     // A renamed stream is held, never installed on its own.
     entries.splice(0, 1, publish("2.0.0", (m) => { m.streams[0].name = "grant_items_renamed"; }));
