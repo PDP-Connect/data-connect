@@ -54,12 +54,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && '0' || '2' }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && '0' || '2' }}
           persist-credentials: false
 
       - name: Read full-ci override for opted-in PRs
         id: full-ci
-        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected'
+        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
         env:
           EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -96,14 +96,14 @@ jobs:
 
       - name: Setup Node.js for the classifier
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && steps.full-ci.outputs.full == 'false'
+        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
         with:
           node-version: "24.22.1"
           package-manager-cache: false
 
       - name: Select affected PR files
         id: affected
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && steps.full-ci.outputs.full == 'false'
+        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
