@@ -43,7 +43,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
           ) : (
             <li key={item.id} id={`record-${item.id}`} className="rr-g-reading__item" data-focus={marked(item.id)}>
               {item.by ? <p className="rr-g-reading__who">{readingAuthorLabel(item.by, sourceName)}</p> : null}
-              <RecordBodyText text={item.text} />
+              <RecordBodyText text={item.text} markdown={item.markdown} />
             </li>
           ),
         )}

@@ -318,7 +318,7 @@ export default async function RecordDetailPage({
   const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks, reverseChildListLinks});
 
   // The children read in order below are the page's content; they are not also a row of links.
-  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata).filter(part => !(reading && part.stream === readingEdge?.childStream));
+  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
 
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
@@ -396,7 +396,7 @@ export default async function RecordDetailPage({
         foldFields={textPartCount > 0 || Boolean(reading)}
         author={author}
         named={namedRows.length ? namedRows : undefined}
-        text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <RecordBodyText key={text} text={text} />)}</RowGroup>)}</>}
+        text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(body => <RecordBodyText key={body.text} {...body} />)}</RowGroup>)}</>}
         fields={fieldRows.length ? fieldRows : null}
         related={<>
           {parentLink ? <RowGroup><Row href={parentLink.href} name={parentLink.name} /></RowGroup> : null}

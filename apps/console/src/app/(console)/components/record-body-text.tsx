@@ -18,9 +18,9 @@ const components = {
   code: ({ children }: { children?: ReactNode }) => <code>{children}</code>,
 };
 
-export function RecordBodyText({ text }: { text: string }) {
+export function RecordBodyText({ text, markdown }: { text: string; markdown?: boolean | undefined }) {
   // Plain imported text keeps its original line breaks and punctuation.
-  if (!text.includes("*") && !text.includes("_") && !text.includes("`") && !text.includes("~~~")) {
+  if (!markdown) {
     return <p className="rr-g-record-text">{text}</p>;
   }
   return (

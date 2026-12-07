@@ -95,7 +95,7 @@ test("record messages render authored emphasis and unlabeled fenced code", () =>
     "plain code",
     "```",
   ].join("\n");
-  const html = render({ items: [{ by: { who: "service" }, id: "conversation:message", kind: "message", text }] });
+  const html = render({ items: [{ by: { who: "service" }, id: "conversation:message", kind: "message", markdown: true, text }] });
   assert.match(html, /<em>important<\/em>/);
   assert.match(html, /<strong>strong<\/strong>/);
   assert.match(html, /<pre><code>print\(a \* b\)/);
@@ -105,8 +105,15 @@ test("record messages render authored emphasis and unlabeled fenced code", () =>
 
 test("record formatting does not create markup or remote image elements from authored text", () => {
   const text = ["**Heading**", "", "<aside>literal HTML</aside>", "", "![diagram](https://example.invalid/diagram.png)"].join("\n");
-  const html = render({ items: [{ by: null, id: "conversation:message", kind: "message", text }] });
+  const html = render({ items: [{ by: null, id: "conversation:message", kind: "message", markdown: true, text }] });
   assert.match(html, /<strong>Heading<\/strong>/);
   assert.match(html, /&lt;aside&gt;literal HTML&lt;\/aside&gt;/);
   assert.doesNotMatch(html, /<aside|<img|https:\/\/example.invalid/);
+});
+
+test("undeclared record prose preserves literal Markdown punctuation", () => {
+  const text = "An *important* and **strong** point.";
+  const html = render({ items: [{ by: null, id: "conversation:message", kind: "message", text }] });
+  assert.ok(html.includes(text));
+  assert.doesNotMatch(html, /<em>|<strong>/);
 });
