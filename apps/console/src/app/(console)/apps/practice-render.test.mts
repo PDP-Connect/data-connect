@@ -29,11 +29,25 @@ function plain(element: React.ReactElement) {
       node.remove();
     }
   }
+  for (const link of dom.window.document.querySelectorAll("a")) if (link.textContent === "Technical details") link.remove();
   for (const command of dom.window.document.querySelectorAll("code")) {
     command.remove();
   }
-  const text = dom.window.document.body.textContent
-    ?.replaceAll("Technical details", "")
+  // "Technical details" is the name of the page section, allowed as a link and folded section above
+  // and when a sentence points to it. A remaining occurrence is only allowed inside a sentence
+  // pointing to the section: its text node must contain other words and end with a period, as in
+  // "See Technical details for the ids.". A bare label, heading or split fragment fails here.
+  const walker = dom.window.document.createTreeWalker(dom.window.document.body, 4 /* SHOW_TEXT */);
+  let kept = "";
+  for (let at = walker.nextNode(); at; at = walker.nextNode()) {
+    const value = at.textContent ?? "";
+    if (!value.includes("Technical details")) { kept += value; continue; }
+    const pointsToSection = value.replaceAll("Technical details", "").trim().length > 0 && value.trimEnd().endsWith(".");
+    assert.ok(pointsToSection, `"Technical details" sits outside a link or a sentence pointing to it: ${JSON.stringify(value.trim())}`);
+    kept += value.replaceAll("Technical details", "");
+  }
+  assert.ok(!kept.includes("Technical details"), '"Technical details" split across elements is not a sentence pointing to it.');
+  const text = kept
     .replaceAll("Add custom MCP server", "")
     .replaceAll("Add custom connector", "")
     .replaceAll("“/mcp”", "")
@@ -197,6 +211,16 @@ test("an app with nothing verifiable keeps the warning with Remove access right 
   assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
 });
 
+test("a bare Technical details label fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("h2", { id: "technical" }, "Technical details"))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a sentence pointing to Technical details passes the plain-words guard", () => {
+  const text = plain(React.createElement("div", null, React.createElement("p", null, "See Technical details for the ids.")));
+  assert.match(text, /for the ids\./);
+});
 test("an app's page lists its approvals inside it and folds the older ones", () => {
   const base = buildAppPractice("one").apps[0]!;
   const row = (id: string, issued: string) => ({ ...base.sourceAccess[0]!, source: { ...base.sourceAccess[0]!.source, connection_id: id }, first_issued_at: issued });

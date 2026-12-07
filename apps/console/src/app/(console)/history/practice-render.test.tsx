@@ -24,7 +24,20 @@ export function assertPlain(node: React.ReactElement) {
   const document = new JSDOM(renderToStaticMarkup(node)).window.document;
   for (const link of document.querySelectorAll("a")) if (link.textContent === "Technical details") link.remove();
   // "Technical details" is the name of the page section, allowed as a link above and when a sentence points to it.
-  assert.doesNotMatch((document.body.textContent ?? "").replaceAll("Technical details", ""),banned);
+  // A remaining occurrence is only allowed inside a sentence pointing to the section: its text node
+  // must contain other words and end with a period, as in "See Technical details for the ids.".
+  // A bare label, heading or split fragment anywhere else fails here.
+  const walker = document.createTreeWalker(document.body, 4 /* SHOW_TEXT */);
+  let text = "";
+  for (let at = walker.nextNode(); at; at = walker.nextNode()) {
+    const value = at.textContent ?? "";
+    if (!value.includes("Technical details")) { text += value; continue; }
+    const pointsToSection = value.replaceAll("Technical details", "").trim().length > 0 && value.trimEnd().endsWith(".");
+    assert.ok(pointsToSection, `"Technical details" sits outside a link or a sentence pointing to it: ${JSON.stringify(value.trim())}`);
+    text += value.replaceAll("Technical details", "");
+  }
+  assert.ok(!text.includes("Technical details"), '"Technical details" split across elements is not a sentence pointing to it.');
+  assert.doesNotMatch(text,banned);
   return document;
 }
 for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async () => {
@@ -100,6 +113,13 @@ test("practice sync rows stay inside their stated day just after midnight",()=>{
   for(const row of model.history.data)assert.equal(personDay(row.last_at!,offset),row.day);
 });
 
+test("a bare Technical details label fails the plain-words guard", () => {
+  assert.throws(() => assertPlain(<div><h2 id="technical">Technical details</h2></div>), /outside a link or a sentence pointing to it/);
+});
+test("a sentence pointing to Technical details passes the plain-words guard", () => {
+  const document = assertPlain(<div><p>See Technical details for the ids.</p></div>);
+  assert.match(document.body.textContent ?? "", /See Technical details for the ids\./);
+});
 test("the former exact counters and source facts remain on the technical overview",()=>{
   const document=new JSDOM(renderToStaticMarkup(<SyncsView title="Technical details for data sources" model={DEMO_SYNCS_MODEL} seeded />)).window.document;
   assert.match(document.body.textContent ?? "",/Technical details for data sources/);
