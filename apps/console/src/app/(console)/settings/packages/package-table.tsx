@@ -93,6 +93,7 @@ function PackageRowView({
         ) : null}
         {row.updateBlock ? <p>{row.updateBlock}</p> : null}
         {row.held && row.canUpdate && !result?.ok ? <p data-testid="held-update">{heldUpdateSentence(row.displayName, row.held)}</p> : null}
+        {row.failedLine && !result?.ok ? <p data-testid="install-failed">{row.failedLine}</p> : null}
         {row.skippedLine ? <p data-testid="skipped-update">{row.skippedLine}</p> : null}
         {open ? (
           <>

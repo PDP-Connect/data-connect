@@ -150,3 +150,33 @@ test("when it cannot tell, it holds: a changed source identity, a manifest with 
   }
   assert.equal(classifyUpdate(undefined, released("amazon-0.2.18")).action, "hold");
 });
+
+test("precedence is explicit and one reason is given: removal, then sign-in, then permissions, then new kind, then unplaceable", async () => {
+  const { HOLD_PRECEDENCE } = await import("../server/connector-install/update-classifier.ts");
+  assert.deepEqual(HOLD_PRECEDENCE, ["removed_streams", "sign_in", "permissions", "new_streams", "unknown"]);
+  const reasonOf = (after: Manifest) => (classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason;
+  // Different access and a new sign-in field together: the person will feel signing in again, so sign-in wins.
+  assert.equal(
+    reasonOf(edited("amazon-0.2.18", (m) => {
+      m.runtime_requirements.bindings.filesystem = { required: true };
+      m.setup.credential_capture.fields.push({ name: "otp", type: "text", required: true, secret: true });
+    })),
+    "sign_in"
+  );
+  // Different access with a new stream: access wins over the new kind.
+  assert.equal(
+    reasonOf(edited("amazon-0.2.18", (m) => {
+      m.runtime_requirements.bindings.filesystem = { required: true };
+      m.streams.push({ ...m.streams[2], name: "extra" });
+    })),
+    "permissions"
+  );
+  // A new stream with a change it cannot place: the new kind wins.
+  assert.equal(
+    reasonOf(edited("amazon-0.2.18", (m) => {
+      m.streams.push({ ...m.streams[2], name: "extra" });
+      m.source.id = "https://registry.pdpp.dev/sources/other";
+    })),
+    "new_streams"
+  );
+});

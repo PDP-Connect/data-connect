@@ -5,7 +5,7 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
-import { skippedUpdateRow, updatedOn } from "../../lib/connector-auto-update-words.ts";
+import { couldntInstallUpdate, skippedUpdateRow, updatedOn } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
   connectorInstallRowModel,
@@ -26,6 +26,8 @@ export interface PackageRow {
   readonly needsYou: boolean;
   /** The held update's reason and kinds, for its sentence. */
   readonly held: HeldUpdateView | null;
+  /** "Couldn't install the update from <date>.", beside Update, while that release is still the offered one. */
+  readonly failedLine: string | null;
   /** "Skipped an update from <date>: it stopped the sync." */
   readonly skippedLine: string | null;
   /** "Updated <date>" for the last update this computer installed. */
@@ -91,6 +93,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       canUpdate: offered,
       needsYou: offered && (input.autoUpdate?.enabled !== true || held !== null),
       held,
+      failedLine: offered && auto?.installFailed && date ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
       skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt)) : null,
       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
       updateBlock,

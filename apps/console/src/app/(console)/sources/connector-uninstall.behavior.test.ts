@@ -115,6 +115,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 }
 
 const row: PackageRow = {
+  failedLine: null,
   held: null,
   needsYou: false,
   skippedLine: null,

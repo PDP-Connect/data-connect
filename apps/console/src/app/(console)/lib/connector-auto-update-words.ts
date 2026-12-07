@@ -20,6 +20,9 @@ export const updatedOn = (date: string): string => `Updated ${date}`;
 /** Settings row for a release that stopped a sync and was rolled back. */
 export const skippedUpdateRow = (date: string): string => `Skipped an update from ${date}: it stopped the sync.`;
 
+/** Settings row: the automatic install of that release failed. It stays until an install of that version or a newer one works. */
+export const couldntInstallUpdate = (date: string): string => `Couldn't install the update from ${date}.`;
+
 /** Technical details: the update stopped the sync, DataConnect went back, and the older version syncs. */
 export const rolledBackDetails = (source: string, date: string): string =>
   `An update to ${source} on ${date} stopped its sync, so DataConnect went back to the version that worked. Your records are kept.`;
@@ -37,17 +40,17 @@ function joinKinds(kinds: readonly string[], source: string): string {
 
 /**
  * "An update for <service> needs you: it <asks you to sign in again / will copy <new kind> too / stops copying <kind>>."
- * The first three endings are the design lead's. `permissions` and `unknown` have none yet: they read as the
- * two plain endings below until the design lead words them.
+ * One reason per line, the one the person will feel (the server picks it: removal, then signing in again, then
+ * different access, then a new kind, then a change it cannot place).
  */
 export function heldUpdateSentence(source: string, held: Pick<HeldUpdateView, "kinds" | "reason">): string {
   const kinds = joinKinds(held.kinds, source);
   const ending = {
     new_streams: kinds ? `will copy ${kinds} too` : "will copy more of your data",
-    permissions: "asks for different permissions",
+    permissions: `asks for different access to your ${source} account`,
     removed_streams: kinds ? `stops copying ${kinds}` : "stops copying some of your data",
     sign_in: "asks you to sign in again",
-    unknown: "changes what it does",
+    unknown: "changes how it copies your data, so DataConnect is asking first",
   }[held.reason];
   return `An update for ${source} needs you: it ${ending}.`;
 }

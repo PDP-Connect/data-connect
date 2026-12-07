@@ -234,7 +234,7 @@ test("a release that fails to install is not tried again by a later round", () =
     w.catalog = [{ ...entryFor(2, "2.0.0"), config_digest: "sha256:not-a-digest" }];
     const first = await updater.runOnce();
     assert.equal(first[0]?.outcome, "skipped");
-    assert.equal(state.connector(ID).failedAttempt, digestOf(2));
+    assert.equal(state.connector(ID).failedAttempt?.digest, digestOf(2));
     const calls = w.calls.update;
     await updater.runOnce();
     assert.equal(w.calls.update, calls, "no retry loop");
@@ -394,4 +394,52 @@ test("owner routes: the switch is read and set, and the history row never leaves
     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: "no" } }, res);
     assert.deepEqual(failures, [{ code: "invalid_request", status: 400 }]);
     assert.equal(state.enabled(), false);
+  }));
+
+async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<any> {
+  const { mountOwnerConnectorInstall } = await import("../server/routes/owner-connector-install.ts");
+  let read: ((req: object, res: { json: (body: unknown) => void }) => Promise<void>) | undefined;
+  mountOwnerConnectorInstall({
+    get(path: string, ...args: unknown[]) { if (path.endsWith("/auto-update")) read = args.at(-1) as typeof read; },
+    post() {},
+  } as never, {
+    handleError: (_res, error) => { throw error; },
+    pdppError: () => undefined,
+    readinessResolver: { resolveMany: async () => [] } as never,
+    requireOwner: () => undefined,
+    requireToken: () => undefined,
+    service,
+  });
+  let sent: any;
+  await read!({}, { json: (body) => { sent = body; } });
+  return sent.data.connectors[ID];
+}
+
+test("a failed automatic install is reported with its date and release, and cleared when that version or a newer one installs", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    w.catalog = [{ ...entryFor(2, "2.0.0"), config_digest: "sha256:not-a-digest" }];
+    await updater.runOnce();
+    const failed = await projectionOf(service);
+    assert.deepEqual(failed.install_failed, { at: "2026-12-01T00:00:00.000Z", digest: digestOf(2), version: "2.0.0" });
+    // The same release is not tried again, so the line stays.
+    await updater.runOnce();
+    assert.equal((await projectionOf(service)).install_failed?.digest, digestOf(2));
+    // A newer release installs: the line is gone.
+    w.manifests.set(digestOf(3), manifestV("3.0.0"));
+    w.catalog = [entryFor(3, "3.0.0")];
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
+    assert.equal((await projectionOf(service)).install_failed, null);
+    assert.equal(state.connector(ID).failedAttempt, undefined);
+  }));
+
+test("a failed automatic install is also cleared when the owner installs that version by hand", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    w.catalog = [{ ...entryFor(2, "2.0.0"), config_digest: "sha256:not-a-digest" }];
+    await updater.runOnce();
+    assert.ok(state.connector(ID).failedAttempt);
+    w.catalog = [entryFor(2, "2.0.0")];
+    await service.update(ID);
+    assert.equal(state.connector(ID).failedAttempt, undefined);
   }));

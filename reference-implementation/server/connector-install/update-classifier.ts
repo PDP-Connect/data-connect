@@ -34,7 +34,11 @@ export type UpdateVerdict =
       readonly kinds: readonly string[];
     };
 
-const HOLD_PRIORITY: readonly UpdateHoldReason[] = ["removed_streams", "sign_in", "permissions", "new_streams", "unknown"];
+/**
+ * One reason per held update: the one the person will feel first. A removal stops data, so it comes first. Signing in
+ * again beats different access: when accepting the update would also make the person sign in again, the line says that.
+ */
+export const HOLD_PRECEDENCE: readonly UpdateHoldReason[] = ["removed_streams", "sign_in", "permissions", "new_streams", "unknown"];
 
 /** Keys inside `setup` that only word the sign-in form. A change to them alone is not a sign-in change. */
 const SETUP_TEXT_KEYS = new Set(["label", "description", "submit_label", "placeholder", "help", "hint", "rationale"]);
@@ -114,7 +118,7 @@ export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
     const next = newByName.get(name);
     if (next && streamShapeChanged(stream, next)) reasons.add("unknown");
   }
-  const reason = HOLD_PRIORITY.find((candidate) => reasons.has(candidate));
+  const reason = HOLD_PRECEDENCE.find((candidate) => reasons.has(candidate));
   if (!reason) return { action: "auto" };
   return { action: "hold", kinds: reason === "removed_streams" ? removed : reason === "new_streams" ? added : [], reason };
 }

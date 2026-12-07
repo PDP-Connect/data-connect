@@ -27,8 +27,8 @@ export interface HeldUpdate {
 }
 
 export interface ConnectorAutoUpdateState {
-  /** The digest of an update whose install did not run or failed. It is not tried again by a later round. */
-  failedAttempt?: string | undefined;
+  /** The update whose automatic install failed (not one postponed by a held lock). It is not tried again by a later round, and Settings says so until an install of that version or a newer one succeeds. */
+  failedAttempt?: { readonly at: string; readonly digest: string; readonly version: string | null } | undefined;
   /** The update held for the owner: the one the classifier would not install on its own. */
   held?: HeldUpdate | undefined;
   /** A first sync failed after an update and rollback itself failed: that update may be the cause. */

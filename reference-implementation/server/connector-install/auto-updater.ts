@@ -124,14 +124,14 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     const state = deps.state.connector(connectorId);
     const candidate = latestOf(view.entries, connectorId);
     if (!candidate || candidate.digest === record.digest) {
-      if (state.held) save(connectorId, { ...state, held: undefined });
+      if (state.held || state.failedAttempt) save(connectorId, { ...state, failedAttempt: undefined, held: undefined });
       return null;
     }
     if (state.skipped?.digest === candidate.digest) {
       return { connectorId, outcome: "skipped", why: "skipped version" };
     }
     if (state.held?.digest === candidate.digest) return { connectorId, outcome: "held" };
-    if (state.failedAttempt === candidate.digest) return { connectorId, outcome: "skipped", why: "failed before" };
+    if (state.failedAttempt?.digest === candidate.digest) return { connectorId, outcome: "skipped", why: "failed before" };
     let manifest: Record<string, unknown> | null;
     try {
       manifest = await deps.candidateManifest(connectorId);
@@ -169,7 +169,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       if (error instanceof Error && INSTALL_BUSY.test(error.message)) {
         return { connectorId, outcome: "skipped", why: "install lock held" };
       }
-      save(connectorId, { ...deps.state.connector(connectorId), failedAttempt: candidate.digest });
+      save(connectorId, { ...deps.state.connector(connectorId), failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null } });
       return { connectorId, outcome: "skipped", why: "install did not run" };
     }
   }

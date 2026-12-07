@@ -68,6 +68,9 @@ function projectAutoUpdate(service: ConnectorInstallService): Record<string, unk
   const connectors: Record<string, unknown> = {};
   for (const [connectorId, state] of Object.entries(file.connectors)) {
     connectors[connectorId] = {
+      install_failed: state.failedAttempt
+        ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
+        : null,
       held: state.held
         ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
         : null,

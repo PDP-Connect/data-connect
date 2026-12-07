@@ -1448,6 +1448,8 @@ export function createConnectorInstallService(options: {
       autoUpdateState.write(installed.connectorId, {
         ...state,
         ...(held && held.digest === installed.digest ? { held: undefined } : {}),
+        // An install of the failed version, or a newer one, succeeded.
+        failedAttempt: undefined,
         previous: replaced,
         updatedAt: new Date().toISOString(),
         updatedVersion: installed.version,

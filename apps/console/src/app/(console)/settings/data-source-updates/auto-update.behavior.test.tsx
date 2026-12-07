@@ -20,6 +20,7 @@ import {
   AUTO_UPDATE_SWITCH_LABEL,
   HELD_UPDATE_BUTTON,
   heldUpdateSentence,
+  couldntInstallUpdate,
   mayBeCauseDetails,
   rolledBackDetails,
   skippedUpdateRow,
@@ -76,7 +77,7 @@ function view(enabled: boolean, connectors: Record<string, Partial<SourceAutoUpd
     connectors: new Map(
       Object.entries(connectors).map(([key, row]) => [
         autoUpdateKey(key),
-        { held: null, mayBeCause: null, skipped: null, updatedAt: null, updatedVersion: null, ...row },
+        { held: null, installFailed: null, mayBeCause: null, skipped: null, updatedAt: null, updatedVersion: null, ...row },
       ])
     ),
     enabled,
@@ -246,6 +247,36 @@ test("Settings: a rolled-back release reads 'Skipped an update from <date>: it s
   assert.ok(html.includes("Skipped an update from 5 Dec: it stopped the sync."));
   assert.equal(skippedUpdateRow("5 Dec"), "Skipped an update from 5 Dec: it stopped the sync.");
   assert.doesNotMatch(html, />Update</);
+});
+
+test("held sentence for different access and for a change DataConnect cannot place", () => {
+  assert.equal(
+    heldUpdateSentence("Amazon", { kinds: [], reason: "permissions" }),
+    "An update for Amazon needs you: it asks for different access to your Amazon account."
+  );
+  assert.equal(
+    heldUpdateSentence("Amazon", { kinds: [], reason: "unknown" }),
+    "An update for Amazon needs you: it changes how it copies your data, so DataConnect is asking first."
+  );
+});
+
+test("Settings: a failed automatic install says so beside Update, and the line is gone once the server clears it", async () => {
+  const { PackageTable } = await components;
+  const failed = rowsFor(view(true, { amazon: { installFailed: { at: "2026-12-06T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" } } }));
+  assert.equal(failed.rows.find((row) => row.connectorKey === "amazon")?.failedLine, "Couldn't install the update from 6 Dec.");
+  assert.equal(couldntInstallUpdate("6 Dec"), "Couldn't install the update from 6 Dec.");
+  const shown = renderToStaticMarkup(createElement(PackageTable, { rows: failed.rows }));
+  assert.ok(shown.includes("Couldn&#x27;t install the update from 6 Dec."), shown);
+  assert.match(shown, /aria-label="Update Amazon"[^>]*>Update<\/button>/);
+  // The server drops install_failed once that version or a newer one installs; the row then has no line.
+  const cleared = rowsFor(view(true, { amazon: { updatedAt: "2026-12-07T09:00:00Z" } }));
+  assert.equal(cleared.rows.find((row) => row.connectorKey === "amazon")?.failedLine, null);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(PackageTable, { rows: cleared.rows })), /Couldn&#x27;t install/);
+  const parsed = parseConnectorAutoUpdate({
+    data: { connectors: { amazon: { install_failed: { at: "2026-12-06T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" } } }, enabled: true },
+    object: "connector_auto_update",
+  });
+  assert.equal(parsed?.connectors.get("amazon")?.installFailed?.version, "1.3.0");
 });
 
 test("with the switch off, every update waits for the person, as before", () => {
