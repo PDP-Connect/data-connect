@@ -6,6 +6,7 @@ import { optionalServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
+  classifyRecordKind,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   humanizeFieldLabel,
@@ -229,8 +230,7 @@ export default async function RecordDetailPage({
       }
     : null;
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
-  const zone = await readPersonZone();
-  const now = Date.now();
+  const { now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
   const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
@@ -407,6 +407,12 @@ export default async function RecordDetailPage({
 
     </RecordroomShellWithPalette>
   );
+}
+
+/** Supply one request clock to all of the record's date labels and related rows. */
+async function readRecordPageClock() {
+  const zone = await readPersonZone();
+  return { now: Date.now(), zone };
 }
 
 async function resolveRecordsConnection(routeId: string) {
