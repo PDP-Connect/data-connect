@@ -1423,15 +1423,14 @@ export async function postgresUpsertSemanticMetaWithClient(
     modelId,
     dimensions,
     distanceMetric,
-    preserveFingerprint = false,
-  }: ConnectorStreamScope & { dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string; preserveFingerprint?: boolean }
+  }: ConnectorStreamScope & { dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string }
 ): Promise<void> {
   await client.query(
     `INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
-           fields_fingerprint = CASE WHEN $9 THEN semantic_search_meta.fields_fingerprint ELSE EXCLUDED.fields_fingerprint END,
+           fields_fingerprint = EXCLUDED.fields_fingerprint,
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
@@ -1445,7 +1444,6 @@ export async function postgresUpsertSemanticMetaWithClient(
       dimensions,
       distanceMetric,
       new Date().toISOString(),
-      preserveFingerprint,
     ]
   );
 }

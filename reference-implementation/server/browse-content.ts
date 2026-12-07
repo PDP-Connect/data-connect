@@ -3,19 +3,10 @@
 
 import {
   declaredRecordContentFields,
-  hasRecordContentValue,
   RECORD_TEXT_SPACE,
 } from "../vendor/display/src/record/contentless-record.ts";
 
 export { declaredRecordContentFields, RECORD_TEXT_SPACE };
-
-/** A cached field list lets each page/record use the same display predicate without re-walking its schema. */
-export function isIndexableRecordContent(fields: readonly string[], record: unknown): boolean {
-  if (!fields.length) return true;
-  if (record === null || typeof record !== "object" || Array.isArray(record)) return false;
-  const values = record as Record<string, unknown>;
-  return fields.some((field) => Object.hasOwn(values, field) && hasRecordContentValue(values[field]));
-}
 
 export const BROWSE_TEXT_HEADER = "x-dc-browse-text";
 export const BROWSE_TEXT_INTERNAL = Symbol("console browse text");

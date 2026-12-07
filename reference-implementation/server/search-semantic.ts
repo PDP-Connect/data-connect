@@ -28,7 +28,6 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { declaredRecordContentFields, isIndexableRecordContent } from "./browse-content.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -81,7 +80,7 @@ import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./em
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { fingerprintIndexedSearchFields, fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresAnySemanticProgressRow,
   postgresCountSemanticRecords,
@@ -2153,10 +2152,9 @@ export async function semanticIndexUpsert({
 }
 
 export interface ComputedSemanticEntries {
-  contentFields: readonly string[];
   frozenBackend: SemanticEmbeddingBackend;
   frozenBackendIdentity: string;
-  publicationManifest: Record<string, unknown> & { streams: unknown[] };
+  publicationManifest: Record<string, unknown>;
   retained: Array<{ scopeKey: string; inputIdentity: string }>;
   declared: string[];
   entries: SemanticIndexEntry[];
@@ -2267,10 +2265,7 @@ export async function computeSemanticEntries({
   const frozenBackendIdentity = backendStorageIdentity(frozenBackend);
   const retained: Array<{ scopeKey: string; inputIdentity: string }> = [];
   const entries: SemanticIndexEntry[] = [];
-  // Preserve the publish path even for a blank: an empty set removes vectors from a previously nonempty record.
-  const contentFields = declaredRecordContentFields(manifestStream, manifest?.streams ?? []);
-  const indexFields = isIndexableRecordContent(contentFields, data) ? declared : [];
-  for (const fieldsBatch of semanticFieldBatches(indexFields)) {
+  for (const fieldsBatch of semanticFieldBatches(declared)) {
     const args = {
       connectorId,
       connectorInstanceId,
@@ -2317,7 +2312,6 @@ export async function computeSemanticEntries({
     retained,
     frozenBackend,
     frozenBackendIdentity,
-    contentFields,
     publicationManifest,
   };
 }
@@ -2395,9 +2389,8 @@ export async function applySemanticEntriesWithClient(
       connectorInstanceId,
       dimensions: computed.frozenBackend.dimensions(),
       distanceMetric: computed.frozenBackend.distanceMetric(),
-      fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.contentFields),
+      fieldsFingerprint: fingerprintSearchFields(computed.declared),
       modelId: computed.frozenBackendIdentity,
-      preserveFingerprint: true,
       stream,
     });
   }
@@ -2493,12 +2486,11 @@ export function applySemanticEntriesSync({
       connectorInstanceId,
       connectorId,
       stream,
-      fingerprintIndexedSearchFields(computed.declared, computed.contentFields),
+      fingerprintSearchFields(computed.declared),
       backendStorageIdentity(activeBackend),
       activeBackend.dimensions(),
       activeBackend.distanceMetric(),
       new Date().toISOString(),
-      1, // Per-record ingest cannot certify a stream-wide membership migration.
     ]);
   }
 }
@@ -2666,8 +2658,7 @@ async function buildSemanticIndexEntries(
   stream: string,
   existingIdentities: ReadonlyMap<string, string | null> | null,
   frozenBackend: SemanticEmbeddingBackend,
-  frozenBackendIdentity: string,
-  contentFields: readonly string[],
+  frozenBackendIdentity: string
 ): Promise<SemanticIndexEntry[]> {
   const entries: SemanticIndexEntry[] = [];
   let embeddingChain = Promise.resolve();
@@ -2678,7 +2669,6 @@ async function buildSemanticIndexEntries(
     } catch {
       continue;
     }
-    if (!isIndexableRecordContent(contentFields, data)) continue;
     const version = Number(row.version);
     for (const field of declaredFields) {
       const text = normalizeSemanticEmbeddingInput(data?.[field]);
@@ -2775,10 +2765,6 @@ async function rebuildSemanticIndexForStream({
   }
 
   const PAGE = Math.max(1, Math.floor(500 / Math.max(declaredFields.length, 1)));
-  const contentFields = declaredRecordContentFields(
-    manifest.streams.find((entry) => entry.name === stream),
-    manifest.streams
-  );
   const repairScope: SemanticRepairScope = {
     connectorId,
     connectorInstanceId,
@@ -2856,8 +2842,7 @@ async function rebuildSemanticIndexForStream({
         stream,
         pageExistingIdentities,
         frozenBackend,
-        frozenBackendIdentity,
-        contentFields,
+        frozenBackendIdentity
       );
       assertSemanticRepairBackend(repairScope);
       nextIndexed += entries.length;
@@ -3067,8 +3052,6 @@ type SemanticRepairScope = {
   /** Storage generation of the backfill that owns this scope; every write re-checks it. */
   generation: number;
   manifest: SemanticBackfillManifest;
-  /** Lazily computed once against the manifest fenced for this repair. */
-  contentFields?: readonly string[];
   /** Removed streams have no declared fields; their actual index rows are still paged safely. */
   includesAllStreamScopes?: boolean;
   /** One per connector-instance repair, never a durable vec0 catalog. */
@@ -3152,11 +3135,6 @@ function expectedSemanticCandidateIdentity(
     const [stream, field] = JSON.parse(candidate.scope_key) as [string, string];
     if (stream !== scope.stream || !scope.declaredFields.includes(field)) return null;
     const data = typeof candidate.record_json === "string" ? JSON.parse(candidate.record_json) : candidate.record_json;
-    const contentFields = scope.contentFields ??= declaredRecordContentFields(
-      scope.manifest.streams.find((entry) => entry.name === scope.stream),
-      scope.manifest.streams
-    );
-    if (!isIndexableRecordContent(contentFields, data)) return null;
     const text = normalizeSemanticEmbeddingInput(data?.[field]);
     return text ? semanticInputIdentity(scope.frozenBackendIdentity, text) : null;
   } catch {
@@ -4103,7 +4081,6 @@ async function rebuildSemanticBackfillInstance({
           currentIdentity.dimensions,
           currentMetric,
           new Date().toISOString(),
-          0,
         ]);
         deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
       });
@@ -4214,10 +4191,7 @@ async function backfillSemanticManifestStream({
     recordsTotal: null,
     stream,
   });
-  const newFingerprint = fingerprintIndexedSearchFields(
-    declaredFields,
-    declaredRecordContentFields(mStream, context.manifest.streams)
-  );
+  const newFingerprint = fingerprintSearchFields(declaredFields);
   const connectorInstanceIds = [fencedConnectorInstanceId];
   await runSequential(
     connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
@@ -4382,10 +4356,7 @@ async function backfillSemanticIndexForConnectorInstance({
           currentIdentity: {
             dimensions: currentDims,
             distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintIndexedSearchFields(
-              mStream.query?.search?.semantic_fields ?? [],
-              declaredRecordContentFields(mStream, manifest.streams)
-            ),
+            fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
             modelId: currentModel,
           },
           currentMetric,

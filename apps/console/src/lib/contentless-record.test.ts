@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { declaredRecordContentFields, isContentlessRecord, ownRecordContentFields, readableChildRelationships } from "@pdpp/display";
-import { fingerprintIndexedSearchFields, fingerprintSearchFields } from "../../../../reference-implementation/server/search-field-fingerprint.ts";
+import { declaredRecordContentFields, isContentlessRecord, readableChildRelationships } from "@pdpp/display";
+import * as fingerprints from "../../../../reference-implementation/server/search-field-fingerprint.ts";
 import { appendPostgresBrowsePredicate, appendSqliteBrowsePredicate } from "../../../../reference-implementation/server/browse-content.ts";
 
 import { groupDateFallbackRuns } from "../app/(console)/explore/explore-presentation.ts";
@@ -171,22 +171,26 @@ test("Gmail messages get no content filter: their bodies and attachments are chi
   assert.deepEqual(browsed(gmail, "messages", [{ id: "g1", subject: null }]), [0]);
 });
 
-test("the search index fingerprint changes for Slack messages and stays put for ChatGPT messages", () => {
-  const slack = shipped("slack");
-  const slackMessages = streamOf(slack, "messages");
-  const before = fingerprintIndexedSearchFields(["text"], ownRecordContentFields(slackMessages));
-  const after = fingerprintIndexedSearchFields(["text"], declaredRecordContentFields(slackMessages, slack.streams));
-  assert.notEqual(before, after, "existing indexes of Slack messages are repaired");
-  assert.equal(after, fingerprintSearchFields(["text"]));
-  assert.equal(
-    fingerprintIndexedSearchFields(["content"], declaredRecordContentFields(messages, manifest.streams)),
-    fingerprintIndexedSearchFields(["content"], ownRecordContentFields(messages)),
-  );
-});
-
-test("Codex as shipped: sessions and messages link up to sessions, so an empty session or message is still hidden", () => {
-  const codex = shipped("codex");
-  assert.deepEqual(readableChildRelationships(streamOf(codex, "sessions"), codex.streams), []);
-  assert.deepEqual(browsed(codex, "sessions", [{ id: "s0", title: "" }, { id: "s1", title: "Fix the build" }]), [1]);
-  assert.deepEqual(browsed(codex, "messages", [{ id: "c0", session_id: "s1", role: "user", content: "" }, { id: "c1", session_id: "s1", role: "user", content: "hi" }]), [1]);
+test("search is untouched: every stored fingerprint keeps the value the deployed server wrote, so no index is rebuilt", () => {
+  // The values the current integration writes: the sorted, unique declared search fields as JSON.
+  const stored: [connector: string, stream: string, kind: "lexical_fields" | "semantic_fields", expected: string][] = [
+    ["gmail", "messages", "lexical_fields", '["from_email","from_name","snippet","subject"]'],
+    ["gmail", "messages", "semantic_fields", '["snippet","subject"]'],
+    ["gmail", "message_bodies", "lexical_fields", '["body_text"]'],
+    ["slack", "messages", "lexical_fields", '["metadata_event_type","subtype","text"]'],
+    ["slack", "messages", "semantic_fields", '["text"]'],
+    ["chatgpt", "messages", "lexical_fields", '["content","finish_reason","model_slug","role"]'],
+    ["codex", "sessions", "semantic_fields", '["first_user_message","title"]'],
+    ["ynab", "month_categories", "lexical_fields", '["category_group_name","category_name","goal_type","note"]'],
+  ];
+  for (const [connector, name, kind, expected] of stored) {
+    const m = shipped(connector) as { streams: { name: string; query?: { search?: Record<string, string[]> } }[] };
+    const fields = m.streams.find((stream) => stream.name === name)?.query?.search?.[kind] ?? [];
+    assert.equal(fingerprints.fingerprintSearchFields(fields), expected, `${connector} ${name} ${kind}`);
+  }
+  assert.deepEqual(Object.keys(fingerprints).filter((name) => name !== "default"), ["fingerprintSearchFields"], "no second, content-aware fingerprint format exists");
+  const server = (file: string) => readFileSync(new URL(`../../../../reference-implementation/server/${file}`, import.meta.url), "utf8");
+  for (const file of ["search.ts", "search-semantic.ts", "auth.ts", "search-field-fingerprint.ts"]) {
+    assert.doesNotMatch(server(file), /browse-content|declaredRecordContentFields/, `${file} does not read content fields`);
+  }
 });

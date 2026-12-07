@@ -6,8 +6,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 export const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 
 function digest(salt: string, authority: string, query: string): Buffer {
-  // Reject cached ranked rows made before index membership changed, regardless of old browse mode.
-  return createHash("sha256").update(JSON.stringify(["search-index-content-v1", salt, authority, query])).digest();
+  return createHash("sha256").update(JSON.stringify([salt, authority, query])).digest();
 }
 
 export function snapshotQueryDigest(authority: string, query: string): string {
