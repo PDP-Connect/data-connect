@@ -36,11 +36,12 @@ test("a stream whose children declare an author and a body is read as a conversa
   });
 });
 
-test("a manifest that declares no reading-path or actor kinds still reads, with neither", () => {
+test("a manifest with no reading path uses literal, unclassified actors", () => {
   const edgeToday = readingViewEdge(today.streams as never, "conversations");
   assert.ok(edgeToday);
   assert.equal(edgeToday.pathField, undefined);
   assert.equal(edgeToday.actorValues, undefined);
+  assert.equal(edgeToday.literalActor, true);
 });
 
 test("only well formed actor value lists are read; a value in two classes names nobody", () => {
@@ -53,6 +54,7 @@ test("only well formed actor value lists are read; a value in two classes names 
   assert.deepEqual(readingViewEdge(streams as never, "conversations")?.actorValues, { assistant: "service", critic: "other" });
   role.x_pdpp_actor_values = "self";
   assert.equal(readingViewEdge(streams as never, "conversations")?.actorValues, undefined);
+  assert.equal(readingViewEdge(streams as never, "conversations")?.literalActor, undefined);
 });
 
 test("a child whose order field the manifest does not declare as boundable is not read in order", () => {
@@ -159,9 +161,10 @@ test("steps separated by a message are separate groups, and an empty step is not
   assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
 });
 
-test("with no declared kinds no author is named and nothing is a step", () => {
+test("without actor classes names stay literal and no message is treated as a step", () => {
   const items = readingEntries(mixed, noKindsEdge);
-  assert.ok(items.every((item) => item.kind === "message" && item.by === null));
+  assert.ok(items.every((item) => item.kind === "message"));
+  assert.deepEqual(items.map((item) => item.kind === "message" ? item.by : undefined), ["user", "tool", "tool", "assistant", null, "critic"].map(name => name ? { name, who: "other" } : null));
   assert.deepEqual(items.map((item) => item.id), ["c:2", "c:4", "c:5", "c:6", "c:8", "c:9"]);
 });
 

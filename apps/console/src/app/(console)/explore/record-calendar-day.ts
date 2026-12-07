@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { parseTimestampValue } from "@pdpp/display";
-import { clockLabel, personDay, personOffsetAt, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock, type PersonZone } from "../history/day-cut.ts";
 
 export type ViewerTimeZone = PersonZone;
 
@@ -36,4 +36,12 @@ export function recordCalendarDay(value: string, zone: ViewerTimeZone): string {
 export function recordClockLabel(value: string, clock: PersonClock): string | null {
   if (writtenRecordDay(value)) return value.trim().slice(11, 16) || null;
   return Number.isFinite(Date.parse(value)) ? clockLabel(value, personOffsetAt(value, clock)) : null;
+}
+
+/** A declared instant as an absolute date and clock in the reader's zone, not the import time. */
+export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone): { dateTime: string; label: string } | null {
+  const parsed = parseTimestampValue(value);
+  if (parsed?.kind !== "instant") return null;
+  const clock = recordClockLabel(parsed.dateTime, typeof zone === "number" ? { offset: zone } : { offset: 0, timeZone: zone });
+  return { dateTime: parsed.dateTime, label: `${personDate(parsed.dateTime, zone)}, ${clock}` };
 }

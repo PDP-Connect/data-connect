@@ -297,7 +297,9 @@ export function exploreRecordSecond(
   const named = namedRecordTitle(entry.preview);
   const fromKind = named === undefined;
   const title = named ?? "";
-  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
+  const author = entry.preview?.author?.replace(/\s+/g, " ").trim();
+  const attribution = author && title !== author && title !== `From ${author}` ? author : undefined;
+  const own = (secondary && secondary !== title ? secondary : undefined) ?? attribution;
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
   if (options.hideKind || fromKind || own) return joined([options.account, own]);

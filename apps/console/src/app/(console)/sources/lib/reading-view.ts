@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { parseTimestampValue } from "@pdpp/display";
 
 /**
  * The reading view: a record whose children are text somebody wrote, read in order.
@@ -11,7 +12,8 @@
  *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
  *   - who the actor values are: the actor field's `x_pdpp_actor_values`, lists of actor values by class:
  *     `self` (the owner: "You"), `service` (the data source: its own name), `other` (shown as written)
- *     and `step` (system or tool rows, not shown by themselves). Without it no author is named;
+ *     and `step` (system or tool rows, not shown by themselves). Without a class declaration, the actor is shown as written;
+ *   - when it was written: the child field declaring `x_pdpp_role: event-time`;
  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
  *     declare the field would have them interleaved, so the manifest must declare it.
@@ -62,6 +64,10 @@ export interface ReadingEdge {
   orderField: string;
   /** The schema format of the order field (date-time), when the manifest declares one. */
   orderFormat?: string;
+  /** A date-time the source explicitly declares as the event time. */
+  eventTimeField?: string;
+  /** Without a class declaration, use the declared actor as literal attribution. */
+  literalActor?: true;
   /** The child field declaring who wrote it. */
   actorField: string;
   /** The child field holding the text. */
@@ -95,7 +101,11 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     return null;
   }
   const pathField = fieldWithRole(child, "reading-path");
-  const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
+  const actorDeclaration = child.schema?.properties?.[actorField]?.x_pdpp_actor_values;
+  const actorValues = declaredActorValues(actorDeclaration);
+  const properties = child.schema?.properties ?? {};
+  const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
+  const eventTimeField = isEventTime(child.cursor_field) ? child.cursor_field : Object.keys(properties).find(isEventTime);
   const body = child.schema?.properties?.[bodyField];
   const encoding = body?.x_pdpp_text_encoding;
   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
@@ -106,7 +116,9 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     bodyField,
     ...(body?.contentMediaType === "text/markdown" ? { bodyMarkdown: true as const } : {}),
     childStream: child.name,
+    ...(eventTimeField ? { eventTimeField } : {}),
     foreignKey: relation.foreign_key,
+    ...(actorDeclaration === undefined ? { literalActor: true as const } : {}),
     orderField: child.cursor_field,
     ...(typeof orderFormat === "string" ? { orderFormat } : {}),
     ...(pathField ? { pathField } : {}),
@@ -202,7 +214,7 @@ export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): strin
 
 /** A message to read, or a run of steps between messages that is not read unless opened. */
 export type ReadingItem =
-  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string; markdown?: true }
+  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string; markdown?: true; eventAt?: string }
   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
 
 /**
@@ -231,7 +243,11 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      items.push({ by: readingAuthorOf(edge.actorValues, actor), id: record.id, kind: "message", text, ...(edge.bodyMarkdown ? { markdown: true as const } : {}) });
+      const actorName = edge.literalActor && typeof actor === "string" ? actor.trim() : "";
+      const by = readingAuthorOf(edge.actorValues, actor) ?? (actorName ? { name: actorName, who: "other" as const } : null);
+      const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
+      const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
+      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(edge.bodyMarkdown ? { markdown: true as const } : {}) });
     }
   }
   return items;

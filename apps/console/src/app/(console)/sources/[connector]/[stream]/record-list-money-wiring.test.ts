@@ -70,7 +70,7 @@ const LIST_DERIVES_SCHEMA_TYPES = /fieldSchemaTypes = deriveFieldSchemaTypes\(st
 const LIST_CARD_FALLS_BACK = /v = stringifyCell\(raw\)/;
 // The record row is the shared grid row: the preview amount rides in the row's
 // trailing slot (`.rr-g-row__time`, aligned at the row end) beside its time.
-const ROW_AMOUNT_AT_END = /time=\{\s*<span>\s*\{preview\?\.amount \? <span className="rr-g-record-figure">\{preview\.amount\}<\/span> : null\}\s*\{row\.time\}\s*<\/span>\s*\}/;
+const ROW_AMOUNT_AT_END = /time=\{\s*<span>\s*\{preview\?\.amount \? <span className="rr-g-record-figure">\{preview\.amount\}<\/span> : null\}\s*\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}\s*<\/span>\s*\}/;
 const JSON_SYNTAX_RE = /[{}[\]"]/;
 
 // Local mirror of `rs-client.ts`'s `stringifyCell` empty/plain contract. The real
