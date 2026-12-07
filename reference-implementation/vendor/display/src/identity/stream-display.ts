@@ -37,8 +37,11 @@ export function streamSingularLabel(streamDecl: StreamManifestEntry | undefined)
     return undefined;
   }
   return label.replace(/\S+$/u, (word) => {
+    if (/(?:ss|us)$/iu.test(word)) return word;
     if (/ies$/iu.test(word)) return word.slice(0, -3) + (word.endsWith("IES") ? "Y" : "y");
-    if (/(?:ses|xes|ches|shes)$/iu.test(word)) return word.slice(0, -2);
+    if (/sses$/iu.test(word)) return word.slice(0, -2);
+    if (/ses$/iu.test(word)) return word.slice(0, -1);
+    if (/(?:xes|ches|shes)$/iu.test(word)) return word.slice(0, -2);
     return /s$/iu.test(word) ? word.slice(0, -1) : word;
   });
 }
