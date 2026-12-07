@@ -216,7 +216,7 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
+  options: { browseText?: boolean; keyPrefix?: string; redirect?: RequestRedirect; signal?: AbortSignal } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -236,7 +236,7 @@ async function authedFetch(
   try {
     res = await fetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }) },
+      headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }), ...(options.keyPrefix && { "x-dc-key-prefix": encodeURIComponent(options.keyPrefix) }) },
       ...(options.redirect ? { redirect: options.redirect } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -296,6 +296,8 @@ export async function queryRecords(
     connectionId?: string | null;
     connectorInstanceId?: string | null;
     cursor?: string;
+    /** Only records whose key is this key or starts with it plus ':' (a record's children); the console's owner read only. */
+    keyPrefix?: string;
     count?: "estimated" | "exact" | "none";
     /**
      * Exact-match payload filters, encoded on the wire as `filter[field]=value`.
@@ -327,7 +329,7 @@ export async function queryRecords(
     sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  }, { browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
+  }, { browseText: opts.browseText === true, ...(opts.keyPrefix && { keyPrefix: opts.keyPrefix }), ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path

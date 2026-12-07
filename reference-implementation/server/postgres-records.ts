@@ -11,7 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { appendPostgresBrowsePredicate, browseTextRequested } from "./browse-content.ts";
+import { appendPostgresBrowsePredicate, appendPostgresKeyRange, browseTextRequested, requestedKeyPrefix } from "./browse-content.ts";
 import { createHash } from "node:crypto";
 import {
   buildLimitClampedWarning,
@@ -2831,6 +2831,8 @@ async function queryPostgresRecordList(
   const params: unknown[] = [connectorInstanceId, stream];
   const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
   appendGrantVisibilityClauses(whereParts, params, effective);
+  const keyPrefix = requestedKeyPrefix(requestParams);
+  if (keyPrefix) appendPostgresKeyRange(whereParts, params, keyPrefix);
   let where = `WHERE ${whereParts.join(" AND ")}`;
   where += buildFilterClause(compiledFilters, requestParams.filter, params);
   // Client filters compare lossless JSON values, so they run in JS on the
