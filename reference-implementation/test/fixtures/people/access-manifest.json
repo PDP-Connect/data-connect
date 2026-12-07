@@ -51,7 +51,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2",
+			"readAuthority": "function",
 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -678,7 +678,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /connectors/:connectorId": {
 			"class": "public",
@@ -1344,7 +1344,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2",
+			"readAuthority": "function",
 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /_ref/web-push/test": {
@@ -1352,7 +1352,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2",
+			"readAuthority": "function",
 			"noTwin": "the request names the caller's own push endpoint, which no one else holds; A's subscriptions hash the same after it"
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -2174,7 +2174,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"RS GET /v1/schema": {
 			"class": "person",
@@ -2769,7 +2769,7 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
 			"class": "person",

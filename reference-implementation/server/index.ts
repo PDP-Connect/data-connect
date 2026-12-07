@@ -5686,12 +5686,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const refWebPushContext = {
     configuredWebBaseUrl,
     fanoutTestWebPush,
-    getOwnerSubjectId,
     getOwnerSessionIdHash: async (req: unknown) => ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     handleError,
     ownerAuthEnabled: ownerAuth.enabled,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     webPushConfig,
     webPushStore,
   };
@@ -8686,11 +8686,16 @@ function buildRsApp(opts: ServerOpts = {}) {
     store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
 
+  const requireShowOnTodayReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+    { people: createPeopleStore(), readSession: async () => null },
+    { purpose: "person_data", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
+  );
   mountOwnerShowOnToday(app, {
     handleError,
-    ownerSubjectId: getOwnerTokenSubjectId,
     pdppError,
     requireOwner,
+    // The HTTP adapter supplies headers; retain the original marked middleware.
+    requireReadAuthority: requireShowOnTodayReadAuthority as unknown as (req: ReqLike, res: ResLike, next: () => void) => Promise<void>,
     requireToken,
     store: createOwnerShowOnTodayStore(),
   });

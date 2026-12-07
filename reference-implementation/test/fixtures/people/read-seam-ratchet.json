@@ -11,7 +11,6 @@
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppHistory ( app , { requireOwnerSession : ownerAuth": 1,
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
-			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , getOwnerSessionIdHash": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRunObservations ( app , { createRequestConnectorInstanceStore , getOwnerSubjectId": 1,
@@ -38,11 +37,10 @@
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionDiagnostics ( app , { AmbiguousConnectionError , canonicalConnectorKey": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionIntent ( app , { canonicalConnectorKey , createTraceContext": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectorTemplates ( app , { canonicalConnectorKey , configuredProviderAuthConnectorKeys": 1,
-			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerShowOnToday ( app , { handleError , ownerSubjectId": 1,
 			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerLiveRs ( app , { callerSeesAdminTopics : async": 1,
-			"fn startServer | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
-			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
-			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+			"fn startServerOwned | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+			"fn startServerOwned | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
+			"fn startServerOwned | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , schedulerClearInterval , schedulerSetInterval , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; schedulerClearInterval ? : ServerOpts [ \"schedulerClearInterval\" ] ; schedulerSetInterval ? : ServerOpts [ \"schedulerSetInterval\" ] ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ export function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver": 1
 		},
 		"server/manifest-resolution.ts": {
@@ -201,13 +199,6 @@
 			"fn buildSearchHelpers | getOwnerSubjectId : (  ) => ctx . getOwnerTokenSubjectId ( req ) @ return { buildOwnerReadGrantForManifest : ( manifest : ManifestLike": 1,
 			"fn buildSearchHelpers > fn getOwnerSubjectId | ctx . getOwnerTokenSubjectId ( req )": 1,
 			"fn buildSearchHelpers > fn resolveOwnerScopeForConnector | owner_subject_id : ctx . getOwnerTokenSubjectId ( req ) @ ( { owner_subject_id : ctx . getOwnerTokenSubjectId (": 1
-		},
-		"server/routes/web-push.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn mountRefWebPushListSubscriptions > app.get(\"/_ref/web-push/subscriptions\") > fn <arg 2 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefWebPushCreateSubscription > app.post(\"/_ref/web-push/subscriptions\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefWebPushDeleteSubscription > app.delete(\"/_ref/web-push/subscriptions\") > fn <arg 2 of app.delete> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefWebPushTest > app.post(\"/_ref/web-push/test\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/scheduler-manager-factory.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,

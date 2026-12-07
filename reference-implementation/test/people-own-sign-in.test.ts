@@ -291,3 +291,73 @@ test("each person creates a separate desktop pairing", async () => {
 		"one person's pairing code is not reused for another person",
 	);
 });
+
+test("Today preferences read and save only the signed-in person's own choices", async () => {
+	const { A, B } = world.people;
+	const request = (owner: typeof A, method: "GET" | "POST", json?: Record<string, unknown>) =>
+		fetch(`${world.rsUrl}/v1/owner/show-on-today`, {
+			method,
+			headers: {
+				Authorization: `Bearer ${owner.ownerToken}`,
+				...(json ? { "Content-Type": "application/json" } : {}),
+			},
+			...(json ? { body: JSON.stringify(json) } : {}),
+		});
+	for (const person of [A, B]) {
+		const data = { connectionId: person.connectionId, stream: "records", show: false };
+		const response = await request(person, "POST", data);
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), { data, object: "show_on_today_preference" });
+	}
+	for (const person of [A, B]) {
+		const response = await request(person, "GET");
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), {
+			data: [{ connectionId: person.connectionId, stream: "records" }],
+			object: "show_on_today_preferences",
+		});
+	}
+});
+
+test("both people register, list, remove and test only their own browser push", async () => {
+	const { a, b } = await twoPeople();
+	const browserA = "https://push.example.invalid/sub/people-regression-a";
+	const browserB = "https://push.example.invalid/sub/people-regression-b";
+	const pushPath = "/_ref/web-push/subscriptions";
+	const responseHas = async (cookie: string, endpoint: string) => {
+		const listed = await get(cookie, pushPath);
+		assert.equal(listed.status, 200);
+		return (listed.body as { data: { endpoint: string }[] }).data.some((row) => row.endpoint === endpoint);
+	};
+	for (const [cookie, endpoint] of [[a, browserA], [b, browserB]] as const) {
+		const saved = await post(cookie, pushPath, {
+			platform: "test",
+			subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } },
+		});
+		assert.equal(saved.status, 201);
+		assert.equal((saved.body as { subscription: { endpoint: string } }).subscription.endpoint, endpoint);
+	}
+	assert.equal(await responseHas(a, browserA), true);
+	assert.equal(await responseHas(b, browserB), true);
+	assert.equal(await responseHas(a, browserB), false);
+	assert.equal(await responseHas(b, browserA), false);
+	for (const [cookie, endpoint] of [[a, browserA], [b, browserB]] as const) {
+		const removed = await send(cookie, pushPath, { method: "DELETE", json: { endpoint } });
+		assert.equal(removed.status, 200);
+		assert.equal((removed.body as { deleted: boolean }).deleted, true);
+		assert.equal(await responseHas(cookie, endpoint), false);
+	}
+	// Remove the world fixtures before Ping, so this test never contacts a service.
+	for (const [cookie, person] of [[a, world.people.A], [b, world.people.B]] as const) {
+		const removed = await send(cookie, pushPath, { method: "DELETE", json: { endpoint: person.pushEndpoint } });
+		assert.equal(removed.status, 200);
+		const listed = await get(cookie, pushPath);
+		assert.equal(listed.status, 200);
+		assert.deepEqual((listed.body as { data: unknown[] }).data, []);
+	}
+	for (const cookie of [a, b]) {
+		const ping = await post(cookie, "/_ref/web-push/test");
+		assert.equal(ping.status, 200);
+		assert.equal((ping.body as { attempted: number }).attempted, 0);
+	}
+});

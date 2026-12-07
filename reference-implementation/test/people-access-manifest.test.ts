@@ -101,7 +101,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 159, "pending:S2": 156, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 166, "pending:S2": 150, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -422,6 +422,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS DELETE /_ref/connections/:connectorInstanceId",
 		"AS DELETE /_ref/connections/:connectorInstanceId/schedule",
 		"AS DELETE /_ref/connectors/:connectorId/schedule",
+		"AS DELETE /_ref/web-push/subscriptions",
 		"AS DELETE /oauth/register/:clientId",
 		"AS GET /_ref/approvals",
 		"AS GET /_ref/approvals/:approvalId",
@@ -466,6 +467,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/sync-history",
 		"AS GET /_ref/traces",
 		"AS GET /_ref/traces/:traceId",
+		"AS GET /_ref/web-push/subscriptions",
 		"AS GET /consent",
 		"AS GET /device",
 		"AS GET /oauth/client-metadata/:id",
@@ -508,6 +510,8 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/runs/:runId/interaction",
 		"AS POST /_ref/runs/:runId/run-interaction-stream",
 		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
+		"AS POST /_ref/web-push/subscriptions",
+		"AS POST /_ref/web-push/test",
 		"AS POST /consent/approve",
 		"AS POST /consent/deny",
 		"AS POST /consent/review",
@@ -541,6 +545,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"RS GET /v1/owner/remote-access/config",
 		"RS GET /v1/owner/remote-access/inspect",
 		"RS GET /v1/owner/remote-access/inspect/:providerId",
+		"RS GET /v1/owner/show-on-today",
 		"RS POST /v1/owner/app-config",
 		"RS POST /v1/owner/autostart",
 		"RS POST /v1/owner/connector-install/install",
@@ -571,11 +576,13 @@ test("a server route that reads a person's data goes through the read authority 
 		"RS POST /v1/owner/reachability/setup-operations/:id/cancel",
 		"RS POST /v1/owner/reachability/setup-operations/:id/handoff",
 		"RS POST /v1/owner/reachability/setups",
+		"RS POST /v1/owner/reachability/setups/abandon",
 		"RS POST /v1/owner/reachability/setups/adopt",
 		"RS POST /v1/owner/reachability/setups/adopt-draft",
 		"RS POST /v1/owner/reachability/state-paths/fix",
 		"RS POST /v1/owner/remote-access/config",
 		"RS POST /v1/owner/remote-access/console-port",
+		"RS POST /v1/owner/show-on-today",
 		],
 		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
 	);

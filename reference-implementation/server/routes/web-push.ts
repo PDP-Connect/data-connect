@@ -14,6 +14,7 @@
 // endpoint is the operator's "ping my browser" smoke check; it requires
 // VAPID to be configured.
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface WebPushConfig {
@@ -63,6 +64,7 @@ type FanoutTestWebPush = (input: {
 
 interface RouteRequest {
   readonly body?: unknown;
+  readonly readAuthority?: ReadAuthority;
   get: (name: string) => string | undefined;
 }
 
@@ -83,11 +85,11 @@ export interface MountRefWebPushContext {
   configuredWebBaseUrl?: () => string | null;
   fanoutTestWebPush: FanoutTestWebPush;
   getOwnerSessionIdHash?: (req: unknown) => Promise<string | null>;
-  getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   ownerAuthEnabled?: boolean;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   webPushConfig: WebPushConfig;
   webPushStore: WebPushStore;
 }
@@ -119,8 +121,8 @@ export function mountRefWebPushConfig(app: AppLike, ctx: MountRefWebPushContext)
 export function mountRefWebPushListSubscriptions(app: AppLike, ctx: MountRefWebPushContext): void {
   // List the operator's own subscriptions. Scoped by owner subject id so
   // multiple operator browsers register independently without leaking.
-  app.get("/_ref/web-push/subscriptions", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
-    const ownerSubjectId = ctx.getOwnerSubjectId(req);
+  app.get("/_ref/web-push/subscriptions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
+    const ownerSubjectId = ownDataOwner(req);
     res.json({
       data: await ctx.webPushStore.list(ownerSubjectId),
       has_more: false,
@@ -133,13 +135,13 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
   // Register a Web Push subscription. The browser-side subscription
   // payload is required; metadata fields are best-effort hints used by
   // the operator console to label devices in the management view.
-  app.post("/_ref/web-push/subscriptions", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/web-push/subscriptions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       if (!ctx.webPushConfig.enabled) {
         ctx.pdppError(res, 503, "web_push_unavailable", ctx.webPushConfig.unavailableReason);
         return;
       }
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       const ownerSessionIdHash = await ctx.getOwnerSessionIdHash?.(req) ?? null;
       if (ctx.ownerAuthEnabled && !ownerSessionIdHash) {
         ctx.pdppError(res, 401, "owner_session_required", "Sign in to register this browser.");
@@ -175,14 +177,14 @@ export function mountRefWebPushDeleteSubscription(app: AppLike, ctx: MountRefWeb
   // Revoke by endpoint. The browser already knows its own endpoint URL,
   // so we accept it in the request body and let the store decide whether
   // a record existed to revoke (`deleted: boolean`).
-  app.delete("/_ref/web-push/subscriptions", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.delete("/_ref/web-push/subscriptions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     const body = bodyOf(req);
     const endpoint = body && typeof body.endpoint === "string" ? body.endpoint : null;
     if (!endpoint) {
       ctx.pdppError(res, 400, "invalid_request", "endpoint is required");
       return;
     }
-    const ownerSubjectId = ctx.getOwnerSubjectId(req);
+    const ownerSubjectId = ownDataOwner(req);
     const revoked = await ctx.webPushStore.revoke(ownerSubjectId, endpoint);
     res.json({ deleted: Boolean(revoked), object: "web_push_subscription_deleted" });
   });
@@ -193,13 +195,13 @@ export function mountRefWebPushTest(app: AppLike, ctx: MountRefWebPushContext): 
   // to every subscription owned by the requesting owner subject and
   // report counts. Best-effort: a transport failure marks that
   // subscription stale without failing the request.
-  app.post("/_ref/web-push/test", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/web-push/test", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       if (!ctx.webPushConfig.enabled) {
         ctx.pdppError(res, 503, "web_push_unavailable", ctx.webPushConfig.unavailableReason);
         return;
       }
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       const result = await ctx.fanoutTestWebPush({
         config: ctx.webPushConfig,
         ownerSubjectId,
