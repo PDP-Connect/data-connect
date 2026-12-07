@@ -728,6 +728,7 @@ function getSearchIndexStore(): LexicalSearchStore {
 // ─── Index maintenance (called from records.js) ────────────────────────────
 
 export interface ComputedLexicalFields {
+  contentFields: readonly string[];
   declared: string[];
   fields: Record<string, string>;
   publicationManifest: { connector_id: string; streams: LexicalManifestStream[] };
@@ -779,12 +780,13 @@ export async function computeLexicalFields({
     connector_id: connectorId,
     streams: [structuredClone(manifestStream ?? { name: stream, query: { search: { lexical_fields: declared } } })],
   };
+  const contentFields = declaredRecordContentFields(manifestStream, manifest?.streams ?? []);
   const fields = Object.fromEntries(
-    (isIndexableRecordContent(declaredRecordContentFields(manifestStream), data) ? declared : [])
+    (isIndexableRecordContent(contentFields, data) ? declared : [])
       .map((field): [string, unknown] => [field, data?.[field]])
       .filter(([, value]) => typeof value === "string" && value.length > 0)
   ) as Record<string, string>;
-  return { declared, fields, publicationManifest };
+  return { contentFields, declared, fields, publicationManifest };
 }
 
 /**
@@ -821,7 +823,7 @@ export async function applyLexicalFieldsWithClient(
   await postgresLexicalMetaUpsertFingerprintWithClient(client, {
     connectorId,
     connectorInstanceId,
-    fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
+    fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.contentFields),
     stream,
     updatedAt: new Date().toISOString(),
   });
@@ -867,7 +869,7 @@ export function applyLexicalFieldsSync({
     connectorId,
     connectorInstanceId,
     stream,
-    fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
+    fingerprintIndexedSearchFields(computed.declared, computed.contentFields),
     new Date().toISOString(),
   ]);
 }
@@ -1341,6 +1343,7 @@ async function publishLexicalPass({
 function indexLexicalChangesForStream({
   connectorId,
   mStream,
+  contentFields,
   connectorInstanceId,
   generation,
   stream,
@@ -1355,6 +1358,7 @@ function indexLexicalChangesForStream({
 }: {
   connectorId: string;
   mStream: LexicalBackfillManifestStream;
+  contentFields: readonly string[];
   connectorInstanceId: string | null;
   generation: number;
   stream: string;
@@ -1375,7 +1379,6 @@ function indexLexicalChangesForStream({
   // a second time"); the table holds one row per (record, field). Only
   // top-level string values are indexed -- array/object values contribute none.
   const fields = Array.from(new Set(declaredFields));
-  const contentFields = declaredRecordContentFields(mStream);
   // Do not clear the SQLite stream before scanning. Its page writer is
   // write-elided for matching rows, so retries retain completed work.
 
@@ -1827,6 +1830,7 @@ async function backfillLexicalStream({
   connectorInstanceId,
   generation,
   mStream,
+  manifestStreams,
   stream,
   progressJob,
   log,
@@ -1840,6 +1844,7 @@ async function backfillLexicalStream({
   connectorInstanceId: string;
   generation: number;
   mStream: LexicalBackfillManifestStream;
+  manifestStreams: readonly LexicalBackfillManifestStream[];
   stream: string;
   progressJob: LexicalBackfillJob;
   log: (message?: unknown) => void;
@@ -1882,7 +1887,8 @@ async function backfillLexicalStream({
     stream,
   });
 
-  const newFingerprint = fingerprintIndexedSearchFields(declaredFields, mStream);
+  const contentFields = declaredRecordContentFields(mStream, manifestStreams);
+  const newFingerprint = fingerprintIndexedSearchFields(declaredFields, contentFields);
   // The reset generation is read before anything else the pass trusts (saved position,
   // newest version, pages), and every write below re-checks it under the instance lock.
   const resetEpoch = await readLexicalResetEpoch(connectorInstanceId);
@@ -1909,7 +1915,7 @@ async function backfillLexicalStream({
   // Ingest alone can use the cheaper position-based catch-up. With no newer
   // records, retain the existing repair check for unaccounted drift.
   if (!fullPass && verifyContent && (needsFullCheck || savedPosition === newestVersion)) {
-    if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, contentFields: declaredRecordContentFields(mStream), stream })) {
+    if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, contentFields, stream })) {
       await sweepLexicalOrphans({
         connectorId,
         connectorInstanceId,
@@ -1951,6 +1957,7 @@ async function backfillLexicalStream({
   const { indexedRows, throughVersion } = await indexLexicalChangesForStream({
     connectorId,
     connectorInstanceId,
+    contentFields,
     declaredFields,
     fromVersion: fullPass ? 0 : (savedPosition ?? 0),
     fullPassFingerprint: fullPass ? newFingerprint : null,
@@ -2034,6 +2041,7 @@ async function backfillLexicalConnectorInstance(
       generation,
       log,
       mStream,
+      manifestStreams,
       progressJob: currentProgressJob,
       signal,
       stream,

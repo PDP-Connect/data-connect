@@ -141,6 +141,21 @@ export function exploreDataSourceRows(
   }));
 }
 
+/** The line a shown record leads with when it has no text of its own. `muted` is the grey "No text". */
+export interface RecordLead {
+  readonly muted: boolean;
+  readonly text: string;
+}
+
+/**
+ * What a shown record with nothing of its own to lead with says: what its readable children carry
+ * (attachments by name, or the first lines of its body), else "No text". Never an empty line.
+ */
+export function recordLead(entry: { childSummary?: string | undefined; hasOwnContent?: boolean | undefined }): RecordLead | undefined {
+  if (entry.hasOwnContent !== false) return undefined;
+  return entry.childSummary ? { muted: false, text: entry.childSummary } : { muted: true, text: "No text" };
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
 export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
   return {

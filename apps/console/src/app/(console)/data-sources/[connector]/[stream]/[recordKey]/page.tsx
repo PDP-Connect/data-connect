@@ -197,7 +197,7 @@ export default async function RecordDetailPage({
   // that does not show it. `own=1` is how a conversation that could not place a message sends it here.
   let parentLink: { href: string; name: string } | null = null;
   if (!technical) {
-    const contentless = isContentlessRecord(childManifestStream, record.data);
+    const contentless = isContentlessRecord(childManifestStream, connectorStreams, record.data);
     const parent = readingParentOf(readingStreams, streamName, record.data);
     const parentRecord = parent ? await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, {
       connectionId, connectorInstanceId: readInstanceId,

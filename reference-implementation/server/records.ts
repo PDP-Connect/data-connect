@@ -371,6 +371,7 @@ interface FetchVisibleRecordsArgs {
   effective: EffectiveReadScope;
   limit: number;
   manifestStream: ManifestStream | null | undefined;
+  manifestStreams: readonly unknown[];
   order: PageOrder;
   stream: string;
 }
@@ -4095,6 +4096,7 @@ function fetchVisibleRecordRowsInMemory({
   stream,
   effective,
   manifestStream,
+  manifestStreams,
   compiledFilters = [],
   cursorPosition,
   limit,
@@ -4111,7 +4113,7 @@ function fetchVisibleRecordRowsInMemory({
     whereBinds.push(...effective.resources);
   }
 
-  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream);
+  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
   const sql = `
     SELECT record_key, record_json, emitted_at
@@ -4194,6 +4196,7 @@ function fetchVisibleRecordRowsPaginated({
   stream,
   effective,
   manifestStream,
+  manifestStreams,
   compiledFilters = [],
   cursorPosition,
   limit,
@@ -4216,6 +4219,7 @@ function fetchVisibleRecordRowsPaginated({
       effective,
       limit,
       manifestStream,
+      manifestStreams,
       order,
       stream,
     });
@@ -4230,7 +4234,7 @@ function fetchVisibleRecordRowsPaginated({
     order
   );
 
-  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream);
+  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
   const whereSqlPart = `WHERE ${whereParts.join(" AND ")} ${seekSql}`;
   const orderBySql = `ORDER BY ${orderByParts.join(", ")}`;
@@ -5193,6 +5197,7 @@ async function buildPagedRecordsPage({
     effective,
     limit,
     manifestStream,
+    manifestStreams: manifest?.streams ?? [],
     order,
     stream,
   });

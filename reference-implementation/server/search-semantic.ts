@@ -2153,6 +2153,7 @@ export async function semanticIndexUpsert({
 }
 
 export interface ComputedSemanticEntries {
+  contentFields: readonly string[];
   frozenBackend: SemanticEmbeddingBackend;
   frozenBackendIdentity: string;
   publicationManifest: Record<string, unknown> & { streams: unknown[] };
@@ -2267,7 +2268,8 @@ export async function computeSemanticEntries({
   const retained: Array<{ scopeKey: string; inputIdentity: string }> = [];
   const entries: SemanticIndexEntry[] = [];
   // Preserve the publish path even for a blank: an empty set removes vectors from a previously nonempty record.
-  const indexFields = isIndexableRecordContent(declaredRecordContentFields(manifestStream), data) ? declared : [];
+  const contentFields = declaredRecordContentFields(manifestStream, manifest?.streams ?? []);
+  const indexFields = isIndexableRecordContent(contentFields, data) ? declared : [];
   for (const fieldsBatch of semanticFieldBatches(indexFields)) {
     const args = {
       connectorId,
@@ -2315,6 +2317,7 @@ export async function computeSemanticEntries({
     retained,
     frozenBackend,
     frozenBackendIdentity,
+    contentFields,
     publicationManifest,
   };
 }
@@ -2392,7 +2395,7 @@ export async function applySemanticEntriesWithClient(
       connectorInstanceId,
       dimensions: computed.frozenBackend.dimensions(),
       distanceMetric: computed.frozenBackend.distanceMetric(),
-      fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
+      fieldsFingerprint: fingerprintIndexedSearchFields(computed.declared, computed.contentFields),
       modelId: computed.frozenBackendIdentity,
       preserveFingerprint: true,
       stream,
@@ -2490,7 +2493,7 @@ export function applySemanticEntriesSync({
       connectorInstanceId,
       connectorId,
       stream,
-      fingerprintIndexedSearchFields(computed.declared, computed.publicationManifest.streams[0]),
+      fingerprintIndexedSearchFields(computed.declared, computed.contentFields),
       backendStorageIdentity(activeBackend),
       activeBackend.dimensions(),
       activeBackend.distanceMetric(),
@@ -2772,7 +2775,10 @@ async function rebuildSemanticIndexForStream({
   }
 
   const PAGE = Math.max(1, Math.floor(500 / Math.max(declaredFields.length, 1)));
-  const contentFields = declaredRecordContentFields(manifest.streams.find((entry) => entry.name === stream));
+  const contentFields = declaredRecordContentFields(
+    manifest.streams.find((entry) => entry.name === stream),
+    manifest.streams
+  );
   const repairScope: SemanticRepairScope = {
     connectorId,
     connectorInstanceId,
@@ -3147,7 +3153,8 @@ function expectedSemanticCandidateIdentity(
     if (stream !== scope.stream || !scope.declaredFields.includes(field)) return null;
     const data = typeof candidate.record_json === "string" ? JSON.parse(candidate.record_json) : candidate.record_json;
     const contentFields = scope.contentFields ??= declaredRecordContentFields(
-      scope.manifest.streams.find((entry) => entry.name === scope.stream)
+      scope.manifest.streams.find((entry) => entry.name === scope.stream),
+      scope.manifest.streams
     );
     if (!isIndexableRecordContent(contentFields, data)) return null;
     const text = normalizeSemanticEmbeddingInput(data?.[field]);
@@ -4207,7 +4214,10 @@ async function backfillSemanticManifestStream({
     recordsTotal: null,
     stream,
   });
-  const newFingerprint = fingerprintIndexedSearchFields(declaredFields, mStream);
+  const newFingerprint = fingerprintIndexedSearchFields(
+    declaredFields,
+    declaredRecordContentFields(mStream, context.manifest.streams)
+  );
   const connectorInstanceIds = [fencedConnectorInstanceId];
   await runSequential(
     connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
@@ -4372,7 +4382,10 @@ async function backfillSemanticIndexForConnectorInstance({
           currentIdentity: {
             dimensions: currentDims,
             distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintIndexedSearchFields(mStream.query?.search?.semantic_fields ?? [], mStream),
+            fieldsFingerprint: fingerprintIndexedSearchFields(
+              mStream.query?.search?.semantic_fields ?? [],
+              declaredRecordContentFields(mStream, manifest.streams)
+            ),
             modelId: currentModel,
           },
           currentMetric,

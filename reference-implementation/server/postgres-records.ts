@@ -2846,7 +2846,7 @@ async function queryPostgresRecordList(
   const countWhere = where;
   const countParams = [...params];
   const browseWhere: string[] = [];
-  if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream);
+  if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream, manifest?.streams ?? []);
 
   return await queryPostgresRecordPage({
     ...(after === undefined ? {} : { after }),

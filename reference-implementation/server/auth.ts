@@ -81,6 +81,7 @@ import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
+import { declaredRecordContentFields } from "./browse-content.ts";
 import { fingerprintIndexedSearchFields } from "./search-field-fingerprint.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
@@ -3811,13 +3812,14 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
     const fields = (value: unknown): string[] => (Array.isArray(value) ? value.filter((f): f is string => typeof f === "string") : []);
     const lexical = fields(entry.query?.search?.lexical_fields);
     const semantic = fields(entry.query?.search?.semantic_fields);
+    const content = declaredRecordContentFields(stream, streams);
     // A manifest cannot declare one stream name twice: the registry refuses it (source.declaration.duplicate_stream_name).
     byName.set(entry.name, {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
-      search: JSON.stringify([fingerprintIndexedSearchFields(lexical, stream), fingerprintIndexedSearchFields(semantic, stream)]),
+      search: JSON.stringify([fingerprintIndexedSearchFields(lexical, content), fingerprintIndexedSearchFields(semantic, content)]),
       searchDeclared: lexical.length > 0 || semantic.length > 0,
-      lexicalFingerprint: lexical.length > 0 ? fingerprintIndexedSearchFields(lexical, stream) : null,
-      semanticFingerprint: semantic.length > 0 ? fingerprintIndexedSearchFields(semantic, stream) : null,
+      lexicalFingerprint: lexical.length > 0 ? fingerprintIndexedSearchFields(lexical, content) : null,
+      semanticFingerprint: semantic.length > 0 ? fingerprintIndexedSearchFields(semantic, content) : null,
     });
   }
   return byName;

@@ -25,8 +25,8 @@ export function browseTextRequested(params: object): boolean {
 }
 
 /** Bind declaration data as data, never as SQL syntax or interpolated JSON paths. */
-export function appendSqliteBrowsePredicate(where: string[], binds: Pick<string[], "push">, stream: unknown): void {
-  appendSqliteBrowseFields(where, binds, declaredRecordContentFields(stream));
+export function appendSqliteBrowsePredicate(where: string[], binds: Pick<string[], "push">, stream: unknown, streams: readonly unknown[]): void {
+  appendSqliteBrowseFields(where, binds, declaredRecordContentFields(stream, streams));
 }
 
 export function appendSqliteBrowseFields(where: string[], binds: Pick<string[], "push">, fields: readonly string[]): void {
@@ -35,8 +35,8 @@ export function appendSqliteBrowseFields(where: string[], binds: Pick<string[], 
   binds.push(JSON.stringify(fields), RECORD_TEXT_SPACE);
 }
 
-export function appendPostgresBrowsePredicate(where: string[], binds: unknown[], stream: unknown): void {
-  appendPostgresBrowseFields(where, binds, declaredRecordContentFields(stream));
+export function appendPostgresBrowsePredicate(where: string[], binds: unknown[], stream: unknown, streams: readonly unknown[]): void {
+  appendPostgresBrowseFields(where, binds, declaredRecordContentFields(stream, streams));
 }
 
 export function appendPostgresBrowseFields(where: string[], binds: unknown[], fields: readonly string[]): void {

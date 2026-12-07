@@ -17,14 +17,17 @@ import {
   deriveFieldSchemaTypes,
   formatRecordFieldValue,
   formatStructuredCell,
+  hasOwnRecordContent,
   humanizeFieldLabel,
   parseTimestampValue,
+  type ReadableChildRelationship,
+  readableChildRelationships,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { declaredRolesFromCapabilities, summarizeChildren } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { Fragment } from "react";
@@ -60,6 +63,7 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { recordLead } from "../../../explore/explore-presentation.ts";
 import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
@@ -162,6 +166,7 @@ export default async function StreamPage({
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
+  let readableChildren: readonly ReadableChildRelationship[] = [];
   let manifestUnavailable = false;
   let streamRecordTotal: number | null = null;
   let latestSourceRun: RefConnectorRunSummary | null = null;
@@ -221,6 +226,7 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
+    readableChildren = readableChildRelationships(maybeStream, connectorManifest?.streams ?? []);
     streamRecordTotal =
       typeof streamMetadata?.record_count === "number" && Number.isFinite(streamMetadata.record_count)
         ? Math.max(0, Math.floor(streamMetadata.record_count))
@@ -312,6 +318,16 @@ export default async function StreamPage({
     return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
   };
 
+  // A record with no text of its own leads with its readable children (one bounded read per such row of this page),
+  // else reads "No text". A stream that declares no content fields is never judged.
+  const noOwnText = page.data.map((record) => hasOwnRecordContent(streamManifest, record.data ?? {}) === false);
+  const childLeads = await summarizeChildren(
+    page.data.map((record, index) => ({ connectionId, connectorId, noOwnText: noOwnText[index] === true, recordId: record.id, stream: streamName })),
+    (row) => (row.noOwnText ? readableChildren : []),
+    queryRecords
+  );
+  const leadOf = (index: number) => recordLead({ childSummary: childLeads[index], hasOwnContent: noOwnText[index] ? false : undefined });
+
   const partialReadMessage = partialReadSentence(page.warnings);
 
   // GRAMMAR.md 7: how the records were collected is for checking, not acting: it folds at the foot.
@@ -397,20 +413,21 @@ export default async function StreamPage({
         <EmptyRows note={emptyListNote(page.warnings)} />
       ) : (
         (() => {
-          const listed = page.data.map((record) => {
+          const listed = page.data.map((record, index) => {
             const preview = recordPreviewFor(record);
             const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, lead: leadOf(index), preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
           });
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
-          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number]) => {
+          const renderRecord = ({ lead, record: r, preview, timestamp }: (typeof listed)[number]) => {
             return (
               <li className="py-2" key={r.id}>
                 <StreamRecordRow
                   connectionDisplayName={sourceLabel}
                   displayAt={timestamp.value}
                   href={recordHref(r.id)}
+                  lead={lead}
                   now={Date.now()}
                   preview={preview ?? undefined}
                   stream={streamName}

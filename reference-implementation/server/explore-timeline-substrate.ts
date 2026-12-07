@@ -192,13 +192,20 @@ function browseManifestLookup(person: PersonScope, instance: string, backend: "s
   };
 }
 
-function browseStreamFromManifest(raw: unknown, stream: string): unknown {
-  const manifest = (typeof raw === "string" ? JSON.parse(raw) : raw) as { streams?: { name?: unknown }[] } | null;
-  return manifest?.streams?.find((entry) => entry.name === stream);
+/** A stream's declaration plus its siblings: readable children are declared on the siblings. */
+interface BrowseDeclaration {
+  readonly stream: unknown;
+  readonly streams: readonly unknown[];
 }
 
-type TimelineBrowseStream = (instance: string, stream: string) => unknown;
-type AsyncTimelineBrowseStream = (instance: string, stream: string) => Promise<unknown>;
+function browseStreamFromManifest(raw: unknown, stream: string): BrowseDeclaration {
+  const manifest = (typeof raw === "string" ? JSON.parse(raw) : raw) as { streams?: { name?: unknown }[] } | null;
+  const streams = Array.isArray(manifest?.streams) ? manifest.streams : [];
+  return { stream: streams.find((entry) => entry.name === stream), streams };
+}
+
+type TimelineBrowseStream = (instance: string, stream: string) => BrowseDeclaration | undefined;
+type AsyncTimelineBrowseStream = (instance: string, stream: string) => Promise<BrowseDeclaration | undefined>;
 
 function sqliteBrowseDeclarations(enabled: boolean, person: PersonScope): TimelineBrowseStream {
   const cache = new Map<string, unknown>();
@@ -455,7 +462,7 @@ function appendSqlitePartitionPageCursor(
 function sqlitePartitionPageQuery(
   input: PartitionPageInput,
   person: PersonScope,
-  browseStream: unknown
+  browseStream: BrowseDeclaration | undefined
 ): {
   readonly sql: string;
   readonly binds: (string | number)[];
@@ -469,7 +476,7 @@ function sqlitePartitionPageQuery(
   appendSqlitePerson(whereParts, binds, person);
   appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
-  appendSqliteBrowsePredicate(whereParts, binds, browseStream);
+  appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
   binds.push(limit + 1);
   return {
     binds,
@@ -486,7 +493,7 @@ function sqlitePartitionPageQuery(
   };
 }
 
-function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: unknown): PartitionPageResult {
+function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): PartitionPageResult {
   // REVIEWED-DYNAMIC: keyset WHERE clause varies by cursor presence and
   // snapshot anchor; all values are bound as parameters.
   const { limit } = input;
@@ -550,7 +557,7 @@ function recentBrowseDeclarations(rows: readonly RecentBrowseManifest[], mixed: 
     const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as { streams?: FeedDeclaration[] } | null;
     const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
     return streams.flatMap((stream) => {
-      const contentFields = declaredRecordContentFields(stream);
+      const contentFields = declaredRecordContentFields(stream, streams);
       const mixedHidden = mixed && streamFeedRole(stream, streams) !== "row";
       return contentFields.length || mixedHidden
         ? [{ instance, stream: stream.name, content_fields: contentFields, mixed_hidden: mixedHidden }]
@@ -651,7 +658,7 @@ function sqliteUpcomingQuery(
   semanticExpression: string,
   partition: ExploreTimelinePartition,
   after: UpcomingPartitionPosition | null,
-  browseStream: unknown
+  browseStream: BrowseDeclaration | undefined
 ): SqliteUpcomingQuery {
   const binds: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
   let where = `connector_instance_id = ? AND stream = ? AND deleted = 0 AND id <= ? AND ${semanticExpression} > ? AND ${SQLITE_OWNER_TIMELINE_KIND}`;
@@ -660,7 +667,7 @@ function sqliteUpcomingQuery(
     binds.push(after.lastSemanticTime, after.lastSemanticTime, after.lastRecordKey);
   }
   const clauses = [where];
-  appendSqliteBrowsePredicate(clauses, binds, browseStream);
+  appendSqliteBrowsePredicate(clauses, binds, browseStream?.stream, browseStream?.streams ?? []);
   return { binds, where: clauses.join(" AND ") };
 }
 
@@ -730,7 +737,7 @@ function sqliteFetchUpcomingPartition(
   partition: ExploreTimelinePartition,
   partitionIndex: number,
   after: UpcomingPartitionPosition | null,
-  browseStream: unknown
+  browseStream: BrowseDeclaration | undefined
 ): UpcomingPartitionFetch {
   const query = sqliteUpcomingQuery(input, semanticExpression, partition, after, browseStream);
   const total = computeTotal ? sqliteCountUpcomingRows(query, person) : 0;
@@ -1038,7 +1045,7 @@ function postgresPartitionPageCursorClause(
   return `AND (${semanticExpression} ${seek} $${params.length - 2} OR (${semanticExpression} = $${params.length - 1} AND record_key ${seek} $${params.length}))`;
 }
 
-async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: unknown): Promise<PartitionPageResult> {
+async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): Promise<PartitionPageResult> {
   const { connectorId, stream, snapshotSeq, afterPosition, limit, nowCeiling } = input;
   // Scan direction over semantic time. "desc" (default) = newest-first; "asc" =
   // the order=oldest re-page. The keyset seek predicate and ORDER BY flip with
@@ -1065,7 +1072,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const cursorClause = postgresPartitionPageCursorClause(params, semExpr, direction, afterPosition);
 
   const browseClauses: string[] = [];
-  appendPostgresBrowsePredicate(browseClauses, params, browseStream);
+  appendPostgresBrowsePredicate(browseClauses, params, browseStream?.stream, browseStream?.streams ?? []);
   params.push(limit + 1);
 
   const orderDir = PARTITION_PAGE_DIRECTION_SQL[direction].order;
@@ -1211,7 +1218,7 @@ function postgresUpcomingQuery(
   semanticExpression: string,
   partition: ExploreTimelinePartition,
   after: UpcomingPartitionPosition | null,
-  browseStream: unknown
+  browseStream: BrowseDeclaration | undefined
 ): PostgresUpcomingQuery {
   let where = `connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND id <= $3 AND ${semanticExpression} > $4 AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
   const params: (string | number | readonly string[])[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
@@ -1220,7 +1227,7 @@ function postgresUpcomingQuery(
     params.push(after.lastSemanticTime, after.lastRecordKey);
   }
   const clauses = [where];
-  appendPostgresBrowsePredicate(clauses, params, browseStream);
+  appendPostgresBrowsePredicate(clauses, params, browseStream?.stream, browseStream?.streams ?? []);
   return { params, where: clauses.join(" AND ") };
 }
 
@@ -1289,7 +1296,7 @@ async function postgresFetchUpcomingPartition(
   partition: ExploreTimelinePartition,
   partitionIndex: number,
   after: UpcomingPartitionPosition | null,
-  browseStream: unknown
+  browseStream: BrowseDeclaration | undefined
 ): Promise<UpcomingPartitionFetch> {
   const query = postgresUpcomingQuery(input, semanticExpression, partition, after, browseStream);
   const total = computeTotal ? await postgresCountUpcomingRows(query, person) : 0;
