@@ -114,6 +114,8 @@ export function AppPage({
   const connections = reading ? appActiveConnections(app).filter((connection) => !removal.removed.includes(`connection:${connection.clientId}`)) : [];
   // A row that joins several registrations lists them, and removes them one by one or all at once.
   const joined = connections.length > 1;
+  const local = app.localSignIns === true;
+  const signInsCount = `${connections.length.toLocaleString("en-US")} sign-in${connections.length === 1 ? "" : "s"}`;
   const removeAllLabel = joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
@@ -143,15 +145,17 @@ export function AppPage({
     <ThingPage
       state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unconfirmedLine ? <span className="rr-g-second">{unconfirmedLine}</span> : null}{reading && app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}{unrecognized ? (
         <>
-          <span className="rr-g-second">{APP_UNCONFIRMED} If you don’t recognize it, remove its access.</span>
-          <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
-            {removeAllLabel}
-          </Button>
-          {removeAllQuestion}
+          <span className="rr-g-second">{APP_UNCONFIRMED} {local ? "If you don’t recognize a sign-in, remove it below." : "If you don’t recognize it, remove its access."}</span>
+          {!local ? <>
+            <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
+              {removeAllLabel}
+            </Button>
+            {removeAllQuestion}
+          </> : null}
         </>
       ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
-      title={app.name}
+      title={local ? `${app.name} on this computer` : app.name}
       trail={navTrail("/apps", { label: app.name })}
     >
       {app.state !== "waiting" && !reading ? (
@@ -167,7 +171,7 @@ export function AppPage({
             const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
-            const canRead = reading;
+            const canRead = reading && !local;
             return (
               <Row
                 action={canRead ? (
@@ -198,32 +202,34 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
-      {joined ? (
-        <RowGroup label={`${connections.length.toLocaleString("en-US")} connections`}>
+      {joined || (local && connections.length > 0) ? (
+        <RowGroup label={local ? signInsCount : `${connections.length.toLocaleString("en-US")} connections`}>
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
-            const name = connection.since ? `Connected ${date(connection.since)}` : "Connection";
+            const name = connection.since
+              ? `${local ? "Signed in" : "Connected"} ${date(connection.since)}`
+              : local ? "Sign-in" : "Connection";
             return (
               <Row
                 action={
                   <Menu.Root>
                     <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
                     <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove this connection</Menu.Item>
+                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{local ? "Remove this sign-in" : "Remove this connection"}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 }
                 key={key}
-                label="connection"
+                label={local ? "sign-in" : "connection"}
                 name={name}
-                second={[connection.sources.join(", "), connection.lastRead ? `Read ${formatAppLastRead(connection.lastRead)}` : "Never read"].filter(Boolean).join(" · ")}
+                second={[connection.sources.join(", "), connection.lastRead ? `${local ? "Last used" : "Read"} ${formatAppLastRead(connection.lastRead)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
                   `Remove ${app.name}'s ${name.toLowerCase()}?`,
-                  "That connection will no longer be able to read your data. It keeps anything it already read.",
+                  local ? "That sign-in will no longer be able to read your data. It keeps anything it already read." : "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
-                  "Remove connection"
+                  local ? "Remove sign-in" : "Remove connection"
                 )}
                 {failure(key, () => void removal.remove(key, undefined, [connection.clientId]))}
               </Row>
@@ -254,7 +260,7 @@ export function AppPage({
       ) : null}
       {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
-      {showRemoveAll && !unrecognized ? (
+      {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
           <Row expanded={removal.question === "all"} label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
             {removeAllQuestion}

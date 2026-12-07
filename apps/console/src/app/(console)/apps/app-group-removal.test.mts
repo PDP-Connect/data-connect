@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import { readFileSync } from "node:fs";
+import { projectAppAccess } from "pdpp-reference-implementation/app-access";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/apps/x", pretendToBeVisual: true });
 for (const name of [
@@ -43,7 +45,7 @@ const grant = (id: string) => ({
   stopped_reason: null, last_read_at: null, grant_ids: [id], active_grant_ids: [id], package_ids: [],
 });
 const registration = (clientId: string, returnHost: string) => ({
-  client_id: clientId, client_name: "Claude", return_host: returnHost, return_host_from: "web_redirect", returns_to_this_computer: false,
+  client_id: clientId, client_name: "Claude", return_host: returnHost, return_host_from: "web_redirect" as const, returns_to_this_computer: false,
   domain_control_verified: false, reads_last_7_days: 0, sources: [grant(`${clientId}-grant`)],
 });
 const fourteen = Array.from({ length: 14 }, (_, index) => registration(`cli_${index}`, "claude.ai"));
@@ -94,4 +96,73 @@ test("a group that returns to a verified address says so quietly, and Remove all
   const removeAll = screen.getByRole("button", { name: "Remove all" });
   const firstConnection = screen.getAllByRole("button", { name: /More actions for Connected/ })[0]!;
   assert.ok(firstConnection.compareDocumentPosition(removeAll) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verified Codex; Remove affects one sign-in", async () => {
+  const manifest = JSON.parse(readFileSync(new URL(
+    "../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/codex/manifest.json",
+    import.meta.url,
+  ), "utf8")) as { connector_id: string; connector_key: string; source: { id: string }; streams: { name: string }[] };
+  assert.equal(manifest.connector_key, "codex");
+  assert.ok(manifest.streams.some((stream) => stream.name === "sessions"), "the shipped Codex manifest must declare sessions");
+  const now = "2026-11-15T00:00:00Z";
+  const verifiedId = "https://chatgpt.com/oauth/codex/vVziC_3bncGJ/client.json";
+  const callback = "/callback/vVziC_3bncGJ";
+  const localIds = Array.from({ length: 8 }, (_, i) => `cli_codex_${i}`);
+  const grantRow = (clientId: string, redirectUri: string, name = "Codex") => ({
+    grant_id: `grant-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: manifest.source.id }, streams: [{ name: "sessions" }] },
+    storage_binding_json: { connector_id: manifest.connector_id },
+    trust_signal_json: clientId === verifiedId ? { status: "domain_control_verified", subject: verifiedId } : null,
+    metadata_json: { client_name: name, redirect_uris: [redirectUri] },
+  });
+  const grants = [
+    ...localIds.map((id, i) => grantRow(id, `http://127.0.0.1:${43800 + i}${callback}?fixture=not-projected#discarded`)),
+    grantRow(verifiedId, `http://127.0.0.1:44900${callback}`),
+    grantRow("cli_other_path", "http://127.0.0.1:44901/callback/different"),
+    grantRow("cli_other_name", `http://127.0.0.1:44902${callback}`, "Another app"),
+    grantRow("cli_public", `https://other.example${callback}`),
+  ];
+  const projected = projectAppAccess(grants, [{
+    grant_id: grants[0]!.grant_id,
+    connector_instance_id: null,
+    last_read_at: "2026-11-14T00:00:00Z",
+    revoked_at: null,
+    reads_last_7_days: 1,
+  }], [], [], now);
+  assert.equal(projected.find((one) => one.client_id === localIds[0])?.loopback_return_path, callback);
+  const grouped = groupGrantAccessByApp(projected, Date.parse(now));
+  const local = grouped.find((one) => one.clientIds.includes(localIds[0]!));
+  assert.ok(local);
+  assert.deepEqual(new Set(local.clientIds), new Set(localIds));
+  assert.equal(local.verified, false);
+  assert.equal(local.returnsToVerifiedOrigin, false);
+  assert.equal(local.sharesName, false);
+  assert.equal(local.presentationIdentity, undefined);
+  assert.deepEqual(grouped.find((one) => one.verified)?.clientIds, [verifiedId]);
+  for (const id of ["cli_other_path", "cli_other_name", "cli_public"]) {
+    assert.deepEqual(grouped.find((one) => one.clientIds.includes(id))?.clientIds, [id]);
+  }
+  assert.equal(grouped.find((one) => one.clientIds.includes("cli_public"))?.sharesName, true);
+  const { appRowData } = await import("./app-rows.tsx");
+  const row = appRowData(local, { now: Date.parse(now) });
+  assert.equal(row.title, "Codex on this computer");
+  assert.equal(row.second, "8 sign-ins · not confirmed");
+  render(React.createElement(AppPage, { app: local }));
+  assert.ok(screen.getByText("8 sign-ins"));
+  assert.match(document.body.textContent ?? "", /Last used/);
+  assert.doesNotMatch(document.body.textContent ?? "", /Another app also calls itself/);
+  assert.equal(screen.queryByRole("button", { name: "Remove all" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+  assert.equal(screen.getAllByRole("button", { name: /More actions for Signed in/ }).length, 8);
+  fireEvent.click(screen.getAllByRole("button", { name: /More actions for Signed in/ })[0]!);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Signed in/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove sign-in" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
+  assert.equal(screen.getAllByRole("button", { name: /More actions for Signed in/ }).length, 7);
 });
