@@ -1088,3 +1088,18 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
   const runs = connectionRecentRunsForTest(model.source);
   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
 });
+
+test("the source set-aside copy uses the display name from the heading", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  model.connectorId = "usaa";
+  model.source.connector_id = "usaa";
+  model.source.display_name = "USAA";
+  model.source.connector_display_name = "USAA";
+  model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
+  for (const [count, noun, pronoun] of [[1, "transaction", "it"], [2, "transactions", "them"]] as const) {
+    model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
+    const document = (await sourcePage(model)).window.document;
+    assert.match(document.querySelector("h1")?.textContent ?? "", /^USAA/);
+    assert.equal(document.querySelector('[data-testid="set-aside-items"]')?.textContent, `${count} USAA ${noun} could not be copied after several tries, so DataConnect set ${pronoun} aside. The rest keeps syncing.`);
+  }
+});

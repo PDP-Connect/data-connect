@@ -894,7 +894,8 @@ export function ConnectorPageView({
   const setAsideLine = setAsideItemsSentence(
     (source.collection_report ?? []).flatMap((entry) =>
       Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
-    )
+    ),
+    { displayName: serviceName }
   );
   const pageStatusAction = sourceStatus.action;
   const uploadLabel = source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export";
