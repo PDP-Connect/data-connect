@@ -71,7 +71,10 @@ let seeded: Targets | undefined;
 let rowScope: HashScope | undefined;
 
 before(async () => {
-	world = await startPeopleWorld();
+	world = await startPeopleWorld({ stopPeriodicConnectorMaintenance: true });
+	// The boot sweep can insert evidence rows asynchronously for either person.
+	// Let that server-owned work finish before attributing any writes to a route.
+	await world.server.startupSummaryEvidenceSweepDone;
 	// First: the route replay ends sessions (logout, revoke-all), and the seam needs both people signed in.
 	seam = await driveConsoleSeam(world);
 	const driven = Object.entries(manifest.entries)

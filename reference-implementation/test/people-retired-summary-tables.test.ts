@@ -17,6 +17,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_CONSOLE_BUILD_DIR } from "./helpers/console-build.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RETIRED = ["dataset_summary_projection", "dataset_summary_stream_projection", "retained_size_global"];
@@ -33,7 +34,7 @@ const DECLARES_ONLY = new Set([
 const SCHEMA_FILES = new Set(["server/db.ts", "server/postgres-storage.ts"]);
 
 const SOURCE_DIRS = ["cli", "lib", "operations", "runtime", "scripts", "server", "vendor"];
-const SKIPPED_DIRS = new Set(["node_modules", "dist", "test", "tests", "__tests__", ".next"]);
+const SKIPPED_DIRS = new Set(["node_modules", "dist", "test", "tests", "__tests__", DEFAULT_CONSOLE_BUILD_DIR]);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

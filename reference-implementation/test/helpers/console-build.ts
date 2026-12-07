@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 const REFERENCE_IMPL_DIR = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const REPO_ROOT = dirname(REFERENCE_IMPL_DIR);
 
+export const DEFAULT_CONSOLE_BUILD_DIR = ".next";
+
 export interface ConsoleBuildPaths {
   buildIdPath: string;
   prerenderManifestPath: string;
@@ -25,7 +27,7 @@ function pathsForDistDir(repoRoot: string, distDir: string): ConsoleBuildPaths {
 
 export function requireConsoleBuild(
   repoRoot: string = REPO_ROOT,
-  distDir: string = ".next"
+  distDir: string = DEFAULT_CONSOLE_BUILD_DIR
 ): ConsoleBuildPaths {
   const paths = pathsForDistDir(repoRoot, distDir);
   const missing = Object.values(paths).filter((path) => !existsSync(path));

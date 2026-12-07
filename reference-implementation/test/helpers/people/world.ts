@@ -662,6 +662,8 @@ async function seedPerson(
 export interface PeopleWorldOptions {
 	/** A private database for this world; defaults to the admitted PostgreSQL test database, if any. */
 	readonly databaseUrl?: string;
+	/** Keep independent timed writes out of a request-attribution replay. */
+	readonly stopPeriodicConnectorMaintenance?: boolean;
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
@@ -830,6 +832,9 @@ export async function startPeopleWorld(
 			unavailableReason: null,
 		},
 	});
+	// Do this before seeding A or B: the timer could otherwise start an
+	// evidence write at any point in the full replay, independently of its calls.
+	if (options.stopPeriodicConnectorMaintenance) server.stopConnectorMaintenanceSweep();
 	const asUrl = `http://localhost:${server.asPort}`;
 	const rsUrl = `http://localhost:${server.rsPort}`;
 	const credentialSourceA = options.appManagedPassword ? "app" : "env";

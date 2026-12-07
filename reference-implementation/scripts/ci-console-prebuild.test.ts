@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -400,18 +400,32 @@ test("the stacked People PRs run the PostgreSQL shards", async () => {
   assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
 
   // A change to a document is not one of the lane's inputs, so only the base decides.
-  for (const [base, expected] of [
-    ["people/session-isolation-group4-1203", "run=true"],
-    ["feat/people", "run=true"],
-    ["feature/unrelated", "run=false"],
-  ] as const) {
-    const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
-      input: "docs/260224-product-language.md\n",
-    });
-    assert.equal(decided.trim(), expected, base);
+  // Give bash a file as stdin: a gate that can decide from the base alone may
+  // exit without reading, which races spawnSync writing an input pipe (EPIPE).
+  const fixtureDir = await mkdtemp(join(tmpdir(), "postgres-lane-paths-"));
+  try {
+    const fixturePath = join(fixtureDir, "changed-paths");
+    await writeFile(fixturePath, "docs/260224-product-language.md\n");
+    for (const [base, expected] of [
+      ["people/session-isolation-group4-1203", "run=true"],
+      ["feat/people", "run=true"],
+      ["feature/unrelated", "run=false"],
+    ] as const) {
+      const input = await open(fixturePath, "r");
+      try {
+        const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
+          cwd: repoRoot,
+          encoding: "utf8",
+          env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+          stdio: [input.fd, "pipe", "pipe"],
+        });
+        assert.equal(decided.trim(), expected, base);
+      } finally {
+        await input.close();
+      }
+    }
+  } finally {
+    await rm(fixtureDir, { force: true, recursive: true });
   }
 });
 
