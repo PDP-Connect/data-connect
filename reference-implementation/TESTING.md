@@ -85,6 +85,7 @@ diagnostics tree:
 
 ## Rules
 
+- Follow the [test-authoring gate](../TESTING.md#before-adding-or-changing-a-test) for new or changed tests.
 - The oracle for a PR into `testeng/integration` that changes RI code is the full RI gate in the sandbox (`PDPP_TEST_PROFILE=memory-default npm test`, plus `npm run test:postgres` for storage, search or records changes), not `test:fast`.
 - A bug fix comes with a test that fails without the fix. Prove it by seeding the fault (see
   the next section).

@@ -70,6 +70,17 @@ as subprocesses. The console and package `node --test` suites have no in-process
 - Measure a test-infrastructure change before and after with interleaved runs under a
   fixed budget, and report wall time, CPU-seconds, peak memory and test counts.
 
+### Before adding or changing a test
+
+- Name the observable behavior and the realistic regression the test would catch.
+- Check existing coverage first. If a test already catches the regression, don't add another;
+  extend the closest existing test if an assertion is missing.
+- Exercise the production path that owns the behavior. Don't use a test-only export or hook,
+  or a mock that provides the result you're checking.
+- For a negative case, use otherwise valid input so the test reaches the guard it names.
+- Slow or static is not by itself a reason to delete a test that catches a regression no
+  other test catches.
+
 ## Gap to excellence
 
 Compared with the practices in the cross-project survey of mature test suites
