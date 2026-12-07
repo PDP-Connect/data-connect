@@ -61,14 +61,14 @@ function humanTitleText(value: string | undefined, strict = false): string | und
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** The first human text the record carries: a title, subject, name or description field, else the body's first line, and no later line. */
-function firstHumanText(preview: ExplorerFeedEntry["preview"]): string | undefined {
+/** The first human title, subject, name or description field the record carries. */
+function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
     const text = humanTitleText(field?.value, true);
     if (text) return text;
   }
-  return humanTitleText(preview?.body?.split(/\r?\n/, 1)[0], true);
+  return undefined;
 }
 
 /** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
@@ -77,7 +77,7 @@ function singularKind(label: string): string {
   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & {
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
@@ -85,11 +85,19 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> 
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
-  return humanTitleText(preview?.title) ?? firstHumanText(preview);
+  const named = humanTitleText(preview?.title);
+  const fallback = preview?.titleFallback;
+  const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
+  const fromActor = actor ? `From ${actor}` : undefined;
+  const fieldText = firstHumanField(preview);
+  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
+  // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
+  // a kind without a title (chat) is named by its first line of text.
+  return named ?? fieldText ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
 }
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, zone }: TitleInput): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview);
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput): { fromKind: boolean; title: string } {
+  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
   if (named) return { fromKind: false, title: named };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
@@ -98,7 +106,8 @@ function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectio
 
 /**
  * A record is never titled by its kind. In order: the declared title; the first human
- * text it carries (title, subject, name or description, then its declared body); the date
+ * text it carries (title, subject, name or description, then its body), or "From <sender>" when its
+ * kind declares a title this record lacks; the date
  * it is from ("Thread from Dec 4, 2026"), else the source ("Thread from Gmail").
  */
 export function exploreRecordTitle(entry: TitleInput): string {
@@ -133,7 +142,7 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
