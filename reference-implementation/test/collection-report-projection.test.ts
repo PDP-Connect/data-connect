@@ -6,6 +6,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { closeDb, initDb } from "../server/db.ts";
+import { openGapCountsByStream } from "../server/collection-report-gap-details.ts";
+import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
+
 import {
   buildCollectionReport,
   type CollectionReportEntry,
@@ -2822,4 +2826,67 @@ test("the exact current count is the only authority: a stale run's 200 never out
   const unavailable = entryFor(projectCollectionReport({ ...base, openGapCounts: null }), "attachments");
   assert.equal(unavailable.pending_detail_gaps_is_floor, true);
   assert.equal(unavailable.set_aside_items, undefined);
+});
+
+test("a real SQLite store hands the projection the canonical representative the exact count ranks first", async () => {
+  initDb(":memory:");
+  try {
+    const store = createSqliteConnectorDetailGapStore();
+    const base = {
+      connectorId: "gmail",
+      connectorInstanceId: "cin_p1_rep",
+      recordKey: "att-1",
+      reason: "temporary_unavailable",
+      retryable: true,
+      stream: "attachments",
+    };
+    // One attachment seen through two grants. grant_a's row is the canonical
+    // representative (most recently updated) but cools down until December;
+    // grant_b's row is eligible. The count keeps the item once; the dates must
+    // never come from a row the count does not rank first.
+    await store.upsertPendingGap({ ...base, grantId: "grant_a", now: "2026-11-10T09:00:00.000Z" });
+    await store.upsertPendingGap({ ...base, grantId: "grant_b", now: "2026-11-17T09:00:00.000Z" });
+    await store.upsertPendingGap({ ...base, grantId: "grant_a", nextAttemptAfter: "2026-12-01T00:00:00.000Z", now: "2026-11-20T09:00:00.000Z" });
+    // A second instance whose representative is eligible: its dates must still
+    // be the representative's, never suppressed by the dedup.
+    await store.upsertPendingGap({ ...base, connectorInstanceId: "cin_p1_guard", grantId: "grant_a", now: "2026-11-10T09:00:00.000Z" });
+    await store.upsertPendingGap({ ...base, connectorInstanceId: "cin_p1_guard", grantId: "grant_b", now: "2026-11-17T09:00:00.000Z" });
+
+    const ids = ["cin_p1_rep", "cin_p1_guard"];
+    const gmail = readShippedManifests().find((entry) => entry.file === "gmail.json");
+    assert.ok(gmail, "gmail is a shipped manifest");
+    const manifestStreams = (gmail.manifest as { streams: never[] }).streams;
+    const counts = await store.countOpenGapsByStreamForConnectorInstanceIds(ids);
+    const openGapCounts = new Map(ids.map((id) => [id, openGapCountsByStream(counts.get(id) ?? [])]));
+    const read = await store.listPendingGapsByConnectorInstanceIds(ids, { limit: 100, now: "2026-11-24T12:00:00.000Z" });
+    const project = (id: string) => {
+      const entries = projectCollectionReport({
+        connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+        lastRun: null,
+        manifestStreams,
+        openGapCounts: openGapCounts.get(id) ?? null,
+        pendingDetailGaps: read.get(id) ?? [],
+        refreshPolicy: SCHEDULABLE_REFRESH,
+        schedule: { enabled: true },
+      });
+      return entryFor(entries, "attachments");
+    };
+
+    const rep = project("cin_p1_rep");
+    assert.equal(rep.pending_detail_gaps, 1, "the exact count keeps the cooling item once");
+    assert.deepEqual(
+      rep.waiting_items ?? [],
+      [],
+      "the cooling canonical representative is never replaced by its sibling's date: the item stays counted and undescribed"
+    );
+    const guard = project("cin_p1_guard");
+    assert.equal(guard.pending_detail_gaps, 1);
+    assert.deepEqual(
+      guard.waiting_items,
+      [{ first_failed_at: "2026-11-17T09:00:00.000Z", last_attempt_at: null, tried: false }],
+      "an eligible representative still says its own first failure"
+    );
+  } finally {
+    closeDb();
+  }
 });

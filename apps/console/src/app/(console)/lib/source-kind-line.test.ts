@@ -15,12 +15,12 @@ test("a kind without records always has a line, with and without a last-sync gap
  assert.equal(sourceKindLine({...source,collection_report:[{...report,stream:"empty",collected:0}]},"empty").line,"Nothing yet","a row says what is held, not what is missing");
 });
 
-test("the latest sync's receipt prevents a false empty kind even without a current report",()=>{
+test("the latest sync's receipt never places a kind: a measured zero is empty even when one sync collected",()=>{
  const model=agreementPractice("zero-summary-positive-tally");assert.ok(model);
  const source={...model.source,collection_report:[],stream_records:[{stream:"profile",record_count:0,retained_record_count:0,count_state:"known_zero" as const,last_updated:null}],last_run:{...model.source.last_run,run_id:"practice-sync",status:"succeeded",event_count:0,failure_reason:null,first_at:"2026-11-25T12:00:00Z",last_at:"2026-11-25T12:00:00Z",started_at:"2026-11-25T12:00:00Z",finished_at:"2026-11-25T12:00:00Z",collection_facts:{streams:[{stream:"profile",collected:1}]}}};
  const kind=sourceKindLine(source,"profile");
  assert.equal(kind.line,"None","the line says the measured held count, never one sync's tally");
- assert.equal(kindPlacement(kind),"row","the receipt still keeps the kind off the empty line");
+ assert.equal(kindPlacement(kind),"empty","the receipt's tally is not a held count, so a measured zero stays on the empty line");
 });
 
 test("the What-is-here line says the held count alone: a receipt's tally is never shown as a number",()=>{
@@ -49,9 +49,9 @@ test("no count for a kind says 'Nothing yet' and keeps the count null; a measure
  assert.deepEqual(sourceKindLine(zero,"empty"),{count:0,held:0,copied:0,line:"None",missing:false});
 });
 
-test("only a measured zero is empty; an unknown count makes no claim of emptiness", () => {
-  assert.equal(kindPlacement({ count: 0, missing: false }), "empty");
-  assert.equal(kindPlacement({ count: null, missing: false }), "unknown");
-  assert.equal(kindPlacement({ count: null, missing: true }), "row");
-  assert.equal(kindPlacement({ count: 3, missing: false }), "row");
+test("only a measured zero is empty; an unknown held count makes no claim of emptiness", () => {
+  assert.equal(kindPlacement({ held: 0, missing: false }), "empty");
+  assert.equal(kindPlacement({ held: null, missing: false }), "unknown");
+  assert.equal(kindPlacement({ held: null, missing: true }), "row");
+  assert.equal(kindPlacement({ held: 3, missing: false }), "row");
 });

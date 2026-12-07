@@ -201,6 +201,46 @@ test("record kinds use human names, known counts, and dates", async () => {
   assert.match(row?.textContent ?? "", /newest/);
 });
 
+test("one sync's tally never places a kind or promises its newest date", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const lastUpdated = "2026-11-20T09:00:00.000Z";
+  const receipt = {
+    ...base.source,
+    collection_report: [],
+    // Nothing is held anywhere on the page, so no browse action can claim records either.
+    total_records: 0,
+    total_records_state: "known_zero" as const,
+    last_run: {
+      ...(base.source.last_run ?? {}),
+      known_gaps: [],
+      collection_facts: { streams: [{ stream: "messages", collected: 5 }] },
+    } as NonNullable<typeof base.source["last_run"]>,
+  };
+  const render = (source: typeof receipt, streams: typeof base.streams) =>
+    new JSDOM(renderToStaticMarkup(
+      createElement(ConnectorPageView, { model: { ...base, manualUploadHref: null, source, streams }, now: NOW.toISOString(), updateDemo: null }),
+    )).window.document;
+  const headings = (document: Document) => [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
+
+  // Held count unknown: one sync's tally makes no claim of what is held, so the kind takes no row and no newest date.
+  const unknown = render(
+    { ...receipt, stream_records: [{ stream: "messages", record_count: null, retained_record_count: null, count_state: "unobserved", last_updated: lastUpdated }] },
+    [{ count_state: "unobserved", last_updated: lastUpdated, name: "messages", object: "stream", record_count: null, retained_record_count: null }]
+  );
+  assert.ok(!unknown.querySelector('a[href*="stream=messages"]'), "an unknown held count takes no row");
+  assert.ok(!headings(unknown).includes("What is here"), "an unknown held count makes no claim of emptiness either");
+
+  // Held count measured zero: the tally cannot keep the kind off the empty line, nor hang a newest date on it.
+  const zero = render(
+    { ...receipt, stream_records: [{ stream: "messages", record_count: 0, retained_record_count: 0, count_state: "known_zero", last_updated: lastUpdated }] },
+    [{ count_state: "known_zero", last_updated: lastUpdated, name: "messages", object: "stream", record_count: 0, retained_record_count: 0 }]
+  );
+  assert.ok(!zero.querySelector('a[href*="stream=messages"]'), "a measured zero is empty even when one sync collected records");
+  assert.match(zero.body.textContent ?? "", /Nothing yet in/, "the measured zero joins the closing empty line");
+  assert.ok(!(zero.body.textContent ?? "").includes("newest"), "the tally promises no newest date");
+});
+
 test("connected sources show What is here only when there is a record detail or action", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   for (const row of [8, 16] as const) {

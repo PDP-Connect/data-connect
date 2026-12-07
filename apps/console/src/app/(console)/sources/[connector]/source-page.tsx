@@ -1049,7 +1049,7 @@ function SourceRecords({ action, children, model, zone }: { action?: ReactNode; 
   const lines = uniqueStreams.map(stream => ({ stream, kind: sourceKindLine(source, stream.name) }));
   const isEmpty = ({ kind }: (typeof lines)[number]) => kindPlacement(kind) === "empty";
   const rows = (streams: typeof uniqueStreams) => lines.filter(line => streams.includes(line.stream) && kindPlacement(line.kind) === "row").map(({ stream, kind }) => {
-    const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated, zone) : null;
+    const newest = kind.held !== null && kind.held > 0 ? recordDateLabel(stream.last_updated, zone) : null;
     return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
   });
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));

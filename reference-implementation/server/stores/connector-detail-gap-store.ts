@@ -833,7 +833,12 @@ function mergeSqliteGapCountsForInstanceIdChunk(
 // queries a single chunk of connector-instance ids (using the SAME
 // `pendingGapOrderBySql` rotation-with-age ranking every other pending-gap
 // read uses) and groups its rows into the caller-owned per-instance
-// accumulator. Carries no lease/CAS semantics.
+// accumulator. Each item is represented by the SAME canonical row the exact
+// open-gap count ranks first (pending, then most recently updated, then gap
+// id), so a page read can never date an item from a row the count does not
+// rank first: the representative is chosen over every pending row of the item
+// and the eligibility gate only ever removes an item whole. Carries no
+// lease/CAS semantics.
 function mergeSqlitePendingGapsByConnectorInstanceId(
   result: Map<string, DetailGap[]>,
   connectorInstanceIdChunk: readonly string[],
@@ -843,17 +848,25 @@ function mergeSqlitePendingGapsByConnectorInstanceId(
   const placeholders = connectorInstanceIdChunk.map(() => "?").join(", ");
   const rows = [
     ...iterateDynamicSqlAcknowledged<DetailGapRow>(
-      `WITH ranked AS (
+      `WITH items AS (
        SELECT connector_detail_gaps.*, ROW_NUMBER() OVER (
-         PARTITION BY connector_instance_id
-         ORDER BY ${pendingGapOrderBySql(false)}
-       ) AS row_number
+         PARTITION BY connector_instance_id, stream,
+           CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END
+         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, gap_id
+       ) AS item_rank
        FROM connector_detail_gaps
        WHERE connector_instance_id IN (${placeholders})
          AND status = 'pending'
+     ), ranked AS (
+       SELECT items.*, ROW_NUMBER() OVER (
+         PARTITION BY connector_instance_id
+         ORDER BY ${pendingGapOrderBySql(false)}
+       ) AS row_number
+       FROM items
+       WHERE item_rank = 1
          AND (next_attempt_after IS NULL OR next_attempt_after <= ? OR retryable = 0)
      ) SELECT * FROM ranked WHERE row_number <= ? ORDER BY connector_instance_id, row_number`,
-      [eligibleAt, ...connectorInstanceIdChunk, eligibleAt, bounded]
+      [...connectorInstanceIdChunk, eligibleAt, eligibleAt, bounded]
     ),
   ];
   mergeGapRowsByConnectorInstanceId(result, rows);
@@ -2658,14 +2671,22 @@ export function createPostgresConnectorDetailGapStore() {
       const bounded = Math.max(1, Math.min(limit, 500));
       const eligibleAt = nonEmptyString(now) || nowIso();
       const query = await postgresQuery<DetailGapRow>(
-        `WITH ranked AS (
+        `WITH items AS (
            SELECT connector_detail_gaps.*, ROW_NUMBER() OVER (
-             PARTITION BY connector_instance_id
-             ORDER BY ${pendingGapOrderBySql(true)}
-           ) AS row_number
+             PARTITION BY connector_instance_id, stream,
+               CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END
+             ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, gap_id
+           ) AS item_rank
            FROM connector_detail_gaps
            WHERE connector_instance_id = ANY($1::text[])
              AND status = 'pending'
+         ), ranked AS (
+           SELECT items.*, ROW_NUMBER() OVER (
+             PARTITION BY connector_instance_id
+             ORDER BY ${pendingGapOrderBySql(true)}
+           ) AS row_number
+           FROM items
+           WHERE item_rank = 1
              AND (next_attempt_after IS NULL OR next_attempt_after <= $2 OR retryable = 0)
          ) SELECT * FROM ranked WHERE row_number <= $3 ORDER BY connector_instance_id, row_number`,
         [ids, eligibleAt, bounded, eligibleAt]
