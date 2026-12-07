@@ -97,3 +97,27 @@ test("Postgres predicate binds declaration keys and preserves prior query positi
   assert.ok(where[1]?.includes("ANY($2::text[])"));
   assert.ok(where[1]?.includes("$3::text"));
 });
+
+test("undefined, empty containers and false cannot take a slot from real content", () => {
+  const declaration = { schema: { properties: { content: { x_pdpp_role: "secondary" } } } };
+  const raw = [{}, { content: null }, { content: " \t" }, { content: {} },
+    { content: [] }, { content: false }, { content: 0 }, { content: true },
+    { content: ["item"] }, { content: { name: "item" } }];
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE records (seq INTEGER PRIMARY KEY, record_json TEXT NOT NULL)");
+    const insert = db.prepare("INSERT INTO records VALUES (?, ?)");
+    for (const [seq, data] of raw.entries()) insert.run(seq, JSON.stringify(data));
+    const where: string[] = [];
+    const binds: string[] = [];
+    appendSqliteBrowsePredicate(where, binds, declaration);
+    const shown = db.prepare(`SELECT seq FROM records WHERE ${where.join(" AND ")} ORDER BY seq LIMIT 2`).all(...binds);
+    assert.deepEqual(shown.map(({ seq }) => seq), [6, 7]);
+    const tail = db.prepare(`SELECT seq FROM records WHERE ${where.join(" AND ")} AND seq > ? ORDER BY seq LIMIT 2`).all(...binds, 7);
+    assert.deepEqual(tail.map(({ seq }) => seq), [8, 9]);
+    assert.deepEqual(raw.map((data) => isContentlessRecord(declaration, data)),
+      [true, true, true, true, true, true, false, false, false, false]);
+  } finally {
+    db.close();
+  }
+});

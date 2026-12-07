@@ -31,10 +31,18 @@ export function declaredRecordContentFields(stream: unknown): readonly string[] 
   return [...content];
 }
 
+/** Numbers (including zero), true, and nonempty containers convey information. */
+export function hasRecordContentValue(value: unknown): boolean {
+  if (typeof value === "string") return value.trim() !== "";
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean") return value;
+  return value !== null && typeof value === "object" && Object.keys(value).length > 0;
+}
+
 export function isContentlessRecord(stream: unknown, data: Record<string, unknown>): boolean {
   const fields = declaredRecordContentFields(stream);
   return fields.length > 0 && fields.every((field) => {
     const value = Object.hasOwn(data, field) ? data[field] : undefined;
-    return value == null || (typeof value === "string" && value.trim() === "");
+    return !hasRecordContentValue(value);
   });
 }

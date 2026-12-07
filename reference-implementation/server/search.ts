@@ -21,7 +21,7 @@
  * triggers cannot see manifests.
  */
 
-import { appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields } from "./browse-content.ts";
+import { appendSqliteBrowseFields, declaredRecordContentFields } from "./browse-content.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -157,9 +157,9 @@ interface CurrentLexicalBackfillRow {
 }
 type LexicalHit = SearchLexicalSnapshotResult & { score: number };
 type LexicalQueryPlanEntry = SearchLexicalPlanEntry & {
+  browseFields?: readonly string[];
   candidateRecordKeys?: string[];
   postgresCandidateFilter?: {
-    browseText?: boolean;
     compiledFilters: ReturnType<typeof compileRequestFilters>;
     streamGrant: LexicalGrantStream;
     manifestStream: LexicalManifestStream;
@@ -2250,8 +2250,8 @@ function createLexicalSearchNativeDependencies({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority),
-    persistSnapshot: (snapshot) => persistSnapshot(snapshot),
+    loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority, browseText === true),
+    persistSnapshot: (snapshot) => persistSnapshot(snapshot, browseText === true),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as LexicalManifest;
@@ -2571,16 +2571,14 @@ async function buildPostgresCandidateRecordKeys({
   streamGrant,
   manifestStream,
   compiledFilters,
-  browseText,
 }: {
-  browseText?: boolean;
   connectorInstanceId: string;
   streamName: string;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): Promise<string[] | null> {
-  if (!browseText && !needsCandidateRecordScan(streamGrant, compiledFilters)) {
+  if (!needsCandidateRecordScan(streamGrant, compiledFilters)) {
     return null;
   }
 
@@ -2591,8 +2589,6 @@ async function buildPostgresCandidateRecordKeys({
     where.push(`record_key IN (${placeholders.join(", ")})`);
     binds.push(...streamGrant.resources);
   }
-
-  if (browseText) appendPostgresBrowsePredicate(where, binds, manifestStream);
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -2617,16 +2613,14 @@ function buildCandidateRecordKeys({
   streamGrant,
   manifestStream,
   compiledFilters,
-  browseText,
 }: {
-  browseText?: boolean;
   connectorInstanceId: string;
   streamName: string;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): string[] | null {
-  const needsRecordScan = browseText || compiledFilters?.length || hasGrantRecordConstraints(streamGrant);
+  const needsRecordScan = compiledFilters?.length || hasGrantRecordConstraints(streamGrant);
   if (!needsRecordScan) {
     return null;
   }
@@ -2637,8 +2631,6 @@ function buildCandidateRecordKeys({
     where.push(`record_key IN (${streamGrant.resources.map(() => "?").join(", ")})`);
     binds.push(...streamGrant.resources);
   }
-
-  if (browseText) appendSqliteBrowsePredicate(where, binds, manifestStream);
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -2728,8 +2720,9 @@ function applySearchPlanCandidateScan({
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
 }): LexicalQueryPlanEntry {
-  const shouldScanCandidates = (browseText && declaredRecordContentFields(manifestStream).length > 0) ||
-    needsCandidateRecordScan(streamGrant, compiledFilters);
+  const browseFields = browseText ? declaredRecordContentFields(manifestStream) : [];
+  if (browseFields.length) planEntry = { ...planEntry, browseFields };
+  const shouldScanCandidates = needsCandidateRecordScan(streamGrant, compiledFilters);
   if (!(connectorInstanceId && shouldScanCandidates)) {
     return planEntry;
   }
@@ -2737,14 +2730,13 @@ function applySearchPlanCandidateScan({
   const candidateRecordKeys = isPostgresStorageBackend()
     ? null
     : buildCandidateRecordKeys({
-        browseText,
         compiledFilters,
         connectorInstanceId,
         manifestStream,
         streamGrant,
         streamName: planEntry.streamName,
       });
-  const postgresCandidateFilter = isPostgresStorageBackend() ? { browseText, compiledFilters, manifestStream, streamGrant } : null;
+  const postgresCandidateFilter = isPostgresStorageBackend() ? { compiledFilters, manifestStream, streamGrant } : null;
 
   return {
     ...planEntry,
@@ -3270,6 +3262,7 @@ async function queryPostgresFtsPlanEntry({
     limit: postgresLexicalCandidateLimit(),
     q,
     recordKeys: candidateRecordKeys,
+    ...(entry.browseFields === undefined ? {} : { browseFields: entry.browseFields }),
     searchableFields: entry.searchableFields,
     stream: entry.streamName,
   });
@@ -3364,6 +3357,9 @@ function querySqliteFtsPlanEntry({
   // SQL composed at call time; the bounded candidate window
   // (SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT) is interpolated as a numeric
   // literal.
+  const browseClauses: string[] = [];
+  const browseBinds: string[] = [];
+  appendSqliteBrowseFields(browseClauses, browseBinds, entry.browseFields ?? []);
   const sql = `
         SELECT
           lsi.record_key                          AS record_key,
@@ -3383,6 +3379,7 @@ function querySqliteFtsPlanEntry({
           AND lsi.text MATCH   ?
           AND r.deleted = 0
           ${recordKeyConstraint}
+          ${browseClauses.length ? `AND ${browseClauses.join(" AND ")}` : ""}
         ORDER BY score ASC
         LIMIT ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
       `;
@@ -3393,6 +3390,7 @@ function querySqliteFtsPlanEntry({
     field,
     ftsQuery,
     ...(Array.isArray(entry.candidateRecordKeys) ? [JSON.stringify(entry.candidateRecordKeys)] : []),
+    ...browseBinds,
   ])) {
     rows.push(row);
   }
@@ -3615,21 +3613,21 @@ function serializeSnapshotResultsJson(snapshot: SearchLexicalSnapshot): string {
   });
 }
 
-async function persistSnapshot(snapshot: SearchLexicalSnapshot): Promise<void> {
+async function persistSnapshot(snapshot: SearchLexicalSnapshot, browseText: boolean): Promise<void> {
   const resultsJson = serializeSnapshotResultsJson(snapshot);
   await getSearchIndexStore().persistSnapshot({
     planHash: String(snapshot.plan_hash),
-    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query, browseText),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchLexicalSnapshot | null> {
+async function loadSnapshot(snapshotId: string, query: string, authority: string, browseText: boolean): Promise<SearchLexicalSnapshot | null> {
   const row = await getSearchIndexStore().loadSnapshotRow(snapshotId);
   const snapshot = materializeSnapshot(row);
   // A snapshot is only ever returned to the authority and query that created it.
-  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query, browseText)) return null;
   snapshot.query = query;
   return snapshot;
 }

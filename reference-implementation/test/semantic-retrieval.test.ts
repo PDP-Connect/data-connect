@@ -51,7 +51,7 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   buildPostgresSemanticPlanRequests,
@@ -66,6 +66,9 @@ import {
   semanticIndexDeleteByConnectorStream,
 } from "../server/search-semantic.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+
 
 // ─── harness ────────────────────────────────────────────────────────────────
 
@@ -507,6 +510,127 @@ async function withHarness(
     await closeServer(server);
   }
 }
+
+async function checkContentlessBrowseRoutes(opts: Record<string, unknown>) {
+  const fixture = structuredClone(MANIFEST_A);
+  const posts = fixture.streams[0]!;
+  Object.assign(posts.schema.properties.title!, { x_pdpp_role: "primary-title" });
+  Object.assign(posts.schema.properties.score!, { x_pdpp_role: "amount" });
+  // selftext is indexed but does not declare a display/content role in this fixture.
+  await withHarness(opts, async ({ asUrl, rsUrl }) => {
+    const issued = await fetchJson(`${asUrl}/oauth/owner_bearer`, {
+      body: JSON.stringify({ client_id: "dataconnect-console" }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    const token = asRecord(issued.body).access_token;
+    assert.equal(typeof token, "string");
+    const owner = String(token);
+    const read = async (url: string, browse = true) => {
+      const reply = await fetchJson(url, { headers: {
+        Authorization: `Bearer ${owner}`,
+        ...(browse ? { "x-dc-browse-text": "1" } : {}),
+      } });
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      return asRecord(reply.body);
+    };
+    const connector = fixture.connector_id;
+    const moment = (day: number) => new Date(Date.now() + day * 86_400_000).toISOString();
+    const row = (id: string, day: number, title: string, extra = {}) => ({
+      id, source_created_at: moment(day), selftext: "browseoracletoken", title, ...extra,
+    });
+    await ingest(rsUrl, owner, connector, "posts", [
+      row("past-blank-1", -1, " "), row("past-money", -2, "", { score: 0 }),
+      row("past-blank-2", -3, ""), row("past-text", -4, "browseoracletoken"),
+      row("future-blank-1", 1, ""), row("future-text-1", 2, "browseoracletoken"),
+      row("future-blank-2", 3, ""), row("future-text-2", 4, "browseoracletoken"),
+    ]);
+    await ingest(rsUrl, owner, connector, "saved", [{ id: "undeclared", source_created_at: moment(-5) }]);
+    const ids = (page: Record<string, unknown>, array = "data", field = "record_key") =>
+      asArray(page[array]).map((entry) => String(asRecord(entry)[field]));
+    const later = (url: string, field: string, page: Record<string, unknown>, cursorField = "next_cursor") => {
+      assert.equal(typeof page[cursorField], "string", `missing ${cursorField}`);
+      return read(`${url}&${field}=${encodeURIComponent(String(page[cursorField]))}`);
+    };
+    const rawList = `${rsUrl}/v1/streams/posts/records?connector_id=${connector}`;
+    const list = `${rawList}&limit=1&order=desc&count=exact`;
+    const list1 = await read(list);
+    const list2 = await later(list, "cursor", list1);
+    assert.deepEqual(ids(list1, "data", "id"), ["future-text-2"]);
+    assert.deepEqual(ids(list2, "data", "id"), ["future-text-1"]);
+    assert.deepEqual(asRecord(list1.meta).count, { kind: "exact", value: 8 });
+    assert.deepEqual(asRecord(list2.meta).count, { kind: "exact", value: 8 });
+    assert.ok(ids(await read(`${rawList}&limit=50`, false), "data", "id").includes("future-blank-2"));
+    assert.deepEqual(ids(await read(`${rsUrl}/v1/streams/saved/records?connector_id=${connector}`), "data", "id"), ["undeclared"]);
+    const stored = async () => isPostgresStorageBackend()
+      ? Number((await postgresQuery("SELECT COUNT(*) AS n FROM records WHERE connector_id = $1 AND stream = 'posts'", [connector])).rows[0]?.n)
+      : Number(getDb().prepare("SELECT COUNT(*) AS n FROM records WHERE connector_id = ? AND stream = 'posts'").get(connector)?.n);
+    assert.equal(await stored(), 8);
+
+    const feed = `${asUrl}/_ref/explore/records?stream=posts&limit=1&upcoming_limit=1`;
+    const feed1 = await read(feed);
+    assert.deepEqual(ids(feed1), ["past-money"]);
+    assert.deepEqual(ids(feed1, "upcoming"), ["future-text-1"]);
+    assert.equal(feed1.upcoming_total, 2);
+    await ingest(rsUrl, owner, connector, "posts", [
+      row("new-blank", -6, ""), row("new-text", -7, "browseoracletoken"),
+    ]);
+    const feed2 = await later(feed, "cursor", feed1);
+    assert.deepEqual(ids(feed2), ["past-text"]);
+    assert.equal(feed2.new_since_snapshot, 1);
+    const upcoming2 = await later(feed, "upcoming_cursor", feed1, "upcoming_next_cursor");
+    assert.deepEqual(ids(upcoming2, "upcoming"), ["future-text-2"]);
+    assert.equal(await stored(), 10);
+
+    for (const suffix of ["", "/semantic", "/hybrid"]) {
+      const search = `${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=1`;
+      // The same ranked stream without the browse header is the ordering oracle.
+      // Empty-title rows are deliberately indexed, so the control catches lost filtering.
+      const control = await read(`${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=50`, false);
+      const controlIds = ids(control);
+      assert.ok(controlIds.some((id) => id.includes("blank")), `${suffix} control must have an excluded hit`);
+      const expected = controlIds.filter((id) => !id.includes("blank"));
+      assert.equal(expected.length, 5);
+      const first = await read(search);
+      const page = await read(`${rsUrl}/v1/search${suffix}?q=browseoracletoken&streams=posts&limit=50`);
+      if (suffix !== "/hybrid") {
+        const second = await later(search, "cursor", first);
+        assert.deepEqual([...ids(first), ...ids(second)], ids(page).slice(0, 2), `${suffix} cursor crosses visible hits`);
+        const unfilteredFirst = await read(search, false);
+        assert.equal(typeof unfilteredFirst.next_cursor, "string");
+        const crossed = await fetchJson(`${search}&cursor=${encodeURIComponent(String(unfilteredFirst.next_cursor))}`, {
+          headers: { Authorization: `Bearer ${owner}`, "x-dc-browse-text": "1" },
+        });
+        assert.equal(crossed.status, 400, `${suffix} cannot replay an unfiltered snapshot`);
+      } else {
+        assert.equal(ids(first).length, 1, "hybrid honors its requested page limit (no cursor support)");
+      }
+      assert.deepEqual([...ids(page)].sort(), [...expected].sort(), `${suffix} preserves eligible total`);
+      // Lexical/semantic retain the same raw rank. Hybrid recomputes fusion after filtering.
+      if (suffix !== "/hybrid") assert.deepEqual(ids(page), expected, `${suffix} preserves visible rank`);
+      if (suffix === "") {
+        assert.equal(asRecord(page.meta).count_accuracy, "exact");
+        assert.equal(asRecord(page.meta).count, expected.length);
+      }
+    }
+  }, [fixture]);
+}
+
+test("browse text: real SQLite records, timeline and ranked search routes", async () => {
+  await checkContentlessBrowseRoutes({});
+});
+
+test("browse text: real PostgreSQL records, timeline and ranked search routes", {
+  skip: configuredPostgresTestUrl ? false : "PostgreSQL test URL not configured",
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({
+    connectionString: configuredPostgresTestUrl,
+    databaseName: "contentless_browse_routes",
+    closeConnections: closePostgresStorage,
+  }, async (databaseUrl) => checkContentlessBrowseRoutes({ databaseUrl, storageBackend: "postgres" }));
+});
 
 // ─── 14.1 / 14.2 / 14.4 — advertisement shape + stability ───────────────────
 

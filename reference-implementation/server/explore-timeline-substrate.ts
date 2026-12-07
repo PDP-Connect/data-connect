@@ -538,13 +538,18 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
   return { hasMore, rows };
 }
 
-function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope): number {
+function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, partition?: { instance: string; stream: string; declaration: unknown }): number {
   // REVIEWED-DYNAMIC: aggregate query, value is parameterized.
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
   const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND];
   const binds: (string | number)[] = [input.snapshotSeq];
   appendSqliteScope(whereParts, binds, person, input);
+  if (partition) {
+    whereParts.push("connector_instance_id = ? AND stream = ?");
+    binds.push(partition.instance, partition.stream);
+    appendSqliteBrowsePredicate(whereParts, binds, partition.declaration);
+  }
   const sql = `SELECT COUNT(*) AS cnt FROM records WHERE ${whereParts.join(" AND ")}`;
   for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) {
     return row.cnt ?? 0;
@@ -840,7 +845,10 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = 
       return Promise.resolve(projectParentFacts(entries, rows));
     },
     countNewSinceSnapshot(input) {
-      return Promise.resolve(sqliteCountNewSinceSnapshot(input, person));
+      return Promise.resolve(browseText
+        ? sqliteListPartitions(person, input).reduce((total, { connectorId, stream }) =>
+          total + sqliteCountNewSinceSnapshot(input, person, { instance: connectorId, stream, declaration: browseStream(connectorId, stream) }), 0)
+        : sqliteCountNewSinceSnapshot(input, person));
     },
     fetchPartitionPage(input) {
       return Promise.resolve(sqliteFetchPartitionPage(input, person, browseStream(input.connectorId, input.stream)));
@@ -1073,12 +1081,17 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   return { hasMore, rows };
 }
 
-async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope): Promise<number> {
+async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, partition?: { instance: string; stream: string; declaration: unknown }): Promise<number> {
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
   const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, person, input);
+  if (partition) {
+    params.push(partition.instance, partition.stream);
+    whereParts.push(`connector_instance_id = $${params.length - 1} AND stream = $${params.length}`);
+    appendPostgresBrowsePredicate(whereParts, params, partition.declaration);
+  }
   const result = await postgresQuery(
     `SELECT COUNT(*)::bigint AS cnt FROM records WHERE ${whereParts.join(" AND ")}`,
     params
@@ -1254,7 +1267,15 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
       const rows = await postgresQuery(query.sql, query.params);
       return projectParentFacts(entries, rows.rows);
     },
-    countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person),
+    async countNewSinceSnapshot(input) {
+      if (!browseText) return postgresCountNewSinceSnapshot(input, person);
+      const partitions = await postgresListPartitions(person, input);
+      const counts = await mapWithConcurrency(partitions, POSTGRES_UPCOMING_PARTITION_CONCURRENCY,
+        async ({ connectorId, stream }) => postgresCountNewSinceSnapshot(input, person, {
+          instance: connectorId, stream, declaration: await browseStream(connectorId, stream),
+        }));
+      return counts.reduce((total, count) => total + count, 0);
+    },
     fetchPartitionPage: async (input) => postgresFetchPartitionPage(input, person, await browseStream(input.connectorId, input.stream)),
     fetchSnapshotAnchor: () => postgresFetchSnapshotAnchor(person),
     fetchUpcoming: (input, options) => postgresFetchUpcoming(input, person, options, browseStream),
