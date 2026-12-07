@@ -77,7 +77,7 @@ function singularKind(label: string): string {
   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & {
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
@@ -88,8 +88,8 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   return humanTitleText(preview?.title) ?? firstHumanText(preview);
 }
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, zone }: TitleInput): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview);
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput): { fromKind: boolean; title: string } {
+  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
   if (named) return { fromKind: false, title: named };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
@@ -133,7 +133,7 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
