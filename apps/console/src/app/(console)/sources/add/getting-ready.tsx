@@ -85,8 +85,10 @@ export function GettingReady({ connectorKey, install, name }: {
       onChecking: () => setView({ kind: "checking" }),
     }).then((outcome: GettingReadyOutcome) => {
       if (outcome.kind === "blocked") {
-        // Back to the page's own state: if support must be installed, it offers Add again.
+        // Back to the page's own state: if support must be installed, the refresh offers Add again;
+        // otherwise the person can check again rather than wait on a page that never changes.
         setAdded(false);
+        setView({ kind: "unconfirmed" });
         router.refresh();
       } else if (outcome.kind === "ready") {
         if (outcome.href === addSourceHref(connectorKey)) router.refresh();

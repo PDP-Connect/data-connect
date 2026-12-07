@@ -159,6 +159,25 @@ test("Check again after an Add never installs again, and offers Add when an inst
   }
 });
 
+test("a check that needs an install, when the refresh offers none, leaves Check again rather than a stuck page", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  try {
+    nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:dddd" } };
+    await mount(createElement(GettingReady, { connectorKey: "amazon", install: null, name: "Amazon" }), async (container) => {
+      assert.deepEqual(installCalls, []);
+      assert.equal(container.querySelector("button")?.textContent, "Check again");
+      nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.deepEqual(readinessCalls, ["amazon", "amazon"]);
+      assert.deepEqual(installCalls, []);
+    });
+  } finally {
+    nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+  }
+});
+
 test("an already installed service checks readiness on mount without installing", async () => {
   const { GettingReady } = await bodyModule;
   installCalls.length = 0;
