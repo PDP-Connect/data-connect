@@ -78,7 +78,7 @@ test("addresses, links, opaque ids and code are not promoted to names; short ord
 test("a record is never titled by its kind: a thread whose subject is empty is named from its date", async () => {
   const entry = await present({ subject: "" });
   assert.equal(exploreRecordTitle(entry), "Thread from Dec 4, 2026");
-  assert.equal(exploreRecordRow(entry).title, "Thread from Dec 4, 2026");
+  assert.equal(exploreRecordRow(entry, Date.now(), 0).title, "Thread from Dec 4, 2026");
   const kinds = new Set(["threads", "messages", "owned_games", "user", "balances", "message_bodies"].flatMap(stream => [
     humanizeFieldLabel(stream), humanizeFieldLabel(stream).toLowerCase(),
   ]));

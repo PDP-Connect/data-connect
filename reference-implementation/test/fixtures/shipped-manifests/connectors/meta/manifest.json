@@ -9,7 +9,7 @@
 	},
 	"connector_key": "meta",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/meta",
-	"version": "0.4.43",
+	"version": "0.4.50",
 	"display_name": "Instagram (Meta)",
 	"brand": {
 		"icon": "icon.svg",
@@ -190,6 +190,14 @@
 				"detail": "Post id, liker id, username and profile picture. Sample, not a full likers list."
 			},
 			"semantics": "mutable_state",
+			"relationships": [
+				{
+					"name": "post",
+					"stream": "posts",
+					"foreign_key": "post_id",
+					"cardinality": "has_one"
+				}
+			],
 			"schema": {
 				"type": "object",
 				"properties": {

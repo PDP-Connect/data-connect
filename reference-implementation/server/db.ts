@@ -66,6 +66,7 @@ interface SqliteStatement {
 interface SqliteDatabase {
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
+  function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
   loadExtension: (file: string, entrypoint?: string) => void;
   pragma: (source: string, options?: { simple?: boolean }) => unknown;
   prepare: (sql: string) => SqliteStatement;
@@ -1287,7 +1288,8 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   platform            TEXT,
   device_label        TEXT,
   owner_session_hash  TEXT,
-  registration_revision TEXT NOT NULL DEFAULT ''
+  registration_revision TEXT NOT NULL DEFAULT '',
+  web_origin          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -2866,6 +2868,12 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
 );
 `;
 
+/** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
+let sqlitePrepareObserver: ((text: string) => void) | null = null;
+export function __setSqlitePrepareObserverForTest(observer: typeof sqlitePrepareObserver): void {
+  sqlitePrepareObserver = observer;
+}
+
 /**
  * Wrap a `better-sqlite3` Database so `db.prepare(text)` returns a cached
  * Statement keyed on the SQL text. Other methods (exec, pragma, transaction,
@@ -2882,6 +2890,7 @@ function withCachedPrepare(raw: SqliteDatabase): DatabaseHandle {
         return (text: string): SqliteStatement => {
           let stmt = cache.get(text);
           if (!stmt) {
+            sqlitePrepareObserver?.(text);
             stmt = target.prepare(text) as unknown as SqliteStatement;
             cache.set(text, stmt);
           }
@@ -6801,6 +6810,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   raw.exec(SCHEMA);
   addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
   addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
   // Replace the old endpoint-only uniqueness without losing delivery history.
   // The enclosing immediate transaction makes the rebuild atomic on restart.
   const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
@@ -6817,9 +6827,20 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
         revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
         last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT,
         owner_session_hash TEXT,
-        registration_revision TEXT NOT NULL DEFAULT ''
+        registration_revision TEXT NOT NULL DEFAULT '',
+        web_origin TEXT
       );
-      INSERT INTO web_push_subscriptions_new SELECT * FROM web_push_subscriptions;
+      INSERT INTO web_push_subscriptions_new (
+        id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
+        revoked_at, last_success_at, last_failure_at, last_failure_reason,
+        last_used_at, user_agent, platform, device_label,
+        owner_session_hash, registration_revision, web_origin
+      )
+      SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at,
+        revoked_at, last_success_at, last_failure_at, last_failure_reason,
+        last_used_at, user_agent, platform, device_label,
+        owner_session_hash, registration_revision, web_origin
+      FROM web_push_subscriptions;
       DROP TABLE web_push_subscriptions;
       ALTER TABLE web_push_subscriptions_new RENAME TO web_push_subscriptions;
       CREATE INDEX idx_web_push_subscriptions_owner_active ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);

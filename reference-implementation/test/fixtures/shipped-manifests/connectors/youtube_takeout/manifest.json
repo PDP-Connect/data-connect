@@ -9,7 +9,7 @@
 	},
 	"connector_key": "youtube-takeout",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/youtube-takeout",
-	"version": "0.1.3",
+	"version": "0.1.4",
 	"display_name": "YouTube Takeout",
 	"brand": {
 		"icon": "icon.svg",
@@ -79,7 +79,9 @@
 				"type": "object",
 				"properties": {
 					"id": {
-						"type": ["string", "null"],
+						"type": "string",
+						"minLength": 1,
+						"pattern": "\\S",
 						"description": "Google's channel id."
 					},
 					"channel_url": { "type": ["string", "null"], "format": "uri" },

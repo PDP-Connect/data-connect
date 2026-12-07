@@ -395,6 +395,10 @@ jobs:
         with:
           node-version: "24.22.1"
 
+      # --freshness loads the installer core that verifies the published catalog.
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
+
       - name: Check vendored connector-manifests tarball matches its pin
         run: node scripts/check-polyfill-connectors-tarball-freshness.mjs
 

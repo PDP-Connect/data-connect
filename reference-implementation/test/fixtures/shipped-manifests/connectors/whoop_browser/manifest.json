@@ -7,7 +7,7 @@
 	},
 	"connector_key": "whoop-browser",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/whoop-browser",
-	"version": "0.1.9",
+	"version": "0.1.14",
 	"display_name": "WHOOP (Browser Sign-In)",
 	"brand": {
 		"icon": "icon.svg",

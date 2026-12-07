@@ -37,6 +37,8 @@ import {
   validateDraft,
 } from "./connection-config-view-model.ts";
 import { Button } from "../../components/button.tsx";
+import { personDate } from "../../history/day-cut.ts";
+import { useViewerTimeZone } from "../../explore/use-viewer-time-zone.ts";
 
 interface Props {
   /** Live config read: active revision, schema, and the base a propose echoes. */
@@ -99,6 +101,8 @@ function ConfigEditor({
   schema,
 }: Props & { schema: NonNullable<ConnectionConfigWire["options_schema"]> }) {
   const router = useRouter();
+  const zone = useViewerTimeZone(0);
+  const [now] = useState(() => Date.now());
   const [step, setStep] = useState<Step>("edit");
   const [draft, setDraft] = useState<ConfigDraft>(() => buildDraft(schema, config.active_revision));
   const [reason, setReason] = useState("");
@@ -274,7 +278,7 @@ function ConfigEditor({
         />
       ) : null}
 
-      {config.active_revision?.set_at ? <p className="pdpp-body text-muted-foreground">{config.active_revision.origin === "migration" || config.active_revision.source_of_change.startsWith("migration:") ? `DataConnect updated this setting on ${new Date(config.active_revision.set_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}.` : `Last changed ${formatRelative(new Date(config.active_revision.set_at), Date.now())}.`}</p> : null}
+      {config.active_revision?.set_at ? <p className="pdpp-body text-muted-foreground">{config.active_revision.origin === "migration" || config.active_revision.source_of_change.startsWith("migration:") ? `DataConnect updated this setting on ${personDate(config.active_revision.set_at, zone, false)}.` : `Last changed ${formatRelative(new Date(config.active_revision.set_at), now)}.`}</p> : null}
     </ConfigShell>
   );
 }

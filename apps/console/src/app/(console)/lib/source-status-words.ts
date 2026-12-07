@@ -478,9 +478,9 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
  */
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   const copied = recordCount(run.records_accepted);
-  const retryByItself = scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
-  const sentence = stopSentence(stop, name, { copied, retryByItself });
-  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
+  const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
+  const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
+  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
@@ -877,6 +877,10 @@ export const firstSyncWords = {
   stoppedSetup: "You stopped setup.",
   stopQuestion: (name: string | null) => name ? `Stop syncing ${name}?` : "Stop the sync?",
   copyingProgress: "Syncing",
+  importing: (name: string | null) => name ? `Importing ${name}.` : "Importing.",
+  importQueued: (name: string | null) => name ? `Getting ready to import ${name}.` : "Getting ready to import.",
+  importingProgress: "Importing",
+  leaveImport: "You can leave this page. DataConnect will keep importing.",
   queuedProgress: "Getting ready",
   browserBusy: "DataConnect was busy with another sign-in.",
   connectApp: "Connect an app",

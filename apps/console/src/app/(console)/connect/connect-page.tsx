@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
-import { AppReadRecordRows, AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
+import { AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import { ViewerZoneRecordRows } from "../components/viewer-zone-record-rows.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
@@ -57,6 +59,7 @@ export function ConnectView({
   remoteAccess,
   serverAddress,
   waited = [],
+  zone = 0,
   outcome,
   onStartAgain,
   passwordGate,
@@ -73,6 +76,8 @@ export function ConnectView({
   remoteAccess?: ReactNode;
   serverAddress: ServerAddress;
   waited?: string[];
+  /** The person's zone as the server read it, for the first paint of the dated rows. */
+  zone?: ViewerTimeZone;
   onStartAgain?: () => void;
   passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
@@ -194,7 +199,7 @@ export function ConnectView({
         {records.length ? (
           <div>
             <RowGroup>
-              <AppReadRecordRows records={records} now={latestRead.now} />
+              <ViewerZoneRecordRows records={records} now={latestRead.now} zone={zone} />
             </RowGroup>
             {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
           </div>
@@ -311,9 +316,6 @@ export function ConnectView({
               <Link className="underline" href="/connect-an-app">{localAssistantNames} on this computer can connect now.</Link>
             </p>
           ) : null}
-          {remoteAccess
-            ? <Row name="Other ways" href="/settings/remote-access" />
-            : null}
         </>
       ),
     });

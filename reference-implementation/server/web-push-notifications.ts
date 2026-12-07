@@ -36,12 +36,14 @@ export interface WebPushPlatformInput {
   device_label?: unknown;
   platform?: unknown;
   user_agent?: unknown;
+  web_origin?: unknown;
 }
 
 interface NormalizedWebPushPlatform {
   device_label: string | null;
   platform: string | null;
   user_agent: string | null;
+  web_origin: string | null;
 }
 
 /**
@@ -317,11 +319,23 @@ function normalizeSubscription(input: WebPushSubscriptionInput | null | undefine
   return { endpoint, keys: { auth, p256dh } };
 }
 
+function normalizeWebOrigin(value: unknown): string | null {
+  const origin = nonEmptyString(value);
+  if (!origin || origin.length > 300) {
+    return null;
+  }
+  const url = URL.parse(origin);
+  // A browser sends a serialized origin, not a URL with a path, credentials,
+  // query or fragment. This is display metadata, never a navigation target.
+  return url?.origin === origin && (url.protocol === "https:" || url.protocol === "http:") ? origin : null;
+}
+
 function normalizePlatform(input: WebPushPlatformInput = {}): NormalizedWebPushPlatform {
   return {
     device_label: nonEmptyString(input.device_label) || null,
     platform: nonEmptyString(input.platform) || null,
     user_agent: nonEmptyString(input.user_agent) || null,
+    web_origin: normalizeWebOrigin(input.web_origin),
   };
 }
 
@@ -347,6 +361,7 @@ function publicRecord(
     revoked_at: record.revoked_at,
     updated_at: record.updated_at,
     user_agent: record.user_agent,
+    web_origin: record.web_origin,
   };
 }
 
@@ -489,6 +504,7 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       const existing = byEndpoint.get(key(ownerSubjectId, recordInput.endpoint));
       const record = {
         ...recordInput,
+        web_origin: recordInput.web_origin ?? (existing?.owner_subject_id === ownerSubjectId ? existing.web_origin : null),
         created_at: existing?.created_at || recordInput.created_at,
         id: existing?.id || recordInput.id,
         keys: { auth: recordInput.auth, p256dh: recordInput.p256dh },
@@ -630,6 +646,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         record.device_label,
         record.owner_session_hash ?? null,
         record.registration_revision ?? "",
+        record.web_origin,
       ]);
       return publicRecord(getByEndpoint(ownerSubjectId, record.endpoint));
     },
@@ -639,7 +656,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
 export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
   async function getByEndpoint(ownerSubjectId: string, endpoint: string): Promise<WebPushSubscriptionRecord | null> {
     const result = await postgresQuery(
-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision
+      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
        FROM web_push_subscriptions
        WHERE owner_subject_id = $1 AND endpoint = $2`,
       [ownerSubjectId, endpoint]
@@ -656,7 +673,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       { activeOnly = true, includeEndpoint = true }: WebPushListOptions = {}
     ): Promise<(PublicWebPushSubscription | null)[]> {
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision
+        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
          FROM web_push_subscriptions AS push
          WHERE push.owner_subject_id = $1
            AND ($2::boolean = FALSE OR (
@@ -679,7 +696,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
         return [];
       }
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision
+        `SELECT push.id, push.owner_subject_id, push.endpoint, push.p256dh, push.auth, push.created_at, push.updated_at, push.revoked_at, push.last_success_at, push.last_failure_at, push.last_failure_reason, push.last_used_at, push.user_agent, push.platform, push.device_label, push.owner_session_hash, push.registration_revision, push.web_origin
          FROM web_push_subscriptions AS push
          WHERE push.owner_subject_id = $1
            AND push.revoked_at IS NULL
@@ -831,8 +848,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       await postgresQuery(
         `INSERT INTO web_push_subscriptions(
            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
-           user_agent, platform, device_label, owner_session_hash, registration_revision
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12)
+           user_agent, platform, device_label, owner_session_hash, registration_revision, web_origin
+         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12, $13)
          ON CONFLICT(owner_subject_id, endpoint) DO UPDATE SET
            p256dh = EXCLUDED.p256dh,
            auth = EXCLUDED.auth,
@@ -842,7 +859,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
            platform = EXCLUDED.platform,
            device_label = EXCLUDED.device_label,
            owner_session_hash = EXCLUDED.owner_session_hash,
-           registration_revision = EXCLUDED.registration_revision`,
+           registration_revision = EXCLUDED.registration_revision,
+           web_origin = COALESCE(EXCLUDED.web_origin, web_push_subscriptions.web_origin)`,
         [
           record.id,
           record.owner_subject_id,
@@ -856,6 +874,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           record.device_label,
           record.owner_session_hash,
           record.registration_revision,
+          record.web_origin,
         ]
       );
       return publicRecord(await getByEndpoint(ownerSubjectId, record.endpoint));

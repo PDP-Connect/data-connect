@@ -50,14 +50,8 @@ const DETECTS_HTTP_404_410 =
 const CALLS_NOT_FOUND = /notFound\(\)/;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
 const BRITTLE_REGEX = /\/\\\(404\\\)\//;
-// Round-6: the shared row projection owns the human kind and declared secondary.
-const HUMAN_KIND_RE = /exploreRecordSecond\(\{stream: streamName/;
-const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
-const KIND_TITLE_FALLBACK_RE = /const detailPreview = recordTitlePreview\(/;
-const OMITS_REDUNDANT_KIND_CRUMB_RE = /\.\.\.\(recordCrumb \? \[\{ label: recordCrumb \}\] : \[\]\)/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
-const UPDATED_TIME_RE = /Updated \{updatedAt\}/;
-const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value\) \? display\.value : record\.emitted_at;\s*const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate initialOffset=\{initialOffset\} value=\{sourceUpdatedAt\} \/>;/;
+const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value, zone\) \? display\.value : record\.emitted_at;[\s\S]*?const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate zone=\{zone\} value=\{sourceUpdatedAt\} \/>;/;
 const HIDDEN_KIND_GLYPH_RE = /<RecordIdentity[^>]*showGlyph=\{false\}/;
 const SCHEMA_TYPES_TO_INSPECTOR_RE = /<RecordInspector[\s\S]*?fieldSchemaTypes=\{deriveFieldSchemaTypes\(recordMetadata\)\}/;
 const HIDDEN_SOURCE_TIME_FIELD_RE = /<RecordInspector[\s\S]*?hiddenBodyFields=\{semanticTs \? \[semanticTs\.field\] : undefined\}/;
@@ -92,19 +86,16 @@ test("record detail page does not reintroduce the brittle message-substring 404 
   );
 });
 
-test("the record page humanizes the kind breadcrumb and names a record without a declared title from its own text, never its kind", async () => {
+test("the record page keeps its date-only origin line, its hidden fields and its single Updated time", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  // DIRECTION.md, “One data source”: kind and record titles use human names.
-  assert.match(src, HUMAN_KIND_RE);
   // Round 3 item 2: all console surfaces use the shared connection-name rule.
   assert.match(src, SHARED_CONNECTION_NAME_RE);
-  // message-order-2.md: the source is on the same second line as its record row.
-  // Round-6: the record head uses the same declared secondary/source rule as its row.
-  assert.ok(src.includes("exploreRecordSecond({stream: streamName"));
+  // Design review 12-06, fault 8: the grey line under the title is the date only; the
+  // source and kind are already in the trail above it, so the line must not repeat them.
+  assert.ok(src.includes("origin={updatedAt}"));
+  assert.ok(!src.includes("exploreRecordSecond({stream: streamName"));
   assert.ok(src.includes("connectionDisplayName: sourceLabel"));
-  // DIRECTION.md, “What must stay true” #4: keep the existing detail address and align its title with the kind row.
-  assert.match(src, KIND_TITLE_FALLBACK_RE);
-  assert.ok(src.includes('title={detailPreview.title ?? "Record"}'));
+  // The title the page draws and the breadcrumb trail are checked by rendering it: see page.record-details.behavior.test.ts.
   // Round 4 items 2 and 3: no kind glyph before the record title; one relative Updated time.
   assert.ok(!src.includes("<RecordIdentity"));
   assert.match(src, HIDDEN_SOURCE_TIME_FIELD_RE);

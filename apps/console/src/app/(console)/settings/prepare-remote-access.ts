@@ -15,6 +15,8 @@ import type {
 } from "pdpp-reference-implementation/reachability-projection";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
+import { withoutVendorName } from "./plain-text.ts";
+import { readerName } from "./way-text.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -62,7 +64,7 @@ export function effectLines(action: Action): string[] {
     if (effects.requiresPrivilege) lines.push("Needs administrator permission.");
     if (effects.restartRequired) lines.push("Needs a restart to finish.");
   }
-  if (action.disclosure.text) lines.push(action.disclosure.text);
+  if (action.disclosure.text) lines.push(withoutVendorName(action.disclosure.text));
   if (lines.length === 0) lines.push("This step can change this computer or your account.");
   return lines;
 }
@@ -388,8 +390,8 @@ export function formatDisclosures(candidate: Candidate): { lines: FactLine[]; re
   } else if (rest.transport === "tcp") {
     lines.push({ kind: "traffic", text: "This connection is not encrypted. Others may be able to read what passes through." });
   }
-  const service = candidate.display.label;
-  let payloadReading = `We can't tell whether ${service} can read what passes through.`;
+  const service = readerName(candidate.providerId);
+  let payloadReading = `${service} may be able to read what passes through. DataConnect can't check.`;
   section("traffic", (traffic) => {
     const reads = take(traffic, "providerCanReadPayload", (v): v is boolean | null => v === null || isBoolean(v));
     if (reads === true) payloadReading = `${service} can see what passes through.`;
