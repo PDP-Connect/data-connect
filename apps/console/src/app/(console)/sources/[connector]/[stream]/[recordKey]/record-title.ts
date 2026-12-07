@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { humanizeFieldLabel, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { buildRecordPreview, classifyRecordKind, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
 import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 
@@ -29,4 +29,51 @@ export function recordTitlePreview(
 export function recordCrumbLabel(titlePreview: RecordPreview, streamName: string): string | null {
   const title = rowPrimary(titlePreview);
   return title === humanizeFieldLabel(streamName) ? null : title;
+}
+
+
+type DetailCapability = { granted?: boolean | undefined; role?: unknown; type?: unknown };
+
+/**
+ * The detail route receives both live access metadata and the connector's
+ * installed declarations. The live grant wins (including explicit denials);
+ * a missing live role does not erase the installed presentation declaration.
+ */
+export function recordDetailModel(
+  data: Record<string, unknown>,
+  live: Record<string, DetailCapability> | undefined,
+  properties: Record<string, unknown> | undefined,
+  stream: string,
+  recordLabel: string | undefined,
+  from: Parameters<typeof recordTitlePreview>[4],
+  fieldTypes?: Parameters<typeof buildRecordPreview>[2],
+) {
+  const fieldCapabilities = [...new Set([...Object.keys(live ?? {}), ...Object.keys(properties ?? {})])].map(name => {
+    const capability = live?.[name];
+    const property = properties?.[name];
+    const declared = property && typeof property === "object" && "x_pdpp_role" in property ? property.x_pdpp_role : undefined;
+    return {
+      granted: capability?.granted !== false,
+      name,
+      role: typeof capability?.role === "string" ? capability.role : typeof declared === "string" ? declared : undefined,
+      type: typeof capability?.type === "string" ? capability.type : undefined,
+    };
+  });
+  const denied = new Set(fieldCapabilities.filter(field => !field.granted).map(field => field.name));
+  const visible = denied.size ? Object.fromEntries(Object.entries(data).filter(([name]) => !denied.has(name))) : data;
+  const declaredRoles = Object.fromEntries(fieldCapabilities.flatMap(({ granted, name, role }) => {
+    const parsed = granted ? parseFieldRole(role) : null;
+    return parsed ? [[name, parsed]] : [];
+  }));
+  const kind = classifyRecordKind(stream, visible, fieldTypes, undefined, declaredRoles).kind;
+  const preview = recordTitlePreview(buildRecordPreview(kind, visible, fieldTypes, declaredRoles), kind, stream, recordLabel, from);
+  const firstText = (role: string) => fieldCapabilities.find(field => field.granted && field.role === role &&
+    typeof visible[field.name] === "string" && Boolean((visible[field.name] as string).trim()));
+  const bodyField = firstText("secondary")?.name;
+  const senderField = firstText("actor")?.name;
+  // A declared actor with readable content is attribution. Other records' grey
+  // line does not repeat the breadcrumb, title, or a snippet of the body.
+  const body = bodyField && senderField ? (visible[bodyField] as string).trim() : undefined;
+  const sender = body && senderField ? humanRecordTitle((visible[senderField] as string).trim()) : undefined;
+  return { preview, fieldCapabilities, declaredRoles, visible, body, bodyField, sender, senderField };
 }
