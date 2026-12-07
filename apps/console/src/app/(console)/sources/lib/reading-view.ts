@@ -25,7 +25,7 @@ export interface ReadingStream {
   query?: { range_filters?: Record<string, readonly string[] | undefined> };
   relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
   schema?: {
-    properties?: Record<string, { format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
+    properties?: Record<string, { contentMediaType?: unknown; format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
   };
 }
 
@@ -68,6 +68,8 @@ export interface ReadingEdge {
   bodyField: string;
   /** The text encoding the manifest declares for the body, when it declares one. */
   bodyEncoding?: string;
+  /** Explicitly declared CommonMark body; bare strings are literal. */
+  bodyMarkdown?: true;
   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
   actorValues?: Record<string, ActorClass>;
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
@@ -82,6 +84,9 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const relation = (child.relationships ?? []).find(
     (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
   );
+  // A child with an explicit amount is a record row, not prose, even when it
+  // also declares an actor and a primary title.
+  if (fieldWithRole(child, "amount")) return null;
   const actorField = fieldWithRole(child, "actor");
   const bodyField = fieldWithRole(child, "primary-title");
   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
@@ -91,13 +96,15 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   }
   const pathField = fieldWithRole(child, "reading-path");
   const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
-  const encoding = child.schema?.properties?.[bodyField]?.x_pdpp_text_encoding;
+  const body = child.schema?.properties?.[bodyField];
+  const encoding = body?.x_pdpp_text_encoding;
   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
   return {
     actorField,
     ...(actorValues ? { actorValues } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
+    ...(body?.contentMediaType === "text/markdown" ? { bodyMarkdown: true as const } : {}),
     childStream: child.name,
     foreignKey: relation.foreign_key,
     orderField: child.cursor_field,
@@ -195,7 +202,7 @@ export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): strin
 
 /** A message to read, or a run of steps between messages that is not read unless opened. */
 export type ReadingItem =
-  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string }
+  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string; markdown?: true }
   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
 
 /**
@@ -224,7 +231,7 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      items.push({ by: readingAuthorOf(edge.actorValues, actor), id: record.id, kind: "message", text });
+      items.push({ by: readingAuthorOf(edge.actorValues, actor), id: record.id, kind: "message", text, ...(edge.bodyMarkdown ? { markdown: true as const } : {}) });
     }
   }
   return items;
