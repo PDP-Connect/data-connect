@@ -27,6 +27,7 @@ name: reference-implementation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened]
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
@@ -52,11 +53,15 @@ concurrency:
 jobs:
   classify:
     name: classify reference-impacting changes
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       reference_impacting: ${{ steps.changes.outputs.reference_impacting }}
       has_content: ${{ steps.has-content.outputs.has_content }}
+      affected_files: ${{ steps.affected.outputs.files }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,10 +80,39 @@ jobs:
             echo "reference-implementation/package.json not found -- Move B hasn't landed real content yet, suite jobs will skip regardless of reference_impacting."
           fi
 
+      - name: Setup Node.js for the classifier
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Read full-ci override for opted-in PRs
+        id: full-ci
+        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected'
+        env:
+          EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          full="$EVENT_FULL_CI"
+          # A rerun keeps the original event payload; refresh the PR's current labels.
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then
+            if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] &&
+               labels=$(gh api --hostname github.com "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name | ascii_downcase] | index("full-ci") != null'); then
+              full="$labels"
+            else
+              full=true
+            fi
+          fi
+          [[ "$full" == false ]] || full=true
+          printf 'full=%s\n' "$full" >> "$GITHUB_OUTPUT"
+
       - name: Classify reference-impacting changes
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ steps.full-ci.outputs.full }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
@@ -91,9 +125,9 @@ jobs:
           # which files the merge happened to touch. Path-filtering pushes would let
           # main go unjudged after any unrelated merge, which is the blind spot this
           # trigger exists to close.
-          if [[ "${EVENT_NAME}" == "push" ]]; then
+          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "merge_group" || "${FULL_CI:-}" == "true" ]]; then
             echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
-            echo "push to ${GITHUB_REF}: running full reference suite unconditionally."
+            echo "Running full reference suite unconditionally."
             exit 0
           fi
 
@@ -103,36 +137,39 @@ jobs:
             exit 0
           fi
 
-          git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" > "$RUNNER_TEMP/reference-changed-files.txt"
-
-          reference_impacting=false
-          while IFS= read -r path; do
-            # Inputs and outputs of reference-implementation/scripts/generate-hosted-ui-tokens.ts
-            # outside reference-implementation/ must also select its token tests.
-            case "$path" in
-              .github/workflows/reference-implementation.yml|\
-              .github/actions/reference-dependencies/action.yml|\
-              package.json|\
-              package-lock.json|\
-              apps/console/src/styles/ink-carbon.css|\
-              apps/console/src/styles/grammar-tokens.css|\
-              public/desktop-ui-tokens.generated.css|\
-              scripts/test-sandbox/*|\
-              scripts/test-scratch/*|\
-              scripts/ci-test-resource-sampler.mjs|\
-              scripts/ci-test-resource-sampler.test.mjs|\
-              reference-implementation/*|reference-implementation/**)
-                reference_impacting=true
-                break
-                ;;
-            esac
-          done < "$RUNNER_TEMP/reference-changed-files.txt"
+          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$RUNNER_TEMP/reference-changed-files" ||
+             ! reference_impacting=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts < "$RUNNER_TEMP/reference-changed-files"); then
+            reference_impacting=true
+          fi
+          [[ "$reference_impacting" == true || "$reference_impacting" == false ]] || reference_impacting=true
 
           echo "reference_impacting=${reference_impacting}" >> "$GITHUB_OUTPUT"
           if [[ "${reference_impacting}" == "true" ]]; then
-            echo "Reference-impacting changes detected; running full reference suite."
+            echo "Reference-impacting changes detected."
           else
             echo "No reference-impacting changes detected (or reference-implementation/ does not exist in this repo yet); required context will pass without heavy reference tests."
+          fi
+
+      - name: Select affected PR files
+        id: affected
+        if: steps.changes.outputs.reference_impacting == 'true' && steps.has-content.outputs.has_content == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && steps.full-ci.outputs.full == 'false'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]] || ! plan=$(node --experimental-strip-types reference-implementation/scripts/run-tests-affected.ts --print-pr-plan --base "$BASE_SHA"); then
+            echo "Full suite: affected selection unavailable" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if jq -e '.mode == "affected" and (.files | type == "array" and length > 0)' <<< "$plan" >/dev/null; then
+            jq -cr '"files=" + ({files, consoleFiles} | tojson)' <<< "$plan" >> "$GITHUB_OUTPUT"
+            jq -r '"Affected feedback: \(.files | length) of \(.total) files"' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              printf '\x60\x60\x60\n'
+              jq -r '"Full suite: " + ((.reason // "unproven selection") | @json)' <<< "$plan"
+              printf '\x60\x60\x60\n'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # Patchright needs supported Ubuntu; keep native modules/browser caches on the same pinned ABI.
@@ -179,7 +216,7 @@ jobs:
   test-reference-shard:
     name: test reference implementation shard ${{ matrix.shard }}
     needs: [classify]
-    if: needs.classify.outputs.reference_impacting == 'true' && needs.classify.outputs.has_content == 'true'
+    if: needs.classify.outputs.reference_impacting == 'true' && needs.classify.outputs.has_content == 'true' && needs.classify.outputs.affected_files == ''
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
     runs-on: ubuntu-24.04
@@ -297,10 +334,22 @@ jobs:
           RS_PORT: "0"
         run: node --import tsx ../scripts/test-scratch/run-command.ts -- npm run test:mcp-existing-client-gate
 
+
+  affected-feedback:
+    name: reference tests (affected)
+    needs: [classify]
+    if: github.event_name == 'pull_request' && needs.classify.outputs.affected_files != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reference-affected-feedback.yml
+    with:
+      files: ${{ needs.classify.outputs.affected_files }}
+      profile: memory-default
+
   test-reference-implementation:
     name: test reference implementation
     needs: [classify, test-reference-shard]
-    if: always()
+    if: always() && needs.classify.outputs.affected_files == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -409,7 +458,7 @@ jobs:
       - test-reference-implementation
       - check-vendor-freshness
       - check-patchright-version
-    if: always()
+    if: always() && needs.classify.outputs.affected_files == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
