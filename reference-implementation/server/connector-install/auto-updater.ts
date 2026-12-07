@@ -141,7 +141,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
           phase: undefined,
           skipped: isSkippedDigest(fresh, phase.fromDigest)
             ? fresh.skipped
-            : [...(fresh.skipped ?? []), { at: phase.updatedAt, digest: phase.fromDigest, version: phase.version }],
+            : [...(fresh.skipped ?? []), { at: phase.updatedAt, cause: "stopped_sync" as const, digest: phase.fromDigest, version: phase.version }],
         }));
         return { connectorId, outcome: "skipped", why: "rollback settled" };
       }
@@ -151,7 +151,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
           ...fresh,
           attempts: {
             ...fresh.attempts,
-            [phase.fromDigest]: { awaitingOldSuccess: true, count: fresh.attempts?.[phase.fromDigest]?.count ?? 1, since: now() },
+            [phase.fromDigest]: { awaitingOldSuccess: true, count: fresh.attempts?.[phase.fromDigest]?.count ?? 1, olderFailed: true, since: now() },
           },
           phase: undefined,
         }));
@@ -203,7 +203,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
         if (!attempt.awaitingOldSuccess || !attempt.since) continue;
         const since = Date.parse(attempt.since);
         if (runs.some((run) => run.status === "succeeded" && Date.parse(run.startedAt) >= since)) {
-          attempts[digest] = { awaitingOldSuccess: false, count: attempt.count };
+          attempts[digest] = { ...attempt, awaitingOldSuccess: false };
           touched = true;
         }
       }

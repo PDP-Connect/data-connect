@@ -17,8 +17,12 @@ export const HELD_UPDATE_BUTTON = "Update";
 /** "Updated 7 Dec": Settings and the source's technical details, for any update that installed. */
 export const updatedOn = (date: string): string => `Updated ${date}`;
 
-/** Settings row for a release that stopped a sync and was rolled back. */
-export const skippedUpdateRow = (date: string): string => `Skipped an update from ${date}: it stopped the sync.`;
+/** Settings row for a release that stopped a sync and was rolled back (the older version synced fine). */
+const SKIPPED_STOPPED_SYNC = (date: string): string => `Skipped an update from ${date}: it stopped the sync.`;
+/** Settings row for a release skipped after two tries where the older version also failed between them. */
+const SKIPPED_TWO_TRIES = (date: string): string => `Skipped an update from ${date}: the sync did not work after two tries.`;
+export const skippedUpdateRow = (date: string, cause: "stopped_sync" | "two_tries" = "stopped_sync"): string =>
+  cause === "two_tries" ? SKIPPED_TWO_TRIES(date) : SKIPPED_STOPPED_SYNC(date);
 
 /** Settings row: the automatic install of that release failed. It stays until an install of that version or a newer one works. */
 export const couldntInstallUpdate = (date: string): string => `Couldn't install the update from ${date}.`;

@@ -38,6 +38,8 @@ export interface HeldUpdate {
 
 export interface SkippedDigest {
   readonly at: string;
+  /** Why it was skipped. `two_tries`: two rollbacks and the older version failed between them, so the update may be innocent. Unset reads as `stopped_sync`. */
+  readonly cause?: "stopped_sync" | "two_tries";
   readonly digest: string;
   readonly version: string | null;
 }
@@ -78,7 +80,7 @@ export interface AutoUpdatePhase {
 
 export interface ConnectorAutoUpdateState {
   /** Unattended installs per digest. At most two. The second waits until the version before it synced successfully again. */
-  attempts?: Readonly<Record<string, { readonly awaitingOldSuccess: boolean; readonly count: number; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
+  attempts?: Readonly<Record<string, { readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
   /** Updates whose automatic install failed (not one postponed by a held lock). Settings says so until that version or a newer one installs. */
   failedAttempt?: { readonly at: string; readonly digest: string; readonly version: string | null } | undefined;
   /** The update held for the owner: the one the classifier would not install on its own. */

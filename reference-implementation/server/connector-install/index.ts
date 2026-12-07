@@ -1554,7 +1554,7 @@ export function createConnectorInstallService(options: {
     };
     const written = await autoUpdateState.compareAndWrite(connectorId, version, {
       ...state,
-      attempts: { ...state.attempts, [entry.digest]: { awaitingOldSuccess: false, count: (attempt?.count ?? 0) + 1 } },
+      attempts: { ...state.attempts, [entry.digest]: { ...attempt, awaitingOldSuccess: false, count: (attempt?.count ?? 0) + 1 } },
       intent,
     });
     if (!written) throw new UnattendedSwapRefusedError("pending");
@@ -1671,7 +1671,7 @@ export function createConnectorInstallService(options: {
       previous: undefined,
       skipped:
         rollbackCount >= 2 && !isSkippedDigest(state, intent.fromDigest)
-          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? at, digest: intent.fromDigest, version: state.phase?.version ?? null }]
+          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? at, cause: state.attempts?.[intent.fromDigest]?.olderFailed ? ("two_tries" as const) : ("stopped_sync" as const), digest: intent.fromDigest, version: state.phase?.version ?? null }]
           : state.skipped,
       updatedAt: at,
       updatedVersion: restored.version,

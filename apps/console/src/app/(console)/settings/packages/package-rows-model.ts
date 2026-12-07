@@ -94,7 +94,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       needsYou: offered && (input.autoUpdate?.enabled !== true || held !== null),
       held,
       failedLine: offered && auto?.installFailed && date ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
-      skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt)) : null,
+      skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
       updateBlock,
       connectorId: model.connectorId,

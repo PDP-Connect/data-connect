@@ -79,8 +79,8 @@ async function projectAutoUpdate(service: ConnectorInstallService): Promise<Reco
         : null,
       may_be_cause: state.maybeCause ? { at: state.maybeCause.at } : null,
       // `skipped` is the newest skipped release (the one the sentences date); `skipped_digests` is the whole set.
-      skipped: newest ? { at: newest.at, digest: newest.digest, version: newest.version } : null,
-      skipped_digests: (state.skipped ?? []).map((entry) => ({ at: entry.at, digest: entry.digest, version: entry.version })),
+      skipped: newest ? { at: newest.at, cause: newest.cause ?? "stopped_sync", digest: newest.digest, version: newest.version } : null,
+      skipped_digests: (state.skipped ?? []).map((entry) => ({ at: entry.at, cause: entry.cause ?? "stopped_sync", digest: entry.digest, version: entry.version })),
       updated_at: state.updatedAt ?? null,
       updated_version: state.updatedVersion ?? null,
     };

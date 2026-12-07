@@ -294,7 +294,8 @@ test("rollback, then the older version's sync works: the digest is skipped for g
     sync(w, "succeeded");
     await updater.runOnce();
     assert.equal((await state.connector(ID)).phase, undefined);
-    assert.deepEqual((await state.connector(ID)).skipped, [{ at: updatedAt, digest: digestOf(2), version: "2.0.0" }]);
+    assert.deepEqual((await state.connector(ID)).skipped, [{ at: updatedAt, cause: "stopped_sync", digest: digestOf(2), version: "2.0.0" }], "the older version synced fine: it stopped the sync");
+    assert.equal((await projectionOf(service)).skipped.cause, "stopped_sync");
     for (let i = 0; i < 3; i += 1) await updater.runOnce();
     assert.equal(w.calls.update, 1, "the skipped release is not installed again");
     assert.equal((await service.status())[0]?.version, "1.0.0");
@@ -356,7 +357,8 @@ test("rollback, then the older version's sync fails too: no blame, one more unat
     // It fails again where the old version worked: rolled back a second time, and the digest is skipped.
     sync(w, "failed");
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
-    assert.deepEqual((await state.connector(ID)).skipped?.map((entry) => entry.digest), [digestOf(2)]);
+    assert.deepEqual((await state.connector(ID)).skipped?.map((entry) => [entry.digest, entry.cause]), [[digestOf(2), "two_tries"]], "the older version failed between the two tries");
+    assert.equal((await projectionOf(service)).skipped.cause, "two_tries");
     sync(w, "succeeded");
     for (let i = 0; i < 3; i += 1) await updater.runOnce();
     assert.equal(w.calls.update, 2, "never a third unattended install of one digest");

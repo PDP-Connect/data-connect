@@ -207,6 +207,17 @@ test("with updates on their own, an update that is not held gets no line and no 
   assert.ok(unknown && unknown !== "unavailable", "when the server cannot say, the update waits for the person");
 });
 
+test("the skipped row says which case it was: it stopped the sync, or the sync did not work after two tries", async () => {
+  assert.equal(skippedUpdateRow("5 Dec"), "Skipped an update from 5 Dec: it stopped the sync.");
+  assert.equal(skippedUpdateRow("5 Dec", "stopped_sync"), "Skipped an update from 5 Dec: it stopped the sync.");
+  assert.equal(skippedUpdateRow("5 Dec", "two_tries"), "Skipped an update from 5 Dec: the sync did not work after two tries.");
+  const { PackageTable } = await components;
+  const two = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", cause: "two_tries", digest: NEW_DIGEST, version: "1.3.0" } } }));
+  assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: two.rows })), /the sync did not work after two tries/);
+  const one = rowsFor(view(true, { amazon: { skipped: { at: "2026-12-05T09:00:00Z", cause: "stopped_sync", digest: NEW_DIGEST, version: "1.3.0" } } }));
+  assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: one.rows })), /it stopped the sync/);
+});
+
 test("a set of skipped releases: every one is hidden, an older skipped one does not hide a newer release", async () => {
   const { buildSourceUpdateModel } = await components;
   const auto = view(true, { "claude-code": { skipped: { at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" }, skippedDigests: ["sha256:older", SNAP_NEW] } });
