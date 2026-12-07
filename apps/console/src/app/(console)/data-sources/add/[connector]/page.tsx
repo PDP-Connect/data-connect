@@ -20,8 +20,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * "Connect <Name>" (design "Page 2"). A row on the list opens this page. If the
- * service is not on this computer yet, the page gets it ready by itself; once
- * it is ready, the form of its kind opens without a click.
+ * service is not on this computer yet, the Add button starts installation.
+ * Once the service is ready, its setup form opens.
  */
 export default async function ConnectServicePage({ params }: { params: Promise<{ connector: string }> }) {
   const { connector: rawKey } = await params;
@@ -70,7 +70,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     const install = action?.kind === "install" && card.installModel
       ? { connectorId: card.installModel.connectorId, digest: action.digest }
       : null;
-    body = <ConnectTask {...service}><GettingReady connectorKey={entry.connectorKey} install={install} name={entry.displayName} /></ConnectTask>;
+    body = <ConnectTask {...service}><GettingReady key={entry.connectorKey} connectorKey={entry.connectorKey} install={install} name={entry.displayName} /></ConnectTask>;
   }
   const refusal = development ? <CannotBeAddedHere {...service} block={addSourceBlockCopy(entry.displayName, "testing")} /> : null;
   return (
