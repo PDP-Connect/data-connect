@@ -83,8 +83,10 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
   );
   // A child with an explicit amount is a record row, not prose, even when it
-  // also declares an actor and a primary title.
-  if (fieldWithRole(child, "amount")) return null;
+  // also declares an actor and a primary title. A child that also declares a
+  // readable body — a secondary, the message content or memo — is a message with
+  // money on it, and is still read.
+  if (fieldWithRole(child, "amount") && !fieldWithRole(child, "secondary")) return null;
   const actorField = fieldWithRole(child, "actor");
   const bodyField = fieldWithRole(child, "primary-title");
   // A window around one child needs to bound the order field, so the manifest must declare that it can be.

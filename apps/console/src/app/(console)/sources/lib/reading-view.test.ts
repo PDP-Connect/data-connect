@@ -79,6 +79,67 @@ test("children without an author and a body, or a stream with no children, are n
   assert.equal(readingViewEdge(ledger as never, "accounts"), null);
 });
 
+// A money field marks a record row, but it is not the whole story: a stream that declares a
+// readable body (a secondary — message content, a memo, a description) is a message with money on
+// it, and is still read. Only a stream with an amount and no body is a plain table.
+test("a child that declares an amount and no readable body is a record row, not a reading view", () => {
+  const streams = [
+    { name: "accounts" },
+    {
+      name: "transactions",
+      cursor_field: "posted",
+      query: { range_filters: { posted: ["gte", "lt"] } },
+      relationships: [{ name: "account", stream: "accounts", foreign_key: "account_id", cardinality: "has_one" }],
+      schema: { properties: {
+        counterparty: { x_pdpp_role: "actor" }, display: { x_pdpp_role: "primary-title" },
+        minor: { x_pdpp_role: "amount" }, posted: { format: "date", x_pdpp_role: "event-time" },
+      } },
+    },
+  ];
+  assert.equal(readingViewEdge(streams as never, "accounts"), null);
+});
+
+test("a child that declares an amount and a readable body is still read as a conversation", () => {
+  const streams = [
+    { name: "threads" },
+    {
+      name: "notes",
+      cursor_field: "created",
+      query: { range_filters: { created: ["gte", "lt"] } },
+      relationships: [{ name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" }],
+      schema: { properties: {
+        who: { x_pdpp_role: "actor" }, text: { x_pdpp_role: "primary-title" },
+        note: { x_pdpp_role: "secondary" }, cost: { x_pdpp_role: "amount" },
+      } },
+    },
+  ];
+  const edge = readingViewEdge(streams as never, "threads");
+  assert.ok(edge, "a declared amount with a readable body must not turn reading mode off");
+  assert.equal(edge.childStream, "notes");
+  assert.equal(edge.bodyField, "text");
+  assert.equal(edge.actorField, "who");
+});
+
+test("an amount declared but not shown to this viewer does not, by itself, disable reading mode", () => {
+  const streams = [
+    { name: "threads" },
+    {
+      name: "notes",
+      cursor_field: "created",
+      query: { range_filters: { created: ["gte", "lt"] } },
+      relationships: [{ name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" }],
+      schema: { properties: {
+        who: { x_pdpp_role: "actor" }, text: { x_pdpp_role: "primary-title" },
+        note: { x_pdpp_role: "secondary" }, cost: { x_pdpp_role: "amount" },
+      } },
+    },
+  ];
+  // The record this viewer is given carries the author, the text and the order; the amount is not
+  // part of it. The reading view is decided by what the manifest declares, not by this record.
+  const data = { created: "2026-12-04T00:00:00.000Z", text: "Paid for parking", thread_id: "t-1", who: "user" };
+  assert.deepEqual(readingParentOf(streams as never, "notes", data), { parentKey: "t-1", parentStream: "threads", readable: true });
+});
+
 test("a child with no declared order is not read in order", () => {
   const streams = [
     { name: "threads" },
