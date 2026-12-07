@@ -4,38 +4,21 @@
 /** The section name the plain-words guard polices on the apps and sync history pages. */
 export const TECHNICAL_DETAILS = "Technical details";
 
-/** Words that make a sentence point at the section, as in "See Technical details for the ids.". */
-const POINTING = /\b(?:see|in|under|open|from)\b/i;
-
-/** Headings and labels name the section instead of pointing at it; they always fail. */
-const ALWAYS_FAILS = new Set(["H1", "H2", "H3", "H4", "H5", "H6", "SUMMARY", "LEGEND", "LABEL", "TH", "DT"]);
-
-/** Block-level containers whose text may be a sentence pointing at the section. */
-const BLOCK = new Set(["P", "LI", "DIV", "TD", "DD"]);
-
-/** A sentence points at the section when it has words besides the phrase and a pointing word before it. */
-function pointsAtSection(element: Element): boolean {
-  const value = element.textContent ?? "";
-  const at = value.indexOf(TECHNICAL_DETAILS);
-  if (at < 0) return false;
-  return /\w/.test(value.replaceAll(TECHNICAL_DETAILS, "")) && POINTING.test(value.slice(0, at));
-}
-
-/** An occurrence is allowed inside a link, or in a block whose whole text is a pointing sentence. */
-function allowed(node: Node, document: Document): boolean {
+/**
+ * An occurrence is allowed only inside the nearest link or folded-section label whose whole text
+ * is exactly the section name, the way the shared TechnicalDetailsLink and TechnicalDisclosure
+ * draw it. Headings, prose and links with extra words all fail.
+ */
+function allowed(node: Node): boolean {
   for (let el = node.parentElement; el; el = el.parentElement) {
-    if (el.tagName === "A") return true;
-  }
-  for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
-    if (ALWAYS_FAILS.has(el.tagName)) return false;
-    if (BLOCK.has(el.tagName)) return pointsAtSection(el);
+    if (el.tagName === "A" || el.tagName === "SUMMARY") return el.textContent?.trim() === TECHNICAL_DETAILS;
   }
   return false;
 }
 
 /**
  * Keeps the rendered text for the plain-words guard, dropping allowed "Technical details"
- * occurrences, and throws on any occurrence that is neither a link nor a pointing sentence.
+ * occurrences, and throws on any occurrence whose nearest link or label is not exactly the name.
  */
 export function guardTechnicalDetails(document: Document): string {
   const body = document.body;
@@ -44,7 +27,7 @@ export function guardTechnicalDetails(document: Document): string {
   for (let at: Node | null = walker?.nextNode() ?? null; at; at = walker?.nextNode() ?? null) {
     const value = at.textContent ?? "";
     if (!value.includes(TECHNICAL_DETAILS)) { text += value; continue; }
-    if (!allowed(at, document)) {
+    if (!allowed(at)) {
       throw new Error(`"Technical details" sits outside a link or a sentence pointing to it: ${JSON.stringify(value.trim())}`);
     }
     text += value.replaceAll(TECHNICAL_DETAILS, "");

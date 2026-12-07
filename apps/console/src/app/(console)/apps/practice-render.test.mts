@@ -33,9 +33,9 @@ function plain(element: React.ReactElement) {
   for (const command of dom.window.document.querySelectorAll("code")) {
     command.remove();
   }
-  // "Technical details" is the name of the page section. The shared guard allows it only as the text
-  // of a link, or inside a block sentence pointing to it, as in "See Technical details for the ids.".
-  // A bare label, heading or split fragment throws here.
+  // "Technical details" is the name of the page section. The shared guard allows it only when the
+  // whole trimmed text of its nearest link or folded-section label is exactly "Technical details",
+  // the way the shared link and TechnicalDisclosure draw it. Anything else throws here.
   const kept = guardTechnicalDetails(dom.window.document);
   const text = kept
     .replaceAll("Add custom MCP server", "")
@@ -219,17 +219,43 @@ test("a bare Technical details sentence fails the plain-words guard", () => {
     /outside a link or a sentence pointing to it/
   );
 });
-test("a link with extra words passes the plain-words guard", () => {
-  const text = plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, "Open Technical details")));
+test("the shared Technical details link passes the plain-words guard", () => {
+  const text = plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, "Technical details")));
   assert.doesNotMatch(text, /details/i);
 });
-test("valid prose split by inline markup passes the plain-words guard", () => {
-  const text = plain(React.createElement("div", null, React.createElement("p", null, "See ", React.createElement("strong", null, "Technical details"), " for the ids.")));
-  assert.match(text, /for the ids\./);
+test("the folded section label passes the plain-words guard", () => {
+  const text = plain(React.createElement("div", null, React.createElement("summary", null, "Technical details")));
+  assert.doesNotMatch(text, /details/i);
 });
-test("a sentence pointing to Technical details passes the plain-words guard", () => {
-  const text = plain(React.createElement("div", null, React.createElement("p", null, "See Technical details for the ids.")));
-  assert.match(text, /for the ids\./);
+test("a link with extra words fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, "Open Technical details"))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("valid prose split by inline markup fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "See ", React.createElement("strong", null, "Technical details"), " for the ids."))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a sentence pointing to Technical details fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "See Technical details for the ids."))),
+    /outside a link or a sentence pointing to it/
+  );
+});
+test("a link split by inline markup fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("a", { href: "/apps/a/technical" }, React.createElement("span", null, "Technical"), " details"))),
+    /split across elements/
+  );
+});
+test("Technical details split across two blocks fails the plain-words guard", () => {
+  assert.throws(
+    () => plain(React.createElement("div", null, React.createElement("p", null, "Technical "), React.createElement("p", null, "details"))),
+    /split across elements/
+  );
 });
 test("an app's page lists its approvals inside it and folds the older ones", () => {
   const base = buildAppPractice("one").apps[0]!;
