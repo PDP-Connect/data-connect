@@ -75,8 +75,10 @@ as subprocesses. The console and package `node --test` suites have no in-process
 - Name the observable behavior and the realistic regression the test would catch.
 - Check existing coverage first. If a test already catches the regression, don't add another;
   extend the closest existing test if an assertion is missing.
-- Exercise the production path that owns the behavior. Don't use a test-only export or hook,
-  or a mock that provides the result you're checking.
+- Exercise the production path that owns the behavior. Don't use a test-only export, hook or
+  mock that supplies or bypasses the behavior you're checking. Hooks that only pause or inject
+  a fault while the production path runs (the reference implementation's crash points and
+  phase hooks) are fine.
 - For a negative case, use otherwise valid input so the test reaches the guard it names.
 - Slow or static is not by itself a reason to delete a test that catches a regression no
   other test catches.
