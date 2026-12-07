@@ -66,7 +66,7 @@ import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAut
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
-import { recordRetryHref } from "./record-retry-link.ts";
+import { recordReadingQuery, recordRetryHref, type RecordRetryQuery } from "./record-retry-link.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -75,10 +75,10 @@ export default async function RecordDetailPage({
   searchParams,
 }: {
   params: Promise<{ connector: string; stream: string; recordKey: string }>;
-  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string; from?: string; own?: string }>;
+  searchParams?: Promise<RecordRetryQuery>;
 }) {
   const { connector, stream, recordKey } = await params;
-  const query = await searchParams;
+  const query = recordReadingQuery(await searchParams);
   const technical = query?.technical === "1";
   const routeId = decodeURIComponent(connector);
   const streamName = decodeURIComponent(stream);

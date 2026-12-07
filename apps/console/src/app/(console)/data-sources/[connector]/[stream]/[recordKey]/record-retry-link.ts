@@ -12,15 +12,20 @@
 
 const RETRY_QUERY_KEYS = ["technical", "around", "cursor", "from", "own"] as const;
 
-export type RecordRetryQuery = Partial<Record<(typeof RETRY_QUERY_KEYS)[number], string>>;
+type ReadingQueryKey = (typeof RETRY_QUERY_KEYS)[number];
+export type RecordRetryQuery = Partial<Record<ReadingQueryKey, string | string[]>>;
 
-export function recordRetryHref(recordPath: string, query?: RecordRetryQuery): string {
-  const params: string[] = [];
+/** Use one policy for both the live page and its retry: repeated values are ambiguous. */
+export function recordReadingQuery(query?: RecordRetryQuery): Partial<Record<ReadingQueryKey, string>> {
+  const normalized: Partial<Record<ReadingQueryKey, string>> = {};
   for (const key of RETRY_QUERY_KEYS) {
     const value = query?.[key];
-    if (typeof value === "string" && value.length > 0) {
-      params.push(`${key}=${encodeURIComponent(value)}`);
-    }
+    if (typeof value === "string" && value.length > 0) normalized[key] = value;
   }
+  return normalized;
+}
+
+export function recordRetryHref(recordPath: string, query?: RecordRetryQuery): string {
+  const params = Object.entries(recordReadingQuery(query)).map(([key, value]) => `${key}=${encodeURIComponent(value)}`);
   return params.length ? `${recordPath}?${params.join("&")}` : recordPath;
 }
