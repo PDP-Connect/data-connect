@@ -29,6 +29,7 @@ mock.module("../../lib/owner-token.ts", {
     ReferenceServerUnreachableError: class extends Error {},
   },
 });
+mock.module("../../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module("../load-server-address.ts", { namedExports: { loadServerAddress: async () => serverAddress } });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {

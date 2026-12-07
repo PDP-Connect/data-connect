@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatCalendarDate, formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
+import { formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
+import { DEFAULT_LANGUAGE, personDate, personDateTime } from "../history/day-cut.ts";
 import { recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
@@ -96,10 +97,13 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   return named ?? fieldText ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
 }
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput): { fromKind: boolean; title: string } {
+/** How a date is written: the person's language, and the clock that decides which year is the current one. */
+export type TitleDates = { language: string; now?: number };
+
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
   const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
   if (named) return { fromKind: false, title: named };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0) : "") || connectionDisplayName?.trim();
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
 }
@@ -110,8 +114,8 @@ function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectio
  * kind declares a title this record lacks; the date
  * it is from ("Thread from Dec 4, 2026"), else the source ("Thread from Gmail").
  */
-export function exploreRecordTitle(entry: TitleInput): string {
-  return resolveRecordTitle(entry).title;
+export function exploreRecordTitle(entry: TitleInput & TitleDates): string {
+  return resolveRecordTitle(entry, entry).title;
 }
 
 export function exploreKindLabel(stream: string): string {
@@ -142,25 +146,37 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
-    time: exploreRecordTime(entry.displayAt, now, zone),
-    title: exploreRecordTitle({ ...entry, zone }),
+    time: exploreRecordTime(entry.displayAt, now, zone, language),
+    title: exploreRecordTitle({ ...entry, language, now, zone }),
   };
 }
 
-export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone): string {
+export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone, language: string, now = Date.now()): string {
   const day = recordCalendarDay(value, zone);
-  return day ? formatCalendarDate(new Date(`${day}T00:00:00Z`)) : "";
+  return day ? personDate(day, zone, language, now) : "";
+}
+
+/**
+ * A record's own timestamp on its page: the date with the time of day ("Dec 4, 1:00 PM"). A written day has no
+ * time of day and reads as a date; within a week of `now`, an instant reads relative, as in every list.
+ */
+export function exploreRecordMoment(value: string, now: number | undefined, zone: ViewerTimeZone, language: string): string {
+  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, zone, language, now);
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return "";
+  if (now !== undefined && Math.abs(ms - now) < 7 * 24 * 60 * 60 * 1000) return formatRelative(new Date(ms), now);
+  return personDateTime(ms, zone, language, now);
 }
 
 /** Relative times describe instants. A written calendar value stays on its original day. */
-export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone): string {
+export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone, language: string): string {
   const date = new Date(value);
   const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone);
+  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone, language, now);
 }
 
 export function exploreCountLine(args: {
@@ -257,7 +273,7 @@ export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonl
   };
   for (const entry of entries) {
     const previous = open[0];
-    const fallback = resolveRecordTitle(entry).fromKind;
+    const fallback = resolveRecordTitle(entry, { language: DEFAULT_LANGUAGE }).fromKind;
     if (fallback && previous && previous.connectionId === entry.connectionId && previous.connectorId === entry.connectorId && previous.stream === entry.stream && bucket(previous) === bucket(entry)) {
       open.push(entry);
       continue;

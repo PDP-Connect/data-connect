@@ -264,7 +264,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, language: string, offset?:number): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
@@ -275,7 +275,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { now,offset }),
+    status: sourceStatusWords(source, { language, now, offset }),
   }));
 }
 
@@ -393,9 +393,10 @@ export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedAp
   return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed || reads.tracesHaveMore ? null : homeAppGroups(reads, now);
 }
 
-export function buildHomeViewModel(input: HomeInputs): HomeData {
+/** `language` is the person's own, for every date Home writes. */
+export function buildHomeViewModel(input: HomeInputs & { language: string }): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.language, input.offset ?? undefined);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
@@ -445,7 +446,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
-      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime());
+      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime(), input.language);
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,

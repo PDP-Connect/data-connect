@@ -1,11 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { DEFAULT_LANGUAGE, personDateTime, personDay, personTime, type PersonZone } from "../history/day-cut.ts";
 // Display boundary for Remote access text. Library and server values (labels,
 // reasons, disclosure keys, timestamps) reach the screen through `plain`, so an
 // underscore-joined code, a dotted capability flag, an ISO timestamp or the old
 // name "reachability" never shows outside Details → Diagnostics.
 
-type TimeOptions = { locale?: string; timeZone?: string; now?: number };
+/** How a time is written: the person's language and zone, and the clock that tells today from another day. */
+export type LocalTimeOptions = { language: string; zone: PersonZone; now?: number };
+/** For text that may hold a timestamp. Left out, a time is written in the default language and UTC: the same text on the server and in the browser, never the machine's own. */
+type TimeOptions = Partial<LocalTimeOptions>;
+const timeIn = (options: TimeOptions): LocalTimeOptions => ({ language: options.language ?? DEFAULT_LANGUAGE, zone: options.zone ?? 0, ...(options.now === undefined ? {} : { now: options.now }) });
 
 const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 const underscoreCode = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i;
@@ -27,24 +32,21 @@ export function withoutVendorName(text: string): string {
 }
 
 // "1:00 PM" today; "Nov 19, 1:00 PM" on another day. Never ISO.
-export function formatLocalTime(value: string | number | Date, options: TimeOptions = {}): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
+export function formatLocalTime(value: string | number | Date, options: LocalTimeOptions): string {
+  const ms = new Date(value).getTime();
+  if (Number.isNaN(ms)) {
     return "an unknown time";
   }
-  const zone = options.timeZone ? { timeZone: options.timeZone } : {};
-  const time = date.toLocaleTimeString(options.locale, { hour: "numeric", minute: "2-digit", ...zone });
-  const day = (d: Date) => d.toLocaleDateString(options.locale, { year: "numeric", month: "numeric", day: "numeric", ...zone });
-  if (day(date) === day(new Date(options.now ?? Date.now()))) {
-    return time;
-  }
-  return `${date.toLocaleDateString(options.locale, { month: "short", day: "numeric", ...zone })}, ${time}`;
+  const now = options.now ?? Date.now();
+  return personDay(ms, options.zone) === personDay(now, options.zone)
+    ? personTime(ms, options.zone, options.language)
+    : personDateTime(ms, options.zone, options.language, now);
 }
 
 // A disclosure value is shown as written, except an ISO timestamp, which is a
 // time and never appears as ISO on screen.
 export function verbatimValue(value: string, options: TimeOptions = {}): string {
-  return isoTimestamp.test(value) ? formatLocalTime(value, options) : withoutVendorName(value);
+  return isoTimestamp.test(value) ? formatLocalTime(value, timeIn(options)) : withoutVendorName(value);
 }
 
 // For a code or label that a library or the host supplied: a status, a
@@ -65,7 +67,7 @@ function plainWord(word: string, options: TimeOptions): string {
   const match = /^([("'[]*)(.*?)([)"'\].,;:!]*)$/.exec(word);
   const [, lead = "", core = word, tail = ""] = match ?? [];
   if (!core || opaque.test(core)) return word;
-  if (isoTimestamp.test(core)) return `${lead}${formatLocalTime(core, options)}${tail}`;
+  if (isoTimestamp.test(core)) return `${lead}${formatLocalTime(core, timeIn(options))}${tail}`;
   // Unknown dotted tokens are opaque values, never guessed capability labels.
   if (/\w\.\w/.test(core) && !dottedFlag.test(core)) return word;
   if (dottedFlag.test(core)) return `${lead}${core.replaceAll(".", " ")}${tail}`;

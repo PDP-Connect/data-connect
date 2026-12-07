@@ -65,7 +65,7 @@ export function syncDayProblem(row: CurrentSyncDay): boolean {
 export function historyActionLabel(label: string): string {
   return `Open source to ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
 }
-export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,expand=false}: {rows:CurrentSyncDay[];sources:HistorySource[];offset:number;demo?:string;onlyProblems?:boolean;expand?:boolean}) {
+export function SyncHistoryDays({rows,sources,offset,language,demo,onlyProblems=false,expand=false}: {rows:CurrentSyncDay[];sources:HistorySource[];offset:number;language:string;demo?:string;onlyProblems?:boolean;expand?:boolean}) {
   const name=(row:SyncDay)=>sourceName(sources,row.connection_id,row.connector_id);
   const sourceIds=new Set(rows.map(row=>row.connection_id));
   const onlySource=sourceIds.size===1 ? [...sourceIds][0] : undefined;
@@ -77,7 +77,7 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
     const collapsed=fine.length>0 && !onlyProblems;
     // A day with healthy sources folded away: its heading is the link that opens them, so the day is said once.
     const dayHref=historyHref("/sync-history/day",{}, {day,connection_id:onlySource,...(demo?{demo:"all-sources",fixture:demo}:{})});
-    return <RowGroup key={day} label={collapsed ? <Link className="text-primary hover:underline" href={dayHref}>{dayLabel(day,offset)} <span aria-hidden="true">›</span></Link> : dayLabel(day,offset)}>
+    return <RowGroup key={day} label={collapsed ? <Link className="text-primary hover:underline" href={dayHref}>{dayLabel(day,offset,language)} <span aria-hidden="true">›</span></Link> : dayLabel(day,offset,language)}>
       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
@@ -98,12 +98,12 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
     </RowGroup>;
   })}</>;
 }
-export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, current = [], nowUnread = false, offset, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, current = [], nowUnread = false, offset, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   runs?: SyncEntry[]; moreRuns?: {day:string;connection_id:string}[]; rows: SyncDay[]; sources: HistorySource[]; current?: { id: string; name: string; needs: boolean; at: string }[];
   /** True when the running syncs could not be read; the history still shows. */
   nowUnread?: boolean;
   firstDay?: string | null; beforeDay?: string | null; loadMore?: (cursor:string)=>Promise<HistoryPageChunk>;
-  offset: number; days?: number; params?: Record<string,string | undefined>; demo?: string;
+  offset: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const shown = visibleDays(rows,days);
   return <ListPage title="Sync history">
@@ -114,7 +114,7 @@ export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, curren
       <label className="rr-g-filter"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><HistoryDateFilter date={params.date} />
     </HistoryFilters> : null}
     {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">Needs you to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${startedAgo(row.at)}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <Link href={historyHref("/sync-history", params, {})}>Reload</Link></p></RowGroup> : null}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={runs} more={moreRuns} sources={sources} offset={offset} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={runs} more={moreRuns} sources={sources} offset={offset} language={language} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
     {(shown.length || current.length || nowUnread) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <RowGroup><EmptyRows add={{ href: "/sync-history", label: "Show everything" }} note="Nothing matches." /></RowGroup> : <RowGroup><EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="Nothing has synced yet. When you add a data source, each sync shows here." /></RowGroup>}
   </ListPage>;
 }

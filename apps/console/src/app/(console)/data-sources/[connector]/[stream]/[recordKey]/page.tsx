@@ -17,7 +17,7 @@ import { RecordBodyText } from "../../../../components/record-body-text.tsx";
 import { RecordRow } from "../../../../components/record-row.tsx";
 import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
 import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
-import { readPersonZone } from "../../../../history/server-day.ts";
+import { readPersonLanguage, readPersonZone } from "../../../../history/server-day.ts";
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
@@ -232,18 +232,18 @@ export default async function RecordDetailPage({
       }
     : null;
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
-  const { now, zone } = await readRecordPageClock();
+  const { language, now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
-  const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
+  const displayAt = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : record.emitted_at;
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const detail = recordDetailModel(
     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
-    { displayAt, sourceName: sourceLabel, zone }, declaredTypes,
+    { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes,
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
-  const updatedAt = <RecordDate zone={zone} value={sourceUpdatedAt} />;
+  const updatedAt = <RecordDate language={language} zone={zone} value={sourceUpdatedAt} />;
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
@@ -305,10 +305,10 @@ export default async function RecordDetailPage({
     if (typeof value === "boolean") {
       return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
     }
-    const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone);
+    const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone, language);
     return (
       <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
-        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate zone={zone} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate language={language} zone={zone} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
       </Field>
     );
   };
@@ -397,9 +397,9 @@ export default async function RecordDetailPage({
                 cursor_field: typeof metadata?.cursor_field === "string" ? metadata.cursor_field : null,
               },
             });
-            const childTime = exploreRecordCalendarDate(display.value, zone) ? display.value : child.emitted_at;
+            const childTime = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : child.emitted_at;
             const displayAt = recordEventTime(childTime, child.data, roles);
-            return <RecordRow key={child.id} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles) ?? undefined}} />;
+            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
@@ -413,8 +413,8 @@ export default async function RecordDetailPage({
 
 /** Supply one request clock to all of the record's date labels and related rows. */
 async function readRecordPageClock() {
-  const zone = await readPersonZone();
-  return { now: Date.now(), zone };
+  const [zone, language] = await Promise.all([readPersonZone(), readPersonLanguage()]);
+  return { language, now: Date.now(), zone };
 }
 
 async function resolveRecordsConnection(routeId: string) {

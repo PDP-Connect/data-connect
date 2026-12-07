@@ -154,7 +154,7 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 	const browser = await launchBrowser();
 	try {
 		const html = renderToStaticMarkup(
-			React.createElement(RecordRow, {
+			React.createElement(RecordRow, { language: "en-US",
 				now: 0,
 				zone: 0,
 				entry: {

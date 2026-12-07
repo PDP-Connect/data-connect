@@ -21,7 +21,7 @@ test("a run that needs the person says what the source page says, in the same to
     ...base,
     currentSource: { currentAnswer: { row: 8, tone: "attention", words: "Needs a code", action: null, needsYou: true, problem: true, sentence: { slot: null, text: "Venmo is waiting for a security code. Enter it to continue." } } },
   } as unknown as Parameters<typeof OneSyncView>[0]["model"];
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   const { window } = new JSDOM(html);
   const mark = window.document.querySelector('[data-testid="sync-state"] [data-tone]');
   window.close();
@@ -35,6 +35,6 @@ test("a finished sync does not offer the source's current retry", async () => {
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("needs-you", Date.now())!;
   const model = { ...base, outcome: "finished", retryHref: "/data-sources/venmo", currentSource: { currentAnswer: { action: { kind: "sync_now", label: "Try again" } } } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   assert.doesNotMatch(html, /Try again/);
 });

@@ -12,7 +12,8 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
 import { approvalEnd } from "@pdpp/display";
-import { personDate, personDay } from "../../history/day-cut.ts";
+import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
@@ -40,7 +41,9 @@ export function AppPage({
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const zone = recent?.timeZone ?? offset;
-  const date = (value: string) => personDate(value, zone);
+  const { language } = usePersonDate();
+  // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
+  const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);
   const removal = useAppRemoval(
     app.clientIds,
     Boolean(demo),
@@ -135,10 +138,8 @@ export function AppPage({
   // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
   const origin = reading && app.verified ? appOriginLine(app) : "";
   const approvals = appApprovals(app, offset);
-  // The loader's clock, not the render's: with no clock every approval shows its year.
-  const thisYear = recent?.now === undefined ? "" : personDay(recent.now, zone).slice(0, 4);
   const approvalLabel = (day: string, count: number) =>
-    `Allowed ${personDate(day, zone, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+    `Allowed ${date(day)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
     <ThingPage
       state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unconfirmedLine ? <span className="rr-g-second">{unconfirmedLine}</span> : null}{reading && app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}{unrecognized ? (
@@ -182,7 +183,7 @@ export function AppPage({
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={[appAccessKindLine(source), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }) : ""].filter(Boolean).join(" · ")}
+                second={[appAccessKindLine(source), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,

@@ -70,7 +70,7 @@ const PARTIAL_WARNING_BEFORE_EMPTY_STATE_RE = /partialReadMessage[\s\S]*?page\.d
 // the page-local `record-row.tsx`: the record name and second classes are what
 // the narrow-width record-row rules in grammar.css reach.
 const STREAM_RECORD_ROW_USE_RE = /<StreamRecordRow[\s\S]*?href=\{recordHref\(r\.id\)\}/;
-const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{ connectionDisplayName, displayAt, preview, stream \}, now, zone\)/;
+const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{ connectionDisplayName, displayAt, preview, stream \}, now, zone, language\)/;
 const RECORD_TITLE_LINK_RE = /aria-label=\{`Open \$\{row\.title\}[^`]*`\}/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /name=\{<span className="rr-g-record-name">\{row\.title\}<\/span>\}/;
@@ -160,16 +160,12 @@ test("a kind row is titled by Explore's rule, so a record without a declared tit
   // Spotify declares no title role; the page builds the preview exactly as Explore does.
   const data = { followers: 98_000_000, id: "spotify:artist:0L8ExT028jH3ddEcZwqJJ5", name: "Taylor Swift", popularity: 100 };
   const { kind } = classifyRecordKind("top_artists", data, {}, undefined, {});
-  const row = exploreRecordRow(
-    {
+  const row = exploreRecordRow({
       connectionDisplayName: "Spotify",
       displayAt: "2026-11-25T18:00:00.000Z",
       preview: buildRecordPreview(kind, data, {}, {}) ?? undefined,
       stream: "top_artists",
-    },
-    Date.UTC(2026, 10, 25, 19),
-    0
-  );
+    }, Date.UTC(2026, 10, 25, 19), 0, "en-US");
 
   // Data-repair brief, P1: the same calm row Explore shows (Explore titles this record "Taylor Swift").
   assert.equal(row.title, "Taylor Swift");
@@ -181,7 +177,7 @@ test("a kind row is titled by Explore's rule, so a record without a declared tit
 
 test("round-6: an empty title part uses the record's own text, with no stray bullet", () => {
   const preview: RecordPreview = { body: "Taylor Swift", kind: "generic", title: " " };
-  const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" }, Date.now(), 0);
+  const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" }, Date.UTC(2026, 11, 7), 0, "en-US");
 
   // Data-repair brief, P2: an empty title part must not leave a stray bullet or hide the text.
   assert.equal(row.title, "Taylor Swift");

@@ -30,6 +30,7 @@ test("app detail shows latest records above the day rows only when records resol
   assert.ok(clientId);
   const now = Date.parse("2026-12-01T12:00:00Z");
   const recent = {
+    language: "en-US",
     offset: 0,
     now,
     rows: [{ app, client_id: clientId, day: "2026-12-01", reads: 2, across_sources: 2, sources: [], last_at: null, permission_refusals: 0 }],
@@ -72,6 +73,7 @@ for (const [sourceId, expectedName] of [
       source: { kind: "connector", id: "notebook", connector_id: "notebook", connection_id: "cin_notes" },
     }];
     const recent = {
+      language: "en-US",
       offset: 0,
       rows: [{
         app,
@@ -101,6 +103,7 @@ test("app detail keeps day counts and links to Activity when record lookups fail
   const html = await renderApp({
     app,
     recent: {
+      language: "en-US",
       offset: 0,
       rows: [{ app, client_id: clientId, day: "2026-12-01", reads: 2, across_sources: 2, sources: [], last_at: null, permission_refusals: 0 }],
       sources: [],
@@ -177,7 +180,7 @@ test("the app's page says when access ends in the words of the Allow bar: fixed 
     const ends = { fixed: now + 90 * 24 * 60 * 60 * 1000, none: null, soon: Date.parse("2026-12-04T14:05:00Z") } as const;
     for (const [name, end] of Object.entries(ends)) {
       const ending = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: end === null ? null : new Date(end).toISOString(), in_force: true })) };
-      const html = await renderApp({ app: ending, recent: { offset: 0, now, rows: [], sources: [], timeZone: "UTC" } });
+      const html = await renderApp({ app: ending, recent: { language: "en-US", offset: 0, now, rows: [], sources: [], timeZone: "UTC" } });
       const phrase = approvalEnd(end, { now, timeZone: "UTC" });
       assert.ok(html.includes(`Can read your data ${phrase}.`), `${name}: "Can read your data ${phrase}."`);
     }
@@ -185,7 +188,7 @@ test("the app's page says when access ends in the words of the Allow bar: fixed 
     assert.equal(approvalEnd(ends.soon, { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
     // The person's own time: the same instant is a different day for a person ahead of UTC.
     const ahead = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: "2027-03-03T20:00:00Z", in_force: true })) };
-    const html = await renderApp({ app: ahead, recent: { offset: 780, now, rows: [], sources: [], timeZone: "Pacific/Auckland" } });
+    const html = await renderApp({ app: ahead, recent: { language: "en-US", offset: 780, now, rows: [], sources: [], timeZone: "Pacific/Auckland" } });
     assert.ok(html.includes("Can read your data until 4 Mar 2027."));
   } finally {
     mock.timers.reset();

@@ -10,20 +10,20 @@ test("round-6: only a declared title names a record", () => {
     {kind: "generic" as const, fields: [{name: "charset", label: "Charset", value: "UTF-8"}]},
     {kind: "message" as const, author: "Sender"},
     {kind: "money" as const, amount: "24.00"},
-  ]) assert.equal(exploreRecordTitle({stream: "message_bodies", displayAt: "2026-11-28T12:00:00Z", preview}), "Message body from Nov 28, 2026");
-  assert.equal(exploreRecordTitle({stream: "messages", displayAt: "2026-11-28T12:00:00Z", snippet: "Matched words"}), "Message from Nov 28, 2026");
-  assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", preview: {kind: "message", title: "A"}}), "A");
-  assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", displayAt: "2026-11-28T12:00:00Z"}), "Email from Nov 28, 2026");
+  ]) assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "message_bodies", displayAt: "2026-11-28T12:00:00Z", preview}), "Message body from Nov 28");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "messages", displayAt: "2026-11-28T12:00:00Z", snippet: "Matched words"}), "Message from Nov 28");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "messages", recordLabel: "Email", preview: {kind: "message", title: "A"}}), "A");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "messages", recordLabel: "Email", displayAt: "2026-11-28T12:00:00Z"}), "Email from Nov 28");
 });
 test("untitled mail uses its first text line, and only the first", () => {
-  assert.equal(exploreRecordTitle({stream: "messages", preview: {kind: "message", body: "  Hello Alex  \nNext line"}}), "Hello Alex");
-  assert.equal(exploreRecordTitle({stream: "messages", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Message from Nov 28, 2026");
-  assert.equal(exploreRecordTitle({stream: "threads", recordLabel: "Conversation", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", body: ""}}), "Conversation from Nov 28, 2026");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "messages", preview: {kind: "message", body: "  Hello Alex  \nNext line"}}), "Hello Alex");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "messages", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Message from Nov 28");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "threads", recordLabel: "Conversation", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", body: ""}}), "Conversation from Nov 28");
 });
 test("round-6: empty Gmail body never borrows charset", () => {
   for (const roles of [{body_text: "primary-title"}, {}] as import("@pdpp/display").DeclaredFieldRoles[]) {
     const preview = buildRecordPreview("generic", {body_text: "", charset: "UTF-8"}, undefined, roles);
-    assert.equal(exploreRecordTitle({stream: "message_bodies", displayAt: "2026-11-28T12:00:00Z", preview: preview ?? undefined}), "Message body from Nov 28, 2026");
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "message_bodies", displayAt: "2026-11-28T12:00:00Z", preview: preview ?? undefined}), "Message body from Nov 28");
   }
 });
 

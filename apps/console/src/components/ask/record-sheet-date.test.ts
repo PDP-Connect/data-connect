@@ -20,8 +20,7 @@ test("a record just after midnight UTC reads as the viewer's own day, once, in t
 		6000,
 		{ consent_time_field: null, cursor_field: "source_created_at" },
 	);
-	const { line } = recordRowText(
-		{
+	const { line } = recordRowText({
 			connectionId: "cin_a",
 			connectorId: "reddit",
 			href: "/explore",
@@ -29,9 +28,7 @@ test("a record just after midnight UTC reads as the viewer's own day, once, in t
 			recordId: "p1",
 			source: "Reddit",
 			stream: "posts",
-		},
-		view.displayAt,
-	);
+		}, view.displayAt, { language: "en-US", now: Date.UTC(2027, 0, 5) });
 	// 01:52 UTC on 1 October is 21:52 on 30 September in New York.
 	assert.match(line, /Sep 30, 2026/);
 	assert.doesNotMatch(line, /Oct 1, 2026/);

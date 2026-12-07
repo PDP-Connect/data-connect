@@ -653,6 +653,7 @@ export function toSourceInstanceView(
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
     manifests?: readonly SourceManifestLike[];
+    language?: string;
     now?: Date;
     offset?: number;
   } = {}
@@ -717,7 +718,7 @@ export function toSourceInstanceView(
   const manifest = options.manifests
     ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
     : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -913,6 +914,7 @@ export function toSourcesView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     manifests?: readonly SourceManifestLike[];
+    language?: string;
     now?: Date;
     offset?: number;
   } = {}

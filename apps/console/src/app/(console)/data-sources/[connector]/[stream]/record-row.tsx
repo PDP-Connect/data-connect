@@ -18,6 +18,7 @@ export function StreamRecordRow({
   connectionDisplayName,
   displayAt,
   href,
+  language,
   now,
   preview,
   stream,
@@ -26,12 +27,13 @@ export function StreamRecordRow({
   connectionDisplayName: string;
   displayAt: string;
   href: string;
+  language: string;
   now: number;
   preview: RecordPreview | undefined;
   stream: string;
   zone: PersonZone;
 }) {
-  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone);
+  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
   const second = exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row

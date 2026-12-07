@@ -95,7 +95,7 @@ test("a thread with no subject is named from its first message through the decla
     record("gmail", "threads", "t2", { id: "t2", subject: "Already named" }),
   ];
   const entries = await presentTimelineRecords(records, [gmailSource], dataSource);
-  assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0).title), ["Dinner on Friday?", "Already named"]);
+  assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), ["Dinner on Friday?", "Already named"]);
   // Asked of the record's own connection, ordered by the child's declared cursor field, earliest first.
   assert.deepEqual(asked, [{ connectionId: "gmail-1", connectorId: "gmail", filter: { thread_id: "t1" }, limit: 1, order: undefined, sort: "received_at", stream: "messages" }]);
 });
@@ -103,9 +103,9 @@ test("a thread with no subject is named from its first message through the decla
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {
   const unnamed = [record("gmail", "threads", "t1", { id: "t1", subject: null }, "2026-12-05T10:00:00Z")];
   const shipped = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [manifestOf("gmail")], queryRecords: async () => { throw new Error("must not be asked"); } } as never);
-  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0).title, "Thread from Dec 5, 2026");
+  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
   const failing = await presentTimelineRecords(unnamed, [gmailSource], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
-  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0).title, "Thread from Dec 5, 2026");
+  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
 });
 
 test("a title is borrowed only from the record's own connection, never from another account of the same source", async () => {
@@ -115,11 +115,11 @@ test("a title is borrowed only from the record's own connection, never from anot
   // The record names a connection the page does not know; the first summary of the same source is another account.
   const unmatched = record("gmail", "threads", "t1", { id: "t1", subject: null });
   const [entry] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-gone" }], [other], dataSource);
-  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0).title, "Thread from Dec 5, 2026");
+  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
   assert.deepEqual(asked, []);
   // Matched exactly, with two accounts present, the right one is asked.
   const [known] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-2" }], [gmailSource, other], dataSource);
-  assert.equal(exploreRecordRow(known!, NOW_ROW, 0).title, "Someone else's mail");
+  assert.equal(exploreRecordRow(known!, NOW_ROW, 0, "en-US").title, "Someone else's mail");
   const [connectorId, , options] = asked[0] as unknown as [string, string, { connectionId: string }];
   assert.equal(connectorId, "gmail");
   assert.equal(options.connectionId, "gmail-2");
@@ -138,7 +138,7 @@ test("a source is named plainly; the account is shown only for a second account 
   const entries = await presentTimelineRecords([chatRecords[0]!], [source], noChildLookup);
   assert.equal(entries[0]!.sourceName, "ChatGPT");
   assert.equal(entries[0]!.accountLabel, "me@example.com");
-  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, 0).source, "ChatGPT");
+  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, 0, "en-US").source, "ChatGPT");
 });
 
 test("a run of date-fallback rows opens to every record in it, and a single source's rows carry no icon", async () => {
@@ -151,18 +151,18 @@ test("a run of date-fallback rows opens to every record in it, and a single sour
   const run = [entry("a"), entry("b")];
   const [item] = groupDateFallbackRuns(run);
   assert.ok(item && "run" in item);
-  const html = renderToStaticMarkup(React.createElement(RecordRunRow, { at: run[0]!.displayAt, connectorId: "chatgpt", label: item.label, now: Date.parse("2026-12-05T12:00:00Z"), source: "ChatGPT", zone: 0, hideMark: true,
-    children: run.map(member => React.createElement(RecordRow, { entry: member, hideMark: true, key: member.recordId, now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 })) }));
+  const html = renderToStaticMarkup(React.createElement(RecordRunRow, { language: "en-US", at: run[0]!.displayAt, connectorId: "chatgpt", label: item.label, now: Date.parse("2026-12-05T12:00:00Z"), source: "ChatGPT", zone: 0, hideMark: true,
+    children: run.map(member => React.createElement(RecordRow, { language: "en-US", entry: member, hideMark: true, key: member.recordId, now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 })) }));
   assert.match(html, /<details/);
   assert.match(html, /2 messages from ChatGPT/);
   assert.equal(html.split('href="/data-sources/chatgpt-1/messages/').length - 1, 2, "both records stay reachable");
   assert.doesNotMatch(html, /rr-g-row__mark/, "no icon in a single source's list");
   // Left to itself the row names the source plainly: never the saved "Source - account" label.
-  const mixed = renderToStaticMarkup(React.createElement(RecordRow, { entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 }));
+  const mixed = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 }));
   assert.match(mixed, /Messages · ChatGPT</);
   assert.doesNotMatch(mixed, /me@example\.com/);
   // With two accounts of the source the caller says so, and the account sits beside the plain name.
-  const two = renderToStaticMarkup(React.createElement(RecordRow, { account: "ChatGPT · me@example.com", entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 }));
+  const two = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", account: "ChatGPT · me@example.com", entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 }));
   assert.match(two, /ChatGPT · me@example\.com/);
 });
 
@@ -193,7 +193,7 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   Object.assign(globalThis, { React });
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { RecordRunRow } = await import("../components/record-row.tsx");
-  const run = (open?: boolean) => renderToStaticMarkup(React.createElement(RecordRunRow, { at: "2026-12-05T10:00:00Z", connectorId: "gmail", label: "2 messages from Gmail", now: Date.parse("2026-12-05T12:00:00Z"), open, source: "Gmail", zone: 0, children: "members" }));
+  const run = (open?: boolean) => renderToStaticMarkup(React.createElement(RecordRunRow, { language: "en-US", at: "2026-12-05T10:00:00Z", connectorId: "gmail", label: "2 messages from Gmail", now: Date.parse("2026-12-05T12:00:00Z"), open, source: "Gmail", zone: 0, children: "members" }));
   assert.doesNotMatch(run(), /<details[^>]* open/);
   assert.match(run(true), /<details[^>]* open=""/);
   const { readFileSync } = await import("node:fs");

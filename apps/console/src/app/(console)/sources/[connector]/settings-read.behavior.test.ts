@@ -31,7 +31,7 @@ test("an isolated settings or origin outage keeps source status, records and res
     const model = await loadConnectorPageModel(fixture.connectionId);
     assert.equal(model.configurationUnavailable, failedRead !== "origin");
     if (failedRead === "origin") assert.equal(model.providerOrigin, null);
-    const html = renderToStaticMarkup(React.createElement(ConnectorPageView, { model, now: "2026-11-24T12:00:00Z", updateDemo: null }));
+    const html = renderToStaticMarkup(React.createElement(ConnectorPageView, { language: "en-US", model, now: "2026-11-24T12:00:00Z", updateDemo: null }));
     assert.match(html, /Up to date/);
     assert.match(html, /What is here/);
     assert.match(html, /Copy everything again/);

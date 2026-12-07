@@ -22,7 +22,7 @@ test("Today hides a selected connection and kind, and restores it when enabled",
 
 test("Today keeps the existing empty messages when nothing qualifies or no records exist", () => {
   const entry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "a", preview: {}, source: "mail" } as never
-  const render = (entries: never[], hiddenKinds: { connectionId: string; stream: string }[]) => renderToStaticMarkup(createElement(NewRecords, { entries, failed: false, hiddenKinds, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0 }))
+  const render = (entries: never[], hiddenKinds: { connectionId: string; stream: string }[]) => renderToStaticMarkup(createElement(NewRecords, { language: "en-US", entries, failed: false, hiddenKinds, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0 }))
   assert.match(render([], []), /Your newest records will appear here\./)
   assert.match(render([entry], [{ connectionId: "one", stream: "messages" }]), /Nothing new to show today\./)
 })
@@ -44,9 +44,9 @@ async function renderToday(choices: TodayKindChoices, entries: never[]) {
   const { buildDemoInputs } = await import("../components/views/standing-demo-data.ts");
   const { StandingOverview } = await import("../components/views/standing-overview.tsx");
   const { todayHomeInputs } = await import("../lib/today-choices.ts");
-  const data = buildHomeViewModel({ ...buildDemoInputs("calm", HOME_HREFS), offset: 0 });
+  const data = buildHomeViewModel({ ...{ ...buildDemoInputs("calm", HOME_HREFS), offset: 0 }, language: "en-US" });
   const today = todayHomeInputs(choices);
-  const html = renderToStaticMarkup(createElement(StandingOverview, {
+  const html = renderToStaticMarkup(createElement(StandingOverview, { language: "en-US",
     data, records: entries, recordsFailed: false, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0, ...today,
   }));
   return html.replaceAll("&#x27;", "'");

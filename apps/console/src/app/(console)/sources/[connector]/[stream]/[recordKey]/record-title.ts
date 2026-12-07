@@ -15,9 +15,9 @@ export function recordTitlePreview(
   streamName: string,
   recordLabel: string | undefined,
   /** What a record with no text of its own is named from: the date it is from, else its source. */
-  from: { displayAt?: string | undefined; sourceName?: string | undefined; zone: ViewerTimeZone }
+  from: { displayAt?: string | undefined; language: string; now?: number | undefined; sourceName?: string | undefined; zone: ViewerTimeZone }
 ): RecordPreview {
-  const title = exploreRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone });
+  const title = exploreRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone, language: from.language, now: from.now });
   return {
     ...preview,
     kind,

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readPersonLanguage } from "../../history/server-day.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcField, IcInput } from "@pdpp/brand-react";
@@ -449,7 +450,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </details>
 
       <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} now={now} />
+        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} language={await readPersonLanguage()} now={now} />
       </Section>
       </TechnicalPage>
     </RecordroomShellWithPalette>

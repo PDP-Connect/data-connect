@@ -40,6 +40,7 @@
 "use client";
 
 import { zoneName } from "../history/day-cut.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
@@ -1807,20 +1808,22 @@ function FeedRow({
   onArrow: (direction: -1 | 1) => void;
 }) {
   const { kindChosen, multiAccountConnectors, singleSource, zone } = useContext(ExploreRowContext);
+  const { language } = usePersonDate();
   const account = multiAccountConnectors.has(entry.connectorId)
     ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
 function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly ExplorerFeedEntry[]; label: string; selectedPeekParam: string | null; children: ReactNode }) {
   const { singleSource, zone } = useContext(ExploreRowContext);
+  const { language } = usePersonDate();
   const now = useExploreNow();
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
       {children}
     </RecordRunRow>
   );
@@ -2435,9 +2438,10 @@ function FeedBody({
   const windowCutMessage = data.warnings.find((warning) => warning.code === "time_range_cut")?.message ?? null;
   const now = useExploreNow();
   const zone = useViewerTimeZone(dayZone);
+  const { language } = usePersonDate();
   const past = useMemo(
-    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone) : groupFeedWithBursts([...visibleFeed], now, zone)),
-    [kindChosen, now, visibleFeed, zone]
+    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone, language) : groupFeedWithBursts([...visibleFeed], now, zone, language)),
+    [kindChosen, now, visibleFeed, zone, language]
   );
   const rowContext = useMemo(() => {
     const perConnector = new Map<string, number>();
@@ -2453,7 +2457,7 @@ function FeedBody({
   }, [data.connections, data.selectedConnectionIds, kindChosen, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
@@ -2754,6 +2758,7 @@ export function ExploreCanvas({
   // a changed zone loads a new series instead of showing one cut on another calendar.
   const zone = useViewerTimeZone(dayZone);
   const exploreNow = useExploreNow();
+  const { language } = usePersonDate();
   const timeZone = zoneName(zone);
   const bucketRequest = useMemo(
     () => (data.bucketRequest ? { ...data.bucketRequest, timeZone } : null),
@@ -3226,8 +3231,8 @@ export function ExploreCanvas({
 
   // The ONE honest Date-chip phrase, derived purely from the canonical (since, until).
   const dateLabel = useMemo(
-    () => dateChipLabel(data.since, data.until, exploreNow, timeZone),
-    [data.since, data.until, exploreNow, timeZone]
+    () => dateChipLabel(data.since, data.until, exploreNow, timeZone, language),
+    [data.since, data.until, exploreNow, timeZone, language]
   );
   // Reflect the canonical window back into the Custom From/To inputs (resolved range
   // always visible; survives reload) — Primer's "never hide the resolved range" lesson.

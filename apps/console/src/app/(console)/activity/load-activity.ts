@@ -3,7 +3,7 @@
 import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
 import { listAppHistory, listAppAccess } from "../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../apps/app-access.ts";
-import { readPersonOffset } from "../history/server-day.ts";
+import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
 import { historyRange } from "../history/day-cut.ts";
 import { activityPageDays } from "./activity-page-days.ts";
 import { loadHistorySources } from "../history/load-sources.ts";
@@ -11,6 +11,7 @@ import { historyPracticeSources, practiceEnabled } from "../history/practice.ts"
 import { practiceAppHistory } from "../history/history-apps.ts";
 export async function loadActivity(params: Record<string,string | undefined>) {
   const offset = await readPersonOffset();
+  const language = await readPersonLanguage();
   if (practiceEnabled(params.demo)) {
     const {history,apps} = practiceAppHistory(params.demo as string,offset);
     if (history.mode === "days") {
@@ -21,7 +22,7 @@ export async function loadActivity(params: Record<string,string | undefined>) {
         history.changes = history.changes.filter(row=>row.connection_id===params.connection_id);
       }
     }
-    return { history, apps, sources: historyPracticeSources(), offset };
+    return { history, apps, sources: historyPracticeSources(), offset, language };
   }
   const [registrations,sources,history] = await Promise.all([
     listAppAccess(),loadHistorySources(),
@@ -34,5 +35,5 @@ export async function loadActivity(params: Record<string,string | undefined>) {
     history.data=history.data.filter(row=>selected?.clientIds.includes(row.client_id));
     history.changes=history.changes.filter(row=>selected?.clientIds.includes(row.client_id));
   }
-  return { history, apps, sources, offset };
+  return { history, apps, sources, offset, language };
 }

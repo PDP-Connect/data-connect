@@ -71,8 +71,8 @@ export function tokenGroups(
   }
   return groups
 }
-export function madeDate(value: string, zone: PersonZone) {
-  return Number.isNaN(Date.parse(value)) ? "Date not known" : `Made ${personDate(value, zone, false)}`
+export function madeDate(value: string, zone: PersonZone, language: string, now = Date.now()) {
+  return Number.isNaN(Date.parse(value)) ? "Date not known" : `Made ${personDate(value, zone, language, now)}`
 }
 export function buildTokenPractice(state: string) {
   if (!["none", "scripts", "created", "many"].includes(state)) return null

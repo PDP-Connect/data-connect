@@ -3,7 +3,7 @@
 import { getRunStatus, getRunTimeline, listSyncHistory, getConnectionSetupStatus } from "../../lib/ref-client.ts";
 import { getCurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifyKnownGaps, extractKnownGapsFromEventData, setAsideGaps } from "../../lib/run-gaps.ts";
-import { readPersonOffset } from "../../history/server-day.ts";
+import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
 import { historyRange } from "../../history/day-cut.ts";
 import { loadHistorySources, sourceName } from "../../history/load-sources.ts";
 import { historyKindName } from "../../history/source-names.ts";
@@ -13,8 +13,9 @@ import { resolveRunConnectionId } from "./run-detail-labels.ts";
 import { getCollectedKinds, getCollectionTerminalEvent } from "./collected-kinds.ts";
 import { isRunHandleActive } from "./run-terminal-status.ts";
 import { oneSyncKindNames, oneSyncPractice, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
-export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number }> {
+export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; language: string }> {
   const offset = await readPersonOffset();
+  const language = await readPersonLanguage();
   if (practiceEnabled(params.demo)) {
     const model=oneSyncPractice(params.demo as string);
     if(params.demo==="history-sync") {
@@ -22,7 +23,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
       const row=history.mode==="syncs" ? history.data.find(row=>row.id===id) : null;
       if(row){const sources=historyPracticeSources();Object.assign(model,{id,name:sourceName(sources,row.connection_id,row.connector_id),connector:row.connector_id,connection:row.connection_id,at:row.at,started:row.started_at,completed:row.completed_at,outcome:row.outcome,trigger:row.trigger,total:row.records,kinds:null,cause:row.cause,evidence:row.evidence,missing:row.missing?.map(gap=>({name:historyKindName(sources,row.connection_id,gap.stream),canRetry:gap.retryable})) ?? []});}
     }
-    return {model,offset};
+    return {model,offset,language};
   }
   const [status,timeline,history,sources] = await Promise.all([
     getRunStatus(id), getRunTimeline(id),
@@ -30,7 +31,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     loadHistorySources(true,offset),
   ]);
   const persisted = history.mode === "syncs" ? history.data[0] : null;
-  if (!((status || timeline ) || persisted)) { return { model: null, offset }; }
+  if (!((status || timeline ) || persisted)) { return { model: null, offset, language }; }
   const events = timeline?.events ?? [];
   const connection = status?.connector_instance_id ?? persisted?.connection_id ?? resolveRunConnectionId(status, events);
   const connector = status?.connector_id ?? persisted?.connector_id ?? events.find(event => event.source?.connector_id)?.source?.connector_id ?? "";
@@ -46,7 +47,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const gaps = classifyKnownGaps(extractKnownGapsFromEventData({ known_gaps: status?.known_gaps ?? terminal?.data.known_gaps }).gaps).coverageGaps;
   const setAside = setAsideGaps(gaps).map(gap => (gap.stream ? currentSource?.kinds?.find(kind => kind.name === gap.stream)?.display?.label ?? null : null));
   const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection) : null;
-  return { offset, model: { currentSource, id, name: sourceName(sources,connection,connector), connector, connection,
+  return { offset, language, model: { currentSource, id, name: sourceName(sources,connection,connector), connector, connection,
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
     started: status?.started_at ?? persisted?.started_at ?? null, completed: status?.completed_at ?? persisted?.completed_at ?? null,
     outcome, cause: status?.failure?.reason ?? status?.terminal_reason ?? persisted?.cause ?? null,

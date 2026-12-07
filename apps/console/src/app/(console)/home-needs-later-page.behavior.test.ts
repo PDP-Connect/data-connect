@@ -6,7 +6,7 @@ import * as React from "react";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 // The skip cookie is absent: a person who never skipped setup opens Home.
-mock.module("next/headers", { exports: { cookies: async () => ({ get: () => undefined }) } });
+mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 
 // The install has more data sources than one page of the summary read. The one that needs the person sorts last.
 const PAGE_LIMIT = 100;
@@ -49,9 +49,9 @@ async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default
 async function install(quietCount: number) {
   const { buildDemoInputs } = await demo;
   const { buildHomeViewModel } = await model;
-  const needing = buildHomeViewModel(buildDemoInputs("alarm", HREFS)).needingSources;
+  const needing = buildHomeViewModel({ ...(buildDemoInputs("alarm", HREFS)), language: "en-US" }).needingSources;
   assert.ok(needing[0], "the alarm sample has a source that needs the person");
-  const quiet = buildHomeViewModel(buildDemoInputs("calm", HREFS)).dataSources;
+  const quiet = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" }).dataSources;
   assert.ok(quiet[0], "the calm sample has a source that needs nothing");
   const fillers = Array.from({ length: quietCount }, (_, index) => ({ ...quiet[index % quiet.length]!.source, connection_id: `quiet-${index}` }));
   // The page reads the real clock; the demo's dates are fixed, and a need older than a week is folded out of Needs you.
@@ -64,7 +64,7 @@ async function install(quietCount: number) {
     owner_state: demoSource.owner_state && { ...demoSource.owner_state, evidence_as_of: justNow },
     scheduled_failure_streak: 0,
   };
-  assert.equal(buildHomeViewModel({ ...buildDemoInputs("calm", HREFS), sourcePage: { hasMore: false, kind: "ok", sources: fillers } }).needingSources.length, 0, "the fillers need nothing");
+  assert.equal(buildHomeViewModel({ ...{ ...buildDemoInputs("calm", HREFS), sourcePage: { hasMore: false, kind: "ok", sources: fillers } }, language: "en-US" }).needingSources.length, 0, "the fillers need nothing");
   installed = [...fillers, late];
   pagesRead = 0; requestedLimits = [];
   return { lateName: needing[0].name };

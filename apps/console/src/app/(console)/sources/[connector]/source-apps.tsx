@@ -3,7 +3,7 @@
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { historyRange, personDate } from "../../history/day-cut.ts";
-import { readPersonOffset } from "../../history/server-day.ts";
+import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
@@ -39,6 +39,7 @@ export function appsReadingSource(
 
 export async function SourceApps({ connectionId }: { connectionId: string }) {
   const offset = await readPersonOffset();
+  const language = await readPersonLanguage();
   const [read, inventory, lastReads] = await Promise.all([
     readServerData(listAppAccess()),
     readServerData(loadSourceNames()),
@@ -55,10 +56,11 @@ export async function SourceApps({ connectionId }: { connectionId: string }) {
       connectionId={connectionId}
       lastReads={lastReads.available ? lastReads.data : undefined}
       offset={offset}
+      language={language}
     />
   );
 }
-export function SourceAppsList({ apps, connectionId, lastReads, offset = 0 }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number }) {
+export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
   const allowed = sourceAppRecency(apps, connectionId, lastReads);
   const renderApp = ({ app, since }: (typeof allowed)[number]) => (
     <Row
@@ -66,7 +68,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0 }: { 
       key={app.hrefId}
       label="app"
       name={app.name}
-      second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset)}` : ""].filter(Boolean).join(" · "))}
+      second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
     />
   );
   return (

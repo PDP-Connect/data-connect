@@ -1024,7 +1024,7 @@ test("third consecutive scheduled failure says when the source last synced and w
   const value = unknownFailure(3, true);
   value.connection_health = { ...value.connection_health, last_success_at: SUCCESS };
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
   assert.equal(answer.words, answer.sentence.text);
   assert.equal(answer.needsYou, true);
 });
@@ -1046,7 +1046,7 @@ test("third scheduled failure after a sync yesterday names the day as well as th
   const value = unknownFailure(3, true);
   value.connection_health = { ...value.connection_health, last_success_at: yesterday };
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
   assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M\./);
   assert.equal(answer.action?.filled, true);
 });
@@ -1056,7 +1056,7 @@ test("third scheduled failure after a sync earlier today shows the time only", (
   const value = unknownFailure(3, true);
   value.connection_health = { ...value.connection_health, last_success_at: earlier };
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(earlier, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(earlier, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
   assert.doesNotMatch(answer.sentence.text, /[A-Z][a-z]{2} \d{1,2}, /);
 });
 

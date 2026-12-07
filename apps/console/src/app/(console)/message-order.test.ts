@@ -12,7 +12,7 @@ Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Explore opens ordinary record rows without a Details fold or boxed chevron", () => {
   const source = read("./explore/explore-canvas.tsx");
-  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
+  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(!source.includes("<summary>Details</summary>"));
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });
@@ -54,10 +54,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
         demoAppsReads(inputs).tracesHaveMore = true;
       }
     }
-    const data = buildHomeViewModel(inputs);
+    const data = buildHomeViewModel({ ...inputs, language: "en-US" });
     assert.equal(data.apps.length > 0, apps);
     const { StandingOverview } = await import("./components/views/standing-overview.tsx");
-    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
     const { document } = new JSDOM(html).window;
     const header = document.querySelector("header");
     assert.ok(header);
@@ -98,9 +98,9 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
   Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [], grantsFailed: true });
-  const data = buildHomeViewModel(inputs);
+  const data = buildHomeViewModel({ ...inputs, language: "en-US" });
   const { StandingOverview } = await import("./components/views/standing-overview.tsx");
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   const { document } = new JSDOM(html).window;
 
   assert.equal(document.querySelector('header a[href="/connect-an-app"]'), null);

@@ -95,16 +95,18 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice:
   return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : entry.connectionDisplayName ?? "this data source";
 }
 
-function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number): string | null {
+function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
   if (offset !== null) return recordClockLabel(value, { offset, timeZone });
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, 0); // a written day has no instant to move
+  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, 0, language, now); // a written day has no instant to move
   return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
 }
 
-export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [], timezoneOffset, timeZone }: {
+export function NewRecords({ entries, failed, hiddenKinds = [], language, now, sources = [], timezoneOffset, timeZone }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
   hiddenKinds?: readonly { connectionId: string; stream: string }[];
+  /** The person's language, for the day headings and any written date. */
+  language: string;
   now: number;
   /** The data sources, so a line can name a service and add the account only when there are several. */
   sources?: HistorySource[];
@@ -126,14 +128,14 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [
     content = rows.map(({ day, entry, more, partial, run }, index) => (
       <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
         {offset === null || day === null || day === rows[index - 1]?.day ? null : (
-          <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
+          <p className="rr-g-record-day">{dayLabel(day, offset, language, now)}</p>
         )}
         {run ? (
-          <RecordRunRow at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
-            {run.run.map(member => <RecordRow key={member.recordId} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now)} detail={member.preview?.author} account={accountFor(member)} />)}
+          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
+            {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (
-          <RecordRow entry={entry} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} account={accountFor(entry)} />
+          <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now, language)} detail={entry.preview?.author} account={accountFor(entry)} />
         )}
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>

@@ -9,6 +9,7 @@ import type {
 import { useEffect, useState } from "react";
 import { Diagnostics } from "./diagnostics.tsx";
 import { isKnownFalseCondition } from "./known-false-conditions.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { formatLocalTime, humanizeKey, plain, verbatimValue } from "./plain-text.ts";
 import { Button } from "../components/button.tsx";
 
@@ -34,6 +35,7 @@ export function UnknownFactsCount({ count, service }: { count: number; service: 
 
 // Every known fact is shown: the owner approves exactly what is listed here.
 export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; providerId: string | null | undefined }) {
+  const dates = usePersonDate();
   const facts = all.filter((fact) => !isKnownFalseCondition(providerId, fact.value));
   const groups = [...new Set(facts.map((fact) => fact.group))];
   return (
@@ -48,11 +50,11 @@ export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; provid
                 <div key={fact.id}>
                   <dt className="pdpp-label">{plain(fact.label)}</dt>
                   <dd className="pdpp-caption whitespace-pre-wrap break-words">
-                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value))) : (fact.reason ? `Unknown: ${plain(fact.reason)}` : "Unknown")}
+                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value), dates)) : (fact.reason ? `Unknown: ${plain(fact.reason)}` : "Unknown")}
                   </dd>
                   <dd className="pdpp-caption text-muted-foreground">
                     {plain(fact.source)}
-                    {fact.asOf ? ` · ${formatLocalTime(fact.asOf)}` : " · Date not recorded"}
+                    {fact.asOf ? ` · ${formatLocalTime(fact.asOf, dates)}` : " · Date not recorded"}
                   </dd>
                 </div>
               ))}
@@ -66,6 +68,7 @@ export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; provid
 // Disclosures are library-owned typed data. Keep every item visible without
 // flattening objects, truncating long strings or interpreting provider prose.
 export function ConsentDisclosures({ value, providerId }: { value: unknown; providerId?: string | null }) {
+  const dates = usePersonDate();
   if (isKnownFalseCondition(providerId, value)) return null;
   if (value === null) {
     return <span>None</span>;
@@ -96,7 +99,7 @@ export function ConsentDisclosures({ value, providerId }: { value: unknown; prov
     );
   }
   // Values are approval evidence, not labels (an ISO time shows as a local time); React still escapes this text.
-  return <span data-consent-value="" className="pdpp-caption whitespace-pre-wrap break-words">{verbatimValue(String(value))}</span>;
+  return <span data-consent-value="" className="pdpp-caption whitespace-pre-wrap break-words">{verbatimValue(String(value), dates)}</span>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

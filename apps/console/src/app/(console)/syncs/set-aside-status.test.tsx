@@ -53,7 +53,7 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
   const sources = [{ id: "conn_1", name: "Northwind", serviceName: "Northwind", connector: "northwind" }];
   const day = textOf(renderToStaticMarkup(React.createElement(SyncDayRows, { name: "Northwind", day: "2026-12-01", offset: 0, rows: [entry] as never, sources: sources as never })));
   assert.match(day, /Finished with gaps/);
-  const history = textOf(renderToStaticMarkup(React.createElement(HistoryRuns, { rows: [entry] as never, sources: sources as never, offset: 0 })));
+  const history = textOf(renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US", rows: [entry] as never, sources: sources as never, offset: 0 })));
   assert.match(history, /Finished with gaps/);
   const clean = textOf(renderToStaticMarkup(React.createElement(SyncDayRows, { name: "Northwind", day: "2026-12-01", offset: 0, rows: [{ ...entry, missing: [] }] as never, sources: sources as never })));
   assert.doesNotMatch(clean, /with gaps/);
@@ -62,12 +62,12 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
   const { oneSyncPractice } = await import("./[runId]/one-sync-model.ts");
   const { OneSyncView } = await import("./[runId]/one-sync-view.tsx");
   const model = { ...oneSyncPractice("finished", Date.now()), missing: [{ name: "Messages", canRetry: false }], setAside: ["Messages"] };
-  const run = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true })));
+  const run = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true })));
   assert.match(run, /Finished with gaps\./);
   assert.match(run, /1 message could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./);
   assert.doesNotMatch(run, /quarantined|not retriable|diagnosis|Retry/);
   const usaa = { ...model, connector: "usaa", name: "USAA", setAside: ["usaa transactions"] };
-  const usaaRun = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { model: usaa, offset: 0, practice: true })));
+  const usaaRun = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: usaa, offset: 0, practice: true })));
   assert.match(usaaRun, /1 USAA transaction could not be copied/);
 });
 

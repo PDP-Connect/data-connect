@@ -29,7 +29,7 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
   inputs.summaryFailed = false;
   Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
   inputs.approvals = [];
-  const data = buildHomeViewModel(inputs);
+  const data = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.equal(data.firstRun, true);
   assert.equal(data.noSources, false);
   const html = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
@@ -44,9 +44,9 @@ test("skipping setup with no sources keeps the add-source action and hides the r
   const inputs = buildDemoInputs("calm", homeHrefs);
   inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
   inputs.summary = null;
-  const data = buildHomeViewModel(inputs);
+  const data = buildHomeViewModel({ ...(inputs), language: "en-US" });
   for (const todayChoicesUnavailable of [false, true]) {
-    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data, todayChoicesUnavailable }));
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data, todayChoicesUnavailable }));
     const { document } = new JSDOM(html).window;
     assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
     assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
@@ -55,7 +55,7 @@ test("skipping setup with no sources keeps the add-source action and hides the r
 });
 
 function homeData() {
-  return buildHomeViewModel(buildDemoInputs("calm", homeHrefs));
+  return buildHomeViewModel({ ...(buildDemoInputs("calm", homeHrefs)), language: "en-US" });
 }
 for (const [count, state, expected] of [
   [1204, "known", "1,204 records"], [1, "known", "1 record"],
@@ -70,7 +70,7 @@ for (const [count, state, expected] of [
     data.dataSources = data.dataSources.slice(0, 1).map(row => ({ ...row, source: {
       ...row.source, total_records: count, total_records_state: state, stream_records: [],
     } }));
-    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
     if (expected) assert.ok(html.includes(expected));
     else assert.doesNotMatch(html, /Unknown|rr-g-row__time/);
   });
@@ -80,7 +80,7 @@ test("the setup page is only for a person with no data source: add a source now,
   const { HomeSetup } = await import("./home-setup.tsx");
   const inputs = buildDemoInputs("calm", homeHrefs);
   inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
-  const html = renderToStaticMarkup(React.createElement(HomeSetup, { data: buildHomeViewModel(inputs) }));
+  const html = renderToStaticMarkup(React.createElement(HomeSetup, { data: buildHomeViewModel({ ...(inputs), language: "en-US" }) }));
   const { document } = new JSDOM(html).window;
   const steps = [...document.querySelectorAll("ol > li")];
   assert.deepEqual(steps.map(step => step.getAttribute("data-state")), ["current", "later", "later"]);
@@ -91,6 +91,6 @@ test("Home hides catalog package suffixes in source rows", () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
   const original = inputs.sourcePage.sources[0]!;
   inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example (Live Session)", display_name: "example" }];
-  const result = buildHomeViewModel(inputs);
+  const result = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.ok(result.dataSources.some(row => row.name === "Example"));
 });

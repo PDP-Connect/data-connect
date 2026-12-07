@@ -17,14 +17,14 @@ const ref: RecordRef = {
 };
 
 test("a row reads title, then Source · Kind of data, with no date", () => {
-	assert.deepEqual(recordRowText(ref), {
+	assert.deepEqual(recordRowText(ref, undefined, { language: "en-US" }), {
 		line: "Reddit · Comments",
 		title: "Great protocol post",
 	});
 });
 
 test("the sheet adds the record's own date in words, never a raw time", () => {
-	const { line } = recordRowText(ref, "2024-03-05T10:00:00.000Z");
+	const { line } = recordRowText(ref, "2024-03-05T10:00:00.000Z", { language: "en-US" });
 	assert.match(line, /^Reddit · Comments · \S/);
 	assert.doesNotMatch(line, /2024-03-05T|\.000Z/);
 });
@@ -41,8 +41,8 @@ test("a date that could not be checked says so in the date's place; a stream wit
 		stream: "posts",
 	};
 	assert.match(
-		recordRowText(record, null, { dateKnown: false }).line,
+		recordRowText(record, null, { language: "en-US", dateKnown: false }).line,
 		/ · Date not known$/,
 	);
-	assert.doesNotMatch(recordRowText(record, null).line, /Date not known/);
+	assert.doesNotMatch(recordRowText(record, null, { language: "en-US" }).line, /Date not known/);
 });

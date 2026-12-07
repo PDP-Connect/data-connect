@@ -7,6 +7,7 @@ import {
 	extractRecordRefs,
 	type RecordRef,
 } from "../../lib/ask/records/record-refs.ts";
+import { usePersonDate } from "../../app/(console)/history/person-date-context.tsx";
 import { recordRowText } from "./record-row-text.ts";
 import { useOpenRecord } from "./record-sheet.tsx";
 
@@ -18,7 +19,8 @@ import { useOpenRecord } from "./record-sheet.tsx";
  */
 export function AskRecordRow({ record }: { record: RecordRef }) {
 	const open = useOpenRecord();
-	const { line, title } = recordRowText(record);
+	const { language } = usePersonDate();
+	const { line, title } = recordRowText(record, undefined, { language });
 	return (
 		<button
 			aria-haspopup="dialog"

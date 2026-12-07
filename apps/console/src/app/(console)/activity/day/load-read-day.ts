@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { loadActivity } from "../load-activity.ts";
 import { listAppHistory } from "../../lib/ref-client.ts";
-import { readPersonOffset } from "../../history/server-day.ts";
+import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
 import { historyHref, personDay } from "../../history/day-cut.ts";
 import { practiceNow,historyPracticeSources, practiceEnabled, readPractice } from "../../history/practice.ts";
 import { practiceHistoryApps } from "../../history/history-apps.ts";
 export async function loadReadDay(params: Record<string,string | undefined>) {
-  const practice = practiceEnabled(params.demo); const offset = await readPersonOffset();
+  const practice = practiceEnabled(params.demo); const offset = await readPersonOffset(); const language = await readPersonLanguage();
   const { apps,sources } = practice ? { apps: practiceHistoryApps(params.fixture ?? "mixed"),sources: historyPracticeSources() } : await loadActivity({date:params.day});
   const app = apps.find(app=>app.hrefId===params.app) ?? (practice?apps[0]:undefined);
   const day = params.day ?? (practice ? personDay(Date.now(),offset) : "");
@@ -21,5 +21,5 @@ export async function loadReadDay(params: Record<string,string | undefined>) {
   const start=practice ? Number(params.cursor ?? 0) : 0;
   const rows = practice ? dataRows.slice(start,start+50) : dataRows;
   const more = history.has_more || start+rows.length < dataRows.length;
-  return { startsAtBeginning:!params.cursor,pageKey:JSON.stringify([app.hrefId,day,params.connection_id ?? ""]),app,day,offset,rows,sources,discovery,nextCursor:more ? history.next_cursor ?? String(start+rows.length) : null,moreHref:more ? historyHref("/activity/day",params,history.next_cursor ? {cursor:history.next_cursor} : {more:"1"}) : undefined };
+  return { startsAtBeginning:!params.cursor,pageKey:JSON.stringify([app.hrefId,day,params.connection_id ?? ""]),app,day,offset,language,rows,sources,discovery,nextCursor:more ? history.next_cursor ?? String(start+rows.length) : null,moreHref:more ? historyHref("/activity/day",params,history.next_cursor ? {cursor:history.next_cursor} : {more:"1"}) : undefined };
 }

@@ -73,7 +73,7 @@ test("DataConnect's own sync line gives an empty line (not shown) when it cannot
 
 // Round 9 (F13): with no entries the page says so first, then where history starts.
 test("an empty Activity says so above 'History starts'",()=>{
- const html=renderToStaticMarkup(React.createElement(ActivityView,{apps:[],rows:[],changes:[],sources:[],offset:0,firstDay:"2026-08-13"}));
+ const html=renderToStaticMarkup(React.createElement(ActivityView,{ language: "en-US",apps:[],rows:[],changes:[],sources:[],offset:0,firstDay:"2026-08-13"}));
  const said=html.indexOf("No app has read your data yet.");
  assert.ok(said>=0,"the empty sentence is shown");
  assert.ok(html.indexOf("History starts")<0 || said<html.indexOf("History starts"),"and comes before the start line");
@@ -83,14 +83,14 @@ test("an empty Activity says so above 'History starts'",()=>{
 test("an Activity whose only change is DataConnect's own unnamed sync is empty", () => {
   const runtime = { name: "DataConnect", clientIds: ["dataconnect-connector-runtime"], sourceAccess: [], hrefId: "own", grantIds: [], state: "stopped" } as never;
   const change = { id: "e", trace_id: "t", day: "2026-11-25", at: "2026-11-25T12:00:00Z", client_id: "dataconnect-connector-runtime", change: "allowed", source_id: null, source_kind: null, connection_id: null } as never;
-  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [runtime], rows: [], changes: [change], sources: [], offset: 0, firstDay: "2026-11-25" }));
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", apps: [runtime], rows: [], changes: [change], sources: [], offset: 0, firstDay: "2026-11-25" }));
   assert.match(html, /No app has read your data yet\./);
   assert.doesNotMatch(html, /Only changes to access/);
 });
 
 // Round 11 (F-404): the empty Activity's "Connect an app" went to /connect-ai, a route that does not exist (a 404 on every empty Activity).
 test("the empty Activity links to the Connect page that exists", () => {
-  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [], rows: [], changes: [], sources: [], offset: 0, firstDay: "2026-08-13" }));
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", apps: [], rows: [], changes: [], sources: [], offset: 0, firstDay: "2026-08-13" }));
   // GRAMMAR.md 8: the empty list ends in the add row, "+ Connect an app".
   assert.match(html, /href="\/connect-an-app"[^>]*>(?:<[^>]+>)*\+ Connect an app/);
   assert.doesNotMatch(html, /connect-ai/);
@@ -104,11 +104,11 @@ test("empty Activity offers to connect an app only when no external app can read
   const note = "No app has read your data yet. When an app reads, it shows here.";
   const link = 'href="/connect-an-app"';
   for (const apps of [[], [ownSync], [{ ...base, lastRead: null, state: "stopped" as const }], [{ ...base, lastRead: null, state: "waiting" as const }]]) {
-    const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps }));
+    const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", ...props, apps }));
     assert.ok(html.includes(note));
     assert.ok(html.includes(link));
   }
-  const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps: [{ ...base, lastRead: null }] }));
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", ...props, apps: [{ ...base, lastRead: null }] }));
   assert.ok(html.includes(note));
   assert.ok(!html.includes(link));
 });
@@ -125,10 +125,10 @@ test("an Activity entry is one line: the app, what it read, and when; the shared
   assert.equal(readSourcesPhrase(row(["c1"]),sources as never),"Gmail - one@example.com");
   assert.equal(readSourcesPhrase(row(["c1","s1"]),sources as never),"Gmail - one@example.com and Steam - Game room");
   assert.equal(readSourcesPhrase(row([]),sources as never),null);
-  const groups=activityDayGroups({rows:[row(["s1"])],changes:[],apps:[base],sources:sources as never,offset:0});
+  const groups=activityDayGroups({rows:[row(["s1"])],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"});
   assert.equal(groups.length,1);
   assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 3 times`);
-  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0})[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 1 time`);
+  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"})[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 1 time`);
 });
 
 test("Activity takes one day a page, a week for an app filter, and keeps a person's own count", () => {
@@ -141,7 +141,7 @@ test("a quiet day still offers the filter and an earlier reader, and does not sa
   const [base] = buildAppPractice("one").apps;
   assert.ok(base);
   const stopped = { ...base, name: "Former reader", state: "stopped" as const, neverRead: false, lastRead: "2026-11-25T12:00:00Z" };
-  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [stopped], rows: [], changes: [], sources: [], offset: 0, beforeDay: "2026-11-25", firstDay: "2026-11-20", loadMore: async () => ({ content: null, next: null }) }));
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", apps: [stopped], rows: [], changes: [], sources: [], offset: 0, beforeDay: "2026-11-25", firstDay: "2026-11-20", loadMore: async () => ({ content: null, next: null }) }));
   assert.match(html, /No activity today\./);
   assert.doesNotMatch(html, /No app has read your data yet/);
   assert.match(html, /All apps/);
@@ -152,7 +152,7 @@ test("when no app has ever read, there is no filter and the never-read line show
   const [base] = buildAppPractice("one").apps;
   assert.ok(base);
   const never = { ...base, state: "reading" as const, neverRead: true, lastRead: null };
-  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [never], rows: [], changes: [], sources: [], offset: 0 }));
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", apps: [never], rows: [], changes: [], sources: [], offset: 0 }));
   assert.match(html, /No app has read your data yet\./);
   assert.doesNotMatch(html, /No activity today/);
   assert.doesNotMatch(html, /All apps/);
@@ -173,7 +173,7 @@ test("an empty earlier group leaves pagination available", () => {
   assert.ok(base);
   const owner = { ...base, name: "Example app", clientIds: ["example-app"] };
   const row = { app: owner, client_id: "example-app", day: "2026-11-25", reads: 105, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
-  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "en-US", apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
   assert.match(html, /Example app searched across your data sources · 105 times/);
   assert.doesNotMatch(html, /\bYou\b/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);

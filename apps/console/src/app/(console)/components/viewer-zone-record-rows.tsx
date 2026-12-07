@@ -6,6 +6,7 @@
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
 import { useViewerTimeZone } from "../explore/use-viewer-time-zone.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { AppReadRecordRows } from "./app-read-records.tsx";
 
 /**
@@ -21,5 +22,6 @@ export function ViewerZoneRecordRows({
   now: number;
   zone: ViewerTimeZone;
 }) {
-  return <AppReadRecordRows records={records} now={now} zone={useViewerTimeZone(zone)} />;
+  const { language } = usePersonDate();
+  return <AppReadRecordRows language={language} records={records} now={now} zone={useViewerTimeZone(zone)} />;
 }

@@ -10,8 +10,10 @@ import { exploreRecordRow, exploreRecordSecond, exploreRecordTime } from "../exp
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
+export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
   entry: ExplorerFeedEntry;
+  /** The person's language: the date a record is from is written in it. */
+  language: string;
   now: number;
   /** The person's own zone, so a record's date is the day it was on for them. */
   zone: PersonZone;
@@ -26,7 +28,7 @@ export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel
   hideKind?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
-  const row = exploreRecordRow({ ...entry, displayAt }, now, zone);
+  const row = exploreRecordRow({ ...entry, displayAt }, now, zone, language);
   const relativeTime = Number.isFinite(Date.parse(displayAt))
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
@@ -53,11 +55,12 @@ export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, now, open, source, zone, hideMark = false, children }: {
+export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
   label: string;
+  language: string;
   now: number;
   /** The source's plain name. */
   source: string;
@@ -76,7 +79,7 @@ export function RecordRunRow({ at, connectorId, label, now, open, source, zone, 
           second={<span className="rr-g-record-second">Show them</span>}
           oneLine
           mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={<span>{exploreRecordTime(at, now, zone)}</span>}
+          time={<span>{exploreRecordTime(at, now, zone, language)}</span>}
         />
       </summary>
       {children}

@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 // No browser zone has been reported for this render, so the page reads the person's zone from an empty cookie store.
-mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
 let failed = true;
@@ -46,6 +46,6 @@ test("unnamed apps with full access show when each was made", async () => {
   const rows = html.split('href="/server-checks/access-for-scripts-and-tools">').slice(1);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
-  assert.ok(rows[0]?.includes("Made 1 Dec"));
-  assert.ok(rows[1]?.includes("Made 2 Dec"));
+  assert.ok(rows[0]?.includes("Made Dec 1"));
+  assert.ok(rows[1]?.includes("Made Dec 2"));
 });

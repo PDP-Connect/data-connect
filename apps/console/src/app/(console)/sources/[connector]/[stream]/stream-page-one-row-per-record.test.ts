@@ -16,7 +16,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", {
-	namedExports: { cookies: async () => ({ get: () => undefined }) },
+	namedExports: { cookies: async () => ({ get: () => undefined }), headers: async () => new Headers({ "accept-language": "en-US" }) },
 });
 mock.module(
 	new URL(

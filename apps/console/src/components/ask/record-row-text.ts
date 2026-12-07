@@ -14,9 +14,9 @@ import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
  */
 export function recordRowText(
 	record: RecordRef,
-	displayAt?: string | null,
+	displayAt: string | null | undefined,
 	/** `dateKnown: false` when the stream's date field could not be checked: the line says so where the date would be. */
-	options: { dateKnown?: boolean } = {},
+	options: { dateKnown?: boolean; /** The person's language, from the console layout. */ language: string; /** The clock the date is read against; the real one when left out. */ now?: number },
 ): {
 	line: string;
 	title: string;
@@ -29,9 +29,10 @@ export function recordRowText(
 		preview: record.preview ?? undefined,
 		stream: record.stream,
 		},
-		Date.now(),
+		options.now ?? Date.now(),
 		// Chat is drawn only in the browser, so a date is in the viewer's own zone.
 		Intl.DateTimeFormat().resolvedOptions().timeZone,
+		options.language,
 	);
 	return {
 		line: [

@@ -49,7 +49,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     const words=sourceStatusWords(shared,{now:new Date()});
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
-    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/data-sources/add",connect:"/connect-an-app",deployment:"/server-checks",deploymentTokens:"/server-checks/access-for-scripts-and-tools",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/data-sources/${id}`,sources:"/data-sources"}});
+    const homeModel=buildHomeViewModel({ ...{approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/data-sources/add",connect:"/connect-an-app",deployment:"/server-checks",deploymentTokens:"/server-checks/access-for-scripts-and-tools",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/data-sources/${id}`,sources:"/data-sources"}}, language: "en-US" });
     // The fixture's dates are old by the real clock, so Home may fold its need into the quiet line: read the status from the full list of needs.
     const [needing] = homeModel.needingSources;
     const home = homeModel.dataSources[0]?.status ?? needing?.status;
@@ -74,7 +74,7 @@ test("earlier healthy sources collapse and missing kinds remain visible",async()
   const model=syncPractice("mixed",0);if(model.history.mode!=="days") { throw Error("mode"); }
   const rows=model.history.data.map(row=>({...row,day:"2026-08-13"}));
   rows[0]={...rows[0]!,missing:[{stream:"messages",retryable:false}]};
-  const html=renderToStaticMarkup(<SyncHistoryDays rows={rows} sources={model.sources} offset={0} />);
+  const html=renderToStaticMarkup(<SyncHistoryDays language="en-US" rows={rows} sources={model.sources} offset={0} />);
   assert.match(html,/data sources checked/);assert.match(html,/didn&#x27;t come/);
   assert.match(html,/Failed 3 times:/);
 });
@@ -86,7 +86,7 @@ test("a day link keeps the data source when the history is for one data source",
   const model=syncPractice("mixed",0);if(model.history.mode!=="days") { throw Error("mode"); }
   const one=model.history.data[0]!;
   const rows=model.history.data.filter(row=>row.connection_id===one.connection_id).map(row=>({...row,day:"2026-08-13",failed:0,stopped:0,interrupted:0,could_not_start:0,missing:undefined}));
-  const html=renderToStaticMarkup(<SyncHistoryDays rows={rows} sources={model.sources} offset={0} />);
+  const html=renderToStaticMarkup(<SyncHistoryDays language="en-US" rows={rows} sources={model.sources} offset={0} />);
   const hrefs=[...html.matchAll(/href="(\/sync-history\/day[^"]*)"/g)].map(match=>match[1]);
   assert.ok(hrefs.length>0);
   for(const href of hrefs) { assert.match(href!,new RegExp(`connection_id=${encodeURIComponent(one.connection_id)}`)); }
@@ -212,7 +212,7 @@ test("older days with only fine sources say '1 data source checked', never 'all 
   if (fixture.history.mode !== "days") { throw Error("mode"); }
   const base = fixture.history.data[3]!;
   const older = { ...base, day: personDay(now - 3 * 86_400_000, 0), failed: 0, stopped: 0, interrupted: 0, could_not_start: 0, last_outcome: "finished" as const, cause: null } as Parameters<typeof syncDaySentence>[0];
-  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { rows: [older], sources: fixture.sources, offset: 0 }));
+  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { language: "en-US", rows: [older], sources: fixture.sources, offset: 0 }));
   assert.match(html, /1 data source checked/);
   assert.doesNotMatch(html, /all 1/);
 });
@@ -225,9 +225,9 @@ test("a collapsed day says its day once", () => {
   const base = fixture.history.data[3]!;
   const day = personDay(now - 3 * 86_400_000, 0);
   const older = { ...base, day, failed: 0, stopped: 0, interrupted: 0, could_not_start: 0, last_outcome: "finished" as const, cause: null } as Parameters<typeof syncDaySentence>[0];
-  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { rows: [older], sources: fixture.sources, offset: 0 }));
+  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { language: "en-US", rows: [older], sources: fixture.sources, offset: 0 }));
   const text = html.replace(/<[^>]+>/g, " ");
-  const label = dayLabel(day, 0);
+  const label = dayLabel(day, 0, "en-US");
   assert.equal(text.split(label).length - 1, 1, text);
   assert.match(html, /<h2[^>]*><a [^>]*>/);
 });

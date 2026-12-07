@@ -25,7 +25,7 @@ function historyMarkup(sourceName?: string) {
   const source = model.sources[0]!;
   const sources = sourceName ? [{ ...source, name: sourceName }] : model.sources;
   return renderToStaticMarkup(
-    <DailySyncsView rows={model.history.data} runs={daily.data} sources={sources} offset={120} />
+    <DailySyncsView language="en-US" rows={model.history.data} runs={daily.data} sources={sources} offset={120} />
   );
 }
 

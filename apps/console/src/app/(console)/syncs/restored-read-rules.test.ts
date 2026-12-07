@@ -29,7 +29,7 @@ mock.module(new URL("../history/load-sources.ts", import.meta.url).href, {
   namedExports: { loadHistorySources: async () => [] },
 });
 mock.module(new URL("../history/server-day.ts", import.meta.url).href, {
-  namedExports: { readPersonOffset: async () => 0 },
+  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0 },
 });
 mock.module(new URL("./load-history-runs.ts", import.meta.url).href, {
   namedExports: { loadHistoryRuns: async () => ({ runs: [], moreRuns: [] }) },

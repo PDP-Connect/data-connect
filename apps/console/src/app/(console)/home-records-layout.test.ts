@@ -15,7 +15,7 @@ test("resolved empty, failed and one-record timelines have their natural height"
   const entry = { connectorId: "steam", connectionId: "account-1", connectionDisplayName: "Steam", stream: "owned_games", recordId: "one", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row" as const };
   try {
     for (const state of ["empty", "failed", "one"]) {
-      const html = renderToStaticMarkup(React.createElement(NewRecords, { entries: state === "one" ? [entry] : [], failed: state === "failed", now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0 }));
+      const html = renderToStaticMarkup(React.createElement(NewRecords, { language: "en-US", entries: state === "one" ? [entry] : [], failed: state === "failed", now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0 }));
       if (state === "empty") assert.match(html, /Your newest records will appear here\./);
       if (state === "failed") { assert.match(html, /Couldn’t load new records\./); assert.match(html, /Try again/); }
       const page = await openShippedPage(browser, `<div class="rr-g-group rr-home-records">${html}</div>`, { extraCss: css, width: 390 });

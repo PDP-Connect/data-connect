@@ -7,6 +7,8 @@ import type { ReactNode } from "react";
 import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
 import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
+import { readPersonDateSettings } from "./history/server-day.ts";
+import { PersonDateProvider } from "./history/person-date-context.tsx";
 import { LiveProvider } from "./components/live-provider.tsx";
 import { PasswordWindowScrim } from "./components/password-window-scrim.tsx";
 import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
@@ -29,16 +31,19 @@ export const metadata: Metadata = {
 // (https://nextjs.org/docs/app/guides/authentication) due to App Router's
 // partial-rendering model: layouts and child pages render concurrently,
 // so a layout `redirect()` can race against a child's data-fetch error.
-export default function DashboardLayout({ children }: { children: ReactNode }) {
+export default async function DashboardLayout({ children }: { children: ReactNode }) {
   if (!isDashboardEnabled()) {
     notFound();
   }
+  const dates = await readPersonDateSettings();
   return (
+    <PersonDateProvider settings={dates}>
     <DashboardPaletteProvider>
       <AskNavProvider enabled={isAskEnabled()}>
         <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
         <PasswordWindowScrim />
       </AskNavProvider>
     </DashboardPaletteProvider>
+    </PersonDateProvider>
   );
 }

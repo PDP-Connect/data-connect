@@ -244,7 +244,7 @@ test("On shows the address, Copy, the check age, the server's end time, the way 
     assert.ok(visible.includes("https://one.example.invalid"), visible);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Copy address"));
     assert.match(visible, /Works from the internet · checked just now/);
-    assert.ok(visible.includes(`Turns off at ${formatLocalTime(T0 + 5 * 60_000 + 3_600_000)}`), visible);
+    assert.ok(visible.includes(`Turns off at ${formatLocalTime(T0 + 5 * 60_000 + 3_600_000, { language: "en-US", zone: 0 })}`), visible);
     assert.ok(visible.includes("Keep this computer awake and online until then."), visible);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn off"));
     // Three fact lines under the address: when it ends, the way and cost it runs
@@ -317,7 +317,7 @@ test("a public address without a public check stays unconfirmed", async (t) => {
 test("the end time is the server's, not a fixed length: a 7-minute route shows 7 minutes from now", async (t) => {
   const route = routeAt({ expiresAt: T0 + 7 * 60_000 });
   await withScreen(host({ "/state": onState(route) }), async ({ text }) => {
-    assert.ok(text().includes(`Turns off at ${formatLocalTime(T0 + 7 * 60_000)}`), text());
+    assert.ok(text().includes(`Turns off at ${formatLocalTime(T0 + 7 * 60_000, { language: "en-US", zone: 0 })}`), text());
   }, t);
 });
 
