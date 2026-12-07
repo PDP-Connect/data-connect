@@ -3006,8 +3006,10 @@ async function bootstrapPostgresSchemaOnce({
         last_used_at TEXT,
         user_agent TEXT,
         platform TEXT,
-        device_label TEXT
+        device_label TEXT,
+        web_origin TEXT
       );
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
 

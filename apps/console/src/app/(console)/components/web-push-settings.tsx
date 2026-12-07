@@ -613,6 +613,12 @@ function DiagnosticsDisclosure({
   );
 }
 
+const noBrowserOrigin = () => null;
+const readBrowserOrigin = () => window.location.origin;
+
+function earlierAddress(webOrigin: string | null | undefined, currentOrigin: string | null): boolean {
+  return Boolean(webOrigin && currentOrigin && webOrigin !== currentOrigin);
+}
 const subscribeBrowser = () => () => {};
 
 export function WebPushSettings({
@@ -630,6 +636,9 @@ export function WebPushSettings({
   config: WebPushConfig;
   subscriptions: WebPushSubscriptionSummary[];
 }) {
+  const browserOrigin = useSyncExternalStore(subscribeBrowser, readBrowserOrigin, noBrowserOrigin);
+  const configuredOrigin = config.current_web_origin ? URL.parse(config.current_web_origin) : null;
+  const currentOrigin = configuredOrigin?.protocol === "https:" ? configuredOrigin.origin : browserOrigin;
   const browserAgent = useSyncExternalStore(subscribeBrowser, () => navigator.userAgent, () => "");
   const [currentSubscriptions, setCurrentSubscriptions] = useState(subscriptions);
   // The clock the device dates are computed against: the page's read until a
@@ -865,14 +874,25 @@ export function WebPushSettings({
     (subscription) => !subscription.revoked_at && !removedEndpoints.includes(subscription.endpoint)
   );
 
+  const confirmingEarlier = receivingDevices.some((row) => row.endpoint === confirmingEndpoint && earlierAddress(row.web_origin, currentOrigin));
+  const switchAddress = currentOrigin && browserOrigin && currentOrigin !== browserOrigin
+    ? new URL("/notifications", currentOrigin).href
+    : null;
+  const enableAtCurrentAddress = switchAddress
+    ? <a className={buttonClass({ tone: "outlined" })} href={switchAddress}>Turn on alerts here</a>
+    : <Button tone="outlined" disabled={busy || Boolean(practice) || !config.enabled} onClick={enable} type="button">Turn on alerts here</Button>;
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
 
   if (plain || practice) {
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
+    const onAtEarlierAddress = !practice && on && receivingDevices.some(
+      (row) => row.endpoint === endpoint && earlierAddress(row.web_origin, currentOrigin),
+    );
     const otherDevices = practice === "devices" ? [3, 4].map((days) => ({
       endpoint: `practice-browser-${days}`,
       device_label: "DataConnect browser",
       user_agent: null,
+      web_origin: null,
       ...(now === undefined ? {} : {
         created_at: new Date(now - days * 86_400_000).toISOString(),
         last_used_at: new Date(now - (days - 3) * 86_400_000).toISOString(),
@@ -888,15 +908,34 @@ export function WebPushSettings({
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
-        <p>On for this browser.</p>
-        <div className="flex gap-2"><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
+        <div>
+          <p>On for this browser.</p>
+          {onAtEarlierAddress ? <p>Turned on at an earlier address</p> : null}
+        </div>
+        <div className="flex flex-wrap gap-2">{onAtEarlierAddress ? enableAtCurrentAddress : null}<Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
         <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
       </>}
       {cleanupNotice}
-      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><div><p>{receivingDeviceLabel(row, endpoint)}</p>{now === undefined ? null : <p className="rr-g-text-small text-muted-foreground">{webPushDeviceDates(row, deviceZone, now)}</p>}</div><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
-      {confirmingEndpoint ? <div role="alertdialog" aria-label={`Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
+      {otherDevices.length ? <div className="grid gap-2">
+        <h2>Other devices that get notifications</h2>
+        <ul className="divide-y divide-border">{otherDevices.map((row) => {
+          const earlier = earlierAddress(row.web_origin, currentOrigin);
+          return <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}>
+            <div>
+              <p>{receivingDeviceLabel(row, endpoint)}</p>
+              {now === undefined ? null : <p className="rr-g-text-small text-muted-foreground">{webPushDeviceDates(row, deviceZone, now)}</p>}
+              {earlier ? <p>Turned on at an earlier address</p> : null}
+            </div>
+            <div className="rr-g-buttons">
+              {earlier && !on ? enableAtCurrentAddress : null}
+              <Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>{earlier ? "Remove" : "Turn off"}</Button>
+            </div>
+          </li>;
+        })}</ul>
+      </div> : null}
+      {confirmingEndpoint ? <div role="alertdialog" aria-label={confirmingEarlier ? `Remove ${confirmingName}` : `Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>{confirmingEarlier ? "Remove" : "Turn off"}</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
@@ -928,22 +967,27 @@ export function WebPushSettings({
             const label = receivingDeviceLabel(subscription, endpoint);
             const dates = now === undefined ? "" : webPushDeviceDates(subscription, deviceZone, now);
             const confirming = confirmingEndpoint === subscription.endpoint;
+            const earlier = earlierAddress(subscription.web_origin, currentOrigin);
             return (
               <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" key={subscription.endpoint}>
                 <div>
                   <p className="rr-g-text-body text-foreground">{label}</p>
                   {dates ? <p className="rr-g-text-small text-muted-foreground">{dates}</p> : null}
+                  {earlier ? <p>Turned on at an earlier address</p> : null}
                 </div>
                 {confirming ? (
                   <div aria-label={`Turn off notifications for ${deviceNameWithDates(label, dates)}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
                     <p className="rr-g-text-small text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
                     <div className="flex flex-wrap gap-2">
-                      <Button tone="danger" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">Turn off</Button>
+                      <Button tone="danger" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">{earlier ? "Remove" : "Turn off"}</Button>
                       <Button tone="outlined" onClick={() => setConfirmingEndpoint(null)} type="button">Cancel</Button>
                     </div>
                   </div>
                 ) : (
-                  <Button tone="danger" disabled={busy} onClick={() => setConfirmingEndpoint(subscription.endpoint)} type="button">Turn off</Button>
+                  <div className="rr-g-buttons">
+                    {earlier && !enabled ? enableAtCurrentAddress : null}
+                    <Button tone="danger" disabled={busy} onClick={() => setConfirmingEndpoint(subscription.endpoint)} type="button">{earlier ? "Remove" : "Turn off"}</Button>
+                  </div>
                 )}
               </li>
             );
