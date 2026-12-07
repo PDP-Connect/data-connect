@@ -29,11 +29,35 @@ const SHA_PATTERN = /^[0-9a-f]{40}$/
 // still read from the catalog's source commit and bound by sha256 in provenance.json.
 async function loadCatalogReader() {
   try {
-    return (await import("@opendatalabs/data-connectors-tools/installer-core")).fetchCatalog
+    const { fetchCatalog } = await import("@opendatalabs/data-connectors-tools/installer-core")
+    if (typeof fetchCatalog !== "function") throw new Error("the module exports no callable fetchCatalog")
+    return fetchCatalog
   } catch (error) {
     // A missing verifier is a broken setup, never a skipped check.
     throw new Error(`cannot load the catalog verifier (@opendatalabs/data-connectors-tools); install dependencies first: ${error.message}`)
   }
+}
+
+const NETWORK_ERROR_CODES = new Set(["ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ECONNRESET"])
+
+// Only an identified availability failure may downgrade to a warning. A signature
+// or verification rejection, or any unknown error, must fail the check.
+function isRegistryUnavailable(error) {
+  if (NETWORK_ERROR_CODES.has(error?.code) || NETWORK_ERROR_CODES.has(error?.cause?.code)) return true
+  if (error instanceof TypeError && error.message === "fetch failed") return true
+  return error?.name === "OciRegistryError" && /\bHTTP (5\d\d|429)\b/.test(error.message ?? "")
+}
+
+// A real UTC instant: every field survives a round trip through Date.
+function isUtcInstant(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/.exec(value ?? "")
+  if (!match) return false
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
+    date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second
+  )
 }
 
 async function fetchPublishedCatalog() {
@@ -121,8 +145,7 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR, { allowLocalOverride = 
   }
 
   const catalogRecord = provenance.release?.catalog
-  const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
-  if (typeof catalogRecord?.generated_at !== "string" || !isoTimestamp.test(catalogRecord.generated_at)) {
+  if (!isUtcInstant(catalogRecord?.generated_at)) {
     throw new Error("provenance.json release.catalog needs a generated_at timestamp; regenerate with --release")
   }
   if (catalogRecord.source === "local-override") {
@@ -182,6 +205,7 @@ async function checkSnapshot(snapshotDir = SNAPSHOT_DIR, { allowLocalOverride = 
         }
       }
     } catch (error) {
+      if (!isRegistryUnavailable(error)) throw error
       console.warn(`[shipped-manifests] catalog freshness lookup failed; integrity is valid: ${error.message}`)
     }
     try {

@@ -87,11 +87,40 @@ const stubVerifier = (root, body) => {
   writeFileSync(join(dir, "core.mjs"), body);
 };
 
-test("registry unavailability warns without failing correct integrity", () => fixture(({ root, invoke }) => {
-  stubVerifier(root, 'export const fetchCatalog = async () => { throw new Error("registry unreachable"); };');
+test("registry network and 5xx failures warn", () => fixture(({ root, invoke }) => {
+  for (const thrown of [
+    'Object.assign(new Error("getaddrinfo ENOTFOUND ghcr.io"), { code: "ENOTFOUND" })',
+    'Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } })',
+    'Object.assign(new Error("manifest request failed: HTTP 503"), { name: "OciRegistryError" })',
+  ]) {
+    stubVerifier(root, `export const fetchCatalog = async () => { throw ${thrown}; };`);
+    const result = invoke("--check", "--freshness");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /catalog freshness lookup failed/);
+  }
+}));
+
+test("a verifier signature rejection fails freshness", () => fixture(({ root, invoke }) => {
+  stubVerifier(root, 'export const fetchCatalog = async () => { throw Object.assign(new Error("signature does not verify"), { name: "OciRegistryError", reason: "tampered" }); };');
   const result = invoke("--check", "--freshness");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /catalog freshness lookup failed.*registry unreachable/);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /signature does not verify/);
+}));
+
+test("a verifier module without a callable fetchCatalog fails freshness", () => fixture(({ root, invoke }) => {
+  stubVerifier(root, "export const fetchCatalog = 42;");
+  const result = invoke("--check", "--freshness");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no callable fetchCatalog/);
+}));
+
+test("check rejects an impossible generated_at instant", () => fixture(({ snapshot, invoke }) => {
+  for (const generated_at of ["2026-13-05T00:00:00Z", "2026-02-30T00:00:00Z", "2026-12-05T25:00:00Z", "2026-12-05T00:61:00Z"]) {
+    rewriteRelease(snapshot, (release) => { release.catalog.generated_at = generated_at; });
+    const result = invoke("--check");
+    assert.notEqual(result.status, 0, generated_at);
+    assert.match(result.stderr, /generated_at/);
+  }
 }));
 
 test("freshness fails when the catalog verifier cannot be loaded", () => fixture(({ invoke }) => {
