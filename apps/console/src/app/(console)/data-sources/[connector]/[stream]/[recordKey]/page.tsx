@@ -403,7 +403,19 @@ export default async function RecordDetailPage({
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];
             const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
-            return <RecordRow key={child.id} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt: child.emitted_at, emittedAt: child.emitted_at, displayIsSemantic: false, preview: buildRecordPreview("generic", child.data, deriveDeclaredFieldTypes(metadata), roles) ?? undefined}} />;
+            const fieldTypes = deriveDeclaredFieldTypes(metadata);
+            const kind = classifyRecordKind(part.stream, child.data, fieldTypes, undefined, roles).kind;
+            const display = pickSearchDisplayTimestamp({
+              data: child.data,
+              emittedAt: child.emitted_at,
+              metadata: {
+                consent_time_field: typeof metadata?.consent_time_field === "string" ? metadata.consent_time_field : null,
+                cursor_field: typeof metadata?.cursor_field === "string" ? metadata.cursor_field : null,
+              },
+            });
+            const childTime = exploreRecordCalendarDate(display.value, zone) ? display.value : child.emitted_at;
+            const displayAt = recordEventTime(childTime, child.data, roles);
+            return <RecordRow key={child.id} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
