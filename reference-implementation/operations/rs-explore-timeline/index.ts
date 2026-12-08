@@ -129,6 +129,8 @@ export interface PartitionCursorPosition {
  *       first-page capture, which remains valid display data for that page's
  *       traversal (rewind restores the cursor's own snapshotAt verbatim, per the
  *       rewind requirement — it was never re-derived from records on resume).
+ *   v5: placement now falls back to immutable first copy, not last write. Old
+ *       cursor ordering is incompatible; require a fresh snapshot.
  */
 export interface CompositeCursorPayload {
   /**
@@ -171,7 +173,7 @@ export interface CompositeCursorPayload {
    * paginated results, regardless of their emitted_at.
    */
   readonly snapshotSeq: number;
-  readonly version: 4;
+  readonly version: 5;
 }
 
 /**
@@ -205,7 +207,7 @@ export interface ExploreTimelineRecord {
   readonly record_key: string;
   /**
    * The SEMANTIC time this record is ORDERED by — COALESCE(NULLIF(semantic_time,
-   * ''), emitted_at). This is the authoritative display/sort key the server already
+   * ''), first_copied_at). This is the authoritative display/sort key the server already
    * computed (the keyset cursor key). Clients should use it directly as the display
    * timestamp so display == sort BY CONSTRUCTION, instead of re-deriving it from
    * manifest metadata (which silently fell back to emitted_at when the per-connector
@@ -292,7 +294,9 @@ export interface PartitionPageResult {
 export interface CountNewSinceSnapshotInput {
   /** Optional connection-instance scope for filtered owner timelines. */
   readonly connectionIds?: readonly string[];
-  /** Ingest sequence anchor (MAX(id) at snapshot time). Count rows with id > snapshotSeq. */
+  readonly excludeConnectionIds?: readonly string[];
+  readonly excludeStreams?: readonly string[];
+  /** Ingest sequence anchor (MAX(id) at snapshot time). Count placed rows with id > snapshotSeq. */
   readonly snapshotSeq: number;
   /** Optional stream-name scope for filtered owner timelines. */
   readonly streams?: readonly string[];
@@ -553,7 +557,7 @@ function isCursorHandle(cursor: string): boolean {
 // Cursor encoding / decoding
 // ---------------------------------------------------------------------------
 
-const CURSOR_VERSION = 4 as const;
+const CURSOR_VERSION = 5 as const;
 
 export class InvalidCompositeCursorError extends Error {
   override readonly name = "InvalidCompositeCursorError";
@@ -633,8 +637,8 @@ export function decodeCompositeCursor(cursor: string): CompositeCursorPayload {
 // partition, so a flat global cursor would skip a same-(time,key) row living in a
 // different partition. Mirrors the main composite cursor's structure (so the same
 // reasoning and stability guarantees apply) with ASC ordering and reusing
-// PartitionCursorPosition. version `1` is independent of the main CURSOR_VERSION.
-export const UPCOMING_CURSOR_VERSION = 1 as const;
+// PartitionCursorPosition. version `2` is independent of the main CURSOR_VERSION.
+export const UPCOMING_CURSOR_VERSION = 2 as const;
 
 /**
  * A per-partition ASC position in the upcoming cursor. Unlike the main feed's
@@ -668,7 +672,7 @@ export interface UpcomingCursorPayload {
   readonly snapshotAt: string;
   /** Same ingest-sequence membership bound as the main feed (id <= snapshotSeq). */
   readonly snapshotSeq: number;
-  readonly version: 1;
+  readonly version: 2;
 }
 
 export function encodeUpcomingCursor(payload: UpcomingCursorPayload): string {
@@ -1195,7 +1199,11 @@ export async function executeExploreTimeline(
 
   // ── Phase 5: Count new records above the snapshot anchor ────────────────
 
-  const newSinceSnapshot = await deps.countNewSinceSnapshot({ connectionIds, snapshotSeq, streams });
+  const newSinceSnapshot = await deps.countNewSinceSnapshot({
+    connectionIds, snapshotSeq, streams,
+    ...(excludeConnectionIds ? { excludeConnectionIds } : {}),
+    ...(excludeStreams ? { excludeStreams } : {}),
+  });
 
   // The separate FUTURE projection (Upcoming), probed PER-PARTITION (index-backed;
   // a global query Seq-Scans) over the same scoped partition list, snapshot-bound,

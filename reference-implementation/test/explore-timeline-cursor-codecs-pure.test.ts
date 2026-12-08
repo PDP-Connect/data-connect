@@ -44,7 +44,7 @@ const validComposite = {
   ],
   snapshotAt: "2024-01-01T00:00:00.000Z",
   snapshotSeq: 100,
-  version: 4 as const,
+  version: 5 as const,
 };
 
 // Same encode logic as encodeCompositeCursor/encodeUpcomingCursor, but with an
@@ -79,7 +79,7 @@ test("decodeCompositeCursor: an unrecognized direction value falls back to desc"
 
 test("decodeCompositeCursor: an incompatible version is rejected", () => {
   assert.throws(
-    () => decodeCompositeCursor(encodeRawCursor({ ...validComposite, version: 3 })),
+    () => decodeCompositeCursor(encodeRawCursor({ ...validComposite, version: 4 })),
     InvalidCompositeCursorError
   );
 });
@@ -88,7 +88,7 @@ test("decodeCompositeCursor: garbage / non-JSON / missing fields are rejected", 
   assert.throws(() => decodeCompositeCursor("%%% not base64url %%%"), InvalidCompositeCursorError);
   const notJson = Buffer.from("not json at all", "utf8").toString("base64url");
   assert.throws(() => decodeCompositeCursor(notJson), InvalidCompositeCursorError);
-  const missingFields = Buffer.from(JSON.stringify({ version: 4 }), "utf8").toString("base64url");
+  const missingFields = Buffer.from(JSON.stringify({ version: 5 }), "utf8").toString("base64url");
   assert.throws(() => decodeCompositeCursor(missingFields), InvalidCompositeCursorError);
 });
 
@@ -124,8 +124,8 @@ const validUpcoming = {
   version: UPCOMING_CURSOR_VERSION,
 };
 
-test("UPCOMING_CURSOR_VERSION is 1", () => {
-  assert.equal(UPCOMING_CURSOR_VERSION, 1);
+test("UPCOMING_CURSOR_VERSION is 2", () => {
+  assert.equal(UPCOMING_CURSOR_VERSION, 2);
 });
 
 test("decodeUpcomingCursor: round-trips a valid payload (carrying connectorType)", () => {
@@ -136,7 +136,7 @@ test("decodeUpcomingCursor: round-trips a valid payload (carrying connectorType)
 
 test("decodeUpcomingCursor: an incompatible version is rejected", () => {
   assert.throws(
-    () => decodeUpcomingCursor(encodeRawCursor({ ...validUpcoming, version: 2 })),
+    () => decodeUpcomingCursor(encodeRawCursor({ ...validUpcoming, version: 1 })),
     InvalidCompositeCursorError
   );
 });

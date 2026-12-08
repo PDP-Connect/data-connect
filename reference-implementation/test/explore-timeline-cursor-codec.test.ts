@@ -38,7 +38,7 @@ import {
   UPCOMING_CURSOR_VERSION,
 } from "../operations/rs-explore-timeline/index.ts";
 
-const COMPOSITE_VERSION = 4;
+const COMPOSITE_VERSION = 5;
 
 // Well-formed composite payload builder — matches CompositeCursorPayload's
 // real shape so it can pass through the typed encoder. `direction` is
@@ -54,7 +54,7 @@ interface WellFormedCompositePayload {
   }>;
   snapshotAt: string;
   snapshotSeq: number;
-  version: 4;
+  version: 5;
 }
 
 function compositePayload(overrides: Partial<WellFormedCompositePayload> = {}): WellFormedCompositePayload {
@@ -87,7 +87,7 @@ interface WellFormedUpcomingPayload {
   }>;
   snapshotAt: string;
   snapshotSeq: number;
-  version: 1;
+  version: 2;
 }
 
 function upcomingPayload(overrides: Partial<WellFormedUpcomingPayload> = {}): WellFormedUpcomingPayload {

@@ -52,6 +52,7 @@ export interface ExploreRecordBucketSparseRow {
   readonly bucketStart: string | null;
   readonly count: number;
   readonly extentCount: number;
+  readonly undatedCount?: number;
   readonly extentEnd: string | null;
   readonly extentStart: string | null;
   readonly granularity: ExploreRecordBucketGranularity;
@@ -75,7 +76,7 @@ export interface ExploreRecordBucketsOutput {
     readonly start: string | null;
     readonly end: string | null;
     /**
-     * Every record counted. A record whose stored time is not a date (old data) is counted here and is in no bucket,
+     * Every dated record counted. A record whose stored time is not a date is counted here and is in no bucket,
      * so the buckets can hold fewer than this.
      */
     readonly count: number;
@@ -83,6 +84,8 @@ export interface ExploreRecordBucketsOutput {
   readonly granularity: ExploreRecordBucketGranularity;
   readonly object: "explore_record_buckets";
   readonly time_zone: string;
+  /** Eligible by source/kind/owner, but excluded from every date range because no placement is known. */
+  readonly undated_count: number;
 }
 
 export class InvalidExploreRecordBucketsRequestError extends Error {
@@ -312,5 +315,6 @@ export async function executeExploreRecordBuckets(
     granularity,
     object: "explore_record_buckets",
     time_zone: timeZone,
+    undated_count: Number(first?.undatedCount ?? 0),
   };
 }

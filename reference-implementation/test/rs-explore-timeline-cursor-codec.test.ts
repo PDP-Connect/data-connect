@@ -47,10 +47,10 @@ test("composite cursor: round-trips every field (desc default omits direction on
     ],
     snapshotAt: "2026-06-01T00:00:00.000Z",
     snapshotSeq: 12_345,
-    version: 4,
+    version: 5,
   };
   const decoded = decodeCompositeCursor(encodeCompositeCursor(payload));
-  assert.equal(decoded.version, 4);
+  assert.equal(decoded.version, 5);
   assert.equal(decoded.snapshotSeq, 12_345);
   assert.equal(decoded.snapshotAt, "2026-06-01T00:00:00.000Z");
   assert.equal(decoded.nowCeiling, "2026-06-02T12:00:00.000Z");
@@ -74,7 +74,7 @@ test('composite cursor: direction "asc" survives the round trip', () => {
       partitions: [],
       snapshotAt: "2026-06-01T00:00:00.000Z",
       snapshotSeq: 1,
-      version: 4,
+      version: 5,
     })
   );
   assert.equal(decoded.direction, "asc");
@@ -88,7 +88,7 @@ test('composite cursor: an unknown direction value decays to "desc"', () => {
       partitions: [],
       snapshotAt: "t",
       snapshotSeq: 1,
-      version: 4,
+      version: 5,
     })
   );
   assert.equal(decoded.direction, "desc");
@@ -105,7 +105,7 @@ test("composite cursor: non-string keyset fields coerce to null (not left as-is)
       ],
       snapshotAt: "t",
       snapshotSeq: 1,
-      version: 4,
+      version: 5,
     })
   );
   // biome-ignore lint/style/useDestructuring: index access documents the asserted ordered position
@@ -133,13 +133,13 @@ test("composite cursor: a wrong version is rejected as InvalidCompositeCursorErr
     partitions: [],
     snapshotAt: "t",
     snapshotSeq: 1,
-    version: 3, // v3 keyset key no longer matches the sort => must be rejected.
+    version: 4, // The previous key used the last write; its position must be rejected.
   });
   assert.throws(() => decodeCompositeCursor(stale), InvalidCompositeCursorError);
 });
 
 test("composite cursor: each missing/mistyped top-level field is rejected", () => {
-  const base = { nowCeiling: "t", partitions: [], snapshotAt: "t", snapshotSeq: 1, version: 4 };
+  const base = { nowCeiling: "t", partitions: [], snapshotAt: "t", snapshotSeq: 1, version: 5 };
   // snapshotSeq must be a number.
   assert.throws(() => decodeCompositeCursor(b64url({ ...base, snapshotSeq: "1" })), InvalidCompositeCursorError);
   // snapshotAt must be a string.
@@ -159,7 +159,7 @@ test("composite cursor: a partition with a bad shape is rejected (with its index
     ],
     snapshotAt: "t",
     snapshotSeq: 1,
-    version: 4,
+    version: 5,
   });
   assert.throws(
     () => decodeCompositeCursor(bad),
@@ -199,14 +199,14 @@ test("upcoming cursor: round-trips every field including connectorType", () => {
     ],
     snapshotAt: "2026-06-01T00:00:00.000Z",
     snapshotSeq: 99,
-    version: 1,
+    version: 2,
   };
   const decoded = decodeUpcomingCursor(encodeUpcomingCursor(payload));
   assert.deepEqual(decoded, payload);
 });
 
 test("upcoming cursor: version mismatch is rejected (independent of composite version)", () => {
-  // The main composite version (4) must NOT be accepted as an upcoming cursor.
+  // The main composite version (5) must NOT be accepted as an upcoming cursor.
   assert.throws(
     () =>
       decodeUpcomingCursor(
@@ -215,7 +215,7 @@ test("upcoming cursor: version mismatch is rejected (independent of composite ve
           partitions: [],
           snapshotAt: "t",
           snapshotSeq: 1,
-          version: 4,
+          version: 5,
         })
       ),
     InvalidCompositeCursorError
@@ -230,7 +230,7 @@ test("upcoming cursor: a partition missing connectorType is an invalid shape", (
     partitions: [{ connectorId: "c", stream: "s" }], // connectorType absent
     snapshotAt: "t",
     snapshotSeq: 1,
-    version: 1,
+    version: 2,
   });
   assert.throws(
     () => decodeUpcomingCursor(bad),
@@ -249,7 +249,7 @@ test("upcoming cursor: non-string keyset fields coerce to null", () => {
       partitions: [{ connectorId: "c", connectorType: "ct", lastSemanticTime: 5, stream: "s" }],
       snapshotAt: "t",
       snapshotSeq: 1,
-      version: 1,
+      version: 2,
     })
   );
   // biome-ignore lint/style/useDestructuring: index access documents the asserted ordered position
@@ -260,7 +260,7 @@ test("upcoming cursor: non-string keyset fields coerce to null", () => {
 });
 
 test("upcoming cursor: each missing/mistyped top-level field is rejected", () => {
-  const base = { nowCeiling: "t", partitions: [], snapshotAt: "t", snapshotSeq: 1, version: 1 };
+  const base = { nowCeiling: "t", partitions: [], snapshotAt: "t", snapshotSeq: 1, version: 2 };
   assert.throws(() => decodeUpcomingCursor(b64url({ ...base, snapshotSeq: "1" })), InvalidCompositeCursorError);
   assert.throws(() => decodeUpcomingCursor(b64url({ ...base, snapshotAt: 1 })), InvalidCompositeCursorError);
   assert.throws(() => decodeUpcomingCursor(b64url({ ...base, nowCeiling: 1 })), InvalidCompositeCursorError);

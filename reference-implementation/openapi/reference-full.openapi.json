@@ -47219,6 +47219,11 @@
                     },
                     "time_zone": {
                       "const": "UTC"
+                    },
+                    "undated_count": {
+                      "description": "Records in scope that have no declared event time and no first-copied time, so they are in no bucket and in no day list.",
+                      "minimum": 0,
+                      "type": "integer"
                     }
                   },
                   "required": [

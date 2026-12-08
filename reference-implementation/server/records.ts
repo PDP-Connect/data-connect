@@ -1404,6 +1404,7 @@ function writeRecordChange({
     effectiveEmittedAt,
     nextVersion,
     semanticTime,
+    effectiveEmittedAt,
   ]);
   exec(referenceQueries.recordsIngestInsertRecordChangeUpsert, [
     connectorId,

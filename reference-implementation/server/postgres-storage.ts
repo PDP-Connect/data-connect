@@ -404,7 +404,7 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HIST
 /** One read-path index built after start-up: `table(columns) INCLUDE (include)`, partial when `where` is set. */
 interface ReadPathIndex {
   readonly name: string;
-  readonly table: "run_history" | "spine_events";
+  readonly table: "run_history" | "spine_events" | "records";
   readonly columns: string;
   readonly include?: string;
   readonly where?: string;
@@ -477,7 +477,19 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
-const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+const EXPLORE_PLACEMENT_READ_INDEXES = [
+  {
+    name: "idx_pg_records_placement_time",
+    table: "records",
+    columns: "connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC",
+    where: "COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+// The existing after-listen maintenance owns concurrent build, cancellation and invalid-index repair.
+const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
+  ...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES, ...EXPLORE_PLACEMENT_READ_INDEXES,
+];
 // The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
 // connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
 // ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
@@ -3693,6 +3705,7 @@ async function bootstrapPostgresSchemaOnce({
         record_key TEXT NOT NULL,
         record_json JSONB NOT NULL,
         emitted_at TEXT NOT NULL,
+        first_copied_at TEXT,
         -- Record SEMANTIC time (manifest consent_time_field/cursor_field from
         -- record_json, coerced/epoch-aware, fallback emitted_at). Drives the
         -- Explore merged-timeline SORT; pagination/membership stays anchored on
@@ -7233,6 +7246,7 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
     // prior order until the chunked per-record semantic backfill (Step B) populates
     // the real values. New writes set semantic_time at ingest.
     await client.query("ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''");
+    await client.query("ALTER TABLE records ADD COLUMN IF NOT EXISTS first_copied_at TEXT");
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
