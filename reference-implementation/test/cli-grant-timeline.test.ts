@@ -56,10 +56,10 @@ const TOP_LEVEL_REGEX_74 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_CLIENT_FILTER_UNSUPPORTED =
   /filter\[\.\.\.\] is not supported for client-token reads in PDPP v0\.1/;
 
-const TOP_LEVEL_REGEX_77 = /Record not found/;
-const TOP_LEVEL_REGEX_78 = /Record not found/;
-const TOP_LEVEL_REGEX_82 = /Record not found/;
-const TOP_LEVEL_REGEX_83 = /Record not found/;
+const TOP_LEVEL_REGEX_77 = /Record or source not found/;
+const TOP_LEVEL_REGEX_78 = /Record or source not found/;
+const TOP_LEVEL_REGEX_82 = /Record or source not found/;
+const TOP_LEVEL_REGEX_83 = /Record or source not found/;
 
 interface MalformedPolyfillClientContext {
   readonly approved: ApprovedGrant;
@@ -75,6 +75,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   ) as TestManifest;
   let server = await startServer({
+    ownerAuthSubjectId: "cli_owner",
     asPort: 0,
     dbPath,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -133,6 +134,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
 
     await closeServer(server);
     server = await startServer({
+      ownerAuthSubjectId: "cli_owner",
       asPort: server.asPort,
       dbPath,
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -572,7 +574,7 @@ describe("PDPP CLI smoke", () => {
         assert.equal(asRecord(rejectedEvent.data?.error).code, "invalid_request");
         assert.match(String(asRecord(rejectedEvent.data?.error).message ?? ""), TOP_LEVEL_REGEX_60);
         assert.equal(timeline.stderr, "");
-      });
+      }, "employee_1");
     }
   );
 

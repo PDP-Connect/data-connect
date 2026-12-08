@@ -17,10 +17,8 @@
 //     profile; the RI asks it over the existing authenticated loopback
 //     contract (`DELETE <endpoint>/browser-surface/profiles/<connector_key>/
 //     <connectorInstanceId>`, docs/host-capability-provider-contract.md). The
-//     host keeps one profile per connection. Before that it kept one per
-//     connector; when the owner has no other connection of the connector, the
-//     purge also asks the host to remove that old profile (`?legacy=remove`),
-//     because it can only have belonged to this connection.
+//     host purges only the connection's profile. Old connector-wide profiles
+//     have no recorded connection owner and are left in place.
 //
 // The purge never throws: the delete or revoke has already committed, so a
 // purge failure is logged and returned for the route to report.
@@ -42,34 +40,6 @@ export type BrowserProfilePurgeResult =
 export interface BrowserProfilePurgeInput {
   readonly connectorKey: string;
   readonly connectorInstanceId: string;
-  // Needed to decide whether the host's old per-connector profile is this
-  // connection's.
-  readonly ownerSubjectId?: string | null;
-}
-
-// Counts the owner's connections of `connectorKey` other than
-// `connectorInstanceId`, in any status.
-export type CountOtherConnections = (input: {
-  readonly connectorKey: string;
-  readonly connectorInstanceId: string;
-  readonly ownerSubjectId: string;
-}) => Promise<number> | number;
-
-/**
- * How many of an owner's connections, other than `target`, are of the same
- * connector. A connection stores its connector id as a key or a registry URL;
- * both count as the one connector.
- */
-export function countOtherConnectionsOfConnector(
-  instances: ReadonlyArray<{ connectorInstanceId: string; connectorId: string }>,
-  target: { connectorInstanceId: string; connectorKey: string },
-  canonicalize: (connectorId: string) => string | null
-): number {
-  return instances.filter(
-    (instance) =>
-      instance.connectorInstanceId !== target.connectorInstanceId &&
-      (canonicalize(instance.connectorId) ?? instance.connectorId) === target.connectorKey
-  ).length;
 }
 
 export type BrowserProfilePurger = (input: BrowserProfilePurgeInput) => Promise<BrowserProfilePurgeResult>;
@@ -228,14 +198,10 @@ export async function purgeLocalBrowserProfiles(
 
 async function purgeHostBrowserProfile(
   { endpoint, token }: { endpoint: string; token: string },
-  {
-    connectorInstanceId,
-    connectorKey,
-    removeLegacy,
-  }: { connectorInstanceId: string; connectorKey: string; removeLegacy: boolean },
+  { connectorInstanceId, connectorKey }: BrowserProfilePurgeInput,
   fetchImpl: typeof fetch
 ): Promise<BrowserProfilePurgeResult> {
-  const url = `${endpoint.replace(/\/+$/u, "")}/browser-surface/profiles/${encodeURIComponent(connectorKey)}/${encodeURIComponent(connectorInstanceId)}${removeLegacy ? "?legacy=remove" : ""}`;
+  const url = `${endpoint.replace(/\/+$/u, "")}/browser-surface/profiles/${encodeURIComponent(connectorKey)}/${encodeURIComponent(connectorInstanceId)}`;
   const response = await fetchImpl(url, {
     headers: { Authorization: `Bearer ${token}` },
     method: "DELETE",
@@ -268,13 +234,11 @@ const RUN_ACTIVE_MESSAGE =
   "A collection run for this connection is still in progress, so its browser session was kept. Retry the browser-session removal after the run ends.";
 
 export function createBrowserProfilePurger({
-  countOtherConnections,
   env = process.env,
   isConnectionRunActive,
   fetchImpl = fetch,
   logger,
 }: {
-  countOtherConnections?: CountOtherConnections;
   env?: NodeJS.ProcessEnv;
   // A headless browser (chrome-headless-shell) writes no SingletonLock, so the
   // lock check alone cannot see a live run. The run registry can.
@@ -286,20 +250,16 @@ export function createBrowserProfilePurger({
   const hostMode = env.PDPP_BROWSER_SURFACE_MODE?.trim() === "host";
   const hostEndpoint = env.PDPP_BROWSER_SURFACE_HOST_ENDPOINT?.trim() ?? "";
   const hostToken = env.PDPP_BROWSER_SURFACE_HOST_TOKEN?.trim() ?? "";
-  return async ({ connectorKey, connectorInstanceId, ownerSubjectId }) => {
+  return async ({ connectorKey, connectorInstanceId }) => {
     const target = hostMode ? "host" : "local";
     let result: BrowserProfilePurgeResult;
     try {
       if (await isConnectionRunActive?.(connectorInstanceId)) {
         result = { error_code: "profile_purge_in_use", message: RUN_ACTIVE_MESSAGE, status: "failed", target };
       } else if (hostMode) {
-        const removeLegacy =
-          countOtherConnections && ownerSubjectId
-            ? (await countOtherConnections({ connectorInstanceId, connectorKey, ownerSubjectId })) === 0
-            : false;
         result = await purgeHostBrowserProfile(
           { endpoint: hostEndpoint, token: hostToken },
-          { connectorInstanceId, connectorKey, removeLegacy },
+          { connectorInstanceId, connectorKey },
           fetchImpl
         );
       } else {

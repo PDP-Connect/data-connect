@@ -206,7 +206,7 @@ async function seedDefaultGrantInstance(connectorId: string, ownerSubjectId: str
  * Issue an owner token via the device flow. Needed to seed records before
  * issuing a client-scoped grant.
  */
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "cli_longview";
   const { body: device } = await fetchJson<DeviceAuthorization>(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -216,7 +216,6 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   assert.ok(device, "device_authorization should return a body");
   await fetch(`${asUrl}/device/approve`, {
     body: new URLSearchParams({
-      subject_id: subjectId,
       user_code: device.user_code,
     }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -403,7 +402,7 @@ test("introspection: confidential caller credentials are mandatory (B3)", async 
 
 test("introspection: active client token returns documented fields (B3)", async () => {
   await withHarness(async ({ asUrl, rsUrl, connectorId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b3_introspect_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedStream(rsUrl, ownerToken, connectorId, "top_artists", [
       { id: "a1", name: "Artist One", popularity: 80, source_updated_at: "2026-01-01T00:00:00Z" },
     ]);
@@ -464,7 +463,7 @@ test("introspection: active client token returns documented fields (B3)", async 
 
 test("introspection: revoked grant returns active=false with inactive_reason (B3)", async () => {
   await withHarness(async ({ asUrl, connectorId, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b3_revoke_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedStream(rsUrl, ownerToken, connectorId, "top_artists", [
       { id: "revoke_1", name: "Revocation fixture", source_updated_at: "2026-01-01T00:00:00Z" },
     ]);
@@ -531,7 +530,7 @@ test("introspection: missing token returns 400 invalid_request (B3)", async () =
 
 test("resources[] round-trip: grant contains resources, RS enforces them (B3)", async () => {
   await withHarness(async ({ asUrl, rsUrl, connectorId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b3_resources_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedStream(rsUrl, ownerToken, connectorId, "top_artists", [
       { id: "visible_1", name: "Artist V1", popularity: 70, source_updated_at: "2026-01-01T00:00:00Z" },
       { id: "visible_2", name: "Artist V2", popularity: 60, source_updated_at: "2026-01-02T00:00:00Z" },
@@ -588,7 +587,7 @@ test("resources[] round-trip: grant contains resources, RS enforces them (B3)", 
 
 test("resources[] scoping applies to aggregate queries (B3)", async () => {
   await withHarness(async ({ asUrl, rsUrl, connectorId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b3_agg_resources_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedStream(rsUrl, ownerToken, connectorId, "top_artists", [
       { id: "agg_in", name: "Included", popularity: 50, source_updated_at: "2026-01-01T00:00:00Z" },
       { id: "agg_out", name: "Excluded", popularity: 99, source_updated_at: "2026-01-02T00:00:00Z" },

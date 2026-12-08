@@ -9,6 +9,7 @@
  * connector instance source binding.
  */
 
+import { cookies } from "next/headers";
 import { ADD_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
@@ -34,6 +35,8 @@ import {
   isTransientConnectorInstallCatalogError,
 } from "./connector-install-transient.ts";
 import {
+  getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getOwnerToken,
   getRsInternalUrl,
   ReferenceServerUnreachableError,
@@ -51,16 +54,29 @@ export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
 
+const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
+
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  const token = await getOwnerToken();
+  // Writes, and the local sources listing (it names server folders), need an admin's own session
+  // and CSRF pair. Every other read takes the owner token.
+  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH;
+  const token = mutation ? null : await getOwnerToken();
+  const session = mutation ? await getOwnerSessionCookieHeader() : null;
+  let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
+  if (mutation && session && !csrf) {
+    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
+    csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
+  }
   let response: Response;
   try {
     response = await fetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
       ...init,
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
+        ...(session && !mutation ? { Cookie: session } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         ...init.headers,
       },
@@ -138,7 +154,7 @@ export async function listConnectorInstallStatus(): Promise<ConnectorInstallStat
 }
 
 export async function listConnectorLocalSources(): Promise<ConnectorLocalSource[]> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/local-sources");
+  const payload = await connectorInstallFetch(LOCAL_SOURCES_PATH);
   return [...parseConnectorLocalSourcesResponse(payload)];
 }
 
@@ -156,13 +172,15 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
 
 /**
  * One read of the three install facts, or `null` when the server predates the
- * install route family (the page then shows no package facts at all).
+ * install route family (the page then shows no package facts at all). Local
+ * sources are server-folder details only an admin sees, so they are read only
+ * when asked for.
  */
 export async function getConnectorInstallSnapshot(
-  { boundedCatalog = false, retryToken }: { boundedCatalog?: boolean; retryToken?: string } = {}
+  { boundedCatalog = false, retryToken, includeLocalSources = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean } = {}
 ): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot(boundedCatalog, retryToken);
+    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -171,7 +189,7 @@ export async function getConnectorInstallSnapshot(
   }
 }
 
-async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
@@ -192,9 +210,9 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
     fetchInstallStatus(),
     // Developer local sources are optional: a server without them still has
     // package facts worth showing.
-    listConnectorLocalSources().catch((err: unknown) =>
+    includeLocalSources ? listConnectorLocalSources().catch((err: unknown) =>
       isConnectorInstallRouteUnavailableError(err) ? [] : Promise.reject(err)
-    ),
+    ) : Promise.resolve([]),
   ]);
   // An auth, server, network or contract failure wins over "this server has
   // no install routes", which the caller turns into an empty page.

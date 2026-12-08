@@ -7,6 +7,8 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface SearchTimestampMetadata {
   consent_time_field?: string | null;
+  /** The range operators the manifest declares for the consent time field (`gte`, `lt`, ...); empty when none. */
+  consent_time_range_operators?: readonly string[] | null;
   cursor_field?: string | null;
 }
 

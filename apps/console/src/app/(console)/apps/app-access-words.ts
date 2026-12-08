@@ -43,6 +43,21 @@ export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
 /** Said only on a row or page whose app has nothing verifiable, never over a list. */
 export const APP_UNCONFIRMED = "DataConnect couldn’t confirm who runs this app.";
 
+/** A row that joins several registrations of one app says how many. */
+export function appConnectionsLine(count: number): string {
+  return `${count.toLocaleString("en-US")} connections`;
+}
+
+/** What is known about an app nobody confirmed: where it says it returns to, and that this was not confirmed. */
+export function appOriginUnconfirmedLine(app: Pick<AppAccess, "place">): string {
+  return app.place && app.place !== "no address given" ? `Returns to ${app.place} · not confirmed` : "Origin not confirmed";
+}
+
+/** Said under an app nobody confirmed that gives a verified app's name but returns somewhere else. */
+export function appNameSharedLine(name: string): string {
+  return `Another app also calls itself ${name}.`;
+}
+
 /** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
 export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
   if (app.verified) {
@@ -78,17 +93,17 @@ export function appHomeReadingLine(scope: string, lastRead: string | null): stri
   return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
 }
 
-export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, now = Date.now(), includeYear = true): string {
+export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, language: string, now = Date.now()): string {
   if (expiresAt === null) return "No scheduled end date";
   if (!Number.isFinite(Date.parse(expiresAt))) return "";
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
-  const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, includeYear);
+  const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
   return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
 }
 
 /** First live data-source permission that will stop within the coming week. */
-export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number): string {
+export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string): string {
   if (!clock || app.state !== "reading") return "";
   const cutoff = now + 7 * 86_400_000;
   let nearest: string | null = null;
@@ -101,5 +116,5 @@ export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess
       nearestTime = end;
     }
   }
-  return nearest ? appAccessEndLine(nearest, clock, now, false) : "";
+  return nearest ? appAccessEndLine(nearest, clock, language, now) : "";
 }

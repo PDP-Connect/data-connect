@@ -1,21 +1,30 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { startOfZoneDayMs, zoneDayOfMs } from "@pdpp/operator-ui/explore/zone-day";
+
 export type ExploreRange = "today" | "7d" | "30d" | "all";
 
 const RANGE_DAYS: Record<Exclude<ExploreRange, "all">, number> = { "7d": 6, "30d": 29, today: 0 };
-const DAY_MS = 86_400_000;
 
-/** ISO `since` for a relative range, or "" for "all". */
-export function sinceForRange(range: ExploreRange, nowMs = Date.now()): string {
+/**
+ * ISO `since` for a relative range, or "" for "all": the first instant of the calendar day that
+ * many days back, on the calendar of `timeZone` (the viewer's), so "Today" starts at the viewer's midnight.
+ */
+export function sinceForRange(range: ExploreRange, nowMs = Date.now(), timeZone = "UTC"): string {
   if (range === "all") {
     return "";
   }
-  const since = nowMs - RANGE_DAYS[range] * DAY_MS;
-  return new Date(since).toISOString().slice(0, 10);
+  const [year = 0, month = 1, date = 1] = zoneDayOfMs(nowMs, timeZone).split("-").map(Number);
+  const day = new Date(Date.UTC(year, month - 1, date - RANGE_DAYS[range])).toISOString().slice(0, 10);
+  return new Date(startOfZoneDayMs(day, timeZone)).toISOString();
 }
 
-export function activeRangeKey(state: { since: string; until: string }, nowMs = Date.now()): ExploreRange | "custom" {
+export function activeRangeKey(
+  state: { since: string; until: string },
+  nowMs = Date.now(),
+  timeZone = "UTC"
+): ExploreRange | "custom" {
   if (!(state.since || state.until)) {
     return "all";
   }
@@ -23,7 +32,7 @@ export function activeRangeKey(state: { since: string; until: string }, nowMs = 
     return "custom";
   }
   for (const key of ["today", "7d", "30d"] as const) {
-    if (state.since === sinceForRange(key, nowMs)) {
+    if (state.since === sinceForRange(key, nowMs, timeZone)) {
       return key;
     }
   }

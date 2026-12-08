@@ -7,7 +7,7 @@ import { APP_PRACTICE_SOURCES } from "../lib/app-practice-sources.ts";
 import { personDay } from "./day-cut.ts";
 export const SYNC_STATES = ["mixed","problems","source","empty","no-match","forty","recopied","expired-sign-in","missing-kind","hundred-ten"];
 export const SYNC_DAY_STATES = ["three","sixty"];
-export const SYNC_DETAIL_STATES = ["finished","nothing","missing","auth-failed","blocked","unfinished","failed","could-not-start","stopped","interrupted","syncing","needs-you","expired-sign-in","recopied"];
+export const SYNC_DETAIL_STATES = ["finished","nothing","missing","auth-failed","blocked","unfinished","failed","could-not-start","stopped","interrupted","syncing","needs-you","expired-sign-in","connector-reason","recopied"];
 export const ACTIVITY_STATES = ["mixed","app","changes","empty","unread","thirty","fifty-nine","console-sign-ins","seven-fifty"];
 export const READ_STATES = ["kinds","refused","eighty","seven-fifty"];
 function practiceTime(now: number,index: number,offset: number): string {

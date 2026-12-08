@@ -38,6 +38,23 @@ test("total is the EXACT reachable extent.count (count == reachability), never t
   assert.equal(mapBucketsResponseToSeries(forged, false).total, 999, "total tracks extent.count, not the bar sum");
 });
 
+test("records without a usable date are the count minus the bars, carried only when there are some", () => {
+  // The response is the one it always was: the extent counts 45, the bars hold 42.
+  const withGap: ExploreRecordBucketsResponse = {
+    ...dayResponse(),
+    extent: { ...dayResponse().extent, count: 45 },
+  };
+  const series = mapBucketsResponseToSeries(withGap, false);
+  assert.equal(series.unplaced, 3);
+  assert.equal(series.total, 45, "the total still counts every record");
+  assert.equal("unplaced" in mapBucketsResponseToSeries(dayResponse(), false), false);
+  // Bars that hold more than the extent counted are a fault in the answer, never a negative gap.
+  assert.throws(
+    () => mapBucketsResponseToSeries({ ...dayResponse(), extent: { ...dayResponse().extent, count: 40 } }, false),
+    /more records than the extent/
+  );
+});
+
 test("day/week/month bucket key is the YYYY-MM-DD prefix (reconciles with the feed dayKey)", () => {
   const series = mapBucketsResponseToSeries(dayResponse(), false);
   assert.deepEqual(

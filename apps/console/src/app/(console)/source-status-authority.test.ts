@@ -60,7 +60,6 @@ test("Home, data sources, and data source pages use the shared status wording", 
   assert.match(home, /import \{ SourceStatusText \} from "\.\.\/source-status-text\.tsx"/);
   assert.deepEqual(importedNames(homeModel, "\\.\\.\\/\\.\\.\\/lib\\/source-status-words\\.ts"), [
     "SourceStatusWords",
-    "isUpToDateRow",
     "sourceStatusWords",
   ]);
   assert.match(homeModel, /status: sourceStatusWords\(source,/);
@@ -78,12 +77,12 @@ test("Home, data sources, and data source pages use the shared status wording", 
     "SourceStatusAction",
     "UNMEASURED_CAVEAT",
     "manifestCredentialKind",
+    "runHasUnrecognisedSourceReason",
     "sourceNeverConnected",
     "sourceStateSentence",
     "sourceStatusWords",
-    "stopNeedsUpdate",
-    "unrecognisedStopReason",
   ]);
+  assert.match(detail, /runHasUnrecognisedSourceReason\(model\.source\)/);
   assert.match(detail, /SourceStateSentenceText/);
   assert.match(rowStatus, /SourceStatusText/);
   assert.match(sentence, /SourceStatusText/);

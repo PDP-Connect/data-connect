@@ -8,12 +8,13 @@ import { mock, test } from "node:test"
 
 // A stand-in RI that answers GET /owner/password with `riSource`.
 let riSource = "app"
+let riAdmin = true
 let riRequests = 0
 const ri = createServer((request, response) => {
   riRequests += 1
   assert.equal(request.url, "/owner/password")
   response.setHeader("Content-Type", "application/json")
-  response.end(JSON.stringify({ object: "owner_password", source: riSource }))
+  response.end(JSON.stringify({ object: "owner_password", source: riSource, is_admin: riAdmin }))
 })
 
 let loaded: Promise<typeof import("./owner-password-data.ts")> | null = null
@@ -86,6 +87,15 @@ test("the console accepts the RI's desktop source without any desktop flags of i
   const { loadOwnerPasswordSource } = await loadOwnerPasswordData()
   riSource = "desktop"
   assert.equal(await loadOwnerPasswordSource(), "desktop")
+})
+
+test("the console uses the RI's current-person admin status", async () => {
+  const { loadOwnerPasswordState } = await loadOwnerPasswordData()
+  riAdmin = true
+  assert.equal((await loadOwnerPasswordState()).isAdmin, true)
+  riAdmin = false
+  assert.equal((await loadOwnerPasswordState()).isAdmin, false)
+  riAdmin = true
 })
 
 test("outside the managed desktop a password always counts as set", async () => {

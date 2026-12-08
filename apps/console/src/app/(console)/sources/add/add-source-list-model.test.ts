@@ -8,7 +8,7 @@ import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
-import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList } from "./add-source-list-model.ts";
+import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList, setupGroup } from "./add-source-list-model.ts";
 import { ALL_ENTRIES, amazon, appleHealth, chase, claudeCode, installed, notInstalled, whoop, ynab } from "./add-flow-fixtures.ts";
 
 const lifecycles: Record<string, ConnectorInstallLifecycle> = {
@@ -38,6 +38,15 @@ test("the list shows only services that can be connected: sign-in, key, file, th
   );
   assert.equal(model.rows.some((row) => row.connectorKey === whoop.connectorKey), false);
   assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
+});
+
+// A member is not offered sources set up on the computer that runs DataConnect (page.tsx drops them before the
+// list is built), so a search for one gives the ordinary no-match line.
+test("a catalog without the computer sources lists none and finds none by name", () => {
+  const model = build({}, ALL_ENTRIES.filter((entry) => setupGroup(entry) !== "computer"));
+  assert.equal(model.rows.some((row) => row.group === "computer"), false);
+  const result = searchAddSourceList(model, "Claude Code");
+  assert.equal(result.kind, "no-match");
 });
 
 test("the picker offers a key only when the registered source declares one pasted key or token", () => {
@@ -296,7 +305,7 @@ test("file keywords match prefixes of at least two letters, not arbitrary substr
   const model = build();
   const file = model.rows.find((row) => row.group === "file");
   assert.ok(file);
-  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr", way: undefined }], blocked: [] };
   for (const query of ["file", "fil", "import", "imp", "csv"]) {
     assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
   }
@@ -497,4 +506,20 @@ test("catalog package suffixes are hidden on Add", () => {
   const entries = ["Browser Sign-In", "browser session", "Live Session"].map((suffix, index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index} (${suffix})` }));
   const names = build({}, entries).rows.map(row => row.displayName);
   assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
+});
+
+test("search uses the service and way labels shown in the grouped list", () => {
+  const original = build();
+  const [first] = original.rows;
+  assert.ok(first);
+  const row = { ...first, displayName: "Browser setup", serviceName: "Acme", way: { title: "Full export", summary: "Copy an archive" } };
+  const model = { ...original, rows: [row], blocked: [] };
+  for (const query of ["Acme", "full export", "Browser setup"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.deepEqual(result.rows, [row]);
+  }
+  const development = { ...model, rows: [{ ...row, accountCount: 0, publicTier: "development" as const }] };
+  assert.equal(searchAddSourceList(development, "Acme").kind, "no-match");
+  assert.equal(searchAddSourceList(development, "Acme", true).kind, "rows");
 });

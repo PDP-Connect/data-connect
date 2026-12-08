@@ -214,11 +214,23 @@ test("count coercion: a non-numeric row count degrades to a real number, missing
 // Request validation
 // --------------------------------------------------------------------------
 
-test("time_zone other than UTC is rejected", async () => {
+test("a time_zone that is not an IANA name is rejected; a named zone is passed to the query and echoed", async () => {
   await assert.rejects(
-    () => executeExploreRecordBuckets({ timeZone: "America/New_York" }, depsReturning([])),
+    () => executeExploreRecordBuckets({ timeZone: "Eastern" }, depsReturning([])),
     InvalidExploreRecordBucketsRequestError
   );
+  const seen: string[] = [];
+  const result = await executeExploreRecordBuckets(
+    { timeZone: "America/New_York" },
+    {
+      fetchBucketRows: (input) => {
+        seen.push(input.timeZone);
+        return [];
+      },
+    }
+  );
+  assert.deepEqual(seen, ["America/New_York"]);
+  assert.equal(result.time_zone, "America/New_York");
 });
 
 test("unknown granularity is rejected; auto and blank are accepted", async () => {

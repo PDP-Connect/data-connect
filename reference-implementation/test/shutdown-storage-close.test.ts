@@ -89,3 +89,50 @@ test("shutdownStorageClose surfaces the drain error to the caller without needin
 
   assert.deepEqual(outcome, { closed: false, err: drainError });
 });
+
+test("shutdownStorageClose closes NEITHER storage backend while pairwise identity work is still writing past the deadline", async () => {
+  const { calls, record } = callOrder();
+  const stuck = new Error("pairwise identity backfill did not stop within 2000ms");
+  let observed: unknown;
+
+  const outcome = await shutdownStorageClose({
+    closeDb: () => record("closeDb"),
+    closePostgresStorage: () => {
+      record("closePostgresStorage");
+      return Promise.resolve();
+    },
+    drainConnectorInstanceIndexWork: () => {
+      record("drain index");
+      return Promise.resolve();
+    },
+    drainPairwiseBackfill: () => {
+      record("drain pairwise");
+      return Promise.reject(stuck);
+    },
+    onDrainTimeout: (err) => {
+      observed = err;
+    },
+  });
+
+  assert.deepEqual(outcome, { closed: false, err: stuck });
+  assert.equal(calls.includes("closeDb") || calls.includes("closePostgresStorage"), false, "no controlled close under a running write");
+  assert.equal(observed, stuck);
+});
+
+test("shutdownStorageClose waits for pairwise identity work before it closes storage", async () => {
+  const { calls, record } = callOrder();
+  const outcome = await shutdownStorageClose({
+    closeDb: () => record("closeDb"),
+    closePostgresStorage: () => {
+      record("closePostgresStorage");
+      return Promise.resolve();
+    },
+    drainConnectorInstanceIndexWork: () => Promise.resolve(),
+    drainPairwiseBackfill: async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      record("drain pairwise");
+    },
+  });
+  assert.deepEqual(outcome, { closed: true });
+  assert.deepEqual(calls, ["drain pairwise", "closePostgresStorage", "closeDb"]);
+});

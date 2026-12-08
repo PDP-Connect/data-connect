@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import test from "node:test"
 import { createGozar } from "@tnunamak/gozar"
@@ -11,14 +10,13 @@ import { fakeRegistry } from "@tnunamak/gozar/testing"
 import { createReachabilityService } from "../server/reachability/factory.ts"
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts"
 import { FixtureSecretBackend } from "./fixtures/reachability/secret-backend.ts"
+import { privateTempRoot } from "./helpers/private-temp-root.ts"
 
 async function fixture(
   t: test.TestContext,
   { journal = false, secondProvider = true } = {}
 ) {
-  const parent = join(homedir(), ".tmp")
-  await mkdir(parent, { recursive: true })
-  const root = await mkdtemp(join(parent, "reach-earlier-"))
+  const root = await privateTempRoot("reach-earlier-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const home = join(root, "state")
   await mkdir(home, { mode: 0o700 })
@@ -122,7 +120,8 @@ async function fixture(
     service,
     requireToken: pass,
     requireOwner: pass,
-    requireCsrf: pass,
+    requireAdminBearer: pass,
+    requireAdmin: pass,
     operations: {} as never,
     setups: {} as never,
     usage: () => ({ kind: "session", lifetimeMs: 1000 }),
@@ -136,8 +135,7 @@ async function fixture(
     const handlers = routes.get(`${method} /v1/owner/reachability${path}`)
     assert.ok(handlers, `missing ${path}`)
     assert.equal(handlers[0], pass)
-    assert.equal(handlers[1], pass)
-    if (method === "POST") assert.equal(handlers[2], pass)
+    if (method !== "POST") assert.equal(handlers[1], pass)
     let status = 200
     let payload: any
     const response = {

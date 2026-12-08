@@ -67,7 +67,7 @@ const stateWith = (r: unknown, phase = "verified") =>
   ok({ routes: [r], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
 
 const provider = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -100,7 +100,7 @@ async function withScreen<T>(
   const all: Record<string, Entry> = {
     "/catalog": ok(catalog),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     ...table,
   };
   const request = (async (url: string, body?: Record<string, unknown>) => {

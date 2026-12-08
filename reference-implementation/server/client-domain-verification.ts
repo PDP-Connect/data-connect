@@ -23,6 +23,8 @@ import type { SystemScope } from "./person-scope.ts";
 
 export const CLIENT_DOMAIN_VERIFICATION_METHOD = "https_document_refetch";
 const MAX_REASON_LENGTH = 200;
+/** The evidence table; a database without it has not been upgraded by the server yet. */
+export const CLIENT_DOMAIN_VERIFICATIONS_TABLE = "client_domain_verifications";
 const ISSUER_HOSTED_PATH = "/oauth/client-metadata/";
 
 export interface ClientDomainVerificationRow {
@@ -38,6 +40,8 @@ export interface ClientDomainVerificationStore {
     clientIds: string[];
     grantSignals: { client_id: string; trust_signal_json: unknown }[];
     recordedClientIds: string[];
+    /** False when the evidence table does not exist yet (a database the server has not upgraded). Reading it then yields no rows; writing needs it. */
+    evidenceTablePresent: boolean;
   }>;
   /** Insert-if-absent. Returns whether a row was added. */
   record(row: ClientDomainVerificationRow): Promise<boolean>;
@@ -57,8 +61,10 @@ export function postgresClientDomainVerificationStore(query: Query): ClientDomai
       installWide(scope);
       const clients = (await query("SELECT DISTINCT client_id FROM grants WHERE client_id LIKE 'https://%' ORDER BY client_id", [])).rows as { client_id: string }[];
       const signals = (await query("SELECT client_id, trust_signal_json FROM grants WHERE client_id LIKE 'https://%' AND trust_signal_json IS NOT NULL", [])).rows as { client_id: string; trust_signal_json: unknown }[];
-      const recorded = (await query("SELECT client_id FROM client_domain_verifications", [])).rows as { client_id: string }[];
-      return { clientIds: clients.map((row) => row.client_id), grantSignals: signals, recordedClientIds: recorded.map((row) => row.client_id) };
+      // to_regclass reads the catalog; it never creates the table.
+      const present = ((await query("SELECT to_regclass('client_domain_verifications') AS t", [])).rows as { t: string | null }[])[0]?.t != null;
+      const recorded = present ? ((await query("SELECT client_id FROM client_domain_verifications", [])).rows as { client_id: string }[]) : [];
+      return { clientIds: clients.map((row) => row.client_id), grantSignals: signals, recordedClientIds: recorded.map((row) => row.client_id), evidenceTablePresent: present };
     },
     async record(row) {
       const result = await query(
@@ -81,8 +87,9 @@ export function sqliteClientDomainVerificationStore(db: SqliteHandle): ClientDom
       installWide(scope);
       const clients = db.prepare("SELECT DISTINCT client_id FROM grants WHERE client_id LIKE 'https://%' ORDER BY client_id").all() as { client_id: string }[];
       const signals = db.prepare("SELECT client_id, trust_signal_json FROM grants WHERE client_id LIKE 'https://%' AND trust_signal_json IS NOT NULL").all() as { client_id: string; trust_signal_json: unknown }[];
-      const recorded = db.prepare("SELECT client_id FROM client_domain_verifications").all() as { client_id: string }[];
-      return Promise.resolve({ clientIds: clients.map((row) => row.client_id), grantSignals: signals, recordedClientIds: recorded.map((row) => row.client_id) });
+      const present = db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'client_domain_verifications'").all().length > 0;
+      const recorded = present ? (db.prepare("SELECT client_id FROM client_domain_verifications").all() as { client_id: string }[]) : [];
+      return Promise.resolve({ clientIds: clients.map((row) => row.client_id), grantSignals: signals, recordedClientIds: recorded.map((row) => row.client_id), evidenceTablePresent: present });
     },
     record(row) {
       const result = db
@@ -109,6 +116,8 @@ export interface VerifyClientDomainsOptions {
   /** The authorization server's public URL, as at grant time; recorded with each row. Required with `apply`. */
   issuer: string | null;
   limit: number;
+  /** Resume after this client ID: only clients that sort after it are tried. Take it from a previous run's `resumeAfter`. */
+  startAfter?: string | null;
   log: (entry: ClientVerificationEntry) => void;
   now?: () => Date;
   pauseMs: number;
@@ -121,7 +130,11 @@ export interface VerifyClientDomainsSummary {
   alreadyEvidenced: number;
   failed: number;
   remaining: number;
+  /** Where to resume (`--start-after`) when clients remain after this run's batch; null when none do. */
+  resumeAfter: string | null;
   skipped: number;
+  /** `only` IDs that are not an https client with grants here, so nothing was tried for them. */
+  unmatchedClients: string[];
   verified: number;
 }
 
@@ -130,17 +143,32 @@ function failureReason(error: unknown): string {
   return message.length > MAX_REASON_LENGTH ? `${message.slice(0, MAX_REASON_LENGTH)}…` : message;
 }
 
+/** Plain code-unit order, so a cursor means the same thing on SQLite and on Postgres whatever its collation. */
+function byClientId(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
- * Verify, one at a time and in order, up to `limit` https clients that have grants but no positive evidence.
- * Idempotent: a client with a row, or a grant signal, is never fetched again.
+ * Verify, one at a time and in client ID order, up to `limit` https clients that have grants but no positive evidence.
+ * Idempotent: a client with a row, or a grant signal, is never fetched again. A client that keeps failing stays pending,
+ * so a rerun would pick the same first page; `startAfter` moves past it and `resumeAfter` says where to continue.
  */
 export async function verifyClientDomains(options: VerifyClientDomainsOptions): Promise<VerifyClientDomainsSummary> {
   if (options.apply && !options.issuer) {
     throw new Error("An issuer (the server's public URL) is required to record verifications.");
   }
+  if (!Number.isInteger(options.limit) || options.limit < 1) {
+    throw new RangeError("limit must be a whole number of at least 1: a run that tries no client has nowhere to resume from.");
+  }
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? (() => new Date());
-  const { clientIds, grantSignals, recordedClientIds } = await options.store.readClients(options.scope);
+  // A malformed issuer would make the issuer-hosted check silently never match, and would be recorded as evidence.
+  const issuerOrigin = options.issuer ? validIssuerOrigin(options.issuer) : null;
+  const { clientIds: storedClientIds, grantSignals, recordedClientIds, evidenceTablePresent } = await options.store.readClients(options.scope);
+  if (options.apply && !evidenceTablePresent) {
+    throw new Error("client_domain_verifications does not exist in this database; start the server once so it creates the table, then rerun.");
+  }
+  const clientIds = [...storedClientIds].sort(byClientId);
   const recorded = new Set(recordedClientIds);
   const evidenced = (clientId: string) =>
     hasDomainControlEvidence(clientId, null, recorded) ||
@@ -148,13 +176,18 @@ export async function verifyClientDomains(options: VerifyClientDomainsOptions): 
   const wanted = options.only?.length ? new Set(options.only) : null;
   const inScope = clientIds.filter((id) => !wanted || wanted.has(id));
   const pending = inScope.filter((id) => !evidenced(id));
-  const batch = pending.slice(0, Math.max(0, options.limit));
-  const issuerOrigin = options.issuer ? safeOrigin(options.issuer) : null;
+  const startAfter = options.startAfter ?? null;
+  const candidates = startAfter === null ? pending : pending.filter((id) => byClientId(id, startAfter) > 0);
+  const batch = candidates.slice(0, options.limit);
+  const remaining = candidates.length - batch.length;
+  const known = new Set(clientIds);
   const summary: VerifyClientDomainsSummary = {
     alreadyEvidenced: inScope.length - pending.length,
     failed: 0,
-    remaining: pending.length - batch.length,
+    remaining,
+    resumeAfter: remaining > 0 ? (batch.at(-1) ?? null) : null,
     skipped: 0,
+    unmatchedClients: [...(options.only ?? [])].filter((id) => !known.has(id)),
     verified: 0,
   };
   for (const [index, clientId] of batch.entries()) {
@@ -201,8 +234,13 @@ function safeUrl(value: string): URL | null {
     return null;
   }
 }
-function safeOrigin(value: string): string | null {
-  return safeUrl(value)?.origin ?? null;
+/** The origin of the issuer URL, or an error: an issuer that does not parse to an http(s) origin cannot be recorded or compared. */
+function validIssuerOrigin(value: string): string {
+  const url = safeUrl(value);
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
+    throw new Error(`The issuer ${JSON.stringify(value)} is not an http(s) URL; pass the server's public URL (--issuer or AS_PUBLIC_URL).`);
+  }
+  return url.origin;
 }
 
 export const DEFAULT_CLIENT_VERIFICATION_TIMEOUT_MS = CIMD_FETCH_TIMEOUT_MS;

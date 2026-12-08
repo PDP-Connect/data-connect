@@ -9,7 +9,7 @@
 	},
 	"connector_key": "codex",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/codex",
-	"version": "0.3.15",
+	"version": "0.3.23",
 	"display_name": "OpenAI Codex CLI",
 	"brand": {
 		"icon": "icon.svg",
@@ -364,8 +364,7 @@
 						"type": ["string", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					}
 				},
 				"required": ["id", "ruleset", "rule_text", "rule_index"]
@@ -534,8 +533,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -596,8 +594,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -658,8 +655,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -720,8 +716,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -782,8 +777,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"

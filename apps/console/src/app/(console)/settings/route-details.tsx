@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
 import { ValueReading } from "./value-reading.tsx";
 
 type Observed<T> = { known: true; value: T } | { known: false; reason: string };
@@ -11,7 +10,6 @@ function ObservedText({ observed }: { observed: Observed<string> }) {
     <>{observed.value}</>
   ) : (
     <>
-      {UNKNOWN_VALUE_SENTENCE}{" "}
       Code: <code className="font-mono">{observed.reason}</code>
     </>
   );

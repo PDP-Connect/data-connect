@@ -87,7 +87,7 @@ const additionalScopes = [
 ] as const
 const moreAccess: SceneStep[] = readers.flatMap((client, i) =>
   additionalScopes.slice(0, additionalScopes.length - i * 2).filter(([source]) => source !== (i === 1 ? "steam" : "gmail")).map(([source, stream]) => ({
-    grant: { allConnections: true, as: `extra-${i}-${source}`, client, source, streams: [stream] },
+    grant: { allConnections: true, sameClient: true, as: `extra-${i}-${source}`, client, source, streams: [stream] },
   }))
 )
 

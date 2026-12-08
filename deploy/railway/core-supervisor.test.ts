@@ -3,7 +3,7 @@
 
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -154,6 +154,40 @@ test("each start records an attempt for the console and clears a ready file left
   const consoleEnv = (consoleCall?.[2] as { env?: Record<string, string> }).env;
   expect(consoleEnv?.PDPP_REFERENCE_START_FILE).toBe(startFile);
   expect(consoleEnv?.PDPP_REFERENCE_READY_FILE).toBe(readyFile);
+  // The server writes its "preparing your records" note where the console reads it.
+  const referenceCall = vi.mocked(spawn).mock.calls.find(([, args]) => !(args as string[]).some((arg) => arg.includes("console")));
+  const referenceEnv = (referenceCall?.[2] as { env?: Record<string, string> }).env;
+  expect(consoleEnv?.PDPP_REFERENCE_PREPARING_FILE).toBeTruthy();
+  expect(referenceEnv?.PDPP_REFERENCE_PREPARING_FILE).toBe(consoleEnv?.PDPP_REFERENCE_PREPARING_FILE);
+});
+
+test("the recorded start deadline grows with a SQLite database file, so a long one-time build stays Starting", async () => {
+  const startFile = process.env.PDPP_REFERENCE_START_FILE as string;
+  const directory = mkdtempSync(path.join(tmpdir(), "pdpp-deadline-"));
+  const database = path.join(directory, "pdpp.sqlite");
+  // A sparse 2.6 GiB file: the size of a store of about 8 million records, whose one-time build takes about 45 s.
+  writeFileSync(database, "");
+  truncateSync(database, Math.floor(2.6 * 1024 ** 3));
+  vi.stubEnv("PDPP_DB_PATH", database);
+  try {
+    await startSupervisor();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const recorded = JSON.parse(readFileSync(startFile, "utf8")) as { startup_deadline_seconds: number };
+  expect(recorded.startup_deadline_seconds).toBeGreaterThanOrEqual(120 + 45 * 5);
+  expect(recorded.startup_deadline_seconds).toBeLessThanOrEqual(120 + 30 * 60);
+});
+
+test("a start without a SQLite database file records the base deadline", async () => {
+  const startFile = process.env.PDPP_REFERENCE_START_FILE as string;
+  vi.stubEnv("PDPP_DB_PATH", "");
+  try {
+    await startSupervisor();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect((JSON.parse(readFileSync(startFile, "utf8")) as { startup_deadline_seconds: number }).startup_deadline_seconds).toBe(120);
 });
 
 test("once the reference server answers, the ready file carries this start's attempt id", async () => {

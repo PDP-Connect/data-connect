@@ -62,6 +62,8 @@ function isPostgresProfileRelevant(source: string): boolean {
   return (
     source.includes("withTemporaryPostgresDatabase") ||
     source.includes("initPostgresStorage") ||
+    // This test delegates two PostgreSQL databases to helpers/lifecycle-race.ts.
+    source.includes("./helpers/lifecycle-race.ts") ||
     (source.includes("startServer") && source.includes("PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION"))
   );
 }

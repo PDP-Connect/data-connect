@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -61,7 +61,7 @@ interface HnswChildMessage {
 interface HnswChild {
   process: ChildProcess;
   waitFor: (types: readonly string[], timeoutMs: number) => Promise<HnswChildMessage>;
-  send: (type: "start" | "stop") => void;
+  send: (type: "probe" | "start" | "stop") => void;
   exit: Promise<[number | null, NodeJS.Signals | null]>;
 }
 
@@ -170,26 +170,34 @@ async function unusedPorts(count: number): Promise<number[]> {
   }
 }
 
-function portIsListening(port: number): boolean {
-  const probe = spawnSync(
-    process.execPath,
-    [
-      "-e",
-      `const s=require("node:net").connect(${port},"127.0.0.1");s.setTimeout(500);s.once("connect",()=>{s.destroy();process.exit(0)});s.once("error",()=>process.exit(1));s.once("timeout",()=>{s.destroy();process.exit(1)});`,
-    ],
-    { encoding: "utf8", timeout: 1500 }
-  );
-  if (probe.error) throw probe.error;
-  return probe.status === 0;
+async function portIsListening(port: number): Promise<boolean> {
+  return await new Promise((resolve) => {
+    const probe = createConnection({ host: "127.0.0.1", port });
+    probe.once("connect", () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once("error", () => {
+      probe.destroy();
+      resolve(false);
+    });
+  });
 }
 
+// Exception: child exit is an OS event, so this deadline catches a process that ignores both shutdown signals.
 function childExitWithin(child: HnswChild, timeoutMs: number): Promise<[number | null, NodeJS.Signals | null] | undefined> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const timer = setTimeout(() => resolve(undefined), timeoutMs);
-    void child.exit.then((exit) => {
-      clearTimeout(timer);
-      resolve(exit);
-    });
+    void child.exit.then(
+      (exit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
   });
 }
 
@@ -217,13 +225,12 @@ async function stopHnswChild(child: HnswChild, force = false): Promise<{ closed:
 
 async function closeStartedServer(server: Awaited<ReturnType<typeof startServer>>): Promise<void> {
   await Promise.allSettled(
-    [server.asServer, server.rsServer].map(
-      (httpServer) =>
-        new Promise<void>((resolve) => {
-          httpServer.closeAllConnections?.();
-          httpServer.close(() => resolve());
-          setTimeout(resolve, 2000);
-        })
+    [server.asServer, server.rsServer].map((httpServer) =>
+      new Promise<void>((resolve, reject) => {
+        if (!httpServer.listening) return resolve();
+        httpServer.close((error) => (error ? reject(error) : resolve()));
+        httpServer.closeAllConnections?.();
+      })
     )
   );
   closeDb();
@@ -253,8 +260,8 @@ if (POSTGRES_URL) {
         const stopped = await stopHnswChild(normalChild, forceKill);
         childrenExited.normal = true;
         assert.equal(stopped.closed, !forceKill, "the child closes the server before it exits when startup succeeds");
-        assert.equal(portIsListening(asPort as number), false, "AS listener is closed before database teardown");
-        assert.equal(portIsListening(rsPort as number), false, "RS listener is closed before database teardown");
+        assert.equal(await portIsListening(asPort as number), false, "AS listener is closed before database teardown");
+        assert.equal(await portIsListening(rsPort as number), false, "RS listener is closed before database teardown");
         if (!forceKill) {
           assert.equal(stopped.code, 0);
           assert.equal(stopped.signal, null);
@@ -265,13 +272,18 @@ if (POSTGRES_URL) {
       const rejectChild = startHnswChild(url, "reject", rejectAsPort as number, 0);
       childrenExited.reject = false;
       try {
-        await rejectChild.waitFor(["rejected"], 30_000);
-        assert.equal(portIsListening(rejectAsPort as number), true, "AS bound before the invalid RS port rejected startup");
+        const rejected = await rejectChild.waitFor(["rejected"], 30_000);
+        // The failed start's own receipt names the listeners it closed: the AS had bound this port before the invalid RS
+        // port rejected the start, and the start closed it before it rejected. Then the port is observed closed.
+        const closed = (rejected.closed ?? {}) as { as?: unknown; rs?: unknown };
+        assert.equal(closed.as, rejectAsPort, "the AS bound this port before the invalid RS port rejected startup");
+        assert.equal(closed.rs, undefined, "the RS never bound");
+        assert.equal(await portIsListening(rejectAsPort as number), false, "the failed start closed the AS listener before it rejected");
       } finally {
         const stopped = await stopHnswChild(rejectChild, true);
         childrenExited.reject = true;
         assert.equal(stopped.signal, "SIGKILL");
-        assert.equal(portIsListening(rejectAsPort as number), false, "the rejected startup's AS listener is gone");
+        assert.equal(await portIsListening(rejectAsPort as number), false, "the rejected startup's AS listener is gone");
       }
 
       const [lateAsPort, lateRsPort] = await unusedPorts(2);
@@ -281,7 +293,9 @@ if (POSTGRES_URL) {
       childrenExited.late = false;
       try {
         await lateChild.waitFor(["waiting"], 5000);
-        await assert.rejects(lateChild.waitFor(["started"], 25), /timed out waiting for HNSW startup child/);
+        lateChild.send("probe");
+        const initialState = await lateChild.waitFor(["probe"], 5000);
+        assert.equal(initialState.startRequested, false, "late startup waits for the explicit start message");
         lateChild.send("stop");
         lateChild.send("start");
         const late = await lateChild.waitFor(["late-started"], 30_000);
@@ -293,8 +307,8 @@ if (POSTGRES_URL) {
         childrenExited.late = true;
         assert.equal(exited[0], 0);
         assert.equal(exited[1], null);
-        assert.equal(portIsListening(lateAsPort), false);
-        assert.equal(portIsListening(lateRsPort), false);
+        assert.equal(await portIsListening(lateAsPort), false);
+        assert.equal(await portIsListening(lateRsPort), false);
       } finally {
         if (!childrenExited.late) {
           const stopped = await stopHnswChild(lateChild, true);
@@ -549,6 +563,7 @@ if (POSTGRES_URL) {
       const admin = new pg.Pool({ connectionString: url });
       const holder = await admin.connect();
       const previousTimeout = process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS;
+      // Exception: this PostgreSQL case verifies that the server cancels a genuinely blocked statement at its deadline.
       process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS = "100";
       try {
         await holder.query("BEGIN");

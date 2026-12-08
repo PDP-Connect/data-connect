@@ -81,6 +81,8 @@ export interface ListResponse<T> {
  * human label via `connector_id` against the connector registry.
  */
 export interface ExploreTimelineRecord {
+  /** Optional display text projected by the server from a declared child stream. */
+  child_line?: string;
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   connector_id: string;
   /** Connection INSTANCE id (e.g. "cin_..."). Use for per-connection API reads. */
@@ -670,7 +672,8 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
 }

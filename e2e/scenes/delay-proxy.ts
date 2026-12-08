@@ -12,7 +12,9 @@ import { createServer, request, type Server } from "node:http"
 export interface DelayProxy {
   readonly server: Server
   delayMs: number
+  delayRead?: RegExp | undefined
   unavailable?: boolean
+  unavailableRead?: RegExp | undefined
   failRead?: RegExp | undefined
   holdSummaryRead(): SummaryReadHold
 }
@@ -75,7 +77,8 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
     },
   }
   proxy.server.on("request", (req, res) => {
-    if (proxy.unavailable) {
+    const unavailableRead = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
+    if (proxy.unavailable || unavailableRead) {
       req.socket.destroy()
       return
     }
@@ -110,7 +113,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
         else if (result === "reject") res.writeHead(503).end()
         else res.destroy()
       })
-    } else if (proxy.delayMs > 0) setTimeout(forward, proxy.delayMs)
+    } else if (proxy.delayMs > 0 && (!proxy.delayRead || (req.method === "GET" && proxy.delayRead.test(req.url ?? "")))) setTimeout(forward, proxy.delayMs)
     else forward()
   })
   await new Promise<void>(done => proxy.server.listen(port, "127.0.0.1", done))

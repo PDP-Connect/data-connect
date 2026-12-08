@@ -6,7 +6,7 @@ import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
-import { personDay } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
@@ -33,7 +33,6 @@ export type SourceStatusActionKind =
   | "repair_sign_in"
   | "repair_credential"
   | "sync_now"
-  | "update_connector"
   | "view_device";
 
 export interface SourceStatusAction {
@@ -81,6 +80,9 @@ export interface SourceStatusOptions {
   /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
   scheduleConfirmed?: boolean;
   now: Date;
+  /** The person's language and zone, for a time the words name ("has not synced since …"). Left out: the default language and `offset`. */
+  language?: string;
+  zone?: PersonZone;
   /**
    * Whether the data source's own page has an address where the person can
    * update its sign-in. Only that page knows (it reads the connector's setup
@@ -91,13 +93,6 @@ export interface SourceStatusOptions {
   /** Whoever is reading is not the owner of the runs (an admin reading a member's source). Absent means they are. Decides "You stopped this sync." versus "This sync was stopped." */
   viewerIsRunOwner?: boolean;
   pendingDetails?: boolean;
-  /**
-   * An update is ready for this data source's connector (the Settings packages table's `canUpdate`, read by the page for
-   * a source whose newest stop needs one: see `stopNeedsUpdate`). Absent means the page did not read it, and the row says nothing about updates.
-   */
-  updateReady?: boolean;
-  /** The person reading may update connectors. integration has no role split yet, so absent means yes (the owner is the only signed-in person); feat/people passes admin here. */
-  viewerCanUpdateConnectors?: boolean;
   signInRepairAvailable?: boolean;
   /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
   credentialKind?: string | null;
@@ -386,8 +381,9 @@ function lifecycleRow(
       tone: "attention",
       action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
     } satisfies Omit<MatchedStatus, "stop">;
-    // The server's required action for the owner stands whatever the newest run did, so a finished sync keeps the step.
-    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", true) : row;
+    // A finished sync keeps the owner's step only on concrete, current evidence: the server's own required action. A stale
+    // needs_owner resolver with no required action proves no step, so it reads as synced and is not under Needs you.
+    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", Boolean(requiredAction)) : row;
   }
   if (resolver === "setup_in_progress") {
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
@@ -483,44 +479,11 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
  * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
  * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
  */
-/** Said when an update is ready and the person reading may not apply it. */
-export const ASK_TO_UPDATE = "Ask the person who runs this server to update it.";
-/** Said when the stop needs an update and none is ready: the row neither promises a retry nor asks anything of the person. */
-export const NO_UPDATE_READY = "No update is ready yet. Nothing for you to do.";
-export const UPDATE_LABEL = "Update";
-
-/**
- * A stop only an update fixes. With an update ready the row's one control is "Update" and it is under Needs you; for
- * someone who may not update, or with none ready, the row has no control and is not under Needs you. Never a retry promise.
- */
-function needsUpdateAnswer(source: RefConnectorSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
-  const head = stop.head(name, false);
-  const canUpdate = options.viewerCanUpdateConnectors !== false;
-  if (options.updateReady === true && canUpdate && canUpdateConnectorFromHere(source)) {
-    return { row: 16, words: head, tone: "attention", action: action("update_connector", UPDATE_LABEL, true), needsOwner: true, sentence: { text: head, slot: null }, problem: true };
-  }
-  const text = options.updateReady === true ? `${head} ${ASK_TO_UPDATE}` : options.updateReady === false ? `${head} ${NO_UPDATE_READY}` : head;
-  return { row: 16, words: text, tone: "plain", action: null, needsOwner: false, sentence: { text, slot: null }, problem: true };
-}
-
-function canUpdateConnectorFromHere(source: RefConnectorSummary): boolean {
-  return !source.revoked_at && source.status !== "revoked" && source.source_visibility !== "setup_failed";
-}
-
-/** The newest run stopped on a reason only an update fixes: the page then reads whether one is ready, and passes it as `updateReady`. */
-export function stopNeedsUpdate(source: Pick<RefConnectorSummary, "last_run">): boolean {
-  const run = source.last_run;
-  if (!run || run.status !== "failed") return false;
-  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").stop?.needsUpdate === true;
-}
-
-function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
-  const { now } = options;
-  if (stop.needsUpdate) return needsUpdateAnswer(source, stop, name, options);
+function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   const copied = recordCount(run.records_accepted);
-  const retryByItself = scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
-  const sentence = stopSentence(stop, name, { copied, retryByItself });
-  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
+  const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
+  const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
+  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
@@ -531,7 +494,7 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
     return null;
   }
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
-  return stop ? wordedStopAnswer(source, run, stop, name, options) : null;
+  return stop ? wordedStopAnswer(source, run, stop, name, options.now) : null;
 }
 
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
@@ -549,13 +512,13 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
   if (failed && cause.stop) {
-    return wordedStopAnswer(source, run, cause.stop, name, options);
+    return wordedStopAnswer(source, run, cause.stop, name, options.now);
   }
   if (failed && !cause.known) {
     const schedule = source.schedule;
     const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
     const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
-    const needsOwner = source.source_work === "needs_owner" && !cause.noAction;
+    const needsOwner = source.source_work === "needs_owner";
     // The third failed scheduled check: the schedule is still armed, so the row says what happened
     // instead of promising another check. With no successful sync there is no time to name.
     const armed = scheduleArmed(source, options.now);
@@ -563,24 +526,23 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     const lastSynced = lastSuccessfulSync(source);
     const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
     const sentence = thirdFailure && synced
-      ? `${name} has not synced since ${formatLocalTime(lastSynced, { now: options.now.getTime() })}. The last 3 checks did not finish.`
+      ? `${name} has not synced since ${formatLocalTime(lastSynced, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? 0 })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
         : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
-    return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) && !cause.noAction ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
+    return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
   }
-  // A cause the connector's own hint rules out retrying is still the row for a failed run: the generic retry row below would offer one.
-  if (!(failed && any || cause.needsPerson || cause.unavailable || (failed && cause.noAction))) {
+  if (!(failed && any || cause.needsPerson || cause.unavailable)) {
     return null;
   }
   const savedKey = savedKeyRejected(source, options, cause);
   const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
-  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown && !cause.noAction ? RETRY_AFTER_FAILURE_LABEL : null);
+  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown && !cause.noAction) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
@@ -828,17 +790,17 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
   return { ...answer, words: text, sentence: { text, slot: null } };
 }
-/** The reason the data source gave for its newest failed sync when DataConnect has no words for it: shown only in the source page's folded details. */
-export function unrecognisedStopReason(source: Pick<RefConnectorSummary, "last_run">): string | null {
+/** Whether folded details should mention an unrecognised cause without showing source-provided text. */
+export function runHasUnrecognisedSourceReason(source: Pick<RefConnectorSummary, "last_run">): boolean {
   const run = source.last_run;
-  if (run?.status !== "failed") return null;
-  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").reasonGiven ?? null;
+  if (run?.status !== "failed") return false;
+  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").unrecognised === true;
 }
+
 export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);
   return status;
 }
-export function isUpToDateRow(row: SourceStatusRow): boolean { return row === 19; }
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
   const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
@@ -925,6 +887,10 @@ export const firstSyncWords = {
   stoppedSetup: "You stopped setup.",
   stopQuestion: (name: string | null) => name ? `Stop syncing ${name}?` : "Stop the sync?",
   copyingProgress: "Syncing",
+  importing: (name: string | null) => name ? `Importing ${name}.` : "Importing.",
+  importQueued: (name: string | null) => name ? `Getting ready to import ${name}.` : "Getting ready to import.",
+  importingProgress: "Importing",
+  leaveImport: "You can leave this page. DataConnect will keep importing.",
   queuedProgress: "Getting ready",
   browserBusy: "DataConnect was busy with another sign-in.",
   connectApp: "Connect an app",

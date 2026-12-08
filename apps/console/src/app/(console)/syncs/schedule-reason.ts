@@ -1,12 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { enumReading } from "../lib/enum-labels.ts";
 
 /**
  * Why DataConnect did not set up an automatic schedule for a source. These
  * reasons come from the server's auto-enrolment check (`auto-enroll-eligible-schedules.ts`).
- * Anything not listed gets the shared unknown-value reading (`enumReading`).
+ * Anything not listed has no sentence: the page prints its code, once.
  */
 export function scheduleReasonSentence(reason: string): string {
   if (reason === "recommended_mode=paused") {
@@ -24,5 +23,5 @@ export function scheduleReasonSentence(reason: string): string {
   if (reason.startsWith("derived_mode=")) {
     return "This connector may need you to be there, so it is not set to sync on its own.";
   }
-  return enumReading(reason).text;
+  return "";
 }

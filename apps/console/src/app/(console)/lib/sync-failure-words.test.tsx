@@ -13,7 +13,7 @@ import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
 import { sourceAnswer, sourceStatusWords } from "./source-status-words.ts";
 import { updateMayFixLastSync } from "./source-update-offer.ts";
-import { resolveSyncCause, startedByHandWords, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
+import { resolveSyncCause, startedByHandWords } from "./sync-cause.ts";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
@@ -117,16 +117,19 @@ test("an interruption and the person's Stop are not drawn as problems", () => {
   assert.equal(page({ code: "owner_cancel_forced", status: "cancelled", trigger: "manual" }).problem, false);
 });
 
-test("the connector's own error text stays out of the sentence; a reason it gave is called unrecognised, not unknown", () => {
+test("the connector's own error stays in Technical details, not the headline", () => {
   const secret = "the upstream said: boom-7731";
   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
-    assert.equal(answer.words, `${UNRECOGNISED_REASON_STOP} ${ON_ITS_OWN}`, code);
+    assert.equal(answer.words, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.", code);
+    assert.equal(answer.action?.label, "Try again", code);
     assert.doesNotMatch(answer.words, /boom|upstream/, code);
   }
-  // A cause the connector does name still gets its own authored words.
-  const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired" } });
-  assert.match(signIn.words, /sign-in/);
+  for (const message of [undefined, "The session needs renewing."]) {
+    const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired", message } });
+    assert.match(signIn.words, /sign-in/);
+    assert.equal(signIn.action?.label, "Sign in again");
+  }
 });
 
 test("a run with no recorded trigger promises no retry, and keeps Sync again", () => {
@@ -208,7 +211,7 @@ const entry = (code: string, outcome: SyncEntry["outcome"], trigger: string): Sy
 const NEWEST_RUN = "run-newest";
 const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed, viewerIsRunOwner: true });
 const listHtml = (row: SyncEntry, retryArmed = true) =>
-  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
+  renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
 
 const dayRow = (code: string): SyncDay => ({
   cause: code,
@@ -229,7 +232,7 @@ const dayRow = (code: string): SyncDay => ({
   stopped: 0,
 });
 const listFor = (row: SyncEntry, source: HistorySource) =>
-  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [source] }));
+  renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [row], sources: [source] }));
 const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["controller_terminated_before_run_finished", "interrupted", "Interrupted: DataConnect closed."],
   ["ingest_envelope_contract_violation", "failed", "Stopped: a fault in DataConnect."],
@@ -422,7 +425,7 @@ test("a refused access promises a retry only for a scheduled sync with a schedul
 test("with no viewer context the words are neutral: nobody is told they stopped or started a sync", () => {
   const neutral = sourceAnswer(endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 5 }), NOW);
   assert.equal(neutral.words, `${WAS_STOPPED} Copied at least 5 records.`);
-  const html = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
+  const html = renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
   assert.doesNotMatch(html, /by you|you stopped|you started/i);
   assert.equal(startedByHandWords(undefined), "Started by hand");
   assert.equal(startedByHandWords(false), "Started by hand");

@@ -93,7 +93,7 @@
     },
     "clock": { "const": "2026-08-11T12:00:00Z" },
     "command": {
-      "const": "pnpm --filter pdpp-reference-implementation test:seam:pr89 -- --backend postgresql"
+      "const": "npm run test:seam:pr89 -- --backend postgresql"
     },
     "decisions": {
       "additionalProperties": false,

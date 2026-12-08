@@ -21,6 +21,7 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 
 const REGEXP_OWNER_MISMATCH = /run_owner_mismatch|does not belong/i;
@@ -215,6 +216,7 @@ test("cancelRun on an unknown run returns no_active_run", async (t) => {
 
 test("cancelRun on a run with a terminal event returns already_terminal", async (t) => {
   freshDb(t);
+  await createPeopleStore().adoptInstallOwner("owner_local");
   const controller = createController({
     admitRunConnection: fakeAdmitRunConnection(),
     connectorPathResolver: () => "/tmp/connector.js",

@@ -26,7 +26,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { type Controller, createController } from "../runtime/controller.ts";
+import { type Controller, createController, type RunNowOptions } from "../runtime/controller.ts";
 import type {
   ScheduleRecord,
   SchedulerLastRunTimeRecord,
@@ -198,6 +198,15 @@ function buildManifest(): { connector_id: string; version: string; streams: { na
   return { connector_id: TEST_CONNECTOR_ID, streams: [{ fields: [], name: "items" }], version: "1.0.0" };
 }
 
+function runFixture(
+  controller: Controller,
+  options: Pick<RunNowOptions, "connectorInstanceId" | "force"> = {}
+) {
+  // These DB-free fixtures already know the test run's owner. Production calls
+  // without a subject still enforce the controller's multi-person guard.
+  return controller.runNow(TEST_CONNECTOR_ID, { ...options, manifest: buildManifest(), ownerSubjectId: "owner_local" });
+}
+
 // ─── Strategy A: pre-gate tests (no DB) ──────────────────────────────────────
 // The cooldown gate fires before getSyncState is reached, so we can use
 // createController directly with fake stores — no startServer / DB needed.
@@ -234,7 +243,7 @@ test("ordinary manual run during provider-pressure cooldown is blocked with prov
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -273,7 +282,7 @@ test("stale provider-pressure rows do not re-arm the manual cooldown gate", asyn
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -307,7 +316,7 @@ test("provider_pressure_cooldown error carries a future nextEligibleAt when next
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -329,7 +338,7 @@ test("past next_attempt_after does not block an ordinary manual run", async () =
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -360,10 +369,7 @@ test("manual cooldown gate reads connector type and filters to the requested con
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, {
-          connectorInstanceId: "cin_target",
-          manifest: buildManifest(),
-        });
+        await runFixture(controller, { connectorInstanceId: "cin_target" });
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -398,10 +404,7 @@ test("manual cooldown gate uses recent run history when persisted last-run row i
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, {
-          connectorInstanceId: "cin_target",
-          manifest: buildManifest(),
-        });
+        await runFixture(controller, { connectorInstanceId: "cin_target" });
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -456,10 +459,7 @@ test("manual cooldown gate does not let recent skip history slide an elapsed pre
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, {
-          connectorInstanceId: "cin_target",
-          manifest: buildManifest(),
-        });
+        await runFixture(controller, { connectorInstanceId: "cin_target" });
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -509,7 +509,7 @@ test("ordinary manual run is allowed after provider-pressure cooldown has elapse
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -541,7 +541,7 @@ test("cooling-off disposition does not set needs_attention flag", async () => {
     () => fakeDetailGapStore([pressureGap({ attempt_count: 2 })]),
     async (controller) => {
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch {
         /* expected */
       }
@@ -569,7 +569,7 @@ test("explicit force: true bypasses provider-pressure cooldown and starts the ru
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { force: true, manifest: buildManifest() });
+        await runFixture(controller, { force: true });
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -595,7 +595,7 @@ test("no pressure gaps — ordinary run does not throw provider_pressure_cooldow
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;
@@ -621,7 +621,7 @@ test("repeated owner clicks cannot bypass a provider-pressure cooldown (task 2.4
         let err: ControllerThrownError | undefined;
         try {
           // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-          await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+          await runFixture(controller);
         } catch (e) {
           assert.ok(e instanceof Error);
           err = e as ControllerThrownError;
@@ -657,7 +657,7 @@ test("non-pressure gap reasons do not trigger the cooldown gate", async () => {
     async (controller) => {
       let err: ControllerThrownError | undefined;
       try {
-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
+        await runFixture(controller);
       } catch (e) {
         assert.ok(e instanceof Error);
         err = e as ControllerThrownError;

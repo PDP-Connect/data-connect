@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
 import { scheduleReasonSentence } from "./schedule-reason.ts";
 
 test("a known schedule reason gets its own sentence", () => {
@@ -19,6 +18,6 @@ test("a known schedule reason gets its own sentence", () => {
   );
 });
 
-test("an unknown schedule reason gets the neutral sentence, not a guess", () => {
-  assert.equal(scheduleReasonSentence("public_listing.tier=preview"), UNKNOWN_VALUE_SENTENCE);
+test("an unknown schedule reason has no sentence, so the page shows its code alone", () => {
+  assert.equal(scheduleReasonSentence("public_listing.tier=preview"), "");
 });

@@ -84,7 +84,7 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
   // endpoint, not a console page, so it keeps its protocol address. The console
   // pages that used to share the `/grants` prefix now live under `/apps` and the
   // old page addresses are permanent redirects (next.config.mjs).
-  if (pathname.startsWith("/grants/") && pathname.endsWith("/revoke")) {
+  if (/^\/grants\/[^/]+\/revoke$/.test(pathname)) {
     return AS_PROXY_TARGET;
   }
   if (pathname.startsWith("/_ref/")) {
@@ -183,6 +183,7 @@ export const config = {
     "/",
     // First-run setup must pass the same public Host allowlist as other routes.
     "/setup",
+    "/invite",
     // Clean owner-console sections (redesign-owner-console-product-experience §10.B).
     "/settings",
     "/settings/:path*",

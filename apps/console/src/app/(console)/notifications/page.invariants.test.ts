@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}page.tsx`;
 
-const WEB_PUSH_SETTINGS_RE = /<WebPushSettings plain config=\{state\.config\} subscriptions=\{state\.subscriptions\} \/>/;
+const WEB_PUSH_SETTINGS_RE = /<WebPushSettings plain deviceZone=\{deviceZone\} deviceNow=\{deviceNow\} config=\{state\.config\} subscriptions=\{state\.subscriptions\} \/>/;
 const WEB_PUSH_CONFIG_RE = /getWebPushConfig\(\)/;
 const WEB_PUSH_SUBSCRIPTIONS_RE = /listWebPushSubscriptions\(\)/;
 const DEVICE_SCOPED_COPY_RE = /A message on this device when a data source needs you\./;
