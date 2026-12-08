@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import type { Action as SetupAction } from "@tnunamak/gozar";
 import { projectAction, projectCandidate } from "pdpp-reference-implementation/reachability-projection";
 import * as React from "react";
@@ -10,9 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import fixture from "../../../../../../reference-implementation/test/fixtures/reachability/configuration.json" with {
   type: "json",
 };
-import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
+import { ConsentDisclosures, ConsentFacts, PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
-import { TurnOnCard } from "./turn-on.tsx";
+import { AllowCard, TurnOnCard } from "./turn-on.tsx";
 
 // The shared Button (vendored, classic JSX runtime) reads the React global while rendering.
 Object.assign(globalThis, { React });
@@ -226,4 +227,76 @@ test("canary private fields are absent from projected setup and route snapshots"
     },
   } as unknown as Parameters<typeof projectCandidate>[0]);
   assert.ok(!JSON.stringify({ setup, route }).includes(canary));
+});
+
+// The real-shapes fixture has no domain action. These are the projected fields shown in walk 1.
+test("a domain setup shows one help line and keeps the full approval in a closed fold", () => {
+  const help = "Copy the assigned development domain from your account; it is valid on Free. The reserved ngrok-branded domains are distinct from bring-your-own domains; use either only if your account already permits it.";
+  const disclosure = {
+    revision: "domain-v1",
+    links: [],
+    text: "Serve this app through an ngrok HTTPS listener on your assigned development or permitted reserved domain while the app runs. The ngrok edge terminates TLS and can read payloads. Credential custody stays with the configured host backend.",
+  };
+  const inputAction = {
+    id: "provide-domain",
+    kind: "provide-value",
+    label: "Provide your assigned development or reserved domain",
+    help,
+    disclosure,
+    required: true,
+    valueFormat: "domain",
+    valueLabel: "Assigned development or reserved domain",
+    valuePlaceholder: "example.ngrok.app",
+  };
+  const providerId = "ngrok-https-edge";
+  const facts = [{
+    id: "payload-readers",
+    group: "privacy",
+    known: true,
+    value: "The ngrok edge can read the traffic.",
+    label: "Payload readers",
+    source: "adapter architecture: the ngrok HTTPS edge terminates TLS and forwards HTTP to the host gate (adapters/providers/ngrok-https-edge/index.mjs)",
+    reason: null,
+    asOf: null,
+    affectsConsent: true,
+  }];
+  const disclosures = { action: inputAction };
+  const markup = renderToStaticMarkup(createElement(AllowCard, {
+    action: {
+      ...inputAction,
+      consent: { facts, disclosures, scope: { providerId } },
+    } as unknown as Parameters<typeof AllowCard>[0]["action"],
+    draft: {
+      configuration: {
+        inputRequirements: [{ actionId: inputAction.id, label: inputAction.valueLabel, help, required: true, secret: false }],
+      },
+    } as Parameters<typeof AllowCard>[0]["draft"],
+    busy: false, onAllow: () => {}, onOther: () => {}, onRetry: () => {},
+  }));
+  const dom = new JSDOM(markup);
+  try {
+    const card = dom.window.document.querySelector("section")!;
+    const visible = card.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    const visibleText = visible.textContent ?? "";
+    assert.doesNotMatch(visibleText, /Required|Value format|Value placeholder|Date not recorded|adapters\/providers\//);
+    assert.equal(visibleText.split(help).length - 1, 1);
+    assert.deepEqual(
+      [...visible.children].map((node) => node.textContent),
+      [inputAction.label, help, inputAction.valueLabel, facts[0]!.value, "AllowChoose another way"],
+    );
+    const input = visible.querySelector("input")!;
+    assert.equal(input.labels?.[0]?.textContent, inputAction.valueLabel);
+    assert.equal(input.placeholder, inputAction.valuePlaceholder);
+
+    const fold = card.querySelector("details");
+    assert.ok(fold);
+    assert.equal(fold.open, false);
+    assert.equal(fold.querySelector("summary")?.textContent, "Everything this approval covers");
+    assert.equal(card.lastElementChild, fold);
+    assert.ok(fold.innerHTML.includes(renderToStaticMarkup(createElement(ConsentFacts, { facts, providerId }))));
+    assert.ok(fold.innerHTML.includes(renderToStaticMarkup(createElement(ConsentDisclosures, { value: disclosures, providerId }))));
+  } finally {
+    dom.window.close();
+  }
 });
