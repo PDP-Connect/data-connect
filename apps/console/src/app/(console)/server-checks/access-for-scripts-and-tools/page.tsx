@@ -20,6 +20,7 @@ import {
   type TokenGroup,
 } from "../../deployment/tokens/token-model.ts"
 import { developersTrail } from "../../settings/settings-trail.ts"
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
 export default async function TokensPage({
   searchParams,
@@ -78,7 +79,7 @@ export default async function TokensPage({
         ) : null}
         {inventoryFailed ? (
           <p role="status">
-            Some tokens could not be loaded. Refresh this page to try again.
+            Some tokens could not be loaded. <TryAgain />
           </p>
         ) : null}
         {created ? (

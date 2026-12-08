@@ -35,7 +35,7 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_admin_required", "Sign in as an admin to test the sign-in service."],
   ["provider_existing_proof_required", "Confirm your current sign-in before testing the new settings."],
   ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],
-  ["stale_provider_config", "The provider settings changed. Reload the page and test again."],
+  ["stale_provider_config", "The provider settings changed since this page opened. Open them again, then test."],
   ["provider_discovery_failed", "The provider’s address didn’t answer. Check the address and try again."],
   ["provider_busy", "The sign-in service is busy. Try again in a moment."],
   ["invalid_provider_attempt", "This test has expired. Start a new test sign-in."],
@@ -160,7 +160,7 @@ async function saveDraft(fields: Fields, clientSecret: string): Promise<string> 
   }
   const result = revisionSchema.safeParse(await saved.json().catch(() => null));
   if (!result.success) {
-    throw new Error("Couldn’t confirm the saved draft. Reload the page before trying again.");
+    throw new Error("Couldn’t confirm the saved draft. Open the settings again before trying again.");
   }
   return result.data.revision;
 }
@@ -290,7 +290,7 @@ export function useProviderSettings(testResult?: string) {
       }
       await retry();
     } catch {
-      setFeedback("Couldn’t confirm the change. Reload the page before trying again.");
+      setFeedback("Couldn’t confirm the change. Open the settings again before trying again.");
     } finally {
       setBusy(false);
     }

@@ -255,6 +255,10 @@ export function projectInventory(list: ProviderList) {
     catalogRevision: list.catalogRevision,
     observedAt: list.observedAt,
     providers: list.providers.map((provider: ProviderInventory) => ({
+      // Way facts, as the library declares them; the page chooses the words.
+      addressStability: observation(provider.addressStability),
+      displayName: observation(provider.displayName),
+      needsAccount: observation(provider.needsAccount),
       availability: Object.fromEntries(
         Object.entries(provider.availability as Record<string, { state: string; reason: string }>).map(
           ([usage, availability]) => [usage, { reason: availability.reason, state: availability.state }]
