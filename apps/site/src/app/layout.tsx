@@ -8,7 +8,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "DataConnect",
-  description: "Spike: the app's own components on the product site.",
+  description: "DataConnect lets ChatGPT or Claude read your own records, only the ones you approve.",
 };
 
 /** Follow the system theme before first paint; the app's tokens switch on data-theme. No toggle. */

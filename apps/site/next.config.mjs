@@ -17,6 +17,8 @@ const nextConfig = {
   // The console's own components are imported by path (see tsconfig `@/*`), so the file tracer
   // and the compiler must accept sources outside apps/site.
   outputFileTracingRoot: path.join(__dirname, "../.."),
+  // The page imports one mark from the brand barrel; without this, every client component it re-exports ships.
+  experimental: { optimizePackageImports: ["@pdpp/brand-react", "lucide-react"] },
   transpilePackages: [
     "pdpp-reference-implementation",
     "@pdpp/brand",

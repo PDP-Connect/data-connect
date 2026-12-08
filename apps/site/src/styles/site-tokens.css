@@ -48,12 +48,45 @@
 
   /* Focus: the app's double ring. */
   --site-focus: var(--shadow-focus);
+
+  /* Site tokens from the chosen opening (folded from design C's tokens.css). */
+  --site-bar-height: 3.5rem;
+  --site-frame-fill-width: 100%;
+  --site-opening-frame-width: 34rem;
+  --site-measure-title: 26ch;
+  --site-paint-fallback: var(--muted);
+  --site-paint-image: url("/paint/phone-light.webp");
+  --site-paint-image-2: url("/paint/phone-light-sage.webp");
+  --site-paint-image-3: url("/paint/phone-light-dusk.webp");
+  --site-paint-image-4: url("/paint/phone-light-clay.webp");
+  --site-rail-gap: var(--scale-16);
+  /* How far the page content sits in from the window edge, so the rail can reach the edge and start at the gutter. cqw is the page's own width, without a scrollbar. */
+  --site-rail-bleed: calc((100cqw - (min(100cqw, var(--site-width)) - 2 * var(--site-gutter))) / 2);
+  --site-rail-panel: 86vw;
+  --site-rail-inset: var(--scale-20);
+  --site-crop-size: 230%;
+  --site-crop-1: 0% 0%;
+  --site-crop-2: 100% 20%;
+  --site-crop-3: 30% 100%;
+  --site-crop-4: 100% 100%;
+  --site-card-message: clamp(1.25rem, 1rem + 1vw, 1.875rem);
+  --site-card-message--line-height: 1.2;
+}
+
+[data-theme="dark"] {
+  --site-paint-image: url("/paint/phone-dark.webp");
+  --site-paint-image-2: url("/paint/phone-dark-sage.webp");
+  --site-paint-image-3: url("/paint/phone-dark-dusk.webp");
+  --site-paint-image-4: url("/paint/phone-dark-clay.webp");
 }
 
 @media (min-width: 560px) {
   :root {
     --site-body: 1.0625rem;
     --site-headline--line-height: 1.05;
+    --site-rail-panel: 35rem;
+    --site-rail-gap: var(--scale-24);
+    --site-rail-inset: var(--scale-32);
   }
 }
 
@@ -61,6 +94,17 @@
   :root {
     --site-gutter: var(--scale-32);
     --section-gap: var(--scale-96);
+    --site-paint-image: url("/paint/light.webp");
+    --site-paint-image-2: url("/paint/light-sage.webp");
+    --site-paint-image-3: url("/paint/light-dusk.webp");
+    --site-paint-image-4: url("/paint/light-clay.webp");
+  }
+
+  [data-theme="dark"] {
+    --site-paint-image: url("/paint/dark.webp");
+    --site-paint-image-2: url("/paint/dark-sage.webp");
+    --site-paint-image-3: url("/paint/dark-dusk.webp");
+    --site-paint-image-4: url("/paint/dark-clay.webp");
   }
 }
 

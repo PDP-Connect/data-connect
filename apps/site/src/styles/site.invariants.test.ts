@@ -30,10 +30,8 @@ function walk(dir: string): string[] {
   });
 }
 
-/** site-tokens.css, plus one tokens.css per opening design while the designs are compared; the chosen
-    design's values move into site-tokens.css and the designs folder is deleted. */
 function isTokensFile(path: string): boolean {
-  return path === TOKENS_FILE || /^app\/designs\/[^/]+\/tokens\.css$/.test(path);
+  return path === TOKENS_FILE;
 }
 
 function siteFiles(extensions: RegExp): string[] {
