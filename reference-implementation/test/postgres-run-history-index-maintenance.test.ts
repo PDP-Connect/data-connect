@@ -68,11 +68,16 @@ async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
     await waitForBuildBehindWriter(pool);
     return { build, holder };
   } catch (error) {
-    // The caller never receives the holder or the build, so end both here:
-    // an open writer would keep the build, and pool.end(), waiting forever.
-    await holder.query("ROLLBACK").catch(() => undefined);
-    holder.release();
-    await build?.catch(() => undefined);
+    // The caller never receives the holder, so end the writer here: left open,
+    // it would keep the build, and pool.end(), waiting forever. A connection
+    // that cannot roll back is destroyed. The build is not awaited: the
+    // caller's closePostgresStorage() cancels it within its bounded close.
+    const rolledBack = await holder.query("ROLLBACK").then(
+      () => true,
+      () => false
+    );
+    holder.release(!rolledBack);
+    build?.catch(() => undefined);
     throw error;
   }
 }
