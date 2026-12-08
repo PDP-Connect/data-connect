@@ -137,6 +137,8 @@ jobs:
       - name: Test console Node suite
         env:
           TEST_SANDBOX_DISABLE: "1"
+          # The job owns a 4-vCPU runner; locally the bound stays at 2.
+          PDPP_NODE_TEST_CONCURRENCY: "4"
         run: npm test --workspace=apps/console
 
       - name: Test copied standalone skill routes
