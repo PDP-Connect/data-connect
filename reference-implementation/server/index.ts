@@ -11304,7 +11304,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getSavingStop,
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);

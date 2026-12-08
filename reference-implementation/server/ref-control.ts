@@ -22,7 +22,7 @@ import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
 import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
-import type { SpineSummary } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
 import type { RefApprovalDetail } from "../operations/ref-approval-detail/index.ts";
 import type { RefApprovalClient } from "../operations/ref-approvals-list/index.ts";
@@ -130,7 +130,7 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
-import { getSavingStop } from "./connector-run-evidence.ts";
+import { getSavingStop, type NewestRunReader } from "./connector-run-evidence.ts";
 import { connectorInstanceWriteHoldLimitMs } from "./connector-instance-write-coordinator.ts";
 import { DEFAULT_INGEST_MAX_BUSY_WAIT_MS } from "../runtime/ingest-retry.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
@@ -8455,8 +8455,8 @@ async function loadConnectorSummaryProjectionDeps(
     /** Connector ids belonging to the exact identity page.  Run correlation
      * hydration is one bounded page-scoped map, never a per-row fallback. */
     readonly connectorIds?: readonly string[];
-    /** The person whose connections are read: a saving stop is looked up inside their runs only. */
-    readonly ownerSubjectId: string;
+    /** Reads one connection's newest run inside the asking person's own runs (see `getSavingStop`). */
+    readonly readNewestRun: NewestRunReader;
   }
 ): Promise<ConnectorSummaryProjectionDeps> {
   const schedulerStore = getDefaultSchedulerStore();
@@ -8599,7 +8599,7 @@ async function loadConnectorSummaryProjectionDeps(
       if (!SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
         return;
       }
-      const stop = await getSavingStop(row.connectorId, instanceId, options.ownerSubjectId).catch(() => null);
+      const stop = await getSavingStop(row.connectorId, instanceId, options.readNewestRun).catch(() => null);
       if (stop) {
         savingResumeTries.set(instanceId, stop.tries);
       }
@@ -9277,7 +9277,8 @@ async function projectConnectorSummaryIdentityPage(
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,
       includeRunSummaries,
-      ownerSubjectId,
+      readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: ownerSubjectId })).summaries[0],
     }),
     // The legacy connector-wide run fallback needs only active sibling
     // cardinality for connector ids represented on this page. Ask the store
@@ -9658,7 +9659,8 @@ export async function getConnectorSummaryForRoute(
   const deps = await loadConnectorSummaryProjectionDeps(controller, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
-    ownerSubjectId,
+    readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: ownerSubjectId })).summaries[0],
   });
   // Bounded aggregate, scoped to exactly this one connector_id — the SAME
   // store call `listConnectorSummaryPage` already uses for every connector_id
@@ -9768,7 +9770,8 @@ export async function getConnectorDetail(
   const deps = await loadConnectorSummaryProjectionDeps(controller, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
-    ownerSubjectId,
+    readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: ownerSubjectId })).summaries[0],
   });
   // Bounded aggregate scoped to exactly this one connector_id: plain
   // `status === "active"` sibling cardinality, which is exactly what this store

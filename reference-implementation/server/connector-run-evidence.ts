@@ -11,7 +11,7 @@
  * Invariant: no import from index.js; this leaf imports spine reads directly.
  */
 
-import { listSpineCorrelations } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
@@ -66,6 +66,12 @@ export interface SavingStop {
 }
 
 /**
+ * Reads one connection's newest run among one person's own runs. The caller builds it from the person it already
+ * holds, so a saving stop is never read from another person's runs and this module takes no raw person of its own.
+ */
+export type NewestRunReader = (connectorId: string, connectorInstanceId: string) => Promise<SpineSummary | undefined>;
+
+/**
  * The saving stop that ends a connection's history, or null when its newest run did anything else (so a sync that has
  * run since is never resumed twice, and a run still going resumes nothing). One read of one run: the chain is the
  * ordinal the scheduler stamped on the resumes it started, never a count of rows, so runs a person starts cannot spend
@@ -81,19 +87,12 @@ export interface SavingStop {
 export async function getSavingStop(
   connectorId: string | null | undefined,
   connectorInstanceId: string | null | undefined,
-  subjectId: string
+  readNewestRun: NewestRunReader
 ): Promise<SavingStop | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
-  const { summaries } = await listSpineCorrelations("run", {
-    connectorInstanceId,
-    limit: 1,
-    sourceId: connectorId,
-    sourceKind: "connector",
-    subjectId,
-  });
-  const newest = summaries[0];
+  const newest = await readNewestRun(connectorId, connectorInstanceId);
   if (!newest) {
     return null;
   }

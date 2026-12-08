@@ -13,15 +13,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { emitSpineEvent } from "../lib/spine.ts";
+import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
 import { savingStopStep } from "../lib/sync-cause.ts";
 import type { DispatchGovernorRuntimeState } from "../runtime/scheduler/dispatch-governor.ts";
 import { createDispatchGovernor } from "../runtime/scheduler/dispatch-governor.ts";
-import { getSavingStop } from "../server/connector-run-evidence.ts";
+import { getSavingStop, type NewestRunReader } from "../server/connector-run-evidence.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 
 /** A store with its one person: runs are read inside a person's own data, so the person must exist. */
+const ownerRuns: NewestRunReader = async (sourceId, instanceId) =>
+  (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: "owner_local" })).summaries[0];
+
 async function openStore() {
   initDb();
   await createPeopleStore().adoptInstallOwner("owner_local");
@@ -44,7 +47,7 @@ function newGovernor(lastRunAt = START) {
     getForwardEvidenceDebt: () => false,
     getLastSuccessfulRunAt: () => null,
     getNonPressureRecoverableCount: () => 0,
-    getSavingStop,
+    getSavingStop: (connectorId, connectorInstanceId) => getSavingStop(connectorId, connectorInstanceId, ownerRuns),
     getSourcePressureGaps: () => [],
     onHumanRequiredStateEscalation: () => {},
     runtime,
@@ -116,7 +119,7 @@ test("the chain: the stop, three automatic tries with growing pauses, then nothi
   try {
     // The person's own sync stops: DataConnect could not save for 20 minutes. It is no resume, so it carries none.
     let endedAt = await run("run_1", START, "ingest_storage_stalled", "manual");
-    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), { endedAt, tries: 0 });
+    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), { endedAt, tries: 0 });
     assert.deepEqual(savingStopStep(0), { final: false, nextDelayMs: 30_000, retriesUsed: 0 });
     let governor = newGovernor(endedAt);
     assert.equal(await eligibleAt(governor, endedAt + 29_000), false, "it waits 30 seconds first");
@@ -126,7 +129,7 @@ test("the chain: the stop, three automatic tries with growing pauses, then nothi
 
     // The first try stops again.
     endedAt = await run("run_2", endedAt + 30_000, "ingest_retries_exhausted", "scheduled", dispatch.savingResumeTry);
-    assert.equal((await getSavingStop(CONNECTOR, INSTANCE, "owner_local"))?.tries, 1);
+    assert.equal((await getSavingStop(CONNECTOR, INSTANCE, ownerRuns))?.tries, 1);
     assert.equal(await eligibleAt(governor, endedAt + 119_000), false, "the second pause is 2 minutes");
     dispatch = await dispatchAt(governor, endedAt + 120_000);
     assert.equal(dispatch.savingResumeTry, 2, "the second automatic try");
@@ -139,14 +142,14 @@ test("the chain: the stop, three automatic tries with growing pauses, then nothi
 
     // The second try stops again.
     endedAt = await run("run_3", endedAt + 120_000, "ingest_storage_stalled", "scheduled", dispatch.savingResumeTry);
-    assert.equal((await getSavingStop(CONNECTOR, INSTANCE, "owner_local"))?.tries, 2);
+    assert.equal((await getSavingStop(CONNECTOR, INSTANCE, ownerRuns))?.tries, 2);
     assert.equal(await eligibleAt(governor, endedAt + 9 * MIN), false, "the third pause is 10 minutes");
     dispatch = await dispatchAt(governor, endedAt + 10 * MIN);
     assert.equal(dispatch.savingResumeTry, 3, "the third and last automatic try");
 
     // The last try stops too: the chain is spent.
     endedAt = await run("run_4", endedAt + 10 * MIN, "ingest_storage_stalled", "scheduled", dispatch.savingResumeTry);
-    const last = await getSavingStop(CONNECTOR, INSTANCE, "owner_local");
+    const last = await getSavingStop(CONNECTOR, INSTANCE, ownerRuns);
     assert.equal(last?.tries, 3);
     assert.deepEqual(savingStopStep(last?.tries ?? 0), { final: true, nextDelayMs: null, retriesUsed: 3 }, "the page says the tries are spent");
     governor = newGovernor(endedAt);
@@ -157,13 +160,13 @@ test("the chain: the stop, three automatic tries with growing pauses, then nothi
 
     // The person presses Sync again; it stops the same way: a fresh chain with a fresh budget, across a restart too.
     endedAt = await run("run_5", endedAt + 7 * 60 * MIN, "ingest_storage_stalled", "manual");
-    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), { endedAt, tries: 0 });
+    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), { endedAt, tries: 0 });
     dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 30_000);
     assert.equal(dispatch.savingResumeTry, 1, "a new chain begins at its first try");
 
     // The next try finishes: nothing is resumed again.
     endedAt = await run("run_6", endedAt + 30_000, null, "scheduled", dispatch.savingResumeTry);
-    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), null);
+    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), null);
     assert.equal(await eligibleAt(newGovernor(endedAt), endedAt + 6 * 60 * MIN), false);
   } finally {
     closeDb();
@@ -180,7 +183,7 @@ test("runs a person starts in the middle of a chain do not use up its tries", as
       // biome-ignore lint/performance/noAwaitInLoops: Each run must be stored after the one before it.
       endedAt = await run(id, endedAt + MIN, "ingest_storage_stalled", "manual");
     }
-    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), { endedAt, tries: 0 }, "the newest run is not a resume");
+    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), { endedAt, tries: 0 }, "the newest run is not a resume");
     const dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 30_000);
     assert.equal(dispatch.eligible, true, "three manual stops left the automatic budget whole");
     assert.equal(dispatch.savingResumeTry, 1, "a new chain begins at its first try");
@@ -194,7 +197,7 @@ test("a run the ordinary schedule starts carries no ordinal, even when a saving 
   try {
     // A scheduled run (not a resume: it carries no ordinal) stops; the ordinary schedule's next check is also due.
     const endedAt = await run("run_1", START, "ingest_storage_stalled", "scheduled");
-    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), { endedAt, tries: 0 });
+    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), { endedAt, tries: 0 });
     const governor = newGovernor(START);
     const dispatch = await dispatchAt(governor, START + 25 * 60 * MIN);
     assert.equal(dispatch.eligible, true, "the schedule's own check is due");
@@ -213,12 +216,12 @@ test("a stored history from before the saving reasons is never counted or resume
       // biome-ignore lint/performance/noAwaitInLoops: Each run must be stored after the one before it.
       endedAt = await run(id, endedAt + MIN, "ingest_endpoint_saturated", "scheduled");
     }
-    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), null);
+    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), null);
     assert.equal(await eligibleAt(newGovernor(endedAt), endedAt + 6 * 60 * MIN), false, "an old busy stop is not resumed");
 
     // The first stop under the new reasons is a new chain with all its tries: the old rows add nothing to it.
     endedAt = await run("run_6", endedAt + MIN, "ingest_storage_stalled", "manual");
-    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), { endedAt, tries: 0 });
+    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), { endedAt, tries: 0 });
     const dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 30_000);
     assert.equal(dispatch.savingResumeTry, 1);
   } finally {
@@ -235,7 +238,7 @@ test("a long history does not change the answer: more than 40 stored runs still 
       // biome-ignore lint/performance/noAwaitInLoops: Each run must be stored after the one before it.
       endedAt = await run(`run_m${n}`, endedAt + MIN, "ingest_storage_stalled", "manual");
     }
-    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), { endedAt, tries: 0 });
+    assert.deepEqual(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), { endedAt, tries: 0 });
     let dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 30_000);
     assert.equal(dispatch.savingResumeTry, 1, "after 45 rows the next try is still the first of a new chain");
 
@@ -246,7 +249,7 @@ test("a long history does not change the answer: more than 40 stored runs still 
       assert.equal(dispatch.savingResumeTry, n);
       endedAt = await run(`run_t${n}`, endedAt + wait, "ingest_storage_stalled", "scheduled", n);
     }
-    assert.equal((await getSavingStop(CONNECTOR, INSTANCE, "owner_local"))?.tries, 3);
+    assert.equal((await getSavingStop(CONNECTOR, INSTANCE, ownerRuns))?.tries, 3);
     assert.equal(await eligibleAt(newGovernor(endedAt), endedAt + 6 * 60 * MIN), false, "the spent chain ends, whatever sits below it");
   } finally {
     closeDb();
@@ -260,7 +263,7 @@ test("a resume cut short by a crash or a restart used up its try: the chain goes
     let endedAt = await run("run_1", START, "ingest_storage_stalled", "manual");
     await start("run_2", endedAt + 30_000, "scheduled", 1);
     // After the restart nothing holds that run: it is an orphan, with the try it was.
-    let stop = await getSavingStop(CONNECTOR, INSTANCE, "owner_local");
+    let stop = await getSavingStop(CONNECTOR, INSTANCE, ownerRuns);
     assert.equal(stop?.tries, 1, "the cut-short resume counts as the first try");
     endedAt = stop?.endedAt ?? 0;
     let dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 2 * MIN);
@@ -277,7 +280,7 @@ test("a resume cut short by a crash or a restart used up its try: the chain goes
       occurred_at: new Date(endedAt + 3 * MIN).toISOString(),
       status: "abandoned",
     });
-    stop = await getSavingStop(CONNECTOR, INSTANCE, "owner_local");
+    stop = await getSavingStop(CONNECTOR, INSTANCE, ownerRuns);
     assert.equal(stop?.tries, 2);
     endedAt = stop?.endedAt ?? 0;
     dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 10 * MIN);
@@ -285,7 +288,7 @@ test("a resume cut short by a crash or a restart used up its try: the chain goes
 
     // The third is cut short too: the chain is spent and nothing resumes it.
     await start("run_4", endedAt + 10 * MIN, "scheduled", 3);
-    stop = await getSavingStop(CONNECTOR, INSTANCE, "owner_local");
+    stop = await getSavingStop(CONNECTOR, INSTANCE, ownerRuns);
     assert.equal(stop?.tries, 3);
     assert.deepEqual(savingStopStep(stop?.tries ?? 0)?.final, true);
     assert.equal(await eligibleAt(newGovernor(stop?.endedAt ?? 0), (stop?.endedAt ?? 0) + 6 * 60 * MIN), false);
@@ -298,9 +301,9 @@ test("a run cut short that was not an automatic resume, or a resume that ended f
   await openStore();
   try {
     await start("run_1", START, "manual");
-    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), null, "a person's sync cut short is not resumed");
+    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), null, "a person's sync cut short is not resumed");
     await run("run_2", START + 5 * MIN, "session_expired", "scheduled", 1);
-    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, "owner_local"), null, "a resume that ended for another reason ends the chain");
+    assert.equal(await getSavingStop(CONNECTOR, INSTANCE, ownerRuns), null, "a resume that ended for another reason ends the chain");
   } finally {
     closeDb();
   }
