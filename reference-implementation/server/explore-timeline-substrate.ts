@@ -98,13 +98,16 @@ async function postgresPlacementMode(): Promise<PlacementMode> {
 }
 
 /** The placement expression of a mode. The one place a mode becomes SQL. */
-function placementSqlFor(mode: PlacementMode | undefined): string {
+function placementSqlFor(mode: PlacementMode): string {
   return mode === "emitted" ? EXPLORE_PLACEMENT_FALLBACK_SQL : EXPLORE_PLACEMENT_SQL;
 }
 
-/** For a read that is one statement (record buckets): the expression of the mode as it is now. */
-async function postgresPlacementSql(): Promise<string> {
-  return placementSqlFor(await postgresPlacementMode());
+/**
+ * The expression a PostgreSQL read uses: the mode its operation pinned, or, for a read that is one statement (record
+ * buckets) or a caller outside an operation, the mode as it is now. The only place that picks a read's expression.
+ */
+async function postgresPlacementSql(pinned?: PlacementMode): Promise<string> {
+  return placementSqlFor(pinned ?? (await postgresPlacementMode()));
 }
 // Retain cursor blobs for a generous browsing session. A handle older than this
 // is treated as expired; the owner simply reloads to anchor a fresh snapshot.
@@ -1150,7 +1153,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const direction = partitionPageDirection(input);
 
   // Order by declared event time or first-copy time; snapshot membership is still the ingest id.
-  const semExpr = placementSqlFor(input.placementMode);
+  const semExpr = await postgresPlacementSql(input.placementMode);
 
   // Snapshot stability via ingest sequence: id <= snapshotSeq excludes rows
   // ingested after the snapshot, including backfilled rows with old emitted_at.
@@ -1214,7 +1217,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 }
 
 async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): Promise<number> {
-  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${placementSqlFor(input.placementMode)} IS NOT NULL`];
+  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${await postgresPlacementSql(input.placementMode)} IS NOT NULL`];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, person, input);
   let join = "";
@@ -1278,7 +1281,7 @@ async function postgresFetchUpcoming(
   options: { readonly onInFlightChange?: (inFlight: number) => void } = {},
   browseStream: AsyncTimelineBrowseStream = () => Promise.resolve(undefined)
 ): Promise<UpcomingFetchResult> {
-  const semExpr = placementSqlFor(input.placementMode);
+  const semExpr = await postgresPlacementSql(input.placementMode);
   const computeTotal = input.computeTotal !== false;
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
 
