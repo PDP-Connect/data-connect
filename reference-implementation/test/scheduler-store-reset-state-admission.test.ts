@@ -7,16 +7,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { exec } from "../lib/db.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { referenceQueries } from "../server/queries/index.ts";
 import {
+  closePostgresStorage,
+  initPostgresStorage,
+  isPostgresStorageBackend,
+  postgresQuery,
+} from "../server/postgres-storage.ts";
+import { referenceQueries } from "../server/queries/index.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import {
+  createConnectorStateStore,
   createPostgresConnectorStateStore,
   createSqliteConnectorStateStore,
 } from "../server/stores/connector-state-store.ts";
-import { createPostgresSchedulerStore, createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import {
+  createPostgresSchedulerStore,
+  createSchedulerStore,
+  createSqliteSchedulerStore,
+} from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { eachBackend } from "./helpers/people/both-backends.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -125,5 +138,54 @@ test("Postgres reset preserves $collection_scope and rolls state deletion back o
         await closePostgresStorage();
       }
     }
+  );
+});
+
+eachBackend("person B's reset of person A's connection deletes none of A's cursors and admits no run", async () => {
+  const personA = personScopeFromCheckedSubject("person_a", "owner_session");
+  const personB = personScopeFromCheckedSubject("person_b", "owner_session");
+  const scope = { connectorId: "github", connectorInstanceId: "cin_reset_person_a" };
+  await createPeopleStore().adoptInstallOwner(personA.personId);
+  const insertConnector =
+    "INSERT INTO connectors(connector_id, manifest) VALUES(?, ?) ON CONFLICT (connector_id) DO NOTHING";
+  const manifest = JSON.stringify({ connector_id: scope.connectorId, name: "GitHub", streams: [], version: "1.0.0" });
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(insertConnector.replace("?, ?", "$1, $2"), [scope.connectorId, manifest]);
+  } else {
+    getDb().prepare(insertConnector).run(scope.connectorId, manifest);
+  }
+  await createRequestConnectorInstanceStore().upsert({
+    connectorId: scope.connectorId,
+    connectorInstanceId: scope.connectorInstanceId,
+    createdAt: "2026-12-08T00:00:00.000Z",
+    displayName: "A's GitHub",
+    ownerSubjectId: personA.personId,
+    sourceBinding: {},
+    sourceBindingKey: scope.connectorInstanceId,
+    sourceKind: "account",
+    status: "active",
+    updatedAt: "2026-12-08T00:00:00.000Z",
+  });
+  const state = createConnectorStateStore();
+  const scheduler = createSchedulerStore();
+  await state.putState(scope, { issues: { cursor: "a-cursor" } });
+
+  assert.equal(
+    await scheduler.resetStateAndUpsertActiveRun?.(personB, {
+      connector_id: scope.connectorId,
+      connector_instance_id: scope.connectorInstanceId,
+      run_generation: 1,
+      run_id: "run-reset-by-b",
+      scenario_id: "scenario-reset-by-b",
+      started_at: new Date().toISOString(),
+      trace_id: "trace-reset-by-b",
+    }),
+    false
+  );
+  assert.deepEqual((await state.getState(scope)).state, { issues: { cursor: "a-cursor" } }, "A's cursor is kept");
+  assert.equal(
+    await scheduler.getActiveRun(personA, scope.connectorInstanceId),
+    null,
+    "no run admitted on A's connection"
   );
 });

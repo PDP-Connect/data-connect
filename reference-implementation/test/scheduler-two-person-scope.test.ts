@@ -14,10 +14,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { Scheduler } from "../runtime/scheduler.ts";
+import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { getDb } from "../server/db.ts";
 import { type PersonScope, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   createSchedulerStore,
@@ -280,6 +282,35 @@ async function eventually(assertion: () => Promise<void>, label: string, timeout
   throw new Error(`${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
 }
 
+/**
+ * The server's scheduled-run admission (`server/scheduler-manager-factory.ts`, `createReferenceSchedulerManager`): the
+ * connection must be the claimed person's own, checked by `admitOwnerRunConnection` against the stored connection.
+ */
+async function admitScheduledRun({
+  connectorId,
+  connectorInstanceId,
+  ownerSubjectId,
+}: {
+  connectorId: string;
+  connectorInstanceId: string | null;
+  ownerSubjectId: string | null;
+}) {
+  if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
+    throw new Error("scheduler ownerSubjectId is required for connection admission");
+  }
+  const namespace = await admitOwnerRunConnection({
+    connectorId,
+    connectorInstanceId,
+    connectorInstanceStore: createRequestConnectorInstanceStore(),
+    ownerSubjectId,
+  });
+  return {
+    connectorId: namespace.connectorId,
+    connectorInstanceId: namespace.connectorInstanceId,
+    ownerSubjectId: namespace.ownerSubjectId,
+  };
+}
+
 eachBackend("a scheduled sync of person A's connection reads and writes as person A", async () => {
   await seedConnections([
     [CIN_A, PERSON_A],
@@ -295,13 +326,10 @@ eachBackend("a scheduled sync of person A's connection reads and writes as perso
   let scheduler: Scheduler | null = null;
   try {
     scheduler = createScheduler({
-      admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) => {
-        admitted.push([String(connectorInstanceId), String(ownerSubjectId)]);
-        return Promise.resolve({
-          connectorId,
-          connectorInstanceId: String(connectorInstanceId),
-          ownerSubjectId: String(ownerSubjectId),
-        });
+      admitRunConnection: async (input) => {
+        const result = await admitScheduledRun(input);
+        admitted.push([result.connectorInstanceId, result.ownerSubjectId]);
+        return result;
       },
       connectors: [
         { connectorInstanceId: CIN_A, scope: A },
@@ -350,4 +378,90 @@ eachBackend("a scheduled sync of person A's connection reads and writes as perso
   }
   assert.equal(await realStore.getLatestRunHistoryForConnection(B, CIN_A), null, "B cannot read A's run");
   assert.equal(await realStore.getLatestRunHistoryForConnection(A, CIN_B), null, "A cannot read B's run");
+});
+
+eachBackend("a scheduled sync naming person B for person A's connection is refused and writes nothing", async () => {
+  await seedConnections([
+    [CIN_A, PERSON_A],
+    [CIN_B, PERSON_B],
+  ]);
+  const realStore = createSchedulerStore();
+  await realStore.createSchedule(A, schedule(CIN_A));
+  // The store already hides A's schedule from B's scope, which alone would keep this sync from starting. Here the
+  // schedule read goes through as A, so connection admission is the only check left between B's scope and A's
+  // connection.
+  const schedulerStore = new Proxy(realStore, {
+    get(target, key, receiver) {
+      if (key === "getSchedule") {
+        return (_scope: PersonScope, connectorInstanceId: string) => target.getSchedule(A, connectorInstanceId);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const refused: string[] = [];
+  const spawned: number[] = [];
+  const connector = writeQuickConnector();
+  let ended: RunRecord[] = [];
+  let scheduler: Scheduler | null = null;
+  try {
+    scheduler = createScheduler({
+      admitRunConnection: async (input) => {
+        try {
+          return await admitScheduledRun(input);
+        } catch (err) {
+          refused.push(`${input.connectorInstanceId} as ${input.ownerSubjectId}: ${(err as { code?: string }).code}`);
+          throw err;
+        }
+      },
+      connectors: [
+        {
+          connectorId: CONNECTOR_ID,
+          connectorInstanceId: CIN_A,
+          connectorPath: connector.connectorPath,
+          intervalMs: 60_000,
+          manifest: MANIFEST,
+          ownerToken: "owner-token",
+          scope: B,
+        },
+      ],
+      getState: async () => null,
+      onConnectorSpawnedForTest: (pid) => {
+        spawned.push(pid);
+      },
+      onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
+      schedulerStore,
+      // biome-ignore lint/suspicious/noEmptyBlockStatements: the runs keep no state.
+      setState: async () => {},
+    });
+    scheduler.start();
+
+    const started = scheduler;
+    await eventually(async () => {
+      assert.ok(
+        started.getHistory().some((record) => record.connectorInstanceId === CIN_A),
+        "the scheduled sync has not ended yet"
+      );
+    }, "the scheduled sync did not end");
+    // Let the scheduler's background writes for that sync settle before reading what it left.
+    await delay(200);
+    ended = started.getHistory().filter((record) => record.connectorInstanceId === CIN_A);
+  } finally {
+    scheduler?.stop();
+    rmSync(connector.dir, { force: true, recursive: true });
+  }
+
+  assert.deepEqual(refused, [`${CIN_A} as ${PERSON_B}: connector_instance_owner_mismatch`], "admission refused B");
+  assert.deepEqual(spawned, [], "A's connector never started");
+  assert.deepEqual(
+    ended.map((record) => [record.status, record.error?.startsWith("run_connection_admission_failed:")]),
+    [["failed", true]]
+  );
+  assert.equal(await realStore.getLatestRunHistoryForConnection(A, CIN_A), null, "no run history for A's connection");
+  assert.equal(await realStore.getActiveRun(A, CIN_A), null, "no active run on A's connection");
+  const lastRunTimes = await realStore.listAllLastRunTimes(systemScope("test: every last-run time"));
+  assert.deepEqual(
+    lastRunTimes.filter((row) => row.connector_instance_id === CIN_A),
+    [],
+    "no last-run time for A's connection"
+  );
 });
