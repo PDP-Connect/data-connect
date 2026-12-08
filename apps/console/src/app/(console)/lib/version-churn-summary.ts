@@ -60,19 +60,6 @@ import type {
  */
 export type ChurnRemediation = RefRecordVersionDisposition;
 
-/**
- * Display-only descriptions of the real field that legitimately moves on each
- * point-in-time split residual stream. This is NOT used to classify a row — the
- * server already decided the disposition. It only supplies the human-readable
- * field name in the operator guidance for a row the server classified as
- * `point_in_time_retained_history`. Keyed by bare `connector/stream`.
- */
-const POINT_IN_TIME_REAL_FIELD_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
-  ["github/user", "follower / repo / gist counts"],
-  ["slack/channels", "num_members"],
-  ["ynab/accounts", "balance / cleared_balance / uncleared_balance"],
-]);
-
 /** Dispositions that are expected retained history (never "needs review"). */
 const EXPECTED_RETAINED_DISPOSITIONS: ReadonlySet<ChurnRemediation> = new Set<ChurnRemediation>([
   "reviewed_historical_residue",
@@ -214,7 +201,13 @@ export function remediationGuidance(row: RefRecordVersionStatsRow): string | nul
  * null for compaction candidates and reviewed residue (they get a dry-run
  * command instead).
  */
-export function pointInTimeGuidance(row: RefRecordVersionStatsRow): string | null {
+interface ChurnManifest {
+  connector_id?: string;
+  connector_key?: string;
+  streams?: readonly { name: string; compaction_class_note?: unknown }[];
+}
+
+export function pointInTimeGuidance(row: RefRecordVersionStatsRow, manifests: readonly ChurnManifest[] = []): string | null {
   const disposition = classifyChurnRow(row);
   if (disposition === "recurring_point_in_time_snapshot") {
     return (
@@ -225,8 +218,12 @@ export function pointInTimeGuidance(row: RefRecordVersionStatsRow): string | nul
   }
   if (disposition === "point_in_time_retained_history") {
     const connector = normalizeConnectorId(row.connector_id);
-    const realField = connector ? POINT_IN_TIME_REAL_FIELD_DESCRIPTIONS.get(`${connector}/${row.stream}`) : undefined;
-    const fieldClause = realField ? ` (${realField})` : "";
+    const manifest = connector
+      ? manifests.find((entry) => entry.connector_id === row.connector_id ||
+          normalizeConnectorId(entry.connector_id ?? entry.connector_key ?? null) === connector)
+      : undefined;
+    const note = manifest?.streams?.find((stream) => stream.name === row.stream)?.compaction_class_note;
+    const fieldClause = typeof note === "string" && note.trim() ? ` (${note.trim()})` : "";
     return (
       `Real-field point-in-time churn${fieldClause}. Not compactable — ` +
       "compaction would delete real history. The retained entity history is the " +
@@ -461,7 +458,7 @@ export function churnDryRunCommand(row: RefRecordVersionStatsRow): string {
  * ground-truth source did not provide render as "—" rather than a misleading
  * zero, matching the honest-by-default rule used elsewhere in the dashboard.
  */
-export function buildChurnDrilldownRows(rows: readonly RefRecordVersionStatsRow[]): ChurnDrilldownRow[] {
+export function buildChurnDrilldownRows(rows: readonly RefRecordVersionStatsRow[], manifests: readonly ChurnManifest[] = []): ChurnDrilldownRow[] {
   return rows.map((row) => {
     const remediation = classifyChurnRow(row);
     const notCompactable = NOT_COMPACTABLE_DISPOSITIONS.has(remediation);
@@ -481,7 +478,7 @@ export function buildChurnDrilldownRows(rows: readonly RefRecordVersionStatsRow[
       keys: countCell(row.record_key_count),
       label: churnRowLabel(row),
       lastHistoryAt: row.last_history_at,
-      pointInTimeGuidance: notCompactable ? pointInTimeGuidance(row) : null,
+      pointInTimeGuidance: notCompactable ? pointInTimeGuidance(row, manifests) : null,
       reasons: row.risk_reasons.length > 0 ? row.risk_reasons.join("; ") : null,
       remediation,
       remediationAction: remediationForRow(row),

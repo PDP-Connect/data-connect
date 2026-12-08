@@ -22,6 +22,7 @@ import {
 } from "../lib/owner-token.ts"
 import { listDeviceExporterDiagnostics } from "../lib/ref-client.ts"
 import { listConnectorManifests } from "../lib/rs-client.ts"
+import type { CollectorRuntimeRequirements } from "../lib/collector-setup-requirements.ts"
 import { CollectorSetup } from "./collector-setup.tsx"
 import { revokeUnusedDeviceExportersAction } from "./actions.ts"
 import { CollectorList } from "./collector-list.tsx"
@@ -107,6 +108,12 @@ export default async function DeviceExportersPage({
         : []),
     ])
   )
+  const runtimeRequirementsByKey: Record<string, CollectorRuntimeRequirements> = Object.fromEntries(
+    connectorManifests.flatMap(manifest => {
+      const key = resolveLocalCollectorEnrollmentKey(collectorTemplates, manifest.connector_id)
+      return key && manifest.runtime_requirements ? [[key, manifest.runtime_requirements] as const] : []
+    })
+  )
   const devices = diagnostics.data
 
   return (
@@ -124,6 +131,7 @@ export default async function DeviceExportersPage({
             <CollectorSetup
               collectorConnectorIds={collectorConnectorIds}
               defaultConnectorId={defaultConnectorId}
+              runtimeRequirementsByKey={runtimeRequirementsByKey}
               referenceBaseUrl={referenceBaseUrl}
             />
           }
