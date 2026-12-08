@@ -437,7 +437,7 @@ test("a background proof refresh that throws withdraws the route's address with 
   library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
   const deadline = Date.now() + 15_000
   while (service.publishedOrigins().length > 0 && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await new Promise(resolve => setTimeout(resolve, 20))
   }
   assert.deepEqual(service.publishedOrigins(), [])
 })
