@@ -6294,8 +6294,8 @@ export interface ListConnectorSummariesOptions {
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   /** Test hook: invoked whenever the in-flight worker count changes. */
   readonly onInFlightChange?: (inFlight: number) => void;
-  /** Person whose configured, owner-visible connections are projected; the install owner when omitted. */
-  readonly scope?: PersonScope;
+  /** Person whose configured, owner-visible connections are projected. */
+  readonly scope: PersonScope;
   /**
    * Who is reading and whose data it is (`read-authority.ts`). Concurrent reads are
    * coalesced only when this is present, and only with an equal reader and data
@@ -6371,8 +6371,8 @@ function controllerCacheScopeIdentity(controller: ControllerLike): string {
 }
 
 export function connectorSummariesCacheKey(
-  controller?: ControllerLike | null,
-  options: ListConnectorSummariesOptions = {}
+  controller: ControllerLike | null | undefined,
+  options: ListConnectorSummariesOptions
 ): string {
   const storageKey = connectorSummariesCacheStorageKey();
   const controllerKey =
@@ -6386,7 +6386,7 @@ export function connectorSummariesCacheKey(
     runDepth = "singleton-active-runs";
   }
   const authorityKey = options.readAuthority ? readAuthorityCacheKey(options.readAuthority) : "reader:none";
-  const listedOwner = options.scope?.personId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const listedOwner = options.scope.personId;
   return `${storageKey}:${controllerKey}:${runDepth}:${authorityKey}:listed:${listedOwner}`;
 }
 
@@ -8764,9 +8764,9 @@ function parseLatestStreamFactsMap(raw: unknown): Map<string, LatestStreamFactRe
  */
 async function listAllConnectorSummariesByPaging(
   controller: ControllerLike | null | undefined,
-  options: ListConnectorSummariesOptions = {}
+  options: ListConnectorSummariesOptions
 ): Promise<ConnectorSummary[]> {
-  const scope = scopeOrInstallOwner(options.scope);
+  const { scope } = options;
   const includeRunSummaries: ConnectorRunSummaryInclusion = options.includeRunSummaries ?? true;
   if (options.visibleConnections) {
     if (options.visibleConnections.some((row) => row.ownerSubjectId !== scope.personId)) {
@@ -8816,8 +8816,8 @@ async function listAllConnectorSummariesByPaging(
  * compute path.
  */
 export function listConnectorSummaries(
-  controller?: ControllerLike | null,
-  options: ListConnectorSummariesOptions = {}
+  controller: ControllerLike | null | undefined,
+  options: ListConnectorSummariesOptions
 ): Promise<ConnectorSummary[]> {
   if (shouldCacheConnectorSummaries(options)) {
     const key = connectorSummariesCacheKey(controller, options);

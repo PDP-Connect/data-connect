@@ -17,7 +17,8 @@ import { issueCollectionRunSequence } from "../server/stores/collection-revision
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 /** Commit a terminal record for a run registered at its start, as the runtime does before its scan. */
@@ -117,7 +118,7 @@ async function withLocalConnection(run: () => Promise<void>, sourceConnectorId =
 
 async function projectedCoverage() {
   await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
-  const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === connectorInstanceId);
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary);
   return {
     asOf: summary.coverage_as_of,

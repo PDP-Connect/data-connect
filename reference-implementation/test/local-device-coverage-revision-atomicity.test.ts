@@ -540,7 +540,7 @@ async function buildProof(
 async function projection(lane: Lane): Promise<Projection> {
   // Fault hooks call this from inside a request being handled; the repair is server work, not that request.
   await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary, "the lane's connection is projected");
@@ -985,7 +985,7 @@ laneTest("every projection that shows a connector's collected report carries its
     };
   };
 
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.equal(summary?.connection_health.axes.coverage, "unknown", "summary connection health");
@@ -1675,7 +1675,7 @@ laneTest("run order: each stream's evidence_as_of dates the proof, not a late ol
   t.mock.timers.tick(20);
   await commitIssuedProof(lane, "run-old");
   await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary?.coverage_as_of, "run B's proof stays current");
@@ -2138,7 +2138,7 @@ async function reportedConditions(lane: Lane, repairFirst = true): Promise<Recor
   if (repairFirst) {
     await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   }
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary, "the lane's connection is projected");
@@ -2285,7 +2285,7 @@ laneTest(
 
     const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
     assert.ok(evidence, "the connection has shaped evidence");
-    const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === id);
+    const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find((row) => row.connector_instance_id === id);
     assert.ok(summary, "the list path projects the connection");
     const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
     const detailHealth = detail.connection_health;
@@ -2741,7 +2741,7 @@ laneTest("legacy column default: a device run stamped scheduler-managed is not s
   );
   await assertCovered(lane, "run-stamped", "the proof does not depend on the flag");
   await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary, "the lane's connection is projected");

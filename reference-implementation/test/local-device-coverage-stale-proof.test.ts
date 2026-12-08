@@ -58,7 +58,7 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 /** Commit a terminal record for a run registered at its start, as the runtime does before its scan. */
@@ -100,6 +100,7 @@ const SERVER_RELEASE = { artifactDigest: ARTIFACT_DIGEST, manifest: PROFILE };
 // Written with no template interpolation so it can sit inside this file.
 const FIXTURE_CONNECTOR_SOURCE = `
 import { writeFileSync } from "node:fs";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const [mode, observePath, tag] = process.argv.slice(2);
 let input = "";
@@ -613,7 +614,7 @@ async function boundaryProjection(): Promise<{
   reportedCollected: boolean;
 }> {
   await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
-  const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === connectorInstanceId);
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the boundary connection is projected");
   return {
     asOf: (summary.coverage_as_of as Record<string, unknown> | null) ?? null,

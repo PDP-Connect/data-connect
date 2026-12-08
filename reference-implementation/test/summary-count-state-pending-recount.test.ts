@@ -27,6 +27,7 @@ import {
   listConnectorSummaries,
 } from "../server/ref-control.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-12-05T00:00:00.000Z";
@@ -85,7 +86,7 @@ function seed(): void {
 
 async function summary(): Promise<JsonRecord> {
   invalidateConnectorSummariesCache();
-  const summaries = await listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
   invalidateConnectorSummariesCache();
   const row = summaries.find((entry: JsonRecord) => entry.connector_instance_id === INSTANCE_ID);
   assert.ok(row, "the probe connection must be listed");

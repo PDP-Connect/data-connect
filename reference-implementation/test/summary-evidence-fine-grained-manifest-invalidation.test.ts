@@ -37,7 +37,8 @@ import test from "node:test";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
@@ -260,8 +261,7 @@ test("the health boundary stays fail-closed, so the fix belongs upstream of it",
       .run(INSTANCE_ID);
 
     invalidateConnectorSummariesCache();
-    const summaries = (await listConnectorSummaries(null, {
-      concurrency: 1,
+    const summaries = (await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1,
       includeRunSummaries: false,
     })) as JsonRecord[];
     const summary = summaries.find((row) => row.connector_instance_id === INSTANCE_ID);

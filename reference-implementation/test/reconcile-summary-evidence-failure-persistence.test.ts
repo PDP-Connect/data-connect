@@ -42,7 +42,8 @@ import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summ
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { ingestRecord } from "../server/records.ts";
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
@@ -108,7 +109,7 @@ function storageTarget() {
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function listBypassCache() {
-  return listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  return listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
 }
 
 function summaryFor(summaries: JsonRecord[]): JsonRecord {

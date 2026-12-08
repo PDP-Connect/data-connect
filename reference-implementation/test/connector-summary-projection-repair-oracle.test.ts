@@ -26,7 +26,8 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-12T18:00:00.000Z";
@@ -73,7 +74,7 @@ function seedFixture(): void {
 }
 
 async function summaryFor(connectorInstanceId: string) {
-  const summaries = await listConnectorSummaries();
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
   const summary = summaries.find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, `expected summary for ${connectorInstanceId}`);
   return summary;

@@ -44,6 +44,7 @@ import {
   listConnectorSummaryPage,
 } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const LISTED_CONNECTOR_ID = "https://test.pdpp.dev/connectors/listed-source";
 const UNLISTED_CONNECTOR_ID = "https://test.pdpp.dev/connectors/unlisted-source";
@@ -106,7 +107,7 @@ test(
     await seedConnection(LISTED_CONNECTOR_ID, "cin_listed_one");
     await seedConnection(UNLISTED_CONNECTOR_ID, "cin_unlisted_one");
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const connectorIds = summaries.map((row) => row.connector_id);
 
     assert.ok(
@@ -158,7 +159,7 @@ test(
 
     // And a full traversal must reach all 6 rather than permanently losing the
     // filtered ones.
-    const all = await listConnectorSummaries();
+    const all = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     assert.equal(all.length, 6, "a full traversal returns every configured connection");
   })
 );

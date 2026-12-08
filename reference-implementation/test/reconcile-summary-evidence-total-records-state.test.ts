@@ -121,7 +121,7 @@ async function seedProvenZeroStream(connectorId: string, instanceId: string): Pr
 
 async function listBypassCache() {
   invalidateConnectorSummariesCache();
-  const summaries = await listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
   invalidateConnectorSummariesCache();
   return summaries;
 }

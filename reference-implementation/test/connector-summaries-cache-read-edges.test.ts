@@ -11,6 +11,7 @@ import {
   decideConnectorSummariesCacheRead,
 } from "../server/ref-control.ts";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const person = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 
@@ -75,8 +76,8 @@ test("cache key encodes controller presence and run-inclusion depth distinctly",
     initDb(":memory:");
 
     // Controller presence flips the middle segment.
-    const noController = connectorSummariesCacheKey(null, { includeRunSummaries: true });
-    const withController = connectorSummariesCacheKey({}, { includeRunSummaries: true });
+    const noController = connectorSummariesCacheKey(null, { scope: defaultOwnerScope, includeRunSummaries: true });
+    const withController = connectorSummariesCacheKey({}, { scope: defaultOwnerScope, includeRunSummaries: true });
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.match(noController, /:no-controller:/);
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
@@ -147,14 +148,14 @@ test("dynamic allocator cache keys are scoped by allocator identity, with legacy
     const legacyTwo = {};
 
     assert.equal(
-      connectorSummariesCacheKey(allocatorA, {}),
-      connectorSummariesCacheKey(allocatorAShared, {}),
+      connectorSummariesCacheKey(allocatorA, { scope: defaultOwnerScope }),
+      connectorSummariesCacheKey(allocatorAShared, { scope: defaultOwnerScope }),
       "the same declared allocator scope shares its single-flight"
     );
-    assert.notEqual(connectorSummariesCacheKey(allocatorA, {}), connectorSummariesCacheKey(allocatorB, {}));
+    assert.notEqual(connectorSummariesCacheKey(allocatorA, { scope: defaultOwnerScope }), connectorSummariesCacheKey(allocatorB, { scope: defaultOwnerScope }));
     assert.notEqual(
-      connectorSummariesCacheKey(legacyOne, {}),
-      connectorSummariesCacheKey(legacyTwo, {}),
+      connectorSummariesCacheKey(legacyOne, { scope: defaultOwnerScope }),
+      connectorSummariesCacheKey(legacyTwo, { scope: defaultOwnerScope }),
       "undeclared scopes fail closed to controller-instance isolation"
     );
   } finally {
@@ -165,7 +166,7 @@ test("dynamic allocator cache keys are scoped by allocator identity, with legacy
 test("cache key uses the storage identity as its leading segment (sqlite here)", () => {
   try {
     initDb(":memory:");
-    const key = connectorSummariesCacheKey(null, {});
+    const key = connectorSummariesCacheKey(null, { scope: defaultOwnerScope });
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.match(key, /^sqlite:/, "storage backend identity leads the key");
     // Structure is <storage-identity>:<controller>:<run-depth>:reader:<kind>:<reader>:owner:<owner>:listed:<owner>.

@@ -45,7 +45,8 @@ import { rebuildRetainedSize as rebuildRetainedSizeTyped } from "../server/retai
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
@@ -334,8 +335,7 @@ async function withSqlite(fn: (context: { databasePath: string }) => Promise<any
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function listBypassCache() {
-  return listConnectorSummaries(null, {
-    concurrency: 1,
+  return listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1,
     includeRunSummaries: false,
   });
 }
@@ -1336,7 +1336,7 @@ test("warm list and scoped consumers converge after canonical state changes", ()
     seedCanonicalRecordSqlite({ recordKey: "before_cache" });
     seedHealthyRetainedSnapshotSqlite({ streamCount: 1 });
     await rebuildRetainedSize();
-    const warm = summaryFor(await listConnectorSummaries());
+    const warm = summaryFor(await listConnectorSummaries(null, { scope: defaultOwnerScope }));
     assert.equal(warm.total_records, 1);
 
     getDb()
@@ -1347,7 +1347,7 @@ test("warm list and scoped consumers converge after canonical state changes", ()
       .run("2026-07-16T12:02:00.000Z", INSTANCE_ID);
     seedCanonicalRecordSqlite({ emittedAt: "2026-07-16T12:02:00.000Z", recordKey: "after_cache" });
 
-    const listResult = summaryFor(await listConnectorSummaries());
+    const listResult = summaryFor(await listConnectorSummaries(null, { scope: defaultOwnerScope }));
     const scopedResult = await getConnectorSummaryForRoute(INSTANCE_ID);
     assert.equal(listResult.total_records, 2, "the exact default list path must not return stale cached evidence");
     assert.equal(scopedResult?.total_records, 2, "scoped detail must use the same converged evidence");

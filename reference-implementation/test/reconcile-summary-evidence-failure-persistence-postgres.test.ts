@@ -24,7 +24,8 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -81,7 +82,7 @@ async function cleanup() {
 
 async function listBypassCache() {
   invalidateConnectorSummariesCache();
-  const summaries = await listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
   invalidateConnectorSummariesCache();
   return summaries;
 }

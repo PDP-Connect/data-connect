@@ -36,7 +36,8 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
@@ -91,7 +92,7 @@ function storageTargetFor(connectorId: string, connectorInstanceId: string) {
 }
 
 async function streamEntryFor(connectorInstanceId: string, stream: string) {
-  const summaries = await listConnectorSummaries(null, { concurrency: 1 });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1 });
   const summary = summaries.find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the connection is visible");
   const entry = summary.stream_records.find((row) => row.stream === stream);
