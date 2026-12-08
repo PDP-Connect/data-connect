@@ -60,3 +60,32 @@ test("polls stay cold or stale; actionable reads refresh once and concurrent rea
   assert.equal(refreshed.detection?.fresh, true);
   assert.ok(probes() > beforePolls);
 });
+
+test("the catalog response carries each way fact exactly as the library declares it", {
+  skip: untrusted ?? false,
+}, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "reachability-way-facts-"));
+  const { createEffectFixtures } = await import(EFFECT_FIXTURES) as {
+    createEffectFixtures(): { effects: TestingEffect[]; close(): Promise<void> };
+  };
+  const fixtures = createEffectFixtures();
+  const identity = { bootId: "fixture-boot", instanceId: "fixture-instance" };
+  const harness = await createTestingGozar({ effects: fixtures.effects, identity, secretBackend: new FixtureSecretBackend() });
+  t.after(async () => { await harness.close(); await fixtures.close(); await rm(home, { recursive: true }); });
+  const service = new ReachabilityService(harness.gozar, {
+    identity, hostCapabilities: {}, prepare: async () => {}, acknowledgeDisconnect: async () => {},
+    query: { home, owner: "fixture-owner", schemaVersion: 1, target: "127.0.0.1:19876", requirements: {
+      reach: "internet", transport: "https", address: "any", payloadAccess: "allow-provider", setup: "allow", protocols: [],
+    } },
+  });
+  const list = await service.inventory();
+  // The catalog route sends this projection as JSON.
+  const sent = JSON.parse(JSON.stringify(projectInventory(list))) as ReturnType<typeof projectInventory>;
+  assert.ok(list.providers.length > 0);
+  for (const [index, provider] of list.providers.entries()) {
+    for (const key of ["addressStability", "displayName", "needsAccount"] as const) {
+      assert.ok(provider[key], `${provider.providerId} declares ${key}`);
+      assert.deepEqual(sent.providers[index]![key], provider[key], `${provider.providerId} ${key}`);
+    }
+  }
+});
