@@ -1,11 +1,3 @@
 # Files in ask-devices that still break "counts". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/device-exporters/collector-list.tsx
-apps/console/src/app/(console)/device-exporters/collector-model.ts
-apps/console/src/app/(console)/device-exporters/render.ts
-apps/console/src/components/ask/ask-model-settings.tsx
-apps/console/src/components/ask/tool-step.tsx
 apps/console/src/components/consent-screen/consent-screen-client.tsx
 apps/console/src/lib/ask/harness/exchange.ts
-apps/console/src/lib/ask/harness/json-schema.ts
-apps/console/src/lib/ask/harness/memory.ts
-apps/console/src/lib/ask/records/step-words.ts

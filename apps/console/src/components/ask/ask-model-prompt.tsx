@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Button } from "../../app/(console)/components/button.tsx";
 import { useSyncExternalStore } from "react";
 import type { EngineModelProvider } from "../../lib/ask/engine/index.ts";
 import { ProgressBar } from "./progress-bar.tsx";
@@ -72,13 +73,13 @@ export function AskModelPrompt({
 					}
 				/>
 				<div>
-					<button
+					<Button tone="outlined"
 						className={button}
 						onClick={() => provider.cancel()}
 						type="button"
 					>
 						Cancel
-					</button>
+					</Button>
 				</div>
 			</>
 		);
@@ -86,9 +87,9 @@ export function AskModelPrompt({
 		body = (
 			<>
 				<p role="status">Checking storage…</p>
-				<button className={button} onClick={() => provider.cancel()} type="button">
+				<Button tone="outlined" className={button} onClick={() => provider.cancel()} type="button">
 					Cancel
-				</button>
+				</Button>
 			</>
 		);
 	} else if (status.kind === "loading") {
@@ -110,16 +111,16 @@ export function AskModelPrompt({
 				</p>
 				{status.kind === "error" ? <p role="alert">{status.message}</p> : null}
 				<div className="flex gap-2">
-					<button
+					<Button tone="filled"
 						className={primary}
 						onClick={() => void provider.download(entry.id)}
 						type="button"
 					>
 						{status.kind === "paused" ? "Resume download" : "Download"}
-					</button>
-					<button className={button} onClick={onNotNow} type="button">
+					</Button>
+					<Button tone="outlined" className={button} onClick={onNotNow} type="button">
 						Not now
-					</button>
+					</Button>
 				</div>
 			</>
 		);

@@ -395,7 +395,7 @@ test("dates stay local to the chosen record kind and resolve against its declara
 test("until-only dates are summarized and preserved in the submitted decision", async () => {
   const { panel, submit } = await journey();
   fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
-  assert.ok(within(panel).getByText("Data through 31 Mar 2026"));
+  assert.ok(within(panel).getByText("Data through Mar 31, 2026"));
   assert.equal(within(panel).queryByText("All dates"), null);
   const range = (await submit()).streamRanges["spotify:account:saved_tracks"];
   assert.deepEqual(range, { until: "2026-03-31" });
@@ -1257,14 +1257,14 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getAllByRole("button",{name:"Limit fields or dates"})[0]);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
- assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+ assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  assert.ok(v.getByText("2 of 2 kinds · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
-  action();assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+  action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
  assert.ok(v.getByRole("button",{name:"Change limits"}));
  const removals=v.getAllByRole("button",{name:"Remove limits"});assert.equal(removals.length,1);
- fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from 19 Nov 2026"),null);
+ fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from Nov 19, 2026"),null);
  assert.equal(v.getByLabelText("Last updated since").value,"");assert.equal(v.getByRole("checkbox",{name:"Name"}).checked,true);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.click(v.getByRole("button",{name:"Remove all limits"}));
