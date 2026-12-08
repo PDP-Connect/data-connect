@@ -11,6 +11,7 @@ import { CONNECTION_CONDITION_REASONS } from "../runtime/connection-health.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   type CollectionReportEntry,
   type ConnectorRunSummary,
@@ -27,6 +28,7 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-records";
 const STATIC_SECRET_CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-static-secret";
 const WORK_INSTANCE_ID = "cin_test_connection_first_work";
@@ -317,7 +319,7 @@ async function seedSchedulerRunHistory({
 }: SeedSchedulerRunHistoryOptions): Promise<void> {
   const store = createSqliteSchedulerStore();
   await Promise.resolve(
-    store.appendRunHistory({
+    store.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: { streams: 1 },
       completedAt,
@@ -337,7 +339,7 @@ async function seedSchedulerRunHistory({
     })
   );
   await Promise.resolve(
-    store.upsertLastRunTime(connectorInstanceId, Date.parse(completedAt), completedAt, CONNECTOR_ID)
+    store.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, Date.parse(completedAt), completedAt, CONNECTOR_ID)
   );
 }
 
@@ -1874,7 +1876,7 @@ async function appendSessionRequiredRun({
 }): Promise<void> {
   const scheduler = createSqliteSchedulerStore();
   await Promise.resolve(
-    scheduler.appendRunHistory({
+    scheduler.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: null,
       completedAt: NOW,
@@ -1894,7 +1896,7 @@ async function appendSessionRequiredRun({
     })
   );
   await Promise.resolve(
-    scheduler.upsertLastRunTime(connectorInstanceId, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
+    scheduler.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
   );
 }
 
@@ -1925,7 +1927,7 @@ test(
 
       const scheduler = createSqliteSchedulerStore();
       await Promise.resolve(
-        scheduler.appendRunHistory({
+        scheduler.appendRunHistory(OWNER_SCOPE, {
           attempt: 1,
           checkpointSummary: null,
           completedAt: NOW,
@@ -1945,7 +1947,13 @@ test(
         })
       );
       await Promise.resolve(
-        scheduler.upsertLastRunTime(CHATGPT_SHAPED_INSTANCE_ID, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
+        scheduler.upsertLastRunTime(
+          OWNER_SCOPE,
+          CHATGPT_SHAPED_INSTANCE_ID,
+          Date.parse(NOW),
+          NOW,
+          CHATGPT_SHAPED_CONNECTOR_ID
+        )
       );
 
       // No browser-surface rows are seeded: the live idle runtime shape has no
@@ -2038,7 +2046,7 @@ test(
     });
     const scheduler = createSqliteSchedulerStore();
     await Promise.resolve(
-      scheduler.appendRunHistory({
+      scheduler.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt: NOW,
@@ -2068,7 +2076,13 @@ test(
       })
     );
     await Promise.resolve(
-      scheduler.upsertLastRunTime(CHATGPT_SHAPED_INSTANCE_ID, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
+      scheduler.upsertLastRunTime(
+        OWNER_SCOPE,
+        CHATGPT_SHAPED_INSTANCE_ID,
+        Date.parse(NOW),
+        NOW,
+        CHATGPT_SHAPED_CONNECTOR_ID
+      )
     );
 
     const scoped = await getConnectorSummaryForRoute(CHATGPT_SHAPED_INSTANCE_ID);

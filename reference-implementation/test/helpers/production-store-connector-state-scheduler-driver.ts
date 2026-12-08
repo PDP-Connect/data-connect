@@ -27,6 +27,7 @@ import { clearCurrentBootEpoch } from "../../lib/spine.ts";
 import { createController } from "../../runtime/controller.ts";
 import { registerConnector } from "../../server/auth.ts";
 import { closeDb, initDb } from "../../server/db.ts";
+import { personScopeFromCheckedSubject } from "../../server/person-scope.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../../server/stores/connector-instance-store.ts";
 import { createSqliteConnectorStateStore } from "../../server/stores/connector-state-store.ts";
 import { createSqliteSchedulerStore } from "../../server/stores/scheduler-store.ts";
@@ -163,6 +164,9 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+// The default owner, who owns every schedule and run this driver writes.
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
+
 export function createProductionStoreConnectorStateSchedulerDriver() {
   let stateStore: ReturnType<typeof createSqliteConnectorStateStore> | null = null;
   let schedulerStore: ReturnType<typeof createSqliteSchedulerStore> | null = null;
@@ -170,22 +174,22 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
   return {
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async deleteActiveRun(connectorId: string, runId: string) {
-      schedulerStore?.deleteActiveRun(connectorId, runId);
+      schedulerStore?.deleteActiveRun(OWNER_SCOPE, connectorId, runId);
     },
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async deleteSchedule(connectorId: string) {
-      const existing = schedulerStore?.getSchedule(connectorId);
+      const existing = schedulerStore?.getSchedule(OWNER_SCOPE, connectorId);
       if (!existing) {
         return false;
       }
-      schedulerStore?.deleteSchedule(connectorId);
+      schedulerStore?.deleteSchedule(OWNER_SCOPE, connectorId);
       return true;
     },
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async getActiveRun(connectorId: string) {
-      const found = schedulerStore?.getActiveRun(connectorId) as ActiveRunRecord | null;
+      const found = schedulerStore?.getActiveRun(OWNER_SCOPE, connectorId) as ActiveRunRecord | null;
       return found ? activeRunRecordToSummary(found) : null;
     },
 
@@ -208,11 +212,11 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async getSchedule(connectorId: string) {
-      return scheduleRecordToSummary(schedulerStore?.getSchedule(connectorId) as ScheduleRecord | null);
+      return scheduleRecordToSummary(schedulerStore?.getSchedule(OWNER_SCOPE, connectorId) as ScheduleRecord | null);
     },
 
     async insertActiveRun(connectorId: string, run: ActiveRunInput) {
-      const admitted = await schedulerStore?.upsertActiveRun({
+      const admitted = await schedulerStore?.upsertActiveRun(OWNER_SCOPE, {
         connector_id: connectorId,
         connector_instance_id: connectorId,
         run_generation: run.runGeneration ?? 1,
@@ -243,7 +247,7 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
       if (!schedulerStore) {
         throw new Error("production scheduler driver has not been set up");
       }
-      return (await schedulerStore.listSchedules())
+      return (await schedulerStore.listSchedules(OWNER_SCOPE))
         .map((record: ScheduleRecord) => scheduleRecordToSummary(record))
         .filter((record): record is ScheduleRecord => record !== null);
     },
@@ -265,8 +269,10 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
 
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     async setScheduleEnabled(connectorId: string, enabled: boolean) {
-      schedulerStore?.setScheduleEnabled(connectorId, enabled, nowIso());
-      const summary = scheduleRecordToSummary(schedulerStore?.getSchedule(connectorId) as ScheduleRecord | null);
+      schedulerStore?.setScheduleEnabled(OWNER_SCOPE, connectorId, enabled, nowIso());
+      const summary = scheduleRecordToSummary(
+        schedulerStore?.getSchedule(OWNER_SCOPE, connectorId) as ScheduleRecord | null
+      );
       if (!summary) {
         throw new Error(`Schedule missing after enable update for connector: ${connectorId}`);
       }
@@ -334,17 +340,17 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
       const enabled = patch.enabled !== false;
       const intervalSeconds = patch.interval_seconds;
       const jitterSeconds = patch.jitter_seconds || 0;
-      const existing = schedulerStore?.getSchedule(connectorId);
+      const existing = schedulerStore?.getSchedule(OWNER_SCOPE, connectorId);
       const now = nowIso();
       if (existing) {
-        schedulerStore?.updateSchedule(connectorId, {
+        schedulerStore?.updateSchedule(OWNER_SCOPE, connectorId, {
           enabled,
           interval_seconds: intervalSeconds,
           jitter_seconds: jitterSeconds,
           updated_at: now,
         });
       } else {
-        schedulerStore?.createSchedule({
+        schedulerStore?.createSchedule(OWNER_SCOPE, {
           connector_id: connectorId,
           connector_instance_id: connectorId,
           created_at: now,
@@ -354,7 +360,9 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
           updated_at: now,
         });
       }
-      const summary = scheduleRecordToSummary(schedulerStore?.getSchedule(connectorId) as ScheduleRecord | null);
+      const summary = scheduleRecordToSummary(
+        schedulerStore?.getSchedule(OWNER_SCOPE, connectorId) as ScheduleRecord | null
+      );
       if (!summary) {
         throw new Error(`Schedule missing after upsert for connector: ${connectorId}`);
       }

@@ -949,7 +949,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // invisible to `history` (only the scheduler's own dispatches land there).
     // Threading it into the back-off math lets a genuine recent success clear an
     // otherwise-immortal failure streak so automation resumes — the live wedge.
-    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key, schedule.ownerSubjectId);
+    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key, schedule.scope.personId);
     const decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
     const scheduleAnchor = resolveScheduleAnchor(lastRun, lastSuccessAtMs, now);
 

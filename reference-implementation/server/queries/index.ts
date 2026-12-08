@@ -330,29 +330,19 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesUpdateStatus: MutationQuery;
   readonly connectorInstancesUpdateStatusWithBindingPatch: MutationQuery;
   readonly connectorSummaryEvidenceMarkDirtyByConnectorInstance: MutationQuery;
-  readonly controllerBumpScheduleGeneration: MutationQuery;
   readonly controllerDeleteActiveRun: MutationQuery;
   readonly controllerDeleteSchedule: MutationQuery;
   readonly controllerFinalizeRunHistory: MutationQuery;
-  readonly controllerGetLatestRunHistoryForConnection: ReadOneQuery;
   readonly controllerGetRunHistoryStatusForRun: ReadOneQuery;
-  readonly controllerGetScheduleByConnector: ReadOneQuery;
   readonly controllerInsertFinalizedRunHistory: MutationQuery;
-  readonly controllerInsertRunHistory: MutationQuery;
-  readonly controllerInsertSchedule: MutationQuery;
   // Controller — schedule + active-run persistence for runtime/controller.
   readonly controllerListActiveRuns: SmallEnumerationQuery;
   readonly controllerListRunHistory: ReadManyQuery;
   readonly controllerListSchedulerLastRunTimes: SmallEnumerationQuery;
   readonly controllerMergeRunHistoryBatchFacts: MutationQuery;
-  readonly controllerListSchedules: SmallEnumerationQuery;
   readonly controllerMergeRunHistoryCollectionRate: MutationQuery;
-  readonly controllerResetConnectorStateByInstance: MutationQuery;
   readonly controllerStartRunHistory: MutationQuery;
-  readonly controllerUpdateSchedule: MutationQuery;
-  readonly controllerUpdateScheduleEnabled: MutationQuery;
   readonly controllerUpsertActiveRun: MutationQuery;
-  readonly controllerUpsertSchedulerLastRunTime: MutationQuery;
   readonly deviceExportersAdvanceProcessingPrefix: MutationQuery;
   readonly deviceExportersClearSourceInstanceConnectorRef: MutationQuery;
   readonly deviceExportersCompleteProcessingBatch: MutationQuery;
@@ -973,16 +963,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "controllerListActiveRuns",
     "controllerUpsertActiveRun",
     "controllerDeleteActiveRun",
-    "controllerGetLatestRunHistoryForConnection",
     "controllerGetRunHistoryStatusForRun",
-    "controllerGetScheduleByConnector",
-    "controllerListSchedules",
-    "controllerInsertSchedule",
-    "controllerUpdateSchedule",
-    "controllerUpdateScheduleEnabled",
-    "controllerBumpScheduleGeneration",
     "controllerDeleteSchedule",
-    "controllerInsertRunHistory",
     "controllerListRunHistory",
     "controllerStartRunHistory",
     "controllerFinalizeRunHistory",
@@ -990,7 +972,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "controllerMergeRunHistoryCollectionRate",
     "controllerInsertFinalizedRunHistory",
     "controllerListSchedulerLastRunTimes",
-    "controllerUpsertSchedulerLastRunTime",
     // Source webhooks — replay/idempotency guard.
     "sourceWebhooksClaimEvent",
     // Source-webhook run dispatch — durable controller receipt.

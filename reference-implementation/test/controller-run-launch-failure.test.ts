@@ -36,6 +36,7 @@ import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   createRunManagedConnectorViaController,
@@ -47,6 +48,8 @@ import {
 } from "../server/stores/connector-instance-config-store.ts";
 import { type ActiveRunRecord, createSqliteSchedulerStore, type SchedulerStore } from "../server/stores/scheduler-store.ts";
 import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const REGEXP_1 = /run_id=run_launch_crash/;
 const REGEXP_2 = /executable missing/;
@@ -93,22 +96,31 @@ function createSchedulerStore(): SchedulerStore {
   return {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
         activeRuns.delete(connectorInstanceId);
       }
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
+        activeRuns.delete(connectorInstanceId);
+      }
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
@@ -150,7 +162,7 @@ async function scheduleConfigLaunches(t: TestContext) {
   const connectorInstanceId = "cin_config_launch";
   const schedulerStore = createSqliteSchedulerStore();
   // An automatic launch is admitted only while its schedule is enabled in the store.
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, connectorInstanceId);
+  await seedEnabledSchedule(OWNER_SCOPE, schedulerStore, CONNECTOR_ID, connectorInstanceId);
   const records: RunRecord[] = [];
   const launches: { at: number; runId: string }[] = [];
   const manifest = {
@@ -188,8 +200,8 @@ async function scheduleConfigLaunches(t: TestContext) {
         intervalMs: 25,
         manifest,
         maxRetries: 1,
-        ownerSubjectId: "owner_local",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     onInteraction: () => undefined,
@@ -237,7 +249,7 @@ test("an unreadable config store records a typed terminal and retries with sched
   assert.equal(terminal?.data?.reason, "store_unreadable");
   assert.equal(records[0]?.attempt, 2);
   assert.equal(records[0]?.connectorError, null, "a runtime store failure is not a connector terminal claim");
-  const stored = await schedulerStore.getLatestRunHistoryForConnection(connectorInstanceId, "failed");
+  const stored = await schedulerStore.getLatestRunHistoryForConnection(OWNER_SCOPE, connectorInstanceId, "failed");
   assert.equal(stored?.failureReason, "store_unreadable");
   assert.equal(stored?.error, "The connector configuration store could not be read.");
 });
@@ -271,7 +283,7 @@ test("automatic runs skip an invalid revision once and resume when the active re
   assert.equal(terminal?.event_type, "run.failed");
   assert.equal(terminal?.data?.reason, "invalid_active_config");
   assert.ok(String(terminal?.data?.failure_message).includes("Confirm a replacement"));
-  const stored = await schedulerStore.getLatestRunHistoryForConnection(connectorInstanceId, "failed");
+  const stored = await schedulerStore.getLatestRunHistoryForConnection(OWNER_SCOPE, connectorInstanceId, "failed");
   assert.equal(stored?.error, "Confirm a replacement connector configuration before retrying.");
 
   active = { ...active, config: {}, revision: 2 };
@@ -322,6 +334,7 @@ test("launch crash before run.started emits a typed launch_failed terminal and l
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_launch_crash",
+    scope: OWNER_SCOPE,
   });
   assert.equal(handle.run_id, "run_launch_crash");
   assert.equal(handle.status, "started", "202-shaped handle returned before the crash");
@@ -373,6 +386,7 @@ test("launch-failure terminal message is bounded", async (t) => {
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_launch_bounded",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -419,6 +433,7 @@ test("post-spawn rejection with a runtime-recorded terminal event is not double-
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_post_spawn",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -484,6 +499,7 @@ test("resolved OTP clears the controller broker while the run is active and admi
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_otp_broker",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 

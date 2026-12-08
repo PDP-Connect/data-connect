@@ -23,6 +23,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
+import type { PersonScope } from "../../server/person-scope.ts";
 import type { BrowserSurfaceLeaseStore } from "../../server/stores/browser-surface-lease-store.ts";
 import {
   type BrowserSurfacePersistenceUnitOfWork,
@@ -197,11 +198,11 @@ export interface BrowserSurfaceManagerDeps {
   readonly log: ControllerLogger;
   readonly pendingBrowserSurfaceLaunches: Map<string, RunNowOptions>;
   /**
-   * Resolves the durable owner of an admitted connection when a process restart
-   * has discarded the in-memory launch options. A persisted lease records the
-   * exact connection but deliberately not an owner-token-derived guess.
+   * The scope of the durable owner of an admitted connection, when a process
+   * restart has discarded the in-memory launch options. A persisted lease
+   * records the exact connection but deliberately not an owner-token-derived guess.
    */
-  readonly resolveOwnerSubjectIdForConnectorInstance?: (connectorInstanceId: string) => Promise<string | null>;
+  readonly resolveRunScopeForConnectorInstance?: (connectorInstanceId: string) => Promise<PersonScope | null>;
   /**
    * Fire-and-forget: schedule a run via the controller. The controller
    * implements this as detachControllerTask(runNow(connectorId, options).catch(onFailure)).
@@ -306,7 +307,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     listPersistedActiveRuns,
     log,
     pendingBrowserSurfaceLaunches,
-    resolveOwnerSubjectIdForConnectorInstance = async () => null,
+    resolveRunScopeForConnectorInstance = async () => null,
     scheduleRun,
     startupControllerRunReconciliation,
   } = deps;
@@ -1058,9 +1059,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     // surface_subject_id instead of letting it silently default to the
     // connector-wide connector_id.
     const connectorInstanceId = promotedOptions?.connectorInstanceId ?? lease.surface_subject_id ?? lease.connector_id;
-    const ownerSubjectId =
-      promotedOptions?.ownerSubjectId ?? (await resolveOwnerSubjectIdForConnectorInstance(connectorInstanceId));
-    if (!ownerSubjectId) {
+    const scope = promotedOptions?.scope ?? (await resolveRunScopeForConnectorInstance(connectorInstanceId));
+    if (!scope) {
       throw new Error(`browser-surface promotion has no owner for admitted connection ${connectorInstanceId}`);
     }
     // An automatic run waited in the queue: it is admitted again at its start under
@@ -1074,9 +1074,9 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       {
         ...promotedOptions,
         connectorInstanceId,
-        ownerSubjectId,
         priorityClass: lease.priority_class,
         runId: lease.run_id,
+        scope,
         ...(scheduleGeneration === undefined ? {} : { scheduleGeneration, triggerKind: "scheduled" as const }),
       },
       async (err) => handleBrowserSurfacePromotionFailure(lease, reason, err)
@@ -1625,9 +1625,9 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       manifest,
       priorityClass,
       runId,
+      scope: options.scope,
       traceContext,
       ...(options.ownerToken ? { ownerToken: options.ownerToken } : {}),
-      ...(options.ownerSubjectId ? { ownerSubjectId: options.ownerSubjectId } : {}),
       ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
       ...(options.scheduleGeneration === undefined ? {} : { scheduleGeneration: options.scheduleGeneration }),
     });

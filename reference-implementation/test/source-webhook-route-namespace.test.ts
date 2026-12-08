@@ -181,7 +181,7 @@ test("source webhook route passes the configured owner connection to runNow", as
             connectorId,
             connectorInstanceId: options.connectorInstanceId,
             eventId: options.sourceWebhookEvent?.eventId,
-            ownerSubjectId: options.ownerSubjectId,
+            ownerSubjectId: options.scope.personId,
             receivedAt: options.sourceWebhookEvent?.receivedAt,
             sourceId: options.sourceWebhookEvent?.sourceId,
             triggerKind: options.triggerKind,
@@ -217,7 +217,7 @@ test("source webhook route scheduler fallback is instance scoped", async () => {
   const handler = mountHandler(
     makeContext({
       getSchedulerStore: () => ({
-        upsertLastRunTime: (connectorInstanceId, timestampMs, timestampIso, connectorId) => {
+        upsertLastRunTime: (_scope, connectorInstanceId, timestampMs, timestampIso, connectorId) => {
           captured = { connectorId, connectorInstanceId, timestampIso, timestampMs };
         },
       }),

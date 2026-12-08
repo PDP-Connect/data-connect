@@ -15,6 +15,9 @@ import {
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_1", "owner_session");
 
 // The recovery continuation must honor the connector manifest's automation
 // policy: no unattended manual-only relaunch.
@@ -274,6 +277,7 @@ async function runRootWithDurableProgress(manifest: Record<string, unknown>) {
     manifest,
     ownerToken: "owner-token",
     runId: "run_policy_root",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
   return calls;

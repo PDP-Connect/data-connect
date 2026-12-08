@@ -21,8 +21,12 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
+const ALICE_SCOPE = personScopeFromCheckedSubject("owner_alice", "owner_session");
 
 const REGEXP_OWNER_MISMATCH = /run_owner_mismatch|does not belong/i;
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/cancel-run-test";
@@ -53,28 +57,37 @@ function fakeAdmitRunConnection(): (input: {
 
 function createSchedulerStore(): SchedulerStore {
   const activeRuns = new Map<string, ActiveRunRecord>();
-  const history: Parameters<SchedulerStore["appendRunHistory"]>[0][] = [];
+  const history: Parameters<SchedulerStore["appendRunHistory"]>[1][] = [];
   return {
-    appendRunHistory: (record) => {
+    appendRunHistory: (_scope, record) => {
       history.push(record);
     },
     createSchedule: () => undefined,
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
         activeRuns.delete(connectorInstanceId);
       }
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => history,
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => history,
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
+        activeRuns.delete(connectorInstanceId);
+      }
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
@@ -164,12 +177,14 @@ test("cancelRun aborts only the targeted run; sibling run is untouched", async (
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_a",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow(SIBLING_ID, {
     connectorInstanceId: "cin_b",
     manifest: SIBLING_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_b",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(controller.getActiveRun(CONNECTOR_ID, { connectorInstanceId: "cin_a" })?.run_id, "run_a");
@@ -265,6 +280,7 @@ test("after cancel, a new manual run for the same connector is admitted", async 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
 
   // Before cancel, a second run for the same connector must be rejected.
@@ -275,6 +291,7 @@ test("after cancel, a new manual run for the same connector is admitted", async 
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_second_blocked",
+        scope: OWNER_SCOPE,
       }),
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     /run_already_active|already has an active run/i
@@ -289,6 +306,7 @@ test("after cancel, a new manual run for the same connector is admitted", async 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_second",
+    scope: OWNER_SCOPE,
   });
   assert.equal(second.run_id, "run_second");
   assert.equal(secondImplCalled, true);
@@ -313,6 +331,7 @@ test("cancelRun refuses a foreign owner's cancellation request and leaves the ru
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_alice",
+    scope: ALICE_SCOPE,
   });
 
   // Bob knows Alice's active run id but is not its owner: cancellation must

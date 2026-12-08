@@ -15,6 +15,7 @@ import {
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresSchedulerStore,
@@ -61,9 +62,9 @@ function runOptions(
   return {
     connectorInstanceId: overrides.connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
     manifest: MANIFEST,
-    ownerSubjectId: overrides.ownerSubjectId ?? OWNER_SUBJECT_ID,
     ownerToken: "owner-token",
     runId,
+    scope: personScopeFromCheckedSubject(overrides.ownerSubjectId ?? OWNER_SUBJECT_ID, "source_webhook"),
     sourceWebhookEvent: event,
     triggerKind: "webhook" as const,
   };

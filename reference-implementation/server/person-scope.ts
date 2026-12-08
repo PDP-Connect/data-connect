@@ -34,7 +34,15 @@ interface PersonScopeFields {
   /** The person whose rows the call may read or change (the `owner_subject_id`). */
   readonly personId: string;
   /** Which checked credential the person came from. */
-  readonly source: "owner_session" | "bearer" | "owner_token" | "read_authority" | "connection_owner";
+  readonly source:
+    | "owner_session"
+    | "bearer"
+    | "owner_token"
+    | "read_authority"
+    | "connection_owner"
+    // A signed source webhook: the signature is the checked credential and the
+    // operator's source configuration names whose source it is.
+    | "source_webhook";
 }
 
 interface SystemScopeFields {

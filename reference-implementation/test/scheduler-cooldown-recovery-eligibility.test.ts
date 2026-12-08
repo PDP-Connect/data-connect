@@ -28,6 +28,7 @@ import test from "node:test";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import type { PendingPressureGap } from "../runtime/scheduler-source-pressure-cooldown.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 
 interface EscalationInteraction {
@@ -61,6 +62,9 @@ const SOURCE_PRESSURE_COOLDOWN_APPLIED = /source_pressure_cooldown_applied/;
 const AUTOMATION_POLICY_BLOCKED = /automation_policy_blocked/;
 const SCHEDULER_BACKOFF_APPLIED = /scheduler_backoff_applied/;
 
+const COOLDOWN_OWNER_SCOPE = personScopeFromCheckedSubject("owner-cooldown", "owner_session");
+const ANCHOR_OWNER_SCOPE = personScopeFromCheckedSubject("owner-schedule-anchor", "owner_session");
+
 function unimplemented(name: string): never {
   throw new Error(`test fake: ${name} is not implemented — this path should be unreachable in this test`);
 }
@@ -69,14 +73,14 @@ function anchorStore(anchors: { connectorId: string; lastRunTimeMs: number }[]) 
   return {
     appendRunHistory: () => undefined,
     deleteActiveRun: () => unimplemented("deleteActiveRun"),
-    listLastRunTimes: () =>
+    listAllLastRunTimes: () =>
       anchors.map(({ connectorId, lastRunTimeMs }) => ({
         connector_id: connectorId,
         connector_instance_id: connectorId,
         last_run_time_ms: lastRunTimeMs,
         updated_at: new Date(lastRunTimeMs).toISOString(),
       })),
-    listRunHistory: () => [],
+    listAllRunHistory: () => [],
     upsertActiveRun: () => unimplemented("upsertActiveRun"),
     upsertLastRunTime: () => undefined,
   };
@@ -148,8 +152,8 @@ test("a source-pressure cooldown does NOT suppress the dispatch when non-pressur
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     // 942 stranded non-pressure (retry_exhausted) gaps waiting to drain.
@@ -238,7 +242,7 @@ test("recovery fires even when a stale failure-backoff interval has NOT elapsed 
     deleteActiveRun: () => unimplemented("deleteActiveRun"),
     // last run only ~200ms ago -> a 50ms base interval HAS elapsed (recovery
     // cadence) but the inflated failure-backoff interval has NOT.
-    listLastRunTimes: () => [
+    listAllLastRunTimes: () => [
       {
         connector_id: connectorId,
         connector_instance_id: connectorId,
@@ -246,7 +250,7 @@ test("recovery fires even when a stale failure-backoff interval has NOT elapsed 
         updated_at: new Date(now - 200).toISOString(),
       },
     ],
-    listRunHistory: () => failedHistory,
+    listAllRunHistory: () => failedHistory,
     upsertActiveRun: () => unimplemented("upsertActiveRun"),
     upsertLastRunTime: () => undefined,
   };
@@ -260,8 +264,8 @@ test("recovery fires even when a stale failure-backoff interval has NOT elapsed 
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     getNonPressureRecoverableCount: () => 942,
@@ -309,8 +313,8 @@ test("a source-pressure cooldown still suppresses the dispatch when there is NO 
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     getNonPressureRecoverableCount: () => 0,
@@ -356,8 +360,8 @@ test("stale source-pressure rows do not re-arm the scheduler cooldown", async ()
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     getNonPressureRecoverableCount: () => 0,
@@ -401,8 +405,8 @@ test("the non-pressure recovery probe defaults to fail-closed (legacy behaviour 
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => [pressureGap({ attemptCount: 6 })],
@@ -471,7 +475,7 @@ function backoffWedgeStore(
     // last run anchored at the newest failure: with a 4x-inflated back-off
     // (2^(5-3)) the next-run time is far in the FUTURE, so WITHOUT recovery the
     // forward walk defers (backoff skip).
-    listLastRunTimes: () => [
+    listAllLastRunTimes: () => [
       {
         connector_id: connectorId,
         connector_instance_id: connectorId,
@@ -479,7 +483,7 @@ function backoffWedgeStore(
         updated_at: new Date(lastFailAt).toISOString(),
       },
     ],
-    listRunHistory: () => failedHistory,
+    listAllRunHistory: () => failedHistory,
     upsertActiveRun: () => unimplemented("upsertActiveRun"),
     upsertLastRunTime: () => undefined,
   };
@@ -504,8 +508,8 @@ test("a genuine cross-path success NEWER than the streak clears the stale back-o
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     // A manual success ONE HOUR after the newest failure — invisible to the
@@ -556,8 +560,8 @@ test("a recent manual success postpones ordinary scheduled work until the config
         intervalMs: 5000,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-schedule-anchor",
         ownerToken: "owner-token",
+        scope: ANCHOR_OWNER_SCOPE,
       },
     ],
     getLastSuccessfulRunAt: () => now,
@@ -598,8 +602,8 @@ test("a STALE cross-path success (older than the streak) does NOT clear the back
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     // Success predates the streak — not recovery evidence.
@@ -655,8 +659,8 @@ test("with NO cross-path success probe wired, a stale streak keeps backing off (
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-cooldown",
         ownerToken: "owner-token",
+        scope: COOLDOWN_OWNER_SCOPE,
       },
     ],
     getNonPressureRecoverableCount: () => 0,

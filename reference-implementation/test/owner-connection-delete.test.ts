@@ -63,6 +63,7 @@ import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { deleteConnectionRecordRowsSqlite, ingestRecord } from "../server/records.ts";
 import {
   createSqliteConnectorInstanceStore,
@@ -75,6 +76,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const OWNER_SUBJECT_ID = "owner_local";
 const OTHER_SUBJECT_ID = "owner_other";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 const OWNER_CLIENT_ID = "cli_longview";
 const NOW = "2026-05-31T00:00:00.000Z";
 const POST_PURGE_FAILURE = /injected post-purge failure after 1 records/;
@@ -517,7 +519,7 @@ function getSourceInstance(sourceInstanceId: string): DeviceSourceInstanceRow | 
 }
 
 function seedSchedule(connectorInstanceId: string, connectorId: string): void {
-  createSqliteSchedulerStore().createSchedule({
+  createSqliteSchedulerStore().createSchedule(OWNER_SCOPE, {
     connector_id: connectorId,
     connector_instance_id: connectorInstanceId,
     created_at: NOW,
@@ -529,7 +531,7 @@ function seedSchedule(connectorInstanceId: string, connectorId: string): void {
 }
 
 function seedActiveRun(connectorInstanceId: string, connectorId: string): void {
-  createSqliteSchedulerStore().upsertActiveRun({
+  createSqliteSchedulerStore().upsertActiveRun(OWNER_SCOPE, {
     connector_id: connectorId,
     connector_instance_id: connectorInstanceId,
     run_generation: 1,

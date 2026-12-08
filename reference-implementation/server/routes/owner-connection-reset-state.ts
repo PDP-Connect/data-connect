@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
   readonly params: Record<string, string | undefined>;
+  readonly tokenInfo?: { readonly subject_id?: string | null } | null;
 }
 interface Response {
   json: (body: unknown) => unknown;
@@ -21,7 +23,7 @@ export function mountOwnerConnectionResetState(
     readonly requireToken: MiddlewareHandler;
     readonly requireOwner: MiddlewareHandler;
     readonly getOwnerSubjectId: (req: unknown) => string;
-    readonly resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) => Promise<unknown>;
+    readonly resetConnectionState: (input: { connectorInstanceId: string; scope: PersonScope }) => Promise<unknown>;
     readonly handleError: (res: unknown, error: unknown) => void;
     readonly pdppError: PdppErrorFn;
   }
@@ -37,10 +39,11 @@ export function mountOwnerConnectionResetState(
         return;
       }
       try {
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
+        // Refuses a token that names no subject before any scope is made.
+        ctx.getOwnerSubjectId(req);
         const started = (await ctx.resetConnectionState({
           connectorInstanceId: decodeURIComponent(id),
-          ownerSubjectId,
+          scope: personScopeFromOwnerToken(req),
         })) as { run_id?: unknown };
         if (typeof started?.run_id !== "string") throw new Error("Reset did not admit a full sync run.");
         res.status(202).json({

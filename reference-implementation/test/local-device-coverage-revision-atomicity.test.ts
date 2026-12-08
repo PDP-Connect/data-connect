@@ -43,6 +43,7 @@ import {
   readStoredCollectionScope,
 } from "../server/local-collection-scope.ts";
 import { __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
@@ -73,6 +74,7 @@ const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const BACKENDS: readonly Backend[] = ["sqlite", "postgres"];
 const CONNECTOR_ID = "claude-code";
 const OWNER_PASSWORD = "local-coverage-revision-atomicity-password";
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CSRF_FIELD_PATTERN = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const PROFILE = {
@@ -591,6 +593,7 @@ laneTest("placement: direct runNow refuses a local-device connection at shared a
     lane.controller.runNow(CONNECTOR_ID, {
       connectorInstanceId: lane.enrolled.connector_instance_id,
       runId: "run-local-device-server-run-refused",
+      scope: OWNER_SCOPE,
     }),
     (error: unknown) => {
       assert.equal((error as { code?: unknown }).code, "local_device_control_unsupported");
@@ -613,6 +616,7 @@ laneTest("placement: webhook-triggered runNow refuses a local-device connection 
     lane.controller.runNow(CONNECTOR_ID, {
       connectorInstanceId: lane.enrolled.connector_instance_id,
       runId: "run-local-device-webhook-refused",
+      scope: OWNER_SCOPE,
       sourceWebhookEvent: {
         action: "schedule_run",
         bodyHash: "a".repeat(64),

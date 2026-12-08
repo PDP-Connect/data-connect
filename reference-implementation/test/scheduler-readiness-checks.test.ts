@@ -31,6 +31,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { attendedBrowserHostAvailable, defaultReadinessChecker } from "../runtime/scheduler-readiness.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-readiness", "owner_session");
 
 const TOP_LEVEL_REGEX_1 = /required browser runtime is not configured/;
 const TOP_LEVEL_REGEX_2 = /required external tool faketool is not available\./;
@@ -94,8 +97,8 @@ function schedule(connectorId: string, runtimeRequirements: Record<string, unkno
     connectorPath: `/tmp/${connectorId}`,
     intervalMs: 60_000,
     manifest: { runtime_requirements: runtimeRequirements },
-    ownerSubjectId: "owner-readiness",
     ownerToken: `owner-token-${connectorId}`,
+    scope: OWNER_SCOPE,
   };
 }
 

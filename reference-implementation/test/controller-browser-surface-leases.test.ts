@@ -33,6 +33,7 @@ import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../r
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { createHostBrowserSurfaceAllocator } from "../runtime/host-browser-surface-allocator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type {
   BrowserSurfaceLeaseStore,
   BrowserSurfaceWithPersistenceMetadata,
@@ -41,6 +42,8 @@ import { createSqliteBrowserSurfaceLeaseStore } from "../server/stores/browser-s
 import { getDefaultBrowserSurfaceReplacementReceiptStore } from "../server/stores/browser-surface-replacement-ledger-store.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const TOP_REGEX_0 = /Connector already has an active run/;
 
@@ -114,20 +117,27 @@ function createSchedulerStore(
   const store: SchedulerStore = {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (_connectorId, runId) => {
+    deleteActiveRun: (_scope, _connectorId, runId) => {
       activeRuns.delete(runId);
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, _connectorId, runId) => {
+      activeRuns.delete(runId);
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       calls.persistActiveRun += 1;
       activeRuns.set(record.run_id, record);
       return true;
@@ -147,9 +157,14 @@ function createDurableConflictSchedulerStore(existingRow: ActiveRunRecord): Sche
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => (existingRow ? [{ ...existingRow }] : []),
+    listAllActiveRuns: () => (existingRow ? [{ ...existingRow }] : []),
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: () => undefined,
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
     upsertActiveRun: () => false,
@@ -578,6 +593,7 @@ test("managed free surface leases and spawns with browser-surface env", async (t
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_free",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -626,6 +642,7 @@ test("host endpoint failure fails controller admission before connector spawn", 
     connectorInstanceId: "cin_managed",
     ownerToken: "owner-token",
     runId: "run_host_down",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.status, "surface_failed");
@@ -669,6 +686,7 @@ test("host endpoint 500 with a structured sandbox-unavailable body surfaces brow
     connectorInstanceId: "cin_managed",
     ownerToken: "owner-token",
     runId: "run_host_sandbox_unavailable",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.status, "surface_failed");
@@ -712,6 +730,7 @@ test("a sandbox failure whose cleanup also failed leaves no child of the run on 
     connectorInstanceId: "cin_managed",
     ownerToken: "owner-token",
     runId: "run_host_cleanup_failed",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.status, "surface_failed");
@@ -759,6 +778,7 @@ test("a host start that fails after an unanswered lease POST is released by its 
     connectorInstanceId: "cin_managed",
     ownerToken: "owner-token",
     runId: "run_host_unanswered",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.status, "surface_failed");
@@ -815,6 +835,7 @@ test("host lease CDP URL reaches readiness and release uses the owning run ident
     connectorInstanceId: "cin_managed",
     ownerToken: "owner-token",
     runId: "run_host_ready",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -849,7 +870,12 @@ test("watchdog cleanup keeps a managed lease unavailable until the presentation 
     runConnectorImpl: () => new Promise(() => undefined),
   });
 
-  await controller.runNow("managed", { manifest: MANIFEST, ownerToken: "owner-token", runId: "run_watchdog_restore" });
+  await controller.runNow("managed", {
+    manifest: MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_watchdog_restore",
+    scope: OWNER_SCOPE,
+  });
   await waitFor(() => terminalizerStarted, "watchdog cleanup should enter the presentation terminalizer");
   assert.equal(manager.getLease("lease_1")?.status, "leased");
 
@@ -879,6 +905,7 @@ test("ordinary connector completion keeps a managed lease unavailable until the 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_completion_restore",
+    scope: OWNER_SCOPE,
   });
   await waitFor(() => terminalizerStarted, "ordinary completion should enter the presentation terminalizer");
   assert.equal(manager.getLease("lease_1")?.status, "leased");
@@ -915,6 +942,7 @@ test("drain waits for persisted managed lease release after connector completion
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_drain_persisted_release",
+      scope: OWNER_SCOPE,
     });
     await entered;
     assert.equal((await browserSurfaceLeaseStore.getLease("lease_1"))?.status, "leased");
@@ -949,7 +977,12 @@ test("ordinary connector failure keeps a managed lease unavailable until the pre
     runConnectorImpl: () => Promise.reject(new Error("connector child exited")),
   });
 
-  await controller.runNow("managed", { manifest: MANIFEST, ownerToken: "owner-token", runId: "run_failure_restore" });
+  await controller.runNow("managed", {
+    manifest: MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_failure_restore",
+    scope: OWNER_SCOPE,
+  });
   await waitFor(() => terminalizerStarted, "ordinary child failure should enter the presentation terminalizer");
   assert.equal(manager.getLease("lease_1")?.status, "leased");
 
@@ -994,6 +1027,7 @@ test("durable active-run row blocks managed manual and recovery admission before
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_manual_conflict",
+        scope: OWNER_SCOPE,
         triggerKind: "manual",
       }),
     (err) =>
@@ -1009,6 +1043,7 @@ test("durable active-run row blocks managed manual and recovery admission before
         recoveryContinuationDepth: 1,
         recoveryOnly: true,
         runId: "run_recovery_conflict",
+        scope: OWNER_SCOPE,
         triggerKind: "manual",
       }),
     (err) =>
@@ -1038,6 +1073,7 @@ test("canonical-url configured managed connector leases short-id run", async (t)
     manifest,
     ownerToken: "owner-token",
     runId: "run_canonical_url_short_id",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1058,6 +1094,7 @@ test("managed run emits browser-surface requested before starting before leased"
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_starting_event",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   await waitFor(
@@ -1096,6 +1133,7 @@ test("dynamic starting surface does not spawn connector or emit run.started befo
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dynamic_blocked",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => listRunEventTypes("run_dynamic_blocked").includes("run.browser_surface_starting"),
@@ -1128,6 +1166,7 @@ test("dynamic immediate-ready allocator leases then starts connector", async (t)
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dynamic_ready",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1165,11 +1204,13 @@ test("dynamic managed runs with distinct profile keys allocate separate ready su
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_distinct_first",
+    scope: OWNER_SCOPE,
   });
   const second = await controller.runNow("other-managed", {
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_distinct_second",
+    scope: OWNER_SCOPE,
   });
   await waitFor(() => calls.runConnector === 2, "both distinct-profile dynamic runs should spawn under cap 2");
 
@@ -1204,12 +1245,18 @@ test("dynamic capacity pressure stops an idle surface only while the host lease 
     manager: createDynamicManager({ surfaceCap: 1 }),
   });
 
-  await controller.runNow("managed", { manifest: MANIFEST, ownerToken: "owner-token", runId: "run_owner_first" });
+  await controller.runNow("managed", {
+    manifest: MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_owner_first",
+    scope: OWNER_SCOPE,
+  });
   await controller.drainActiveRuns(1000);
   await controller.runNow("other-managed", {
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_owner_second",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1231,6 +1278,7 @@ test("dynamic capacity pressure stops incompatible idle surface and starts disti
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_pressure_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1238,6 +1286,7 @@ test("dynamic capacity pressure stops incompatible idle surface and starts disti
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_pressure_second",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1275,6 +1324,7 @@ test("dynamic capacity-pressure stop failure retries a bounded number of times, 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stop_failure_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1282,6 +1332,7 @@ test("dynamic capacity-pressure stop failure retries a bounded number of times, 
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stop_failure_second",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(queued.status, "waiting_for_browser_surface");
@@ -1340,6 +1391,7 @@ test("dynamic capacity-pressure stop failure recovers on retry and promotes the 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stop_recovery_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1347,6 +1399,7 @@ test("dynamic capacity-pressure stop failure recovers on retry and promotes the 
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stop_recovery_second",
+    scope: OWNER_SCOPE,
   });
 
   // First attempt failed, second attempt (the retry) succeeded: the reclaim
@@ -1392,11 +1445,13 @@ test("dynamic cap queues distinct-profile managed run, then promotes after incom
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dynamic_cap_first",
+    scope: OWNER_SCOPE,
   });
   const queued = await controller.runNow("other-managed", {
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dynamic_cap_second",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(queued.status, "waiting_for_browser_surface");
@@ -1547,6 +1602,7 @@ test("dynamic allocator failure emits browser-surface failed without spawning co
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dynamic_failed",
+    scope: OWNER_SCOPE,
   });
 
   const events = listRunEvents("run_dynamic_failed");
@@ -1573,6 +1629,7 @@ test("dynamic allocator failure clears the reservation and admits the next run",
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_allocator_failure",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(failed.status, "surface_failed");
@@ -1607,6 +1664,7 @@ test("dynamic allocator failure clears the reservation and admits the next run",
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_allocator_recovery",
+    scope: OWNER_SCOPE,
   });
   await recoveryController.drainActiveRuns(1000);
 
@@ -1632,6 +1690,7 @@ test("managed run emits browser-surface cancelled when manual action is cancelle
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_cancel_event",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => controller.getPendingInteraction("run_cancel_event")?.interaction_id === "int_cancel_surface",
@@ -1671,11 +1730,13 @@ test("managed cap-full second connector queues and clears its transient reservat
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   const queued = await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_second",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(queued.status, "waiting_for_browser_surface");
@@ -1733,11 +1794,13 @@ test("queued browser-surface cancellation emits event and promotes next waiter",
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_cancelled_waiter",
+    scope: OWNER_SCOPE,
   });
 
   const cancelled = await controller.cancelBrowserSurfaceRun("run_cancelled_waiter");
@@ -1774,11 +1837,13 @@ test("queued browser-surface timeout emits deferred event without connector fail
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_timed_out_waiter",
+    scope: OWNER_SCOPE,
   });
   const expired = await controller.expireBrowserSurfaceWaits();
 
@@ -1827,11 +1892,13 @@ test("managed acquisition expires stale queued lease before duplicate detection"
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   const queued = await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stale_waiter",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(queued.status, "waiting_for_browser_surface");
@@ -1843,6 +1910,7 @@ test("managed acquisition expires stale queued lease before duplicate detection"
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_retry",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(retry.status, "waiting_for_browser_surface");
@@ -1891,11 +1959,13 @@ test("promotion precondition failure defers lease instead of recording clean rel
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_promotion_failure",
+    scope: OWNER_SCOPE,
   });
 
   releaseFirst();
@@ -1928,6 +1998,7 @@ test("managed connector with active run rejects without acquiring a new lease", 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_active",
+    scope: OWNER_SCOPE,
   });
 
   await assert.rejects(
@@ -1936,6 +2007,7 @@ test("managed connector with active run rejects without acquiring a new lease", 
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_duplicate",
+        scope: OWNER_SCOPE,
       }),
     TOP_REGEX_0
   );
@@ -1969,11 +2041,13 @@ test("duplicate queued managed connector request reports existing pending run", 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_waiting",
+    scope: OWNER_SCOPE,
   });
 
   await assert.rejects(
@@ -1982,6 +2056,7 @@ test("duplicate queued managed connector request reports existing pending run", 
         manifest: OTHER_MANAGED_MANIFEST,
         ownerToken: "owner-token",
         runId: "run_duplicate_wait",
+        scope: OWNER_SCOPE,
       }),
     (err) => {
       assert.equal((err as { code?: string }).code, "run_browser_surface_queued");
@@ -2005,6 +2080,7 @@ test("incompatible static profile defers and clears its transient reservation", 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_deferred",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.status, "deferred");
@@ -2035,6 +2111,7 @@ test("release frees the lease for the next managed run", async (t) => {
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_one",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -2042,6 +2119,7 @@ test("release frees the lease for the next managed run", async (t) => {
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_two",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -2086,6 +2164,7 @@ test("pending assist retains the lease: no release/cancel event fires while the 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_pending_retain",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => controller.getPendingInteraction("run_pending_retain")?.interaction_id === "int_pending_retain",
@@ -2121,6 +2200,7 @@ test("owner cancellation during a pending assist releases the lease exactly once
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_owner_cancel",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => controller.getPendingInteraction("run_owner_cancel")?.interaction_id === "int_owner_cancel",
@@ -2178,6 +2258,7 @@ test("owner cancellation during a pending assist releases the lease exactly once
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_after_owner_cancel",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(second.status, "started", "a subsequent run must safely reacquire the released surface");
@@ -2230,7 +2311,12 @@ test("owner cancellation of a run blocked on an INTERACTION finishes it promptly
     runConnectorImpl: runConnector,
   });
   const runId = "run_cancel_blocked_otp";
-  await controller.runNow("managed", { manifest: BLOCKED_OTP_MANIFEST, ownerToken: "owner-token", runId });
+  await controller.runNow("managed", {
+    manifest: BLOCKED_OTP_MANIFEST,
+    ownerToken: "owner-token",
+    runId,
+    scope: OWNER_SCOPE,
+  });
   const pendingDeadline = Date.now() + 10_000;
   while (controller.getPendingInteraction(runId)?.interaction_id !== "int_blocked_otp") {
     assert.ok(Date.now() < pendingDeadline, "the OTP interaction should become pending");
@@ -2284,6 +2370,7 @@ test("repeated cancellation of an already-terminal run is idempotent and does no
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_double_cancel",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => controller.getPendingInteraction("run_double_cancel")?.interaction_id === "int_double_cancel",
@@ -2344,6 +2431,7 @@ test("interaction settling without an owner cancelRun call still clears lease/ow
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_assist_timeout",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => controller.getPendingInteraction("run_assist_timeout")?.interaction_id === "int_assist_timeout",
@@ -2379,6 +2467,7 @@ test("a competing run cannot steal a live (still-leased) surface", async (t) => 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_holder",
+    scope: OWNER_SCOPE,
   });
   await waitFor(
     () => controller.getPendingInteraction("run_holder")?.interaction_id === "int_no_steal",
@@ -2396,6 +2485,7 @@ test("a competing run cannot steal a live (still-leased) surface", async (t) => 
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_competitor",
+    scope: OWNER_SCOPE,
   });
   assert.notEqual(competing.status, "started", "a competing run must not steal a still-live lease");
   assert.equal(
@@ -2437,11 +2527,13 @@ test("sweep terminalizes a past-TTL waiting lease with no other run acquiring an
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_first",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow("other-managed", {
     manifest: OTHER_MANAGED_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_waiter",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(manager.getLease("lease_2")?.status, "waiting_for_browser_surface");
@@ -2470,6 +2562,7 @@ test("sweep reconciles a ready surface whose backing container has already exite
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_reconcile_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -2521,6 +2614,7 @@ test("sweep retries capacity-pressure reclaim for a lease still queued after exp
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_reclaim_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -2528,6 +2622,7 @@ test("sweep retries capacity-pressure reclaim for a lease still queued after exp
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_reclaim_second",
+    scope: OWNER_SCOPE,
   });
 
   // The acquire-path's own bounded retry (1 attempt) exhausted without
@@ -2579,6 +2674,7 @@ test("sweep never touches an active leased run", async (t) => {
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_active",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(managerRef.getLease("lease_1")?.status, "leased");
@@ -2621,6 +2717,7 @@ test("sweep DOES reconcile a leased run whose surface the allocator confirms is 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_dead_surface",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(managerRef.getLease("lease_1")?.status, "leased");
@@ -2931,6 +3028,7 @@ test("boot coalesces duplicate ready scope loss while preserving historical fail
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_live_successor",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(result.status, "started");
@@ -3046,7 +3144,7 @@ test("host retry abandons a persisted loss receipt after two RI restarts", async
     connectorId: "managed",
     connectorInstanceId: "connection_retry",
     manifest: MANIFEST,
-    options: { ownerToken: "test-token" },
+    options: { ownerToken: "test-token", scope: OWNER_SCOPE },
     runId: "run_retry_same_connection",
     traceContext: createTraceContext(),
   });
@@ -3070,6 +3168,7 @@ test("overlapping sweep calls: the second is a no-op while the first is in fligh
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_overlap_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -3116,6 +3215,7 @@ test("sweep stops a ready idle surface past the idle TTL and persists the stop",
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_idle_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(manager.getSurface("surface_1")?.health, "ready");
@@ -3163,6 +3263,7 @@ test("sweep leaves a surface with an active lease running past the idle TTL", as
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_active_first",
+    scope: OWNER_SCOPE,
   });
   assert.equal(manager.getLease("lease_1")?.status, "leased");
 
@@ -3210,11 +3311,13 @@ test("sweep idle cleanup frees capacity so a queued lease is promoted before cap
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_queued_first",
+    scope: OWNER_SCOPE,
   });
   const queued = await controller.runNow("other-managed", {
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_queued_second",
+    scope: OWNER_SCOPE,
   });
   assert.equal(queued.status, "waiting_for_browser_surface");
 
@@ -3260,11 +3363,13 @@ test("sweep persists the idle stops that succeeded when another idle stop fails"
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_partial_first",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow("other-managed", {
     manifest: DISTINCT_PROFILE_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_sweep_partial_second",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(manager.getSurface("surface_1")?.health, "ready");
@@ -3329,6 +3434,7 @@ test("a run acquiring during a pending idle stop does not lease the stopping sur
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_inflight_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(manager.getSurface("surface_1")?.health, "ready");
@@ -3343,6 +3449,7 @@ test("a run acquiring during a pending idle stop does not lease the stopping sur
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_inflight_second",
+    scope: OWNER_SCOPE,
   });
   assert.equal(second.status, "started");
   await waitFor(() => calls.runConnector === 2, "second run should spawn while the stop is pending");
@@ -3434,7 +3541,7 @@ test("boot and periodic ready refresh survive durable reload before dispatch", a
         connectorId: "managed",
         connectorInstanceId: "managed",
         manifest: MANIFEST,
-        options: {},
+        options: { scope: OWNER_SCOPE },
         runId: "refresh-run",
         traceContext: createTraceContext(),
       });
@@ -3545,7 +3652,7 @@ function createReadyRefreshFixture() {
     connectorId: "managed",
     connectorInstanceId: "managed",
     manifest: MANIFEST,
-    options: {},
+    options: { scope: OWNER_SCOPE },
     runId,
     traceContext: createTraceContext(),
   });

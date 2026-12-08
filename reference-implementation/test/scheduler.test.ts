@@ -35,6 +35,7 @@ import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import {
@@ -48,6 +49,10 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
+
+// The scope of the person a fixture connection belongs to.
+const scopeOf = (subjectId: string) => personScopeFromCheckedSubject(subjectId, "owner_session");
+const OWNER_LOCAL_SCOPE = scopeOf("owner_local");
 
 type CapturingLogger = NonNullable<NonNullable<Parameters<typeof startServer>[0]>["logger"]>;
 
@@ -658,7 +663,7 @@ test("server-owned scheduler starts persisted enabled schedules after startup", 
       ownerSubjectId: "owner_local",
       sourceBindingKey: "scheduler_server_owned_fixture",
     });
-    await server.controller.upsertSchedule(spotifyManifest.connector_id, {
+    await server.controller.upsertSchedule(OWNER_LOCAL_SCOPE, spotifyManifest.connector_id, {
       enabled: true,
       interval_seconds: 60,
       jitter_seconds: 0,
@@ -730,7 +735,7 @@ test("server scheduler refuses a persisted local-device schedule during admissio
     });
     const scheduleStore = getDefaultSchedulerStore();
     const scheduleCreatedAt = new Date(Date.now() - 120_000).toISOString();
-    await scheduleStore.createSchedule({
+    await scheduleStore.createSchedule(OWNER_LOCAL_SCOPE, {
       connector_id: connectorId,
       connector_instance_id: connectorId,
       created_at: scheduleCreatedAt,
@@ -740,7 +745,9 @@ test("server scheduler refuses a persisted local-device schedule during admissio
       updated_at: scheduleCreatedAt,
     });
     assert.equal(
-      (await scheduleStore.listSchedules()).filter((schedule) => schedule.connector_instance_id === connectorId).length,
+      (await scheduleStore.listSchedules(OWNER_LOCAL_SCOPE)).filter(
+        (schedule) => schedule.connector_instance_id === connectorId
+      ).length,
       1,
       "the test starts from an enabled persisted local-device schedule"
     );
@@ -772,8 +779,9 @@ test("server scheduler refuses a persisted local-device schedule during admissio
     assert.equal(readAttempts(attemptsPath).length, 0, "admission refuses before connector spawn");
     assert.deepEqual(await schedulerStore.listRunHistory(20), [], "admission refuses before creating a run to retry");
     assert.equal(
-      (await schedulerStore.listSchedules()).filter((schedule) => schedule.connector_instance_id === connectorId)
-        .length,
+      (await schedulerStore.listSchedules(OWNER_LOCAL_SCOPE)).filter(
+        (schedule) => schedule.connector_instance_id === connectorId
+      ).length,
       1,
       "the persisted schedule remains available for diagnosis but is not dispatched"
     );
@@ -803,8 +811,8 @@ test("scheduler enforces automation policy before starting an unsafe automatic r
             refresh_policy: { background_safe: false },
           },
         },
-        ownerSubjectId: "owner_local",
         ownerToken: "owner-token",
+        scope: scopeOf("owner_local"),
       },
     ],
     onInteraction: cancelledInteractionResponse,
@@ -940,12 +948,12 @@ test("server-owned scheduler ignores paused and deleted persisted schedules", as
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-    await server.controller.upsertSchedule(spotifyManifest.connector_id, {
+    await server.controller.upsertSchedule(OWNER_LOCAL_SCOPE, spotifyManifest.connector_id, {
       enabled: true,
       interval_seconds: 60,
       jitter_seconds: 0,
     });
-    await server.controller.setScheduleEnabled(spotifyManifest.connector_id, false);
+    await server.controller.setScheduleEnabled(OWNER_LOCAL_SCOPE, spotifyManifest.connector_id, false);
     await closeServer(server);
     closeDb();
     server = null;
@@ -967,7 +975,7 @@ test("server-owned scheduler ignores paused and deleted persisted schedules", as
     await closeServer(server);
     closeDb();
     server = await startServer({ asPort: 0, dbPath, quiet: true, rsPort: 0 });
-    await server.controller.deleteSchedule(spotifyManifest.connector_id);
+    await server.controller.deleteSchedule(OWNER_LOCAL_SCOPE, spotifyManifest.connector_id);
     await closeServer(server);
     closeDb();
     server = null;
@@ -1063,7 +1071,7 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
     // canonicalization slice landed.
     const seedStore = getDefaultSchedulerStore();
     const now = new Date(Date.now() - 120_000).toISOString();
-    await seedStore.createSchedule({
+    await seedStore.createSchedule(OWNER_LOCAL_SCOPE, {
       connector_id: legacyConnectorId,
       connector_instance_id: canonicalKey,
       created_at: now,
@@ -1161,8 +1169,8 @@ test("scheduler history records checkpoint summaries from runConnector results",
           connectorPath: join(REFERENCE_IMPL_DIR, "connectors/seed/index.ts"),
           intervalMs: 60_000,
           manifest: spotifyManifest,
-          ownerSubjectId: "scheduler_user",
           ownerToken,
+          scope: scopeOf("scheduler_user"),
         },
       ],
       getState: async (connectorId: string) => stateStore.get(connectorId) || null,
@@ -1281,8 +1289,8 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
           connectorPath: join(REFERENCE_IMPL_DIR, "connectors/seed/index.ts"),
           intervalMs: 60_000,
           manifest: spotifyManifest,
-          ownerSubjectId: "scheduler_persistence_user",
           ownerToken,
+          scope: scopeOf("scheduler_persistence_user"),
         },
       ],
       getState: async () => null,
@@ -1292,12 +1300,12 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
       rsUrl,
       schedulerStore: {
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-        appendRunHistory: async (record: SchedulerRunHistoryRecord) => {
+        appendRunHistory: async (_scope, record: SchedulerRunHistoryRecord) => {
           appendedHistory.push(record);
         },
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         deleteActiveRun: async () => {},
-        listLastRunTimes: async () => [
+        listAllLastRunTimes: async () => [
           {
             connector_id: spotifyManifest.connector_id,
             connector_instance_id: spotifyManifest.connector_id,
@@ -1305,10 +1313,10 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
             updated_at: "2026-04-29T00:00:00.000Z",
           },
         ],
-        listRunHistory: async () => [persistedHistory],
+        listAllRunHistory: async () => [persistedHistory],
         upsertActiveRun: async () => true,
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-        upsertLastRunTime: async (connectorId: string, lastRunTimeMs: number, updatedAt: string) => {
+        upsertLastRunTime: async (_scope, connectorId: string, lastRunTimeMs: number, updatedAt: string) => {
           lastRunUpserts.push({ connectorId, lastRunTimeMs, updatedAt });
         },
       },
@@ -1362,8 +1370,8 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_timeout_user",
           ownerToken,
+          scope: scopeOf("scheduler_timeout_user"),
         },
       ],
       getState: async () => null,
@@ -1376,21 +1384,21 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
       schedulerStore: {
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
         // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
-        appendRunHistory: async (record: SchedulerRunHistoryRecord) => {
+        appendRunHistory: async (_scope, record: SchedulerRunHistoryRecord) => {
           appendedHistory.push(record);
         },
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-        deleteActiveRun: async (connectorInstanceId: string, runId: string) => {
+        deleteActiveRun: async (_scope, connectorInstanceId: string, runId: string) => {
           const current = activeRuns.get(connectorInstanceId);
           if (current?.run_id === runId) {
             activeRuns.delete(connectorInstanceId);
           }
         },
-        listLastRunTimes: async () => [],
-        listRunHistory: async () => [],
+        listAllLastRunTimes: async () => [],
+        listAllRunHistory: async () => [],
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
         // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
-        upsertActiveRun: async (record: ActiveRunRecord) => {
+        upsertActiveRun: async (_scope, record: ActiveRunRecord) => {
           if (!record.connector_instance_id) {
             return false;
           }
@@ -1462,8 +1470,8 @@ test("scheduler timeout beats connector DONE emitted during shutdown", async () 
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_timeout_done_user",
           ownerToken,
+          scope: scopeOf("scheduler_timeout_done_user"),
         },
       ],
       getState: async () => null,
@@ -1534,8 +1542,8 @@ test("scheduler progress watchdog allows long direct runs that keep reporting pr
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_progress_watchdog_user",
           ownerToken,
+          scope: scopeOf("scheduler_progress_watchdog_user"),
         },
       ],
       getState: async () => null,
@@ -1657,8 +1665,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_failure_user",
           ownerToken,
+          scope: scopeOf("scheduler_failure_user"),
         },
       ],
       getState: async () => null,
@@ -1864,8 +1872,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_partial_checkpoint_user",
           ownerToken,
+          scope: scopeOf("scheduler_partial_checkpoint_user"),
         },
       ],
       getState: async () => null,
@@ -2017,8 +2025,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_terminal_counter_mismatch_user",
           ownerToken,
+          scope: scopeOf("scheduler_terminal_counter_mismatch_user"),
         },
       ],
       getState: async () => null,
@@ -2153,8 +2161,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_terminal_error_user",
           ownerToken,
+          scope: scopeOf("scheduler_terminal_error_user"),
         },
       ],
       getState: async () => null,
@@ -2286,8 +2294,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_known_gap_user",
           ownerToken,
+          scope: scopeOf("scheduler_known_gap_user"),
         },
       ],
       getState: async () => null,
@@ -2409,8 +2417,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_cancelled_terminal_error_user",
           ownerToken,
+          scope: scopeOf("scheduler_cancelled_terminal_error_user"),
         },
       ],
       getState: async () => null,
@@ -2543,8 +2551,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "scheduler_no_retry_protocol_user",
           ownerToken,
+          scope: scopeOf("scheduler_no_retry_protocol_user"),
         },
       ],
       getState: async () => null,
@@ -2683,8 +2691,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "scheduler_retryable_terminal_error_user",
           ownerToken,
+          scope: scopeOf("scheduler_retryable_terminal_error_user"),
         },
       ],
       getState: async () => null,
@@ -2817,8 +2825,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "scheduler_no_error_failed_done_user",
           ownerToken,
+          scope: scopeOf("scheduler_no_error_failed_done_user"),
         },
       ],
       getState: async () => null,
@@ -2928,8 +2936,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "scheduler_nonretryable_terminal_error_user",
           ownerToken,
+          scope: scopeOf("scheduler_nonretryable_terminal_error_user"),
         },
       ],
       getState: async () => null,
@@ -3053,8 +3061,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "owner_local",
           ownerToken: "invalid_owner_token",
+          scope: scopeOf("owner_local"),
         },
       ],
       getState: async () => null,
@@ -3190,8 +3198,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: options.maxRetries,
-          ownerSubjectId: "owner_local",
           ownerToken: "stale_owner_token",
+          scope: scopeOf("owner_local"),
         },
       ],
       ...(options.dispatchLivenessCeilingMs === undefined
@@ -3428,8 +3436,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "owner_local",
           ownerToken: "client_token_instead_of_owner",
+          scope: scopeOf("owner_local"),
         },
       ],
       getState: async () => null,
@@ -3579,8 +3587,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "owner_local",
           ownerToken: "owner_token",
+          scope: scopeOf("owner_local"),
         },
       ],
       getState: async () => null,
@@ -3740,8 +3748,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "owner_local",
           ownerToken: "owner_token",
+          scope: scopeOf("owner_local"),
         },
       ],
       getState: async () => null,
@@ -3881,8 +3889,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "owner_local",
           ownerToken: "owner_token",
+          scope: scopeOf("owner_local"),
         },
       ],
       getState: async () => null,
@@ -3991,8 +3999,8 @@ rl.on('line', (line) => {
           intervalMs: 50,
           manifest: spotifyManifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_active_run_user",
           ownerToken,
+          scope: scopeOf("scheduler_active_run_user"),
         },
       ],
       getState: async () => null,
@@ -4114,8 +4122,8 @@ rl.on('line', (line) => {
           intervalMs: 60_000,
           manifest,
           maxRetries: 2,
-          ownerSubjectId: "scheduler_stop_retry_user",
           ownerToken,
+          scope: scopeOf("scheduler_stop_retry_user"),
         },
       ],
       getState: async () => null,
@@ -4193,8 +4201,8 @@ test("scheduler start is idempotent and does not launch a second immediate run",
           intervalMs: 10_000,
           manifest: spotifyManifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_idempotent_start_user",
           ownerToken,
+          scope: scopeOf("scheduler_idempotent_start_user"),
         },
       ],
       getState: async () => null,
@@ -4323,8 +4331,8 @@ rl.on('line', (line) => {
             intervalMs: 50,
             manifest,
             maxRetries: 2,
-            ownerSubjectId: "owner_local",
             ownerToken: "grant_token",
+            scope: scopeOf("owner_local"),
           },
         ],
         getState: async () => null,
@@ -4404,8 +4412,8 @@ test("scheduler skips automatic run with needs_human_attention when isNeedsHuman
           intervalMs: 25,
           manifest: spotifyManifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_nhuman_skip_user",
           ownerToken,
+          scope: scopeOf("scheduler_nhuman_skip_user"),
         },
       ],
       getState: async () => null,
@@ -4484,8 +4492,8 @@ test("scheduler records one not-ready skip for automatic runs when runtime prere
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_not_ready_skip_user",
           ownerToken,
+          scope: scopeOf("scheduler_not_ready_skip_user"),
         },
       ],
       getState: async () => null,
@@ -4560,8 +4568,8 @@ test("scheduler emits a fresh not-ready skip when readiness reason changes", asy
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_not_ready_changing_user",
           ownerToken,
+          scope: scopeOf("scheduler_not_ready_changing_user"),
         },
       ],
       getState: async () => null,
@@ -4650,8 +4658,8 @@ test("scheduler default readiness checker skips missing manifest-declared extern
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_missing_tool_user",
           ownerToken,
+          scope: scopeOf("scheduler_missing_tool_user"),
         },
       ],
       getState: async () => null,
@@ -4734,8 +4742,8 @@ test("scheduler default readiness checker probes a manifest-declared executable_
           intervalMs: 60_000,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_slackdump_bin_user",
           ownerToken,
+          scope: scopeOf("scheduler_slackdump_bin_user"),
         },
       ],
       getState: async () => null,
@@ -4801,8 +4809,8 @@ test("scheduler default readiness checker applies local-source checks declared b
           },
         },
         maxRetries: 0,
-        ownerSubjectId: "owner_local",
         ownerToken: "owner-token",
+        scope: scopeOf("owner_local"),
       },
     ],
     getState: async () => null,
@@ -4894,8 +4902,8 @@ test("scheduler default readiness checker does not treat browser bindings as rea
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_browser_not_ready_user",
           ownerToken,
+          scope: scopeOf("scheduler_browser_not_ready_user"),
         },
       ],
       getState: async () => null,
@@ -4999,8 +5007,8 @@ test("scheduler default readiness checker treats PDPP_NEKO_CDP_HTTP_URL as manag
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_browser_neko_cdp_user",
           ownerToken,
+          scope: scopeOf("scheduler_browser_neko_cdp_user"),
         },
       ],
       getState: async () => null,
@@ -5097,8 +5105,8 @@ test("scheduler default readiness checker treats PDPP_NEKO_MANAGED_CONNECTORS as
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_browser_neko_managed_user",
           ownerToken,
+          scope: scopeOf("scheduler_browser_neko_managed_user"),
         },
       ],
       getState: async () => null,
@@ -5223,8 +5231,8 @@ rl.on('line', (line) => {
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_interaction_user",
           ownerToken,
+          scope: scopeOf("scheduler_interaction_user"),
         },
       ],
       getState: async () => null,
@@ -5339,8 +5347,8 @@ test("scheduler backoff skip derives next_attempt_at from history when last_run_
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_backoff_1970_user",
           ownerToken,
+          scope: scopeOf("scheduler_backoff_1970_user"),
         },
       ],
       getState: async () => null,
@@ -5353,8 +5361,8 @@ test("scheduler backoff skip derives next_attempt_at from history when last_run_
         appendRunHistory: async () => {},
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         deleteActiveRun: async () => {},
-        listLastRunTimes: async () => [],
-        listRunHistory: async () => historyRecords,
+        listAllLastRunTimes: async () => [],
+        listAllRunHistory: async () => historyRecords,
         upsertActiveRun: async () => true,
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         upsertLastRunTime: async () => {},
@@ -5462,8 +5470,8 @@ test("scheduler backoff skip uses gave_up phrasing once health-state crosses blo
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_backoff_blocked_msg_user",
           ownerToken,
+          scope: scopeOf("scheduler_backoff_blocked_msg_user"),
         },
       ],
       getState: async () => null,
@@ -5476,8 +5484,8 @@ test("scheduler backoff skip uses gave_up phrasing once health-state crosses blo
         appendRunHistory: async () => {},
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         deleteActiveRun: async () => {},
-        listLastRunTimes: async () => [],
-        listRunHistory: async () => historyRecords,
+        listAllLastRunTimes: async () => [],
+        listAllRunHistory: async () => historyRecords,
         upsertActiveRun: async () => true,
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         upsertLastRunTime: async () => {},
@@ -5594,8 +5602,8 @@ test("scheduler does not re-emit persisted backoff transition markers on restart
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_backoff_restart_noise_user",
           ownerToken,
+          scope: scopeOf("scheduler_backoff_restart_noise_user"),
         },
       ],
       getState: async () => null,
@@ -5606,13 +5614,13 @@ test("scheduler does not re-emit persisted backoff transition markers on restart
       rsUrl,
       schedulerStore: {
         // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-        appendRunHistory: async (record: SchedulerRunHistoryRecord) => {
+        appendRunHistory: async (_scope, record: SchedulerRunHistoryRecord) => {
           appendedHistory.push(record);
         },
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         deleteActiveRun: async () => {},
-        listLastRunTimes: async () => [],
-        listRunHistory: async () => historyRecords,
+        listAllLastRunTimes: async () => [],
+        listAllRunHistory: async () => historyRecords,
         upsertActiveRun: async () => true,
         // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
         upsertLastRunTime: async () => {},

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run says whose it is. The controller's own owner stands in only while the install has one person;
- * with several people a run that names no one would start, and send its alerts, as the install owner.
- * Every caller in the server names the person already, so this is the fail-closed edge for a new one.
+ * A run says whose it is: its options carry the person's scope, on a one-person install too. A run
+ * that names no one would start, and send its alerts, as the install owner, so the controller refuses
+ * it before admitting it for anyone. This is the fail-closed edge for a new caller.
  */
 
 import "./helpers/use-temp-data-dir.ts";
@@ -16,6 +16,7 @@ import test, { type TestContext } from "node:test";
 
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { dataDir } from "./helpers/use-temp-data-dir.ts";
 
@@ -48,21 +49,31 @@ function controllerThatRecordsWhoseRunItIs() {
   return { controller, startedFor };
 }
 
-const run = (controller: ReturnType<typeof createController>, runId: string, ownerSubjectId?: string) =>
+type RunOptions = Parameters<ReturnType<typeof createController>["runNow"]>[1];
+
+// `scope: undefined` stands for a caller that names no one; the type forbids it, the controller must too.
+const run = (controller: ReturnType<typeof createController>, runId: string, scope: PersonScope | undefined) =>
   controller.runNow("github", {
     connectorInstanceId: "cin_run_owner",
     manifest: GITHUB_FIXTURE_MANIFEST,
-    ...(ownerSubjectId === undefined ? {} : { ownerSubjectId }),
     ownerToken: "owner-token",
     runId,
-  });
+    scope,
+  } as RunOptions);
 
-test("on a one-person install a run that names no one is the install owner's", async (t) => {
+test("on a one-person install a run that names the install owner is the install owner's", async (t) => {
   await freshInstall(t);
   const { controller, startedFor } = controllerThatRecordsWhoseRunItIs();
-  await run(controller, "run_one_person");
+  await run(controller, "run_one_person", personScopeFromCheckedSubject(INSTALL_OWNER, "owner_session"));
   await controller.drainActiveRuns(1000);
   assert.deepEqual(startedFor, [INSTALL_OWNER]);
+});
+
+test("on a one-person install a run that names no one is refused", async (t) => {
+  await freshInstall(t);
+  const { controller, startedFor } = controllerThatRecordsWhoseRunItIs();
+  await assert.rejects(run(controller, "run_names_no_one", undefined), /a person scope is required/);
+  assert.deepEqual(startedFor, [], "a run that names no one is not admitted for anyone");
 });
 
 test("with several people a run must say whose it is, and a run that does keeps going to that person", async (t) => {
@@ -70,10 +81,10 @@ test("with several people a run must say whose it is, and a run that does keeps 
   await createPeopleStore().createPerson({ isAdmin: false, name: "Bea", signInName: "bea", subjectId: "person_bea", verifier: null });
   const { controller, startedFor } = controllerThatRecordsWhoseRunItIs();
 
-  await assert.rejects(run(controller, "run_names_no_one"), /must say whose it is/);
+  await assert.rejects(run(controller, "run_names_no_one", undefined), /a person scope is required/);
   assert.deepEqual(startedFor, [], "a run that names no one is not admitted for anyone");
 
-  await run(controller, "run_for_bea", "person_bea");
+  await run(controller, "run_for_bea", personScopeFromCheckedSubject("person_bea", "owner_session"));
   await controller.drainActiveRuns(1000);
   assert.deepEqual(startedFor, ["person_bea"], "the control run is admitted for the person it names");
 });

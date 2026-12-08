@@ -33,6 +33,7 @@ import {
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
@@ -43,6 +44,8 @@ const BASE_INTERVAL_MS = 60_000;
 const CONNECTOR_ID = "scheduler-certified-stream-failure-streak";
 const NOW_MS = Date.parse("2026-05-16T00:00:00.000Z");
 const SEVEN_GENUINE = BLOCKED_PROMOTION_THRESHOLD;
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner", "owner_session");
+const STREAK_USER_SCOPE = personScopeFromCheckedSubject("certified_streak_user", "owner_session");
 
 type CommitStatus = "committed" | "disabled" | "not_committed" | "partially_committed";
 
@@ -303,8 +306,8 @@ async function dispatchGateOutcome(
           intervalMs: 25,
           manifest,
           maxRetries: 0,
-          ownerSubjectId: "certified_streak_user",
           ownerToken,
+          scope: STREAK_USER_SCOPE,
         },
       ],
       getState: async () => null,
@@ -317,8 +320,8 @@ async function dispatchGateOutcome(
         appendRunHistory: async () => {},
         // biome-ignore lint/suspicious/noEmptyBlockStatements: test store callback is intentionally empty
         deleteActiveRun: async () => {},
-        listLastRunTimes: async () => [],
-        listRunHistory: async () => persisted,
+        listAllLastRunTimes: async () => [],
+        listAllRunHistory: async () => persisted,
         upsertActiveRun: async () => true,
         // biome-ignore lint/suspicious/noEmptyBlockStatements: test store callback is intentionally empty
         upsertLastRunTime: async () => {},
@@ -412,8 +415,8 @@ test("a certified run that ends an announced back-off streak emits back_off.clea
         intervalMs: 25,
         manifest: { connector_id: CONNECTOR_ID, streams: [{ name: "items" }] },
         maxRetries: 0,
-        ownerSubjectId: "owner",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     onInteraction: async () => ({ status: "cancelled" }),
@@ -432,8 +435,8 @@ test("a certified run that ends an announced back-off streak emits back_off.clea
       appendRunHistory: async () => {},
       // biome-ignore lint/suspicious/noEmptyBlockStatements: test store callback is intentionally empty
       deleteActiveRun: async () => {},
-      listLastRunTimes: async () => [],
-      listRunHistory: async () => persisted,
+      listAllLastRunTimes: async () => [],
+      listAllRunHistory: async () => persisted,
       upsertActiveRun: async () => true,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: test store callback is intentionally empty
       upsertLastRunTime: async () => {},
@@ -533,8 +536,8 @@ test("managed run adapter carries the connector error code and commit status of 
   assert.ok(runner);
   const result = await runner(CONNECTOR_ID, {
     connectorInstanceId: CONNECTOR_ID,
-    ownerSubjectId: "owner",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
     priorityClass: "background",
     triggerKind: "scheduled",
   });
@@ -557,8 +560,8 @@ test("scheduler records a managed certified failure so the streak walk recognize
         intervalMs: 25,
         manifest: { connector_id: CONNECTOR_ID, streams: [{ name: "items" }] },
         maxRetries: 0,
-        ownerSubjectId: "owner",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     onInteraction: async () => ({ status: "cancelled" }),

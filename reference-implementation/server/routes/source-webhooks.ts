@@ -23,6 +23,7 @@ import {
 } from "../../operations/ref-source-webhook-ingest/index.ts";
 import { executeRecordsIngest } from "../../operations/rs-records-ingest/index.ts";
 import { ControllerError, type RunNowResult, type SourceWebhookRunEvent } from "../../runtime/controller.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 
 interface RouteRequest {
   readonly body?: unknown;
@@ -60,6 +61,7 @@ interface ConnectorManifestLike {
 
 export interface SourceWebhookSchedulerStore {
   upsertLastRunTime: (
+    scope: PersonScope,
     connectorInstanceId: string,
     timestampMs: number,
     timestampIso: string,
@@ -82,8 +84,8 @@ export interface SourceWebhookController {
     input: {
       readonly connectorInstanceId: string;
       readonly manifest: ConnectorManifestLike;
-      readonly ownerSubjectId: string;
       readonly priorityClass: "background";
+      readonly scope: PersonScope;
       readonly sourceWebhookEvent: SourceWebhookRunEvent;
       readonly triggerKind: "webhook";
     }
@@ -150,6 +152,15 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
   app.post("/_ref/source-webhooks/:sourceId", { bodyLimit: SOURCE_WEBHOOK_MAX_BODY_BYTES }, async (req, res) => {
     const secrets = ctx.parseSourceWebhookSecrets();
     const body = normalizeBody(req.body);
+    // Made once the signature is checked: the person the operator's source
+    // configuration names. Never taken from the request body or headers.
+    let sourceScope: PersonScope | null = null;
+    const requireSourceScope = (): PersonScope => {
+      if (!sourceScope) {
+        throw new SourceWebhookError("invalid_source_target", "Source webhook has no person binding.", 404);
+      }
+      return sourceScope;
+    };
     try {
       const result: SourceWebhookResult = await executeSourceWebhook(
         {
@@ -190,7 +201,6 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
             connectorId,
             connectorInstanceId,
             eventId,
-            ownerSubjectId,
             receivedAt,
             sourceId,
             triggerKind,
@@ -208,8 +218,8 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
               return await ctx.controller.runNow(connectorId, {
                 connectorInstanceId,
                 manifest,
-                ownerSubjectId,
                 priorityClass: "background",
+                scope: requireSourceScope(),
                 sourceWebhookEvent: { action: "schedule_run", bodyHash, eventId, receivedAt, sourceId },
                 triggerKind,
               });
@@ -229,6 +239,8 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
             if (!configured.ownerSubjectId) {
               throw new SourceWebhookError("invalid_source_target", "Source webhook has no person binding.", 404);
             }
+            // The operation calls this right after it checks the signature.
+            sourceScope = personScopeFromCheckedSubject(configured.ownerSubjectId, "source_webhook");
             return ctx.resolveSourceWebhookTarget({
               connectorId: configured.connectorId,
               connectorInstanceId: configured.connectorInstanceId ?? null,
@@ -239,7 +251,7 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
           signalScheduler: async ({ connectorId, connectorInstanceId, receivedAt }) => {
             await ctx
               .getSchedulerStore()
-              .upsertLastRunTime(connectorInstanceId, Date.parse(receivedAt), receivedAt, connectorId);
+              .upsertLastRunTime(requireSourceScope(), connectorInstanceId, Date.parse(receivedAt), receivedAt, connectorId);
           },
         }
       );

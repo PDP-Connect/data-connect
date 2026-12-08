@@ -8,6 +8,7 @@
 // route and it never returns the submitted secret. Owner-agent intent may point
 // at the owner-session capture page, but it never carries the credential itself.
 
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
   type ConnectorManifestLike,
@@ -216,8 +217,8 @@ export interface MountRefStaticSecretCredentialsContext {
         status: string | null;
       };
     };
-    ownerSubjectId: string;
     requiredActions: readonly AutoResumeRequiredAction[];
+    scope: PersonScope;
   }) => Promise<AutoResumeResult> | AutoResumeResult;
   // Canonicalize a connector id/key (strip the registry prefix) so the probe
   // registry lookup matches. Optional: when absent the connector id is used as
@@ -278,7 +279,7 @@ export interface MountRefStaticSecretCredentialsContext {
   resumeHistoricalArchiveConnectionAndRunFirstSync?: (input: {
     connectorId: string;
     connectorInstanceId: string;
-    ownerSubjectId: string;
+    scope: PersonScope;
   }) => Promise<ArchiveResumeAndSyncResult>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
 }
@@ -348,7 +349,7 @@ async function autoResumeAfterCredentialCapture(
   ctx: MountRefStaticSecretCredentialsContext,
   namespace: ConnectorNamespace,
   credential: CredentialMetadata,
-  ownerSubjectId: string
+  scope: PersonScope
 ): Promise<AutoResumeResult | null> {
   if (typeof ctx.autoResumeSatisfiedActions !== "function") {
     return null;
@@ -365,8 +366,8 @@ async function autoResumeAfterCredentialCapture(
           status: credential.status ?? null,
         },
       },
-      ownerSubjectId,
       requiredActions: [credentialRepairAction()],
+      scope,
     });
   } catch (err) {
     return {
@@ -1060,7 +1061,7 @@ function autoResumeRunId(autoResume: AutoResumeResult | null): string | null {
 async function resumeArchiveConnectionAfterCapture(
   ctx: MountRefStaticSecretCredentialsContext,
   namespace: ConnectorNamespace,
-  ownerSubjectId: string,
+  scope: PersonScope,
   autoResume: AutoResumeResult | null
 ): Promise<ArchiveResumeAndSyncResult> {
   if (typeof ctx.resumeHistoricalArchiveConnectionAndRunFirstSync !== "function") {
@@ -1074,7 +1075,7 @@ async function resumeArchiveConnectionAfterCapture(
     return await ctx.resumeHistoricalArchiveConnectionAndRunFirstSync({
       connectorId: namespace.connectorId,
       connectorInstanceId: namespace.connectorInstanceId,
-      ownerSubjectId,
+      scope,
     });
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
@@ -1158,9 +1159,10 @@ async function storeAndRespond(
   ctx.invalidateConnectorSummariesCache?.();
   const resumed = await resumePausedConnectionAfterCredentialCapture(ctx, args.namespace.connectorInstanceId, now);
   const rotated = Boolean(previous);
-  const autoResume = await autoResumeAfterCredentialCapture(ctx, args.namespace, metadata, args.ownerSubjectId);
+  const scope = ownPersonScope(req);
+  const autoResume = await autoResumeAfterCredentialCapture(ctx, args.namespace, metadata, scope);
   const archiveResume: ArchiveResumeAndSyncResult = wasPausedHistoricalArchive
-    ? await resumeArchiveConnectionAfterCapture(ctx, args.namespace, args.ownerSubjectId, autoResume)
+    ? await resumeArchiveConnectionAfterCapture(ctx, args.namespace, scope, autoResume)
     : { kind: "skipped" };
   await emitCaptureAudit(ctx, req, res, {
     connectionId: args.namespace.connectorInstanceId,

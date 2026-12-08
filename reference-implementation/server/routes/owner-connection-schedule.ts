@@ -51,6 +51,7 @@
 //        #"Owner-agent control mutations SHALL be auditable and secret-safe"
 //         → "Mutation fails")
 
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import {
   auditActorKind,
   buildAuditTrace,
@@ -121,7 +122,11 @@ export interface MountOwnerConnectionScheduleContext {
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   // Controller schedule delete. Owner-scoped because the namespace was already
   // resolved owner-side; returns false when no schedule row existed to delete.
-  deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
+  deleteSchedule: (
+    scope: PersonScope,
+    connectorId: string,
+    options: { connectorInstanceId?: string | null }
+  ) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
   getOwnerTokenSubjectId: (req: unknown) => string;
@@ -165,6 +170,7 @@ export interface MountOwnerConnectionScheduleContext {
   // Controller schedule enable/disable. Owner-scoped because the namespace was
   // already resolved owner-side; the controller acts on the resolved instance.
   setScheduleEnabled: (
+    scope: PersonScope,
     connectorId: string,
     enabled: boolean,
     options: { connectorInstanceId?: string | null }
@@ -312,7 +318,7 @@ function buildScheduleHandler(
       assertRemoteControlSupported(namespace);
 
       if (operation === "delete_schedule") {
-        const deleted = await ctx.deleteSchedule(namespace.connectorId, {
+        const deleted = await ctx.deleteSchedule(personScopeFromOwnerToken(req), namespace.connectorId, {
           connectorInstanceId: namespace.connectorInstanceId,
         });
         if (!deleted) {
@@ -356,7 +362,7 @@ function buildScheduleHandler(
       }
 
       const enabled = operation === "resume_schedule";
-      const schedule = await ctx.setScheduleEnabled(namespace.connectorId, enabled, {
+      const schedule = await ctx.setScheduleEnabled(personScopeFromOwnerToken(req), namespace.connectorId, enabled, {
         connectorInstanceId: namespace.connectorInstanceId,
       });
       await ctx.onScheduleMutation?.();

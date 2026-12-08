@@ -17,6 +17,7 @@ import {
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { resolveNekoBrowserSurfaceControllerOptions as resolveUntyped } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
 import type {
 	ActiveRunRecord,
@@ -49,6 +50,7 @@ const ACME_API_MANIFEST = {
 };
 
 const ACME_SHOP_CONNECTION_ID = "cin_acme_shop";
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 interface KnownManifest {
 	connectorId: string;
@@ -60,21 +62,28 @@ function createSchedulerStore(): SchedulerStore {
 	return {
 		appendRunHistory: () => undefined,
 		createSchedule: () => undefined,
-		deleteActiveRun: (_connectorId, runId) => {
+		deleteActiveRun: (_scope, _connectorId, runId) => {
 			activeRuns.delete(runId);
 		},
 		deleteSchedule: () => undefined,
-		getActiveRun: (connectorInstanceId) =>
+		getActiveRun: (_scope, connectorInstanceId) =>
 			activeRuns.get(connectorInstanceId) ?? null,
 		getLatestRunHistoryForConnection: () => null,
 		getSchedule: () => null,
 		listActiveRuns: () => [...activeRuns.values()],
+		listAllActiveRuns: () => [...activeRuns.values()],
+		listAllLastRunTimes: () => [],
+		listAllRunHistory: () => [],
+		listAllSchedules: () => [],
 		listLastRunTimes: () => [],
 		listRunHistory: () => [],
 		listSchedules: () => [],
+		releaseActiveRunClaim: (_system, _connectorId, runId) => {
+			activeRuns.delete(runId);
+		},
 		setScheduleEnabled: () => undefined,
 		updateSchedule: () => undefined,
-		upsertActiveRun: (record) => {
+		upsertActiveRun: (_scope, record) => {
 			activeRuns.set(record.run_id, record);
 			return true;
 		},
@@ -191,6 +200,7 @@ test("a catalog-installed browser connector known at boot gets a host surface an
 		manifest: ACME_SHOP_MANIFEST,
 		ownerToken: "owner-token",
 		runId: "run_acme_boot",
+		scope: OWNER_SCOPE,
 	});
 	await controller.drainActiveRuns(1000);
 
@@ -224,6 +234,7 @@ test("a browser connector installed after boot gets a host surface on its first 
 		manifest: ACME_SHOP_MANIFEST,
 		ownerToken: "owner-token",
 		runId: "run_acme_late",
+		scope: OWNER_SCOPE,
 	});
 	await controller.drainActiveRuns(1000);
 
@@ -250,6 +261,7 @@ test("a connector without a browser binding gets no host surface", async (t) => 
 		manifest: ACME_API_MANIFEST,
 		ownerToken: "owner-token",
 		runId: "run_acme_api",
+		scope: OWNER_SCOPE,
 	});
 	await controller.drainActiveRuns(1000);
 
@@ -274,6 +286,7 @@ test("PDPP_NEKO_MANAGED_CONNECTORS still limits host surfaces to the listed conn
 		manifest: ACME_SHOP_MANIFEST,
 		ownerToken: "owner-token",
 		runId: "run_acme_override",
+		scope: OWNER_SCOPE,
 	});
 	await controller.drainActiveRuns(1000);
 

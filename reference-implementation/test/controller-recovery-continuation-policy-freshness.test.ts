@@ -65,6 +65,9 @@ import {
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_1", "owner_session");
 
 const CONNECTOR = "amazon";
 const CONNECTION = "cin_policy_freshness";
@@ -364,6 +367,7 @@ async function runWithMidRunManifestChange(input: {
     ownerToken: "owner-token",
     runId: "run_policy_freshness_root",
     ...(input.runAdmission ? { runAdmission: input.runAdmission } : {}),
+    scope: OWNER_SCOPE,
   });
   await run;
   await drainUntilIdle(controller);

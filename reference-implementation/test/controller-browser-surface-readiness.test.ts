@@ -43,6 +43,7 @@ import type { RunNowOptions } from "../runtime/controller.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type { BrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
 import { createSqliteBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
 import { getDefaultBrowserSurfaceReplacementReceiptStore } from "../server/stores/browser-surface-replacement-ledger-store.ts";
@@ -50,6 +51,8 @@ import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 const REGEXP_FIXTURE_ADMISSION_REJECTED = /fixture admission rejected/;
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const MANIFEST = {
   capabilities: {
@@ -107,20 +110,27 @@ function createSchedulerStore(): SchedulerStore {
   return {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (_connectorId, runId) => {
+    deleteActiveRun: (_scope, _connectorId, runId) => {
       activeRuns.delete(runId);
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, _connectorId, runId) => {
+      activeRuns.delete(runId);
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.run_id, record);
       return true;
     },
@@ -430,6 +440,7 @@ test("readiness probe success: connector spawned with surface env and run.browse
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_ok",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -467,6 +478,7 @@ test("admission rejects a claim for another owner's connection, even with a vali
         manifest: MANIFEST,
         ownerToken: "owner-token",
         runId: "run_cross_owner_denied",
+        scope: OWNER_SCOPE,
       }),
     REGEXP_FIXTURE_ADMISSION_REJECTED
   );
@@ -519,6 +531,7 @@ test("static managed readiness defaults the durable replacement store without an
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_static_generation",
+    scope: OWNER_SCOPE,
   });
   const receipts = await getDefaultBrowserSurfaceReplacementReceiptStore().list();
   assert.deepEqual(
@@ -553,6 +566,7 @@ test("readiness probe failure: missing leased surface is typed and does not spaw
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_missing_surface",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -581,6 +595,7 @@ test("readiness probe failure: surface_failed returned, connector NOT spawned, t
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dead_cdp",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -614,6 +629,7 @@ test("probe that throws is mapped to browser_surface_cdp_unreachable rather than
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_throw",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -649,6 +665,7 @@ test("readiness probe failure evicts the stale in-memory surface so the next acq
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -738,6 +755,7 @@ test("readiness probe failure calls allocator.stopSurface(reason: surface_failed
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_with_allocator",
+    scope: OWNER_SCOPE,
   });
   await c2.drainActiveRuns(1000);
 
@@ -780,6 +798,7 @@ test("readiness probe failure on a stale dynamic surface reacquires once and lau
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_dynamic_reacquire",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -841,6 +860,7 @@ test("boot reconciliation retires an idle stale-capability surface and recreates
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_recreated_profile",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -971,6 +991,7 @@ test("typed browser_surface_attach_exhausted code on a dynamic surface after rea
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_attach_exhausted_first",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1031,6 +1052,7 @@ test("typed browser_surface_attach_exhausted code on a dynamic surface after rea
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_attach_exhausted_second",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1101,6 +1123,7 @@ for (const testCase of DYNAMIC_SURFACE_NON_RECYCLE_CASES) {
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: testCase.runId,
+      scope: OWNER_SCOPE,
     });
     await controller.drainActiveRuns(1000);
 
@@ -1147,6 +1170,7 @@ test("typed browser_surface_attach_exhausted code on a STATIC surface does not r
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_static_attach_exhausted",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1163,6 +1187,7 @@ test("typed browser_surface_attach_exhausted code on a STATIC surface does not r
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_static_after_attach_exhausted",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(second.status, "started");
@@ -1183,6 +1208,7 @@ test("probe disabled (null) preserves legacy behavior: connector spawned, no pro
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_disabled",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -1272,9 +1298,9 @@ function setupPromotionHarness({
     listPersistedActiveRuns: async () => [],
     log: { error: () => undefined, warn: () => undefined },
     pendingBrowserSurfaceLaunches,
-    resolveOwnerSubjectIdForConnectorInstance: async (connectorInstanceId) =>
+    resolveRunScopeForConnectorInstance: async (connectorInstanceId) =>
       new Set([connectorId, surfaceSubjectId, "live-instance-from-memory"]).has(connectorInstanceId)
-        ? "owner_restart_fixture"
+        ? personScopeFromCheckedSubject("owner_restart_fixture", "owner_session")
         : null,
     scheduleRun: (schedConnectorId, options) => {
       calls.push({ connectorId: schedConnectorId, options });
@@ -1297,7 +1323,7 @@ test("restart promotion restores connectorInstanceId from the persisted lease's 
   const firstCall = at(calls, 0);
   assert.equal(firstCall.connectorId, "other-managed");
   assert.equal(firstCall.options.runId, "run_after_restart");
-  assert.equal(firstCall.options.ownerSubjectId, "owner_restart_fixture");
+  assert.equal(firstCall.options.scope.personId, "owner_restart_fixture");
   assert.equal(
     firstCall.options.connectorInstanceId,
     "other-managed-instance-2",
@@ -1322,7 +1348,10 @@ test("live (non-restart) promotion prefers a surviving pendingBrowserSurfaceLaun
   const { calls, manager } = setupPromotionHarness({
     connectorId: "other-managed",
     pendingBrowserSurfaceLaunches: new Map([
-      ["run_after_restart", { connectorInstanceId: "live-instance-from-memory", runId: "run_after_restart" }],
+      [
+        "run_after_restart",
+        { connectorInstanceId: "live-instance-from-memory", runId: "run_after_restart", scope: OWNER_SCOPE },
+      ],
     ]),
     surfaceSubjectId: "stale-persisted-instance",
   });

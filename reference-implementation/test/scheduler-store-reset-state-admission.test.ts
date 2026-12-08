@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { exec } from "../lib/db.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { referenceQueries } from "../server/queries/index.ts";
 import {
@@ -20,6 +21,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 test("reset clears state and admits one run atomically, preserving state on refusal", async (t) => {
   closeDb();
@@ -45,24 +47,24 @@ test("reset clears state and admits one run atomically, preserving state on refu
 
   await state.putState(scope, { issues: { cursor: "old-cursor" } });
   await state.putState(scope, { $collection_scope: { since: "2026-01-01T00:00:00.000Z" } });
-  assert.equal(await scheduler.resetStateAndUpsertActiveRun?.(run), true);
+  assert.equal(await scheduler.resetStateAndUpsertActiveRun?.(OWNER_SCOPE, run), true);
   assert.deepEqual(
     (await state.getState(scope)).state,
     { $collection_scope: { since: "2026-01-01T00:00:00.000Z" } },
     "reset must preserve the owner-declared collection boundary and clear stream cursors"
   );
-  assert.equal((await scheduler.getActiveRun(scope.connectorInstanceId))?.run_id, run.run_id);
+  assert.equal((await scheduler.getActiveRun(OWNER_SCOPE, scope.connectorInstanceId))?.run_id, run.run_id);
 
   await state.putState(scope, { issues: { cursor: "active-run-cursor" } });
   assert.equal(
-    await scheduler.resetStateAndUpsertActiveRun?.({ ...run, run_generation: 2, run_id: "run-reset-2" }),
+    await scheduler.resetStateAndUpsertActiveRun?.(OWNER_SCOPE, { ...run, run_generation: 2, run_id: "run-reset-2" }),
     false
   );
   assert.deepEqual((await state.getState(scope)).state, {
     $collection_scope: { since: "2026-01-01T00:00:00.000Z" },
     issues: { cursor: "active-run-cursor" },
   });
-  assert.equal((await scheduler.getActiveRun(scope.connectorInstanceId))?.run_id, run.run_id);
+  assert.equal((await scheduler.getActiveRun(OWNER_SCOPE, scope.connectorInstanceId))?.run_id, run.run_id);
 
   exec(referenceQueries.connectorInstancesDeleteConnectorStateByInstance, [scope.connectorInstanceId]);
   assert.deepEqual((await state.getState(scope)).state, {}, "connection deletion still clears every cursor row");
@@ -94,22 +96,26 @@ test("Postgres reset preserves $collection_scope and rolls state deletion back o
 
         await state.putState(scope, { issues: { cursor: "old-cursor" } });
         await state.putState(scope, { $collection_scope: { since: "2026-01-01T00:00:00.000Z" } });
-        assert.equal(await scheduler.resetStateAndUpsertActiveRun?.(run), true);
+        assert.equal(await scheduler.resetStateAndUpsertActiveRun?.(OWNER_SCOPE, run), true);
         assert.deepEqual((await state.getState(scope)).state, {
           $collection_scope: { since: "2026-01-01T00:00:00.000Z" },
         });
-        assert.equal((await scheduler.getActiveRun(scope.connectorInstanceId))?.run_id, run.run_id);
+        assert.equal((await scheduler.getActiveRun(OWNER_SCOPE, scope.connectorInstanceId))?.run_id, run.run_id);
 
         await state.putState(scope, { issues: { cursor: "active-run-cursor" } });
         assert.equal(
-          await scheduler.resetStateAndUpsertActiveRun?.({ ...run, run_generation: 2, run_id: "run-reset-pg-2" }),
+          await scheduler.resetStateAndUpsertActiveRun?.(OWNER_SCOPE, {
+            ...run,
+            run_generation: 2,
+            run_id: "run-reset-pg-2",
+          }),
           false
         );
         assert.deepEqual((await state.getState(scope)).state, {
           $collection_scope: { since: "2026-01-01T00:00:00.000Z" },
           issues: { cursor: "active-run-cursor" },
         });
-        assert.equal((await scheduler.getActiveRun(scope.connectorInstanceId))?.run_id, run.run_id);
+        assert.equal((await scheduler.getActiveRun(OWNER_SCOPE, scope.connectorInstanceId))?.run_id, run.run_id);
 
         await postgresQuery("DELETE FROM connector_state WHERE connector_instance_id = $1", [
           scope.connectorInstanceId,

@@ -35,6 +35,7 @@ import {
   HANG_GUARD,
   INSTANCE_ID,
   OWNER,
+  OWNER_SCOPE,
   type ScheduleRow,
 } from "./helpers/scheduler-stop-harness.ts";
 
@@ -86,8 +87,8 @@ function buildHarness(stage: Stage | null, store: ReturnType<typeof buildStore>)
         intervalMs: 60_000,
         manifest: BACKGROUND_SAFE_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: OWNER,
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: async () => {
@@ -241,8 +242,8 @@ function buildManagedScheduler(controller: ManagedController, gate?: { entered: 
         intervalMs: 60_000,
         manifest: BACKGROUND_SAFE_MANIFEST,
         maxRetries: 2,
-        ownerSubjectId: OWNER,
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: async () => {

@@ -8,6 +8,7 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { emitSpineEvent } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { prepareManualImportRun } from "../server/stores/manual-import-set-store.ts";
 import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpers/browser-artifact-fixtures.ts";
@@ -20,6 +21,7 @@ import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpe
 
 const OWNER_PASSWORD = "static-secret-status-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 const TEST_KEY = "static-secret-status-test-key";
 const SECRET = "status app password synthetic";
 const NO_BROWSER_CREDENTIAL_REMEDIATION = /provider credential/i;
@@ -805,7 +807,7 @@ test("setup status flips to active once first ingest accepts records", async () 
         subObject(rotated.body, "credential").rotated_at
       );
 
-      const schedule = await server.controller.getSchedule("gmail", {
+      const schedule = await server.controller.getSchedule(OWNER_SCOPE, "gmail", {
         connectorInstanceId: connectionId,
       });
       assert.ok(schedule, "automatic static-secret activation must attach a schedule");

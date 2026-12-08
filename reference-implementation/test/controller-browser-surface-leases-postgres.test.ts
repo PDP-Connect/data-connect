@@ -11,6 +11,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: workspace package subpath is available to the test runtime.
 } from "@opendatalabs/remote-surface/leases";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createPostgresBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
 import { createPostgresBrowserSurfaceReplacementReceiptStore } from "../server/stores/browser-surface-replacement-ledger-store.ts";
@@ -19,6 +20,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 // Matches test/controller-browser-surface-leases.test.ts's identically-named
 // helper: runNow requires an admitRunConnection authority resolver
@@ -57,7 +59,7 @@ function schedulerStore(): SchedulerStore {
   return {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (_connectorId, runId) => {
+    deleteActiveRun: (_scope, _connectorId, runId) => {
       for (const [key, value] of active) {
         if (value.run_id === runId) {
           active.delete(key);
@@ -65,16 +67,27 @@ function schedulerStore(): SchedulerStore {
       }
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => active.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => active.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...active.values()],
+    listAllActiveRuns: () => [...active.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, _connectorId, runId) => {
+      for (const [key, value] of active) {
+        if (value.run_id === runId) {
+          active.delete(key);
+        }
+      }
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       active.set(record.connector_instance_id ?? record.run_id, record);
       return true;
     },
@@ -203,6 +216,7 @@ test("dedicated PostgreSQL: duplicate allocator-absent ready rows create one bou
     },
     ownerToken: "owner-token",
     runId: `${namespace}-successor-run`,
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   // drainActiveRuns forgets a run as soon as its cleanup starts, so it does not

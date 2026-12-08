@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { activateDraftConnection } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 // On a lost promotion race (`promoted: false`), the caller must return null
 // without calling the schedule attacher. The store-level guard itself is
@@ -31,12 +34,12 @@ test("lost race: promoted=false returns null and never attaches a schedule", asy
     promoted: false,
   });
   let attachCalled = false;
-  const attachSchedule = (instance: unknown) => {
+  const attachSchedule = (_scope: unknown, instance: unknown) => {
     attachCalled = true;
     return Promise.resolve(instance);
   };
 
-  const result = await activateDraftConnection("cin_race", store, attachSchedule);
+  const result = await activateDraftConnection("cin_race", OWNER_SCOPE, store, attachSchedule);
 
   assert.equal(result, null, "a lost race returns null");
   assert.equal(attachCalled, false, "a lost race never attaches an activation schedule");
@@ -50,12 +53,12 @@ test("won race: promoted=true attaches a schedule and returns its result", async
     promotedInstance,
   });
   let attachedWith: unknown;
-  const attachSchedule = (instance: unknown) => {
+  const attachSchedule = (_scope: unknown, instance: unknown) => {
     attachedWith = instance;
     return Promise.resolve("schedule_result");
   };
 
-  const result = await activateDraftConnection("cin_won", store, attachSchedule);
+  const result = await activateDraftConnection("cin_won", OWNER_SCOPE, store, attachSchedule);
 
   assert.equal(result, "schedule_result", "a won race returns the schedule attacher's result");
   assert.deepEqual(attachedWith, promotedInstance, "the schedule attacher receives the promoted instance");
@@ -67,12 +70,12 @@ test("non-setup binding: falls through to plain activateDraft and attaches a sch
     promoted: false,
   });
   let attachCalled = false;
-  const attachSchedule = (instance: unknown) => {
+  const attachSchedule = (_scope: unknown, instance: unknown) => {
     attachCalled = true;
     return Promise.resolve(instance);
   };
 
-  const result = await activateDraftConnection("cin_plain", store, attachSchedule);
+  const result = await activateDraftConnection("cin_plain", OWNER_SCOPE, store, attachSchedule);
 
   assert.deepEqual(result, { status: "active" }, "falls through to activateDraft's result");
   assert.equal(attachCalled, true, "the plain-activation path still attaches a schedule");
@@ -89,7 +92,9 @@ test("already-active row: falls through to activateDraft (no-op) without ever ca
     },
   };
 
-  await activateDraftConnection("cin_already_active", store, (instance) => Promise.resolve(instance));
+  await activateDraftConnection("cin_already_active", OWNER_SCOPE, store, (_scope, instance) =>
+    Promise.resolve(instance)
+  );
 
   assert.equal(promoteCalled, false, "an already-active row never reaches promoteSetupBinding");
 });

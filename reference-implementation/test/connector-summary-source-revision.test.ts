@@ -23,6 +23,7 @@ import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { getConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { ingestRecord, recordCurrentGenerationUndeclaredWrite } from "../server/records.ts";
@@ -31,6 +32,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER, "owner_session");
 const NOW = "2026-08-11T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/source-revision";
 const STREAM = "messages";
@@ -256,7 +258,7 @@ test("SQLite projection faults do not reject canonical record, schedule, or life
       },
       { deferIndexes: true }
     );
-    scheduler.createSchedule({
+    scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: CONNECTOR_ID,
       connector_instance_id: instanceId,
       created_at: NOW,
@@ -339,7 +341,7 @@ test("SQLite trigger omission fails before migration and the atomic reinstall ba
     getDb().exec("DROP TRIGGER IF EXISTS pdpp_source_revision_connector_schedules_insert");
     const beforeOmission = sourceRevision(instanceId);
 
-    scheduler.createSchedule({
+    scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: CONNECTOR_ID,
       connector_instance_id: instanceId,
       created_at: NOW,
@@ -362,7 +364,7 @@ test("SQLite trigger omission fails before migration and the atomic reinstall ba
     assert.equal(installed.count, 1);
 
     const afterInstall = sourceRevision(instanceId);
-    scheduler.updateSchedule(instanceId, {
+    scheduler.updateSchedule(OWNER_SCOPE, instanceId, {
       enabled: true,
       interval_seconds: 901,
       jitter_seconds: 0,
@@ -437,7 +439,7 @@ test("SQLite stale failure publication cannot overwrite newer evidence", () =>
 
       removeSqliteProjectionFault();
       const scheduler = createSqliteSchedulerStore();
-      scheduler.createSchedule({
+      scheduler.createSchedule(OWNER_SCOPE, {
         connector_id: CONNECTOR_ID,
         connector_instance_id: instanceId,
         created_at: NOW,
@@ -569,7 +571,7 @@ test("SQLite source receipts avoid terminal trigger amplification and preserve e
       "SQLite keeps the maximum receipt as an integer, not a rounded REAL"
     );
     const scheduler = createSqliteSchedulerStore();
-    scheduler.createSchedule({
+    scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: CONNECTOR_ID,
       connector_instance_id: instanceId,
       created_at: NOW,
@@ -578,7 +580,7 @@ test("SQLite source receipts avoid terminal trigger amplification and preserve e
       jitter_seconds: 0,
       updated_at: "2026-08-11T00:03:00.000Z",
     });
-    scheduler.updateSchedule(instanceId, {
+    scheduler.updateSchedule(OWNER_SCOPE, instanceId, {
       enabled: true,
       interval_seconds: 901,
       jitter_seconds: 0,
@@ -699,7 +701,7 @@ test("PostgreSQL projection faults preserve canonical record, schedule, and life
       { data: { id: "pg-message-1" }, emitted_at: NOW, key: "pg-message-1", stream: STREAM },
       { deferIndexes: true }
     );
-    await scheduler.createSchedule({
+    await scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: POSTGRES_CONNECTOR_ID,
       connector_instance_id: POSTGRES_INSTANCE_ID,
       created_at: NOW,
@@ -782,7 +784,7 @@ test("PostgreSQL stale failure publication cannot overwrite newer evidence", {
 
       await removePostgresProjectionFault();
       const scheduler = createPostgresSchedulerStore();
-      await scheduler.createSchedule({
+      await scheduler.createSchedule(OWNER_SCOPE, {
         connector_id: POSTGRES_CONNECTOR_ID,
         connector_instance_id: POSTGRES_INSTANCE_ID,
         created_at: NOW,
@@ -855,7 +857,7 @@ test("PostgreSQL trigger omission fails before migration and a live writer waits
     const scheduler = createPostgresSchedulerStore();
     await postgresQuery("DROP TRIGGER IF EXISTS pdpp_source_revision_connector_schedules ON connector_schedules");
     const beforeOmission = await postgresSourceRevision();
-    await scheduler.createSchedule({
+    await scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: POSTGRES_CONNECTOR_ID,
       connector_instance_id: POSTGRES_INSTANCE_ID,
       created_at: NOW,
@@ -909,7 +911,7 @@ test("PostgreSQL manifest receipt changes once and BIGINT exhaustion remains can
       [MAX_SOURCE_REVISION, POSTGRES_INSTANCE_ID]
     );
     const scheduler = createPostgresSchedulerStore();
-    await scheduler.createSchedule({
+    await scheduler.createSchedule(OWNER_SCOPE, {
       connector_id: POSTGRES_CONNECTOR_ID,
       connector_instance_id: POSTGRES_INSTANCE_ID,
       created_at: NOW,
@@ -918,7 +920,7 @@ test("PostgreSQL manifest receipt changes once and BIGINT exhaustion remains can
       jitter_seconds: 0,
       updated_at: "2026-08-11T00:03:00.000Z",
     });
-    await scheduler.updateSchedule(POSTGRES_INSTANCE_ID, {
+    await scheduler.updateSchedule(OWNER_SCOPE, POSTGRES_INSTANCE_ID, {
       enabled: true,
       interval_seconds: 901,
       jitter_seconds: 0,

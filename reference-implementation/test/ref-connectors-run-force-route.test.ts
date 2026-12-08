@@ -67,6 +67,7 @@ interface RunNowCall {
     connectorInstanceId?: string | null;
     force?: boolean;
     fullRefresh?: boolean;
+    ownerSubjectId?: string;
     runAdmission?: RunAdmission;
     resources?: Readonly<Record<string, readonly string[]>>;
   };
@@ -175,8 +176,9 @@ function buildHarness(
       throw new Error("resolveRegisteredConnectorManifest is not used by the run route");
     },
     resolveSingleConnectorIdQueryValue: () => null,
-    runNow(connectorId, options) {
-      calls.runNow.push({ connectorId, options });
+    runNow(connectorId, { scope, ...options }) {
+      // The route passes whose run it is as a scope; record its person as before.
+      calls.runNow.push({ connectorId, options: { ...options, ownerSubjectId: scope.personId } });
       return Promise.resolve({ run_id: "run_force_test" });
     },
     // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
@@ -297,8 +299,9 @@ function buildOwnerHarness() {
         connectorInstanceId: options.connectorInstanceId ?? "cin_chatgpt",
       });
     },
-    runNow(connectorId, options) {
-      calls.runNow.push({ connectorId, options });
+    runNow(connectorId, { scope, ...options }) {
+      // The route passes whose run it is as a scope; record its person as before.
+      calls.runNow.push({ connectorId, options: { ...options, ownerSubjectId: scope.personId } });
       return Promise.resolve({ run_id: "run_owner_resources_test" });
     },
     // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty

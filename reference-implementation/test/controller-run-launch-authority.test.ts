@@ -25,8 +25,11 @@ import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { type ConnectorRunSummary, projectConnectorSummaryConnectionHealth } from "../server/ref-control.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CHANGED_BEFORE_LAUNCH = /changed before launch/;
 const LAUNCH_AUTHORITY_REQUIRED = /withLaunchAuthority is required/;
@@ -124,6 +127,7 @@ function startRun(controller: ReturnType<typeof createController>, runId: string
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId,
+    scope: OWNER_SCOPE,
   });
 }
 

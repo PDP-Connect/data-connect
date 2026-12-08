@@ -2777,6 +2777,15 @@ function getScheduleFrom(
   connectorId: string,
   options: { readonly connectorInstanceId?: string } = {}
 ): Promise<unknown> {
+  // The controller's `getSchedule` takes the reader's person scope, which the
+  // summary readers do not carry yet. Until they do, read the one connection
+  // through the batch reader the summary page already uses.
+  const connectorInstanceId = options.connectorInstanceId;
+  if (connectorInstanceId && typeof controller?.listSchedulesForConnections === "function") {
+    return Promise.resolve(controller.listSchedulesForConnections([connectorInstanceId])).then(
+      (schedules) => schedules.get(connectorInstanceId) ?? null
+    );
+  }
   if (controller && typeof controller.getSchedule === "function") {
     return (controller as ScheduleLike).getSchedule(connectorId, options);
   }

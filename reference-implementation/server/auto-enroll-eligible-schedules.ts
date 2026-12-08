@@ -32,6 +32,7 @@
 import type { ConnectorSchedulePatch, ScheduleApi, ScheduleUpsertResult } from "../runtime/controller.ts";
 import { deriveRecommendedMode } from "../runtime/refresh-mode-derivation.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
+import type { PersonScope } from "./person-scope.ts";
 
 const DEFAULT_INTERVAL_SECONDS = 3600;
 
@@ -40,8 +41,13 @@ export interface ConnectorInstanceOptionsLike {
 }
 
 export interface AutoEnrollControllerLike {
-  getSchedule: (connectorId: string, options?: ConnectorInstanceOptionsLike) => Promise<ScheduleApi | null>;
+  getSchedule: (
+    scope: PersonScope,
+    connectorId: string,
+    options?: ConnectorInstanceOptionsLike
+  ) => Promise<ScheduleApi | null>;
   upsertSchedule: (
+    scope: PersonScope,
     connectorId: string,
     input: ConnectorSchedulePatch,
     options?: ConnectorInstanceOptionsLike
@@ -55,13 +61,15 @@ export interface AutoEnrollConnectorRow {
 
 export type AutoEnrollListConnectors = () => Promise<readonly AutoEnrollConnectorRow[]>;
 
+/** An active connection to enroll, with the scope of the person who owns it. */
+export interface AutoEnrollConnection {
+  readonly connectorInstanceId: string;
+  readonly scope: PersonScope;
+}
+
 /** Exclude paired-device connections from server-owned startup schedules. */
-export function listServerRunnableConnectorInstanceIds(
-  instances: readonly { readonly connectorInstanceId: string; readonly sourceKind: string }[]
-): string[] {
-  return instances
-    .filter((instance) => !isLocalDeviceConnection(instance))
-    .map((instance) => instance.connectorInstanceId);
+export function listServerRunnableConnections<T extends { readonly sourceKind: string }>(instances: readonly T[]): T[] {
+  return instances.filter((instance) => !isLocalDeviceConnection(instance));
 }
 
 export interface AutoEnrollOptions {
@@ -88,22 +96,17 @@ export interface AutoEnrollOptions {
    */
   hasStoredCredential?: (connectorId: string) => Promise<boolean>;
   /**
-   * The owner's ACTIVE connection ids for this connector, oldest first.
+   * The ACTIVE connections of this connector, oldest first, each with its
+   * owner's scope. The schedule of each is read and written as that person.
    *
-   * A schedule row must be keyed by the connection it refreshes. Without
-   * this probe the controller falls back to keying the row by the bare
-   * connector id (`upsertSchedule`'s `options.connectorInstanceId ||
-   * resolvedConnectorId`), which matches no `connector_instances` row: the
-   * scheduler dispatches it, admission raises `connector_instance_not_found`,
-   * and the owner's connection silently never refreshes while every later
-   * boot counts the orphan as `skipped_existing` and declines to repair it.
+   * A schedule row must be keyed by the connection it refreshes. A row keyed
+   * by the bare connector id matches no `connector_instances` row and has no
+   * owner, so the scheduler skips it and the connection never refreshes.
    *
    * Returning an empty list means "no connection to schedule yet" and the
    * connector is skipped rather than enrolled under an unroutable key.
-   * Omitting the probe entirely preserves the prior connector-keyed
-   * behavior for callers that have no instance store (tests, embedders).
    */
-  listActiveConnectorInstanceIds?: (connectorId: string) => Promise<readonly string[]>;
+  listActiveConnections: (connectorId: string) => Promise<readonly AutoEnrollConnection[]>;
   listConnectors: AutoEnrollListConnectors;
   log?: (line: string) => void;
   /** Record the decision on the owner-visible connector instance binding. */
@@ -401,21 +404,21 @@ function classifyManifestEligibility(manifest: unknown): ManifestClassification 
 }
 
 async function attachScheduleForEligibleConnector(args: {
+  connection: AutoEnrollConnection;
   connectorId: string;
-  connectorInstanceId?: string;
   controller: AutoEnrollControllerLike;
   intervalSeconds: number;
   log: (line: string) => void;
 }): Promise<"enrolled" | "errors" | "skipped_existing"> {
-  // Scope every read AND write to the same connection so an existing row is
-  // never confused with another connection's, and a new row is routable.
-  const scope: ConnectorInstanceOptionsLike | undefined = args.connectorInstanceId
-    ? { connectorInstanceId: args.connectorInstanceId }
-    : undefined;
-  const label = args.connectorInstanceId ? `${args.connectorId} (${args.connectorInstanceId})` : args.connectorId;
+  // Key every read AND write to the same connection, as its owner, so an
+  // existing row is never confused with another connection's, and a new row
+  // is routable.
+  const { connectorInstanceId, scope } = args.connection;
+  const instance: ConnectorInstanceOptionsLike = { connectorInstanceId };
+  const label = `${args.connectorId} (${connectorInstanceId})`;
   let existing: ScheduleApi | null;
   try {
-    existing = await args.controller.getSchedule(args.connectorId, scope);
+    existing = await args.controller.getSchedule(scope, args.connectorId, instance);
   } catch (err) {
     args.log(`[auto-enroll] getSchedule failed for ${label}: ${errorMessage(err)}`);
     return "errors";
@@ -425,13 +428,14 @@ async function attachScheduleForEligibleConnector(args: {
   }
   try {
     await args.controller.upsertSchedule(
+      scope,
       args.connectorId,
       {
         enabled: true,
         interval_seconds: args.intervalSeconds,
         jitter_seconds: 0,
       },
-      scope
+      instance
     );
     args.log(`[auto-enroll] enrolled ${label} at ${args.intervalSeconds}s interval`);
     return "enrolled";
@@ -446,7 +450,7 @@ async function decideScheduleAttachmentForConnector(args: {
   controller: AutoEnrollControllerLike;
   env: Readonly<Record<string, string | undefined>>;
   hasStoredCredential: ((connectorId: string) => Promise<boolean>) | undefined;
-  listActiveConnectorInstanceIds?: (connectorId: string) => Promise<readonly string[]>;
+  listActiveConnections: (connectorId: string) => Promise<readonly AutoEnrollConnection[]>;
   log: (line: string) => void;
   manifest: unknown;
   recordSkipReason?: (connectorId: string, reason: string | null) => Promise<void>;
@@ -483,30 +487,19 @@ async function decideScheduleAttachmentForConnector(args: {
     );
     return authGateFailure;
   }
-  const instanceIds = await resolveActiveConnectorInstanceIds(args);
-  if (instanceIds === null) {
+  const connections = await resolveActiveConnections(args);
+  if (connections === null) {
     await recordReason("connector instances could not be resolved");
     return "errors";
   }
-  // No probe supplied: preserve the prior connector-keyed behavior.
-  if (instanceIds.length === 0 && !args.listActiveConnectorInstanceIds) {
-    const result = await attachScheduleForEligibleConnector({
-      connectorId: args.connectorId,
-      controller: args.controller,
-      intervalSeconds: manifestEligibility.intervalSeconds,
-      log: args.log,
-    });
-    await recordReason(result === "errors" ? "schedule enrollment failed" : null);
-    return result;
-  }
-  if (instanceIds.length === 0) {
+  if (connections.length === 0) {
     args.log(`[auto-enroll] ${args.connectorId} has no active connection to schedule`);
     await recordReason("no active connection to schedule");
     return "skipped_policy";
   }
   return await enrollEveryActiveConnection({
     ...args,
-    instanceIds,
+    connections,
     intervalSeconds: manifestEligibility.intervalSeconds,
     recordReason,
   });
@@ -517,16 +510,13 @@ async function decideScheduleAttachmentForConnector(args: {
  * when the probe itself failed — a failure to LOOK is not the same fact as
  * "there is nothing there", and must never be recorded as one.
  */
-async function resolveActiveConnectorInstanceIds(args: {
+async function resolveActiveConnections(args: {
   connectorId: string;
-  listActiveConnectorInstanceIds?: (connectorId: string) => Promise<readonly string[]>;
+  listActiveConnections: (connectorId: string) => Promise<readonly AutoEnrollConnection[]>;
   log: (line: string) => void;
-}): Promise<readonly string[] | null> {
-  if (!args.listActiveConnectorInstanceIds) {
-    return [];
-  }
+}): Promise<readonly AutoEnrollConnection[] | null> {
   try {
-    return await args.listActiveConnectorInstanceIds(args.connectorId);
+    return await args.listActiveConnections(args.connectorId);
   } catch (err) {
     args.log(`[auto-enroll] could not resolve connections for ${args.connectorId}: ${errorMessage(err)}`);
     return null;
@@ -541,20 +531,20 @@ async function resolveActiveConnectorInstanceIds(args: {
  * otherwise every connection already had a row.
  */
 async function enrollEveryActiveConnection(args: {
+  connections: readonly AutoEnrollConnection[];
   connectorId: string;
   controller: AutoEnrollControllerLike;
-  instanceIds: readonly string[];
   intervalSeconds: number;
   log: (line: string) => void;
   recordReason: (reason: string | null) => Promise<void>;
 }): Promise<AutoEnrollSummaryCounter> {
   let enrolledAny = false;
   let erroredAny = false;
-  for (const connectorInstanceId of args.instanceIds) {
+  for (const connection of args.connections) {
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
     const outcome = await attachScheduleForEligibleConnector({
+      connection,
       connectorId: args.connectorId,
-      connectorInstanceId,
       controller: args.controller,
       intervalSeconds: args.intervalSeconds,
       log: args.log,
@@ -585,7 +575,7 @@ export async function autoEnrollEligibleSchedules(opts: AutoEnrollOptions): Prom
     env = process.env,
     controller,
     hasStoredCredential,
-    listActiveConnectorInstanceIds,
+    listActiveConnections,
     listConnectors,
     recordSkipReason,
     log = () => {
@@ -615,9 +605,9 @@ export async function autoEnrollEligibleSchedules(opts: AutoEnrollOptions): Prom
       controller,
       env,
       hasStoredCredential,
+      listActiveConnections,
       log,
       manifest: row.manifest,
-      ...(listActiveConnectorInstanceIds ? { listActiveConnectorInstanceIds } : {}),
       ...(recordSkipReason ? { recordSkipReason } : {}),
     });
     summary[counter] += 1;

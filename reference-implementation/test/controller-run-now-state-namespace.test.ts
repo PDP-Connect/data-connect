@@ -12,10 +12,13 @@ import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_1", "owner_session");
 
 
 /** Asserts index i exists and returns it typed — avoids noUncheckedIndexedAccess churn on calls[i] throughout this file. */
@@ -175,6 +178,7 @@ test("manual run path resolution holds the connector database fence through admi
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_lock",
+    scope: OWNER_SCOPE,
   });
   let competingLockAcquired = false;
   const competingLock = withConnectorLifecycleLock("unused", AMAZON, async () => {
@@ -303,6 +307,7 @@ test("explicit connection state is handed to the connector run and yields increm
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_explicit",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -343,6 +348,7 @@ test("default-namespace state does NOT satisfy an explicit connection run", asyn
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_explicit",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -369,6 +375,7 @@ test("reset-state run clears its connection cursor and launches one full refresh
     ownerToken: "owner-token",
     resetState: true,
     runId: "run_reset",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -392,12 +399,14 @@ test("two connections of the same connector derive mode from their own state", a
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_a",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow(AMAZON, {
     connectorInstanceId: "cin_b",
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_b",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -428,6 +437,7 @@ test("runNow forwards stream resources as runtime scope", async (t) => {
     ownerToken: "owner-token",
     resources: { messages: ["C07JYF0U8BY"] },
     runId: "run_slack_backfill",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -448,6 +458,7 @@ test("runNow forwards recoveryOnly to the runtime", async (t) => {
     ownerToken: "owner-token",
     recoveryOnly: true,
     runId: "run_recovery_only",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -486,6 +497,7 @@ test("runNow continues eligible recovery after a successful progress batch", asy
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_root",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -526,6 +538,7 @@ test("runNow continues eligible recovery after a terminalized poison item", asyn
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_terminal_progress",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -569,6 +582,7 @@ test("runNow continues eligible recovery after terminal known-gap progress", asy
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_terminal_known_gap_progress",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -600,6 +614,7 @@ test("runNow does not continue recovery when no detail gap made durable progress
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_no_progress",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -634,6 +649,7 @@ test("runNow does not continue recovery for owner-required pending work", async 
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_owner_required",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -683,6 +699,7 @@ test("manual runNow with no explicit recoveryOnly and an eligible non-pressure g
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_default_with_gaps",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -708,6 +725,7 @@ test("manual runNow with no explicit recoveryOnly and zero eligible gaps runs no
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_default_no_gaps",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -733,6 +751,7 @@ test("explicit recoveryOnly:false from the caller is never overridden by recover
     ownerToken: "owner-token",
     recoveryOnly: false,
     runId: "run_manual_explicit_false",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -759,6 +778,7 @@ test("force:true still selects eligible non-pressure recovery by default (force 
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_force",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -785,6 +805,7 @@ test("force:true with zero eligible gaps runs normal forward collection", async 
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_force_no_gaps",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -813,6 +834,7 @@ test("explicit resources/scoped streams preserve forward mode despite an eligibl
     ownerToken: "owner-token",
     resources: { order_items: ["ORDER-123"] },
     runId: "run_manual_scoped_resources",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -846,6 +868,7 @@ test("explicit resources/scoped streams combined with recoveryOnly:true still ho
     recoveryOnly: true,
     resources: { order_items: ["ORDER-123"] },
     runId: "run_manual_scoped_recovery_only",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -883,6 +906,7 @@ test("manual runNow with only permanent-loss gaps runs forward collection, not r
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_permanent_only",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -904,6 +928,7 @@ test("manual runNow with permanent-loss AND transient gaps still prefers recover
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_permanent_and_transient",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
 
@@ -928,6 +953,7 @@ test("explicit recoveryOnly:true over nothing but permanent-loss gaps is refused
         ownerToken: "owner-token",
         recoveryOnly: true,
         runId: "run_manual_recovery_only_permanent",
+        scope: OWNER_SCOPE,
       }),
     (err: unknown) => (err as { recoveryAdmissionReason?: string }).recoveryAdmissionReason === "permanent_loss"
   );
@@ -945,6 +971,7 @@ test("explicit recoveryOnly:true with no pending gap evidence at all is unchange
     ownerToken: "owner-token",
     recoveryOnly: true,
     runId: "run_manual_recovery_only_empty",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
   assert.equal(calls.length, 1);
@@ -1005,6 +1032,7 @@ test("explicit recoveryOnly:true is NOT refused when recoverable work sits behin
     ownerToken: "owner-token",
     recoveryOnly: true,
     runId: "run_recovery_only_behind_permanent",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
   assert.equal(calls.length, 1, "the recovery run launches");
@@ -1023,6 +1051,7 @@ test("implicit manual run prefers recovery when recoverable work sits behind >10
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_implicit_behind_permanent",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
   assert.equal(calls.length, 1);
@@ -1044,6 +1073,7 @@ test("explicit recoveryOnly:true over >100 permanent rows and NO recoverable row
         ownerToken: "owner-token",
         recoveryOnly: true,
         runId: "run_recovery_only_all_permanent_real",
+        scope: OWNER_SCOPE,
       }),
     (err: unknown) => (err as { recoveryAdmissionReason?: string }).recoveryAdmissionReason === "permanent_loss"
   );
@@ -1112,6 +1142,7 @@ async function implicitRunMode(
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId,
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
   assert.equal(calls.length, 1);
@@ -1193,6 +1224,7 @@ test("post-progress continuation starts another recovery run when eligible work 
     ownerToken: "owner-token",
     recoveryOnly: true,
     runId: "run_continuation_behind_floors",
+    scope: OWNER_SCOPE,
   });
   await drainUntilIdle(controller);
   assert.equal(calls.length, 2, "the continuation must see the eligible row behind the inadmissible page");
@@ -1271,6 +1303,7 @@ for (const [label, strategy] of UNPAGEABLE_STORES) {
           manifest: AMAZON_MANIFEST,
           ownerToken: "owner-token",
           runId: "run_unpageable_implicit",
+          scope: OWNER_SCOPE,
         }),
       (err: unknown) => (err as { code?: string }).code === "recovery_scan_unsupported"
     );
@@ -1317,6 +1350,7 @@ for (const [label, strategy] of UNPAGEABLE_STORES) {
       ownerToken: "owner-token",
       recoveryOnly: true,
       runId: "run_unpageable_continuation",
+      scope: OWNER_SCOPE,
     });
     await drainUntilIdle(controller);
     assert.equal(calls.length, 1, "the continuation neither starts a run nor falls back to forward collection");

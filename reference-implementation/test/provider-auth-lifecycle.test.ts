@@ -26,6 +26,7 @@ import test from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import { isProviderAuthLifecycleProven } from "../server/connection-setup-plan.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -41,6 +42,7 @@ const REGEXP_8 = /access_token|refresh_token|Bearer/i;
 const REGEXP_9 = /^cin_/;
 
 const OWNER_SUBJECT_ID = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 
 function requiredStateToken(state: string | null | undefined): string {
   assert.ok(state, "provider-auth initiation must record a state token");
@@ -755,7 +757,7 @@ test("callback with valid code + successful inventory activates exactly one conn
     // The activation lifecycle invariant attaches a per-connection schedule for
     // automatic/background-safe manifests. This is independent of credential
     // presence and keyed by the connection_id, not the connector key.
-    const schedule = await server.controller?.getSchedule("test_provider", {
+    const schedule = await server.controller?.getSchedule(OWNER_SCOPE, "test_provider", {
       connectorInstanceId: conn.connection_id,
     });
     assert.ok(schedule, "automatic provider-auth activation must attach a schedule");

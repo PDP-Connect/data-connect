@@ -913,3 +913,69 @@ test("source webhook route rejects bad structured target before claim or mutatio
     }
   );
 });
+
+test("a source webhook configured for person A cannot start a run of person B's connection", async () => {
+  const personA = "person_a_source_webhook";
+  const personB = "person_b_source_webhook";
+  const secret = "cross_person_source_secret";
+  const ownSourceId = "spotify-person-a";
+  const crossSourceId = "spotify-person-a-to-b";
+  const connectionA = "cin_spotify_person_a";
+  const connectionB = "cin_spotify_person_b";
+
+  await withRegisteredServer(
+    {
+      ownerSubjectId: personA,
+      secrets: JSON.stringify([
+        {
+          connector_id: "https://registry.pdpp.dev/connectors/spotify",
+          connector_instance_id: connectionA,
+          owner_subject_id: personA,
+          secret,
+          source_id: ownSourceId,
+        },
+        {
+          connector_id: "https://registry.pdpp.dev/connectors/spotify",
+          connector_instance_id: connectionB,
+          owner_subject_id: personA,
+          secret,
+          source_id: crossSourceId,
+        },
+      ]),
+    },
+    async ({ rsUrl, spotifyConnectorId }) => {
+      await seedConnectorInstance({
+        connectorId: spotifyConnectorId,
+        connectorInstanceId: connectionA,
+        displayName: "Person A",
+        ownerSubjectId: personA,
+        sourceBindingKey: "person-a@example.com",
+      });
+      await seedConnectorInstance({
+        connectorId: spotifyConnectorId,
+        connectorInstanceId: connectionB,
+        displayName: "Person B",
+        ownerSubjectId: personB,
+        sourceBindingKey: "person-b@example.com",
+      });
+
+      // Control: the same configured owner reaches its own connection.
+      const ownBody = JSON.stringify({
+        action: "ingest_records",
+        records: [{ data: { id: "artist_person_a" }, emitted_at: new Date().toISOString(), key: "artist_person_a" }],
+        stream: "top_artists",
+      });
+      const own = await postWebhook(rsUrl, ownSourceId, secret, "evt_person_a_own", ownBody);
+      assert.equal(own.status, 200);
+
+      const refused = await postWebhook(rsUrl, crossSourceId, secret, "evt_person_a_to_b", '{"action":"schedule_run"}');
+      assert.equal(refused.status, 404);
+      const db = getDb();
+      const count = (sql: string, value: string) => db.prepare(sql).get<{ n: number }>(value)?.n;
+      assert.equal(count("SELECT COUNT(*) AS n FROM source_webhook_events WHERE source_id = ?", crossSourceId), 0);
+      assert.equal(count("SELECT COUNT(*) AS n FROM source_webhook_run_receipts WHERE source_id = ?", crossSourceId), 0);
+      assert.equal(count("SELECT COUNT(*) AS n FROM controller_active_runs WHERE connector_instance_id = ?", connectionB), 0);
+      assert.equal(count("SELECT COUNT(*) AS n FROM run_history WHERE connector_instance_id = ?", connectionB), 0);
+    }
+  );
+});
