@@ -1,0 +1,123 @@
+diff --git a/apps/console/src/app/(console)/page.tsx b/apps/console/src/app/(console)/page.tsx
+index b620dba6d..2b7b7cbaf 100644
+--- a/apps/console/src/app/(console)/page.tsx
++++ b/apps/console/src/app/(console)/page.tsx
+@@ -9,6 +9,8 @@ import { HOME_RECORD_SAMPLE, homeTodayRecords, NewRecords } from "./components/v
+ import { homeActivityLine } from "./components/views/home-activity.ts";
+ import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+ import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
++import { selectNewestRecordsForConnectors } from "./sources/[connector]/newest-records.ts";
++import { findManifestForConnectorId } from "./sources/lib/relationships.ts";
+ import { historySourcesOf } from "./history/source-names.ts";
+ import { loadApps } from "./apps/load-apps.ts";
+ import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
+@@ -213,9 +215,18 @@ async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInp
+   if (today.todayChoicesUnavailable) return { kind: "choices-unavailable" };
+   if (settled.kind === "error") throw settled.error;
+   const page = settled.read.value;
+-  const recent = page === null ? { value: [], issue: settled.read.issue }
+-    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
+-  return { kind: "ready", entries: recent.value, failed: recent.issue !== null, hasMore: page?.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
++  if (page === null) {
++    return { kind: "ready", entries: [], failed: settled.read.issue !== null, hasMore: false, hiddenKinds: today.hiddenTodayKinds };
++  }
++  const ds = liveDashboardDataSource;
++  const [recent, manifests] = await Promise.all([
++    safeRead("recent_records", () => presentTimelineRecords(page.data, sources, ds), []),
++    safeRead("recent_record_manifests", () => ds.listConnectorManifests(), []),
++  ]);
++  const entries = selectNewestRecordsForConnectors(recent.value, (connectorId) =>
++    findManifestForConnectorId(manifests.value, connectorId)?.streams ?? []
++  );
++  return { kind: "ready", entries, failed: recent.issue !== null, hasMore: page.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
+ }
+ 
+ function HomeRecentRecords({ read, sources, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; now: number; timezoneOffset: number | null; timeZone?: string }) {
+diff --git a/apps/console/src/app/(console)/sources/[connector]/newest-records.ts b/apps/console/src/app/(console)/sources/[connector]/newest-records.ts
+index 7c3726fe4..e82724302 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/newest-records.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/newest-records.ts
+@@ -9,11 +9,7 @@ function object(value: unknown): Record<string, unknown> {
+     : {};
+ }
+ 
+-export function selectNewestRecords<T extends { readonly stream: string }>(
+-  records: readonly T[],
+-  declarations: readonly unknown[],
+-  limit: number,
+-): T[] {
++function eventKinds(declarations: readonly unknown[]): ReadonlySet<string> {
+   const timedKinds = new Set<string>();
+   for (const declaration of declarations) {
+     const stream = object(declaration);
+@@ -23,9 +19,35 @@ export function selectNewestRecords<T extends { readonly stream: string }>(
+       timedKinds.add(stream.name);
+     }
+   }
+-  // When no kind declares when its records happened (or the schema is unknown), there is nothing to
+-  // tell events from facts by, so the list stays as it was rather than claiming there are no records.
+-  if (timedKinds.size === 0) return records.slice(0, limit);
+-  // A storage cursor, date column, or ingest timestamp is not an event declaration.
+-  return records.filter((record) => timedKinds.has(record.stream)).slice(0, limit);
++  return timedKinds;
++}
++
++function isNewestKind(timedKinds: ReadonlySet<string>, stream: string): boolean {
++  // An unknown declaration keeps the legacy feed. Storage or ingest times
++  // cannot turn an account fact into an event when real events are declared.
++  return timedKinds.size === 0 || timedKinds.has(stream);
++}
++
++export function selectNewestRecords<T extends { readonly stream: string }>(
++  records: readonly T[],
++  declarations: readonly unknown[],
++  limit: number,
++): T[] {
++  const timedKinds = eventKinds(declarations);
++  return records.filter((record) => isNewestKind(timedKinds, record.stream)).slice(0, limit);
++}
++
++export function selectNewestRecordsForConnectors<T extends { readonly connectorId: string; readonly stream: string }>(
++  records: readonly T[],
++  declarationsFor: (connectorId: string) => readonly unknown[],
++): T[] {
++  const byConnector = new Map<string, ReadonlySet<string>>();
++  return records.filter((record) => {
++    let timedKinds = byConnector.get(record.connectorId);
++    if (!timedKinds) {
++      timedKinds = eventKinds(declarationsFor(record.connectorId));
++      byConnector.set(record.connectorId, timedKinds);
++    }
++    return isNewestKind(timedKinds, record.stream);
++  });
+ }
+diff --git a/apps/console/src/app/(console)/lib/home-newest-event-time.test.ts b/apps/console/src/app/(console)/lib/home-newest-event-time.test.ts
+new file mode 100644
+index 000000000..03a157447
+--- /dev/null
++++ b/apps/console/src/app/(console)/lib/home-newest-event-time.test.ts
+@@ -0,0 +1,24 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { selectNewestRecords, selectNewestRecordsForConnectors } from "../sources/[connector]/newest-records.ts";
++
++const declarations = [
++  { name: "account_usage", schema: { properties: { received: { x_pdpp_role: "consent-time" } } } },
++  { name: "messages", schema: { properties: { written: { x_pdpp_role: "event-time" } } } },
++];
++
++test("Home drops source facts when its manifest actually declares event-bearing streams", () => {
++  const entries = [
++    { connectorId: "chat", stream: "account_usage", marker: "stored later" },
++    { connectorId: "legacy", stream: "notes", marker: "unknown schema" },
++    { connectorId: "chat", stream: "messages", marker: "actual event" },
++  ];
++  assert.deepEqual(
++    selectNewestRecordsForConnectors(entries, (connectorId) => connectorId === "chat" ? declarations : []),
++    [entries[1], entries[2]]
++  );
++  assert.deepEqual(selectNewestRecords(entries.filter((r) => r.connectorId === "chat"), declarations, 10), [entries[2]]);
++});

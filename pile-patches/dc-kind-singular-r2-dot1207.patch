@@ -1,0 +1,341 @@
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
+index 99bc8524b..18f44910a 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
+@@ -154,8 +154,8 @@ test("the page title is the declared title field verbatim: a mail record's subje
+ 
+ test("a record whose stream declares no title field and has no readable text is titled by the human kind of its stream, never a raw id", async () => {
+   const html = await render("events", {}, "evt-9");
+-  // The kind row's title rule, on the page: "Events" to "Event", plus the date it is from.
+-  assert.match(html, /<h1 class="rr-g-page__title">Event from Mar 2, 2026<\/h1>/);
++  // The kind row's title rule, on the page: "Calendar entries" to "Calendar entry", plus the date it is from.
++  assert.match(html, /<h1 class="rr-g-page__title">Calendar entry from Mar 2, 2026<\/h1>/);
+   assert.ok(!html.includes(">evt-9<"), "the raw record id is not read as text");
+   // The kind crumb in the trail is the manifest's declared label, not the wire name and not a prettified stream name.
+   assert.ok(breadcrumb(html).includes(">Calendar entries<"), "the trail names the kind by its declared label");
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+index 8d6a55f82..07ba5886a 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -10,6 +10,8 @@ import {
+   deriveDeclaredFieldTypes,
+   deriveFieldSchemaTypes,
+   humanizeFieldLabel,
++  type StreamManifestEntry,
++  streamSingularLabel,
+   formatRecordFieldValue,
+ } from "@pdpp/display";
+ import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
+@@ -95,7 +97,7 @@ export default async function RecordDetailPage({
+   let partMetadata: Record<string, StreamMetadata | null> = {};
+   let expandCapabilities: ExpandCapability[] = [];
+   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
+-  interface ManifestStream {
++  interface ManifestStream extends StreamManifestEntry {
+     name: string;
+     query?: { expand?: Array<{ name: string }> };
+     relationships?: Array<{ name: string; stream?: string; foreign_key?: string; cardinality?: string }>;
+@@ -128,9 +130,10 @@ export default async function RecordDetailPage({
+     const connectorManifest = findManifestForConnectorId(manifests, connection.connector_id);
+     serviceName = connectorManifest?.display_name ?? connection.connector_display_name ?? sourceLabel;
+     const summary = (connectorManifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}} | undefined)?.mobile?.pageshim?.summary;
+-    if (summary?.stream === streamName && summary.singular?.trim()) recordLabel = humanizeFieldLabel(summary.singular);
+     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
+     childManifestStream = connectorStreams.find((s) => s.name === streamName);
++    recordLabel = streamSingularLabel(childManifestStream) ??
++      (summary?.stream === streamName && summary.singular?.trim() ? humanizeFieldLabel(summary.singular) : undefined);
+     const partNames = technical ? [] : partExpansionNames(connectorStreams as FeedStream[], expandCapabilities);
+     record = await readWithOptionalParts(
+       expand => getRecord(connection.connector_id, streamName, recordId, { connectionId, connectorInstanceId, expand }),
+diff --git a/apps/console/src/app/(console)/explore/record-titles.test.ts b/apps/console/src/app/(console)/explore/record-titles.test.ts
+index d78d6e1ed..32e2d1eab 100644
+--- a/apps/console/src/app/(console)/explore/record-titles.test.ts
++++ b/apps/console/src/app/(console)/explore/record-titles.test.ts
+@@ -77,8 +77,8 @@ test("addresses, links, opaque ids and code are not promoted to names; short ord
+ 
+ test("a record is never titled by its kind: a thread whose subject is empty is named from its date", async () => {
+   const entry = await present({ subject: "" });
+-  assert.equal(exploreRecordTitle(entry), "Thread from Dec 4, 2026");
+-  assert.equal(exploreRecordRow(entry, Date.now(), 0).title, "Thread from Dec 4, 2026");
++  assert.equal(exploreRecordTitle(entry), "Your conversation from Dec 4, 2026");
++  assert.equal(exploreRecordRow(entry, Date.now(), 0).title, "Your conversation from Dec 4, 2026");
+   const kinds = new Set(["threads", "messages", "owned_games", "user", "balances", "message_bodies"].flatMap(stream => [
+     humanizeFieldLabel(stream), humanizeFieldLabel(stream).toLowerCase(),
+   ]));
+@@ -147,7 +147,7 @@ test("when the per-stream metadata read fails, Explore still never titles a reco
+   const view = await assembleExplorerData({ since: "2026-12-01", until: "2026-12-06" }, source, "https://data.example");
+   const titles = view.feed.map(entry => exploreRecordTitle(entry)).sort();
+   assert.equal(titles.length, 3);
+-  assert.deepEqual(titles, ["Lease renewal", "Thread from Dec 4, 2026", "Thread from Dec 4, 2026"]);
++  assert.deepEqual(titles, ["Lease renewal", "Your conversation from Dec 4, 2026", "Your conversation from Dec 4, 2026"]);
+   // The fallback really ran: the metadata read failed and said so.
+   assert.ok(view.warnings.some(warning => warning.code === "search_meta_warning"));
+ });
+@@ -190,3 +190,24 @@ test("an address or link is refused wherever it sits in the text, and the next s
+     assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+   }
+ });
++
++test("a nameless Explore row uses the singular of the manifest's declared stream label", async () => {
++  const events = {
++    ...thread({}),
++    connector_id: "calendar",
++    connector_instance_id: "calendar-account",
++    data: { id: "event-1" },
++    emitted_at: "2026-03-02T08:00:00.000Z",
++    record_key: "event-1",
++    semantic_time: "2026-03-02T08:00:00.000Z",
++    stream: "events",
++  };
++  const [row] = await presentTimelineRecords([events], [], {
++    listConnectorManifests: async () => [{
++      connector_id: "calendar",
++      streams: [{ display: { label: "Calendar entries" }, name: "events" }],
++    }],
++  } as never);
++  assert.ok(row);
++  assert.equal(exploreRecordRow(row, Date.now(), 0).title, "Calendar entry from Mar 2, 2026");
++});
+diff --git a/apps/console/src/app/(console)/lib/rs-client.ts b/apps/console/src/app/(console)/lib/rs-client.ts
+index 1ef41627b..d4105f6c5 100644
+--- a/apps/console/src/app/(console)/lib/rs-client.ts
++++ b/apps/console/src/app/(console)/lib/rs-client.ts
+@@ -208,7 +208,7 @@ export interface ConnectorManifest {
+     modality?: string | null;
+   } | null;
+   source?: { id?: string } | null;
+-  streams?: Array<{ name: string; [k: string]: unknown }>;
++  streams?: Array<{ display?: { detail?: string; label?: string; singular_label?: string }; name: string; [k: string]: unknown }>;
+ }
+ 
+ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
+diff --git a/packages/connector-protocol/src/index.ts b/packages/connector-protocol/src/index.ts
+index 8bbbe7046..0d5bad556 100644
+--- a/packages/connector-protocol/src/index.ts
++++ b/packages/connector-protocol/src/index.ts
+@@ -110,6 +110,7 @@ export {
+   type FeedRole,
+   type FeedStream,
+   parseFeedRole,
++  parseStreamSingularLabel,
+   streamBelongsTo,
+   streamFeedRole,
+   streamTitleFromChild,
+diff --git a/packages/connector-protocol/src/stream-display.test.ts b/packages/connector-protocol/src/stream-display.test.ts
+index 7d55930f5..f89545cb8 100644
+--- a/packages/connector-protocol/src/stream-display.test.ts
++++ b/packages/connector-protocol/src/stream-display.test.ts
+@@ -110,3 +110,12 @@ test("a titled stream takes an empty title from its first titled child, through
+     titleField: "subject",
+   });
+ });
++
++test("manifest singular labels are optional, nonblank strings", async () => {
++  const streamDisplay = await import("./stream-display.ts");
++  assert.equal(streamDisplay.parseStreamSingularLabel?.("Calendar entry"), "Calendar entry");
++  assert.equal(streamDisplay.parseStreamSingularLabel?.(undefined), undefined);
++  for (const value of [null, 0, {}, "", "  "]) {
++    assert.throws(() => streamDisplay.parseStreamSingularLabel?.(value), /display\.singular_label/u);
++  }
++});
+diff --git a/packages/connector-protocol/src/stream-display.ts b/packages/connector-protocol/src/stream-display.ts
+index f433e1b83..20d131ac0 100644
+--- a/packages/connector-protocol/src/stream-display.ts
++++ b/packages/connector-protocol/src/stream-display.ts
+@@ -6,7 +6,7 @@ export type FeedRole = "row" | "part" | "facet" | "account";
+ 
+ export interface FeedStream {
+   cursor_field?: unknown;
+-  display?: { feed_role?: unknown };
++  display?: { feed_role?: unknown; label?: string; singular_label?: string };
+   name: string;
+   parent_streams?: unknown;
+   query?: { expand?: Array<{ name: string }> };
+@@ -24,6 +24,17 @@ export function parseFeedRole(value: unknown): FeedRole | undefined {
+   throw new Error("display.feed_role must be row, part, facet or account");
+ }
+ 
++/** Validate the optional authored singular label without changing its words. */
++export function parseStreamSingularLabel(value: unknown): string | undefined {
++  if (value === undefined) {
++    return undefined;
++  }
++  if (typeof value !== "string" || value.trim().length === 0) {
++    throw new Error("display.singular_label must be a non-empty string");
++  }
++  return value;
++}
++
+ export function streamFeedRole(stream: FeedStream, streams: readonly FeedStream[] = []): FeedRole {
+   const explicit = parseFeedRole(stream.display?.feed_role);
+   if (explicit) {
+diff --git a/reference-implementation/server/connector-manifest-validation.ts b/reference-implementation/server/connector-manifest-validation.ts
+index e96465dda..aeae07e60 100644
+--- a/reference-implementation/server/connector-manifest-validation.ts
++++ b/reference-implementation/server/connector-manifest-validation.ts
+@@ -1,4 +1,4 @@
+-import { parseFeedRole } from "@pdpp/connector-protocol";
++import { parseFeedRole, parseStreamSingularLabel } from "@pdpp/connector-protocol";
+ 
+ import { BindingDeclarationError, normalizeBindingDeclarations } from "../runtime/binding-declarations.ts";
+ import { collectionProfileDeclarationProblem } from "../runtime/collection-profile-support.ts";
+@@ -2096,6 +2096,11 @@ function validateManifestStream({
+   } catch {
+     throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
+   }
++  try {
++    parseStreamSingularLabel((streamObj.display as { singular_label?: unknown } | undefined)?.singular_label);
++  } catch {
++    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.singular_label must be a non-empty string`, code);
++  }
+   validateStreamAvailabilityDeclaration(streamObj, code);
+   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));
+ 
+diff --git a/reference-implementation/test/connector-manifest-validation.test.ts b/reference-implementation/test/connector-manifest-validation.test.ts
+index ea025cce8..f5e311256 100644
+--- a/reference-implementation/test/connector-manifest-validation.test.ts
++++ b/reference-implementation/test/connector-manifest-validation.test.ts
+@@ -942,3 +942,15 @@ test("id-only malformed identities are refused even without a connector_key comp
+     );
+   }
+ });
++
++test("streams accept a declared singular display label and reject blank or non-string singulars", () => {
++  const display = { label: "Calendar entries", singular_label: "Calendar entry" };
++  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display })));
++  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display: { label: display.label } })));
++  for (const singular_label of [null, 1, {}, "", "  "]) {
++    assert.throws(
++      () => validateConnectorManifest(manifestWithStream({ display: { ...display, singular_label } })),
++      /display\.singular_label/u
++    );
++  }
++});
+diff --git a/reference-implementation/vendor/display/src/identity/stream-display.ts b/reference-implementation/vendor/display/src/identity/stream-display.ts
+index e8b7c50de..4c9c3d2a2 100644
+--- a/reference-implementation/vendor/display/src/identity/stream-display.ts
++++ b/reference-implementation/vendor/display/src/identity/stream-display.ts
+@@ -15,6 +15,7 @@ export interface StreamManifestEntry {
+   display?: {
+     detail?: string;
+     label?: string;
++    singular_label?: string;
+   };
+   name: string;
+   [k: string]: unknown;
+@@ -24,6 +25,24 @@ export function streamDisplayLabel(streamName: string, streamDecl: StreamManifes
+   return streamDecl?.display?.label ?? streamName;
+ }
+ 
++/** A manifest-authored record noun, or the declared kind label with only its last word adjusted. */
++export function streamSingularLabel(streamDecl: StreamManifestEntry | undefined): string | undefined {
++  const display = streamDecl?.display;
++  const singular = typeof display?.singular_label === "string" ? display.singular_label.trim() : "";
++  if (singular) {
++    return singular;
++  }
++  const label = typeof display?.label === "string" ? display.label.trim() : "";
++  if (!label) {
++    return undefined;
++  }
++  return label.replace(/\S+$/u, (word) => {
++    if (/ies$/iu.test(word)) return word.slice(0, -3) + (word.endsWith("IES") ? "Y" : "y");
++    if (/(?:ses|xes|ches|shes)$/iu.test(word)) return word.slice(0, -2);
++    return /s$/iu.test(word) ? word.slice(0, -1) : word;
++  });
++}
++
+ export function streamDisplayDetail(streamDecl: StreamManifestEntry | undefined): string | undefined {
+   return streamDecl?.display?.detail;
+ }
+diff --git a/reference-implementation/vendor/display/src/index.ts b/reference-implementation/vendor/display/src/index.ts
+index d135765c9..b44d02d1d 100644
+--- a/reference-implementation/vendor/display/src/index.ts
++++ b/reference-implementation/vendor/display/src/index.ts
+@@ -66,7 +66,7 @@ export {
+   stripConnectorPackageSuffix,
+ } from "./identity/connector-display.ts";
+ export type { StreamManifestEntry } from "./identity/stream-display.ts";
+-export { streamDisplayDetail, streamDisplayLabel } from "./identity/stream-display.ts";
++export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
+ export type {
+   ClientDisplayInput,
+   GrantLabelInput,
+diff --git a/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts b/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
+index c3f04a338..d0a5d7d2b 100644
+--- a/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
++++ b/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
+@@ -16,6 +16,7 @@ import {
+   humanizeFieldLabel,
+   humanRecordTitle,
+   parseFieldRole,
++  streamSingularLabel,
+ } from "@pdpp/display";
+ import { validateListEnvelope } from "@pdpp/list-envelope";
+ /**
+@@ -2615,7 +2616,7 @@ interface ManifestMetadata {
+ interface ManifestStream {
+   consent_time_field?: unknown;
+   cursor_field?: unknown;
+-  display?: { label?: string; feed_role?: FeedRole };
++  display?: { label?: string; singular_label?: string; feed_role?: FeedRole };
+   parent_streams?: string[];
+   query?: { expand?: Array<{ name: string }>; range_filters?: Record<string, unknown> };
+   relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
+@@ -2870,6 +2871,8 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
+       indexManifestStream(connectorKey, stream, maps);
+       const streams = manifest.streams as ManifestStream[];
+       const key = searchTimestampMetadataKey(connectorKey, stream.name);
++      const recordLabel = streamSingularLabel(stream);
++      if (recordLabel) maps.recordLabels.set(key, recordLabel);
+       maps.feedRoles.set(key, streamFeedRole(stream, streams));
+       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
+       maps.contentFields.set(key, streamContentFields(stream));
+diff --git a/reference-implementation/vendor/operator-ui/src/lib/rs-client.ts b/reference-implementation/vendor/operator-ui/src/lib/rs-client.ts
+index db2a772bb..449eb8c50 100644
+--- a/reference-implementation/vendor/operator-ui/src/lib/rs-client.ts
++++ b/reference-implementation/vendor/operator-ui/src/lib/rs-client.ts
+@@ -140,7 +140,7 @@ export interface ConnectorManifest {
+   display_name?: string;
+   name?: string;
+   provider_id?: string;
+-  streams?: Array<{ name: string; [k: string]: unknown }>;
++  streams?: Array<{ display?: { detail?: string; label?: string; singular_label?: string }; name: string; [k: string]: unknown }>;
+ }
+ 
+ /**
+diff --git a/reference-implementation/vendor/display/src/identity/stream-display.test.ts b/reference-implementation/vendor/display/src/identity/stream-display.test.ts
+new file mode 100644
+index 000000000..1e05fd4bb
+--- /dev/null
++++ b/reference-implementation/vendor/display/src/identity/stream-display.test.ts
+@@ -0,0 +1,29 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import * as streamDisplay from "./stream-display.ts";
++
++test("only the last word of a declared label follows the five noun rules", () => {
++  const fixtures = [
++    ["Calendar entries", "Calendar entry"],
++    ["Business addresses", "Business address"],
++    ["Work boxes", "Work box"],
++    ["Saved searches", "Saved search"],
++    ["Saved wishes", "Saved wish"],
++    ["Orders", "Order"],
++    ["Reading history", "Reading history"],
++    ["Entries and orders", "Entries and order"],
++  ] as const;
++  for (const [label, expected] of fixtures) {
++    assert.equal(streamDisplay.streamSingularLabel?.({ display: { label }, name: "unrelated_code" }), expected, label);
++  }
++});
++
++test("an explicit singular wins without changing the declared plural or synthesizing a label", () => {
++  const stream = { display: { label: "Calendar entries", singular_label: "Diary item" }, name: "events" };
++  assert.equal(streamDisplay.streamDisplayLabel("events", stream), "Calendar entries");
++  assert.equal(streamDisplay.streamSingularLabel?.(stream), "Diary item");
++  assert.equal(streamDisplay.streamSingularLabel?.({ name: "events" }), undefined);
++});

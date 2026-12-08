@@ -1,0 +1,320 @@
+diff --git a/apps/console/src/app/(console)/components/reading-view.tsx b/apps/console/src/app/(console)/components/reading-view.tsx
+index 8f58ecf7e..1b9b82812 100644
+--- a/apps/console/src/app/(console)/components/reading-view.tsx
++++ b/apps/console/src/app/(console)/components/reading-view.tsx
+@@ -1,5 +1,7 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++import { recordClockLabel, type ViewerTimeZone } from "../explore/record-calendar-day.ts";
++import { personDate } from "../history/day-cut.ts";
+ import { type ReadingItem, readingAuthorLabel, singularKind } from "../sources/lib/reading-view.ts";
+ import { TechnicalDisclosure } from "./page-kinds.tsx";
+ import { ReadingFocus } from "./reading-focus.tsx";
+@@ -12,7 +14,7 @@ import { Row, RowGroup } from "./row.tsx";
+  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
+  * name ("messages").
+  */
+-export function ReadingView({ items, focusId, earlierHref, laterHref, kind, fromStartHref, parentKind, sourceName }: {
++export function ReadingView({ items, focusId, earlierHref, laterHref, kind, fromStartHref, parentKind, sourceName, messageHref, zone }: {
+   items: readonly ReadingItem[];
+   focusId?: string | undefined;
+   earlierHref?: string | undefined;
+@@ -24,7 +26,14 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
+   parentKind?: string | undefined;
+   /** What the service is called: the data source's own name. */
+   sourceName: string;
++  messageHref?: ((id: string) => string) | undefined;
++  zone?: ViewerTimeZone | undefined;
+ }) {
++  const timeLabel = (value: string) => {
++    if (zone === undefined) return value;
++    const clock = recordClockLabel(value, typeof zone === "number" ? { offset: zone } : { offset: 0, timeZone: zone });
++    return clock ? `${personDate(value, zone)} at ${clock}` : personDate(value, zone);
++  };
+   const marked = (id: string) => (id === focusId ? "" : undefined);
+   return (
+     <section className="rr-g-reading">
+@@ -41,8 +50,13 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
+             </li>
+           ) : (
+             <li key={item.id} id={`record-${item.id}`} className="rr-g-reading__item" data-focus={marked(item.id)}>
+-              {item.by ? <p className="rr-g-reading__who">{readingAuthorLabel(item.by, sourceName)}</p> : null}
+-              <p className="rr-g-record-text">{item.text}</p>
++              {item.by || item.time ? <p className="rr-g-reading__who">
++                {item.by ? readingAuthorLabel(item.by, sourceName) : null}
++                {item.by && item.time ? " · " : null}
++                {item.time ? <time dateTime={item.time}>{timeLabel(item.time)}</time> : null}
++              </p> : null}
++              {messageHref ? <a href={messageHref(item.id)}>{item.title ?? `Open ${singularKind(kind)}`}</a> : null}
++              {item.text ? <p className="rr-g-record-text">{item.text}</p> : null}
+             </li>
+           ),
+         )}
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+index 78a500368..aab0ee363 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -334,12 +334,12 @@ export default async function RecordDetailPage({
+       </Field>
+     );
+   };
+-  const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
++  const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads" && !readingEdge?.namedEntry);
+   // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
+   // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
+   // manifest names show in the open, and dates and yes/no values sit under one fold.
+   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
+-  const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
++  const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading && !readingEdge?.namedEntry), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
+   // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
+   // The first declared actor field that is not an identifier (never content) and names someone is the one. Where
+   // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
+@@ -353,8 +353,9 @@ export default async function RecordDetailPage({
+   const chosen = authors.find(candidate => candidate.label);
+   const author = chosen?.label;
+   const shown = fieldEntries.filter(([name]) => name !== chosen?.name).filter(entry => placed(entry) !== "technical");
+-  const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
+-  const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
++  const showNamedFields = Boolean(reading && !readingEdge?.namedEntry);
++  const namedRows = showNamedFields ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
++  const fieldRows = (showNamedFields ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
+   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
+   const readingKind = readingEdge ? sourceRecordLabel(readingEdge.childStream, connectorStreams as never).replace(/^your\s+/i, "") : "";
+   const readingNode = reading && readingEdge ? (
+@@ -365,6 +366,8 @@ export default async function RecordDetailPage({
+       focusId={reading.focusId}
+       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
+       fromStartHref={reading.farIn ? recordPath : undefined}
++      messageHref={readingEdge.namedEntry ? id => `${connectorHref}/${encodeURIComponent(readingEdge.childStream)}/${encodeURIComponent(id)}?own=1` : undefined}
++      zone={zone}
+       parentKind={singularKind(sourceRecordLabel(streamName, connectorStreams as never))}
+       laterHref={reading.nextCursor ? `${recordPath}?${reading.bound ? `from=${encodeURIComponent(reading.bound)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
+     />
+@@ -392,7 +395,7 @@ export default async function RecordDetailPage({
+         origin={<>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</>}
+         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
+         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
+-        foldFields={textPartCount > 0 || Boolean(reading)}
++        foldFields={textPartCount > 0 || Boolean(reading || readingEdge?.namedEntry)}
+         author={author}
+         named={namedRows.length ? namedRows : undefined}
+         text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}</>}
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view.ts b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+index 485f83200..cf6656ef8 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+@@ -5,13 +5,13 @@
+  * The reading view: a record whose children are text somebody wrote, read in order.
+  *
+  * Everything here comes from what a manifest declares, never from a connector's name:
+- *   - the relation: a child stream's `relationships[]` entry with `cardinality: has_one` to the parent;
++ *   - the relation: a child stream's declared `has_one` or a parent stream's declared `has_many`;
+  *   - who wrote it: the child field declaring `x_pdpp_role: actor`;
+  *   - the text: the child field declaring `x_pdpp_role: primary-title`;
+  *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
+  *   - who the actor values are: the actor field's `x_pdpp_actor_values`, lists of actor values by class:
+  *     `self` (the owner: "You"), `service` (the data source: its own name), `other` (shown as written)
+- *     and `step` (system or tool rows, not shown by themselves). Without it no author is named;
++ *     and `step` (system or tool rows, not shown by themselves). a schema-declared free-form person is also shown as written;
+  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
+  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
+  *     declare the field would have them interleaved, so the manifest must declare it.
+@@ -25,7 +25,7 @@ export interface ReadingStream {
+   query?: { range_filters?: Record<string, readonly string[] | undefined> };
+   relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
+   schema?: {
+-    properties?: Record<string, { format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
++    properties?: Record<string, { format?: unknown; x_pdpp_type?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
+   };
+ }
+ 
+@@ -72,34 +72,48 @@ export interface ReadingEdge {
+   actorValues?: Record<string, ActorClass>;
+   /** The boolean child field that is true on the path to read, when the manifest declares one. */
+   pathField?: string;
++  /** A record with a declared person and event time is read as a named, dated entry. */
++  namedEntry?: { actorFields: string[]; summaryField?: string };
+ }
+ 
+ function fieldWithRole(stream: ReadingStream, role: string): string | undefined {
+   return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
+ }
+ 
+-function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null {
+-  const relation = (child.relationships ?? []).find(
++function childForeignKey(child: ReadingStream, parentStream: string): string | undefined {
++  return child.relationships?.find(
+     (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
+-  );
++  )?.foreign_key;
++}
++
++function edgeFor(child: ReadingStream, foreignKey: string | undefined): ReadingEdge | null {
+   const actorField = fieldWithRole(child, "actor");
+   const bodyField = fieldWithRole(child, "primary-title");
+   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
+   const bounds = child.cursor_field ? child.query?.range_filters?.[child.cursor_field] : undefined;
+-  if (!(relation?.foreign_key && child.cursor_field && actorField && bodyField && bounds?.includes("gte") && bounds.includes("lt"))) {
++  if (!(foreignKey && child.cursor_field && actorField && bodyField && bounds?.includes("gte") && bounds.includes("lt"))) {
+     return null;
+   }
+   const pathField = fieldWithRole(child, "reading-path");
+-  const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
++  const actorDeclaration = child.schema?.properties?.[actorField]?.x_pdpp_actor_values;
++  const actorValues = declaredActorValues(actorDeclaration);
+   const encoding = child.schema?.properties?.[bodyField]?.x_pdpp_text_encoding;
+   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
++  const actorFields = Object.entries(child.schema?.properties ?? {})
++    .filter(([, property]) => property?.x_pdpp_role === "actor" && property.x_pdpp_type === "person")
++    .map(([name]) => name);
++  const summaryField = fieldWithRole(child, "secondary");
++  const namedEntry = actorDeclaration === undefined && orderFormat === "date-time" && actorFields.length > 0
++    ? { actorFields, ...(summaryField ? { summaryField } : {}) }
++    : undefined;
+   return {
+     actorField,
+     ...(actorValues ? { actorValues } : {}),
+     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
+     bodyField,
+     childStream: child.name,
+-    foreignKey: relation.foreign_key,
++    foreignKey,
++    ...(namedEntry ? { namedEntry } : {}),
+     orderField: child.cursor_field,
+     ...(typeof orderFormat === "string" ? { orderFormat } : {}),
+     ...(pathField ? { pathField } : {}),
+@@ -108,8 +122,13 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+ 
+ /** The child stream read in order on a `parentStream` record's page, or null when there is none. */
+ export function readingViewEdge(streams: readonly ReadingStream[], parentStream: string): ReadingEdge | null {
++  const parent = streams.find(stream => stream.name === parentStream);
+   for (const child of streams) {
+-    const edge = child.name === parentStream ? null : edgeFor(child, parentStream);
++    if (child.name === parentStream) continue;
++    const forward = parent?.relationships?.find(
++      item => item.cardinality === "has_many" && item.stream === child.name && item.foreign_key,
++    );
++    const edge = edgeFor(child, childForeignKey(child, parentStream) ?? forward?.foreign_key);
+     if (edge) {
+       return edge;
+     }
+@@ -139,7 +158,7 @@ export function readingParentOf(
+       continue;
+     }
+     const key = data[relation.foreign_key];
+-    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream) : null;
++    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.foreign_key) : null;
+     if (typeof key === "string" && edge) {
+       // The reading query keeps only records where the path field is true, so only those are found in it.
+       return { parentKey: key, parentStream: relation.stream, readable: isReadableChild(edge, { data, id: key }) };
+@@ -195,7 +214,7 @@ export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): strin
+ 
+ /** A message to read, or a run of steps between messages that is not read unless opened. */
+ export type ReadingItem =
+-  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string }
++  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string; time?: string; title?: string }
+   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
+ 
+ /**
+@@ -211,6 +230,22 @@ export function readingEntries(
+   for (const record of records) {
+     const raw = record.data[edge.bodyField];
+     const text = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
++    if (edge.namedEntry) {
++      const time = record.data[edge.orderField];
++      const summary = edge.namedEntry.summaryField ? record.data[edge.namedEntry.summaryField] : undefined;
++      const person = edge.namedEntry.actorFields
++        .map(field => record.data[field])
++        .find(value => typeof value === "string" && value.trim());
++      items.push({
++        by: typeof person === "string" ? { name: person.trim(), who: "other" } : null,
++        id: record.id,
++        kind: "message",
++        text: typeof summary === "string" ? summary.trim() : "",
++        ...(typeof time === "string" && Number.isFinite(Date.parse(time)) ? { time } : {}),
++        ...(text.trim() ? { title: text } : {}),
++      });
++      continue;
++    }
+     if (!text.trim()) {
+       continue;
+     }
+diff --git a/apps/console/src/app/(console)/components/gmail-thread-reading.test.tsx b/apps/console/src/app/(console)/components/gmail-thread-reading.test.tsx
+new file mode 100644
+index 000000000..abbe983ee
+--- /dev/null
++++ b/apps/console/src/app/(console)/components/gmail-thread-reading.test.tsx
+@@ -0,0 +1,73 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import test from "node:test";
++import { buildRecordPreview, humanizeFieldLabel } from "@pdpp/display";
++import React from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { loadReadingWindow, readingEntries, readingViewEdge, type ReadingStream } from "../sources/lib/reading-view.ts";
++import { recordFieldEntries } from "../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
++import { Field } from "./field.tsx";
++import { RecordPage } from "./record-page.tsx";
++import { ReadingView } from "./reading-view.tsx";
++
++Object.assign(globalThis, { React });
++
++function gmailStreams(): ReadingStream[] {
++  return JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8")).streams;
++}
++
++test("the Gmail thread can read ordered messages only through a declared, scoped relation", async () => {
++  const streams = gmailStreams();
++  assert.equal(readingViewEdge(streams, "threads"), null, "a thread_id field alone does not declare a relation");
++  const threads = streams.find(s => s.name === "threads");
++  assert.ok(threads);
++  threads.relationships = [{ cardinality: "has_many", foreign_key: "thread_id", name: "messages", stream: "messages" }];
++
++  const edge = readingViewEdge(streams, "threads");
++  assert.ok(edge);
++  const records = [
++    { id: "late", data: { from_name: "Rae Later", received_at: "2026-12-05T17:01:00Z", subject: null, thread_id: "one" } },
++    { id: "early", data: { from_name: "Alex First", received_at: "2026-12-05T16:01:00Z", snippet: "Opening message", subject: "Library hours", thread_id: "one" } },
++  ];
++  const page = await loadReadingWindow({
++    edge, parentKey: "one",
++    query: async ({ filter, order }) => {
++      assert.deepEqual(filter, { thread_id: "one" });
++      assert.equal(order, "asc");
++      return { data: [...records].reverse() };
++    },
++  });
++  const messages = React.createElement(ReadingView, {
++    items: readingEntries(page.records, edge),
++    kind: "messages",
++    messageHref: id => `/messages/${id}?own=1`,
++    zone: "America/Chicago",
++    sourceName: "Gmail",
++  });
++  const thread = { message_count: 2, participant_emails: ["alex@example.test"], subject: "Library hours", unread_count: 0 };
++  const title = buildRecordPreview("titled", thread, undefined, { subject: "primary-title" })?.title;
++  assert.equal(title, "Library hours");
++  const fields = recordFieldEntries(thread, [{ name: "subject", role: "primary-title" }], threads.schema?.properties, title);
++  const html = renderToStaticMarkup(React.createElement(RecordPage, {
++    fields: fields.map(([name, value]) => <Field key={name} label={humanizeFieldLabel(name)}>{String(value)}</Field>),
++    foldFields: true,
++    origin: "Gmail",
++    technical: "/thread?technical=1",
++    text: messages,
++    title,
++    trail: [],
++  }));
++  for (const word of ["Alex First", "Rae Later", "Opening message", "2026-12-05T16:01:00Z", "2026-12-05T17:01:00Z"]) {
++    assert.ok(html.includes(word), `${word} appears in the thread`);
++  }
++  assert.ok(html.indexOf("Alex First") < html.indexOf("Rae Later"));
++  assert.match(html, /<h1[^>]*>Library hours<\/h1>/);
++  assert.match(html, /<time[^>]*>5 Dec 2026 at 10:01<\/time>/);
++  assert.match(html, /href="\/messages\/late\?own=1"/);
++  const details = html.slice(html.indexOf("<details"), html.indexOf("</details>"));
++  for (const word of ["Details", "Message count", "Unread count", "Participant emails", ">0<", "alex@example.test", "Technical details"]) {
++    assert.ok(details.includes(word), `${word} belongs in existing Details`);
++  }
++});

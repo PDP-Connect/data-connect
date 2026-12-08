@@ -1,0 +1,214 @@
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+index 1ee2bc122..46ebcff26 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+@@ -70,6 +70,16 @@ for (let n = 0; n < 3; n++) {
+   const id = `conv-blank:node-${n}`;
+   messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
+ }
++const moneyProperties = {
++  amount: { x_pdpp_money: { currency: "USD", unit: "milliunits" } },
++  order_total: { x_pdpp_money: { currency_field: "currency", unit: "major" } },
++  order_total_cents: { x_pdpp_money: { currency_field: "currency", raw_of: "order_total", unit: "minor" } },
++};
++const moneyRecords = [
++  { data: { amount: -10000 }, id: "budget-transaction" },
++  { data: { currency: "USD", order_total: 34.1, order_total_cents: 3410 }, id: "us-order" },
++  { data: { currency: "EUR", order_total: 34.1, order_total_cents: 3410 }, id: "eu-order" },
++].map((record) => ({ ...record, emitted_at: at(TOTAL), object: "record", stream: "money", warnings: [] }));
+ const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
+ 
+ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
+@@ -81,13 +91,13 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
+ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
+   namedExports: {
+     getRecord: async (_c: string, stream: string, id: string) => {
+-      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
++      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : stream === "money" ? moneyRecords : messages).find((record) => record.id === id);
+       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
+       return found;
+     },
+     getStreamMetadata: async (_c: string, stream: string) => ({
+       expand_capabilities: [],
+-      field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : {},
++      field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : stream === "money" ? Object.fromEntries(Object.entries(moneyProperties).map(([name, schema]) => [name, { schema }])) : {},
+     }),
+     listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
+     queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
+@@ -342,3 +352,15 @@ test("an old link with a cursor and the opened message but no bound restarts at
+   assert.ok(html.includes("message-number-4321"));
+   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+ });
++
++test("owner record shows declared money exactly once and keeps raw order cents in Technical details", async () => {
++  for (const [id, expected] of [["budget-transaction", "-$10.00"], ["us-order", "$34.10"], ["eu-order", "€34.10"]] as const) {
++    const html = await render("money", id);
++    assert.equal(html.split(`>${expected}<`).length - 1, 1);
++    assert.ok(!html.includes("Order total cents"));
++    assert.ok(!html.includes("3410"));
++  }
++  const technical = await render("money", "us-order", { technical: "1" });
++  assert.ok(technical.includes("Technical details for this record"));
++  assert.ok(technical.includes("3410"));
++});
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+index 78a500368..957a3a761 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -62,7 +62,7 @@ import { partLinksForRecord } from "../../../../explore/explore-peek-relationshi
+ import { RecordPage } from "../../../../components/record-page.tsx";
+ import { ReadingView } from "../../../../components/reading-view.tsx";
+ import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+-import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
++import { declaredIdentifiers, fieldPlacement, recordMoneyFields, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
+ import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
+ import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
+ 
+@@ -322,24 +322,25 @@ export default async function RecordDetailPage({
+ 
+   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
+   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
++  const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
++  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
++  const schemaFor = (name: string) => recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name];
++  const roleFor = (name: string) => fieldCapabilities.find(field => field.name === name)?.role;
++  const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: roleFor(name), schema: schemaFor(name), value });
++  const money = recordMoneyFields(fieldEntries.filter(entry => placed(entry) !== "technical").map(([name]) => name), record.data, schemaFor);
++  const schemaTypes = deriveFieldSchemaTypes(recordMetadata);
+   const renderField = ([name, value]: readonly [string, unknown]) => {
+     // A true/false value reads Yes or No, under a label that does not start with "Is".
+     if (typeof value === "boolean") {
+       return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
+     }
+-    const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone);
++    const date = recordDateText(value, schemaFor(name), roleFor(name), now, zone);
+     return (
+       <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
+-        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate zone={zone} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
++        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate zone={zone} now={now} value={value} /> : money.text.get(name) ?? formatRecordFieldValue(value, name, declaredTypes[name], schemaTypes[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+       </Field>
+     );
+   };
+-  const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
+-  // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
+-  // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
+-  // manifest names show in the open, and dates and yes/no values sit under one fold.
+-  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
+-  const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
+   // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
+   // The first declared actor field that is not an identifier (never content) and names someone is the one. Where
+   // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
+@@ -352,7 +353,7 @@ export default async function RecordDetailPage({
+   const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.role === "actor").map(field => ({ label: authorOf([field.name, record.data[field.name]]), name: field.name })) : [];
+   const chosen = authors.find(candidate => candidate.label);
+   const author = chosen?.label;
+-  const shown = fieldEntries.filter(([name]) => name !== chosen?.name).filter(entry => placed(entry) !== "technical");
++  const shown = fieldEntries.filter(([name]) => name !== chosen?.name && !money.technical.has(name)).filter(entry => placed(entry) !== "technical");
+   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
+   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
+   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-details.ts b/apps/console/src/app/(console)/sources/lib/reading-details.ts
+index ed03e8de5..9183838fa 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-details.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-details.ts
+@@ -76,3 +76,59 @@ export function yesNoLabel(label: string): string {
+   const rest = label.replace(/^is\s+/i, "");
+   return rest === label || !rest ? label : rest.charAt(0).toUpperCase() + rest.slice(1);
+ }
++
++const CURRENCY_CODE = /^[A-Z]{3}$/;
++const DECIMAL_AMOUNT = /^-?\d+(?:\.\d+)?$/;
++
++/**
++ * Interpret the owner-readable manifest's x_pdpp_money declaration. A money field
++ * with absent units/currency isn't an ordinary quantity: keep it in Technical
++ * details instead of printing an unscaled number that looks like an amount.
++ */
++export function recordMoneyFields(
++  names: readonly string[],
++  data: Record<string, unknown>,
++  schemaFor: (name: string) => unknown,
++): { text: ReadonlyMap<string, string>; technical: ReadonlySet<string> } {
++  const text = new Map<string, string>();
++  const technical = new Set<string>();
++  const amounts = new Map<string, { amount: number; currency: string; rawOf: unknown }>();
++  for (const name of names) {
++    const annotation = declared(schemaFor(name), "x_pdpp_money");
++    if (annotation === undefined) continue;
++    const unit = declared(annotation, "unit");
++    const currencyField = declared(annotation, "currency_field");
++    // A row's declared currency field is authoritative, not the format or
++    // the payee, symbol, or magnitude of the amount.
++    const currency = typeof currencyField === "string"
++      ? (Object.hasOwn(data, currencyField) ? data[currencyField] : undefined)
++      : declared(annotation, "currency");
++    const value = data[name];
++    const numeric = typeof value === "number" ? value :
++      (typeof value === "string" && DECIMAL_AMOUNT.test(value.trim()) ? Number(value) : NaN);
++    if (
++      (unit !== "major" && unit !== "minor" && unit !== "milliunits") ||
++      typeof currency !== "string" || !CURRENCY_CODE.test(currency) ||
++      !Number.isFinite(numeric) || (unit !== "major" && !Number.isSafeInteger(numeric))
++    ) {
++      technical.add(name);
++      continue;
++    }
++    const formatter = new Intl.NumberFormat("en-US", { currency, style: "currency" });
++    const minorDigits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
++    const amount = numeric / (unit === "milliunits" ? 1000 : unit === "minor" ? 10 ** minorDigits : 1);
++    text.set(name, formatter.format(amount));
++    amounts.set(name, { amount, currency, rawOf: declared(annotation, "raw_of") });
++  }
++  // These are duplicates only if the manifest points at a displayed canonical
++  // field and the two values really agree. Never infer from suffixes or amounts.
++  for (const [name, { amount, currency, rawOf }] of amounts) {
++    if (typeof rawOf !== "string" || rawOf === name) continue;
++    const primary = amounts.get(rawOf);
++    if (primary && primary.rawOf === undefined && primary.currency === currency && primary.amount === amount) {
++      technical.add(name);
++      text.delete(name);
++    }
++  }
++  return { text, technical };
++}
+diff --git a/apps/console/src/app/(console)/sources/lib/record-money-details.test.ts b/apps/console/src/app/(console)/sources/lib/record-money-details.test.ts
+new file mode 100644
+index 000000000..2767c9333
+--- /dev/null
++++ b/apps/console/src/app/(console)/sources/lib/record-money-details.test.ts
+@@ -0,0 +1,35 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import { recordMoneyFields } from "./reading-details.ts";
++
++const schema = (unit: "major" | "minor" | "milliunits", currency: string, raw_of?: string) => ({
++  x_pdpp_money: { unit, currency, ...(raw_of ? { raw_of } : {}) },
++});
++function view(data: Record<string, unknown>, schemas: Record<string, unknown>, fields = Object.keys(data)) {
++  const money = recordMoneyFields(fields, data, name => schemas[name]);
++  return fields.filter(name => !money.technical.has(name)).map(name => money.text.get(name) ?? String(data[name]));
++}
++
++test("record detail reads a declared signed YNAB-style amount in its own currency", () => {
++  assert.deepEqual(view({ amount: -10_000, note: "Groceries" }, { amount: schema("milliunits", "USD") }), ["-$10.00", "Groceries"]);
++  assert.deepEqual(view({ paid: 1_234, curr: "EUR" }, { paid: { x_pdpp_money: { unit: "minor", currency_field: "curr" } } }), ["€12.34", "EUR"]);
++  assert.deepEqual(view({ paid: 1_234 }, { paid: schema("minor", "JPY") }), ["¥1,234"]);
++});
++
++test("record detail reads a declared order amount once, without guessing from field names", () => {
++  const data = { order_total: "34.10", order_total_cents: 3410, delivery_fee: 3410, count: 3410 };
++  const declared = { order_total: schema("major", "USD"), order_total_cents: schema("minor", "USD", "order_total"), delivery_fee: schema("minor", "USD") };
++  assert.deepEqual(view(data, declared), ["$34.10", "$34.10", "3410"], "same-valued fee isn't a declared twin");
++  assert.deepEqual(view(data, declared, ["order_total", "order_total_cents"]), ["$34.10"]);
++  assert.deepEqual(view(data, declared, ["order_total_cents"]), ["$34.10"], "the raw minor-unit spelling never becomes the displayed amount");
++  assert.equal(data.order_total_cents, 3410, "the existing technical view retains the raw value");
++  assert.deepEqual(view({ ...data, order_total_cents: 3510 }, declared, ["order_total", "order_total_cents"]), ["$34.10", "$35.10"], "a disagreement isn't hidden");
++});
++
++test("an unresolved declared currency is not mistaken for an ordinary displayed number", () => {
++  assert.deepEqual(view({ amount: 10_000, quantity: 2 }, { amount: { x_pdpp_money: { unit: "milliunits", currency_field: "currency" } } }), ["2"]);
++  assert.deepEqual(view({ count: 10_000 }, {}), ["10000"]);
++});

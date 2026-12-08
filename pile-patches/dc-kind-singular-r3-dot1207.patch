@@ -1,0 +1,42 @@
+diff --git a/reference-implementation/vendor/display/src/identity/stream-display.test.ts b/reference-implementation/vendor/display/src/identity/stream-display.test.ts
+index 1e05fd4bb..cfee65ca1 100644
+--- a/reference-implementation/vendor/display/src/identity/stream-display.test.ts
++++ b/reference-implementation/vendor/display/src/identity/stream-display.test.ts
+@@ -5,10 +5,19 @@ import assert from "node:assert/strict";
+ import test from "node:test";
+ import * as streamDisplay from "./stream-display.ts";
+ 
+-test("only the last word of a declared label follows the five noun rules", () => {
++test("only the last word of a declared label follows the ordered noun rules", () => {
+   const fixtures = [
++    ["Your Garmin HRV status", "Your Garmin HRV status"],
++    ["Your readiness", "Your readiness"],
++    ["Mailing address", "Mailing address"],
++    ["Current progress", "Current progress"],
+     ["Calendar entries", "Calendar entry"],
+     ["Business addresses", "Business address"],
++    ["Evening classes", "Evening class"],
++    ["Notion databases", "Notion database"],
++    ["Recent purchases", "Recent purchase"],
++    ["Survey responses", "Survey response"],
++    ["Travel expenses", "Travel expense"],
+     ["Work boxes", "Work box"],
+     ["Saved searches", "Saved search"],
+     ["Saved wishes", "Saved wish"],
+diff --git a/reference-implementation/vendor/display/src/identity/stream-display.ts b/reference-implementation/vendor/display/src/identity/stream-display.ts
+index 4c9c3d2a2..26aef2041 100644
+--- a/reference-implementation/vendor/display/src/identity/stream-display.ts
++++ b/reference-implementation/vendor/display/src/identity/stream-display.ts
+@@ -37,8 +37,11 @@ export function streamSingularLabel(streamDecl: StreamManifestEntry | undefined)
+     return undefined;
+   }
+   return label.replace(/\S+$/u, (word) => {
++    if (/(?:ss|us)$/iu.test(word)) return word;
+     if (/ies$/iu.test(word)) return word.slice(0, -3) + (word.endsWith("IES") ? "Y" : "y");
+-    if (/(?:ses|xes|ches|shes)$/iu.test(word)) return word.slice(0, -2);
++    if (/sses$/iu.test(word)) return word.slice(0, -2);
++    if (/ses$/iu.test(word)) return word.slice(0, -1);
++    if (/(?:xes|ches|shes)$/iu.test(word)) return word.slice(0, -2);
+     return /s$/iu.test(word) ? word.slice(0, -1) : word;
+   });
+ }

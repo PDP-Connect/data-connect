@@ -1,0 +1,109 @@
+diff --git a/docker/neko/install-patchright-chromium.sh b/docker/neko/install-patchright-chromium.sh
+index 31137390a..3f47d0f61 100644
+--- a/docker/neko/install-patchright-chromium.sh
++++ b/docker/neko/install-patchright-chromium.sh
+@@ -42,6 +42,9 @@ $(node -e '
+   const browsers = JSON.parse(fs.readFileSync(dir + "browsers.json", "utf8"));
+   const chromium = browsers.browsers.find((b) => b.name === "chromium");
+   if (!chromium) throw new Error("no chromium descriptor in patchright browsers.json");
++  if (!/^\d+$/.test(String(chromium.revision)) || !/^\d+\.\d+\.\d+\.\d+$/.test(String(chromium.browserVersion))) {
++    throw new Error("invalid chromium revision/version in patchright browsers.json");
++  }
+   process.stdout.write(`${chromium.revision} ${chromium.browserVersion}`);
+ ')
+ EOF
+diff --git a/docker/neko/start-chromium.sh b/docker/neko/start-chromium.sh
+index 2822e49df..4bfb8d826 100644
+--- a/docker/neko/start-chromium.sh
++++ b/docker/neko/start-chromium.sh
+@@ -53,12 +53,20 @@ esac
+ SCREEN_WIDTH="${SCREEN%%x*}"
+ SCREEN_HEIGHT_WITH_RATE="${SCREEN#*x}"
+ SCREEN_HEIGHT="${SCREEN_HEIGHT_WITH_RATE%%@*}"
++case "${SCREEN}" in
++  *x*) ;;
++  *) SCREEN_WIDTH= ;;
++esac
+ case "${SCREEN_WIDTH}:${SCREEN_HEIGHT}" in
+-  *[!0-9:]*|:*)
++  *[!0-9:]*|:*|*:|*:*:*)
+     SCREEN_WIDTH=1440
+     SCREEN_HEIGHT=900
+     ;;
+ esac
++if ! [ "${SCREEN_WIDTH}" -gt 0 ] 2>/dev/null || ! [ "${SCREEN_HEIGHT}" -gt 0 ] 2>/dev/null; then
++  SCREEN_WIDTH=1440
++  SCREEN_HEIGHT=900
++fi
+ WIDTH="${SCREEN_WIDTH}"
+ HEIGHT="${SCREEN_HEIGHT}"
+ 
+diff --git a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+index ebe359995..0a88a140e 100644
+--- a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
++++ b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+@@ -47,7 +47,7 @@ const TOP_LEVEL_REGEX_41 = /neko:[\s\S]*ports:[\s\S]*"\$\{NEKO_WEBRTC_PORT:-5900
+ 
+ import assert from "node:assert/strict";
+ import { spawnSync } from "node:child_process";
+-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
++import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+@@ -242,6 +242,28 @@ test("Chromium defaults its launch size to the active n.eko screen", async () =>
+   assert.match(startScript, TOP_LEVEL_REGEX_18);
+ });
+ 
++test("Chromium falls back to a usable window size for malformed n.eko screen dimensions", async () => {
++  const source = await readFile(NEKO_CHROMIUM_START, "utf8");
++  const start = source.indexOf("SCREEN=");
++  const end = source.indexOf("# Binary selection", start);
++  assert.ok(start >= 0 && end > start, "startup script has a window sizing block");
++  const sizing = source.slice(start, end);
++  const run = (screen: string) => {
++    const result = spawnSync("/bin/sh", ["-eu", "-c", sizing + 'printf "%s,%s\\n" "$WIDTH" "$HEIGHT"'], {
++      encoding: "utf8",
++      env: { NEKO_DESKTOP_SCREEN: screen },
++    });
++    assert.equal(result.status, 0, result.stderr);
++    return result.stdout.trim();
++  };
++
++  assert.equal(run("390x844@30"), "390,844");
++  assert.equal(run("1280x720"), "1280,720");
++  for (const malformed of ["1600", "1440x", "x900", "1440x0", "14:40x900"]) {
++    assert.equal(run(malformed), "1440,900", malformed);
++  }
++});
++
+ test("Chromium resize watcher only grows undersized visible windows", async (t) => {
+   const startScript = await readFile(NEKO_CHROMIUM_START, "utf8");
+   const lines = startScript.split("\n");
+@@ -465,3 +487,26 @@ test("runtime config routes USAA to a managed n.eko surface from the committed c
+   assert.equal(options.browserSurfaceLeaseManager.isManagedConnector(USAA_CONNECTOR_ID), true);
+   assert.equal(options.browserSurfaceLeaseManager.isManagedConnector("usaa"), true);
+ });
++
++test("Patchright installer rejects incomplete Chromium metadata before invoking curl", async () => {
++  const root = await mkdtemp(join(tmpdir(), "patchright-invalid-chromium-"));
++  try {
++    const mod = join(root, "node_modules", "patchright-core");
++    await mkdir(mod, { recursive: true });
++    await writeFile(join(mod, "package.json"), JSON.stringify({ name: "patchright-core" }));
++    await writeFile(join(mod, "browsers.json"), JSON.stringify({ browsers: [{ name: "chromium", revision: "1234" }] }));
++    const bin = join(root, "bin");
++    await mkdir(bin);
++    await writeFile(join(bin, "curl"), "#!/bin/sh\nprintf 'unexpected curl invocation\\n' >&2\nexit 99\n", { mode: 0o755 });
++    const result = spawnSync("/bin/bash", [join(REPO_ROOT, "docker/neko/install-patchright-chromium.sh"), root], {
++      env: { PATH: bin + ":" + process.env.PATH, PLAYWRIGHT_BROWSERS_PATH: join(root, "unused-browser-output") },
++      encoding: "utf8", timeout: 5_000,
++    });
++    assert.ifError(result.error);
++    assert.equal(result.status, 1);
++    assert.match(result.stderr, /invalid chromium revision\/version/);
++    assert.doesNotMatch(result.stderr, /unexpected curl invocation/);
++  } finally {
++    await rm(root, { recursive: true, force: true });
++  }
++});

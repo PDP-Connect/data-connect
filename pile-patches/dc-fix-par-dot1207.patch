@@ -1,0 +1,312 @@
+diff --git a/reference-implementation/server/auth.ts b/reference-implementation/server/auth.ts
+index 874fad63d..260e57473 100644
+--- a/reference-implementation/server/auth.ts
++++ b/reference-implementation/server/auth.ts
+@@ -154,8 +154,8 @@ interface InitiateGrantOptions {
+   /** Required when nativeManifest supplies storage only for an accepted provider-native revision. */
+   nativeManifestMode?: "fulfillment_only" | "local_operator_provisioning";
+   onCimdTransportFailure?: (event: CimdTransportFailureEvent) => void;
+-  /** Server-only route provenance; PAR cannot authenticate a person when it stages a request. */
+-  publicPar?: boolean;
++  /** Server-only provenance for a public app route staging consent without a signed-in person. */
++  publicAppStaging?: boolean;
+   scenarioId?: string;
+ }
+ 
+@@ -210,7 +210,7 @@ interface PendingRequestClient {
+ 
+ interface PendingRequest {
+   device_authorization?: "issued" | "consumed";
+-  public_par?: true;
++  public_app_staging?: true;
+   client: PendingRequestClient;
+   manifest_version?: string | undefined;
+   request_kind: string;
+@@ -232,7 +232,7 @@ interface BatchEntry {
+ 
+ interface StagedBatchRequest {
+   device_authorization?: "issued" | "consumed";
+-  public_par?: true;
++  public_app_staging?: true;
+   client: PendingRequestClient;
+   entries: BatchEntry[];
+   entry_count: number;
+@@ -1017,7 +1017,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
+   "device_authorization",
+   "client",
+   "manifest_version",
+-  "public_par",
++  "public_app_staging",
+   "request_kind",
+   "request_version",
+   "selection",
+@@ -4246,7 +4246,8 @@ async function createPendingConsent(
+   deviceCode: string,
+   userCode: string,
+   params: PendingRequest | StagedBatchRequest,
+-  expiresAt: string
++  expiresAt: string,
++  publicAppStaging: boolean | undefined
+ ): Promise<void> {
+   const createdAt = nowIso();
+   const traceContext = getRequestTraceContext(params);
+@@ -4254,7 +4255,7 @@ async function createPendingConsent(
+   // projections. Generated alongside the row so every public read surface
+   // has a stable id without exposing the live device_code.
+   const approvalId = generateId("appr");
+-  const paramsJson = serializePendingConsentParams(params);
++  const paramsJson = serializePendingConsentParams(publicAppStaging ? { ...params, public_app_staging: true } : params);
+   await getPendingConsentStore().insert({
+     approvalId,
+     createdAt,
+@@ -4295,13 +4296,14 @@ export async function getPersonalPendingConsent(
+     ? "pending.approval_review_json #>> '{subject,id}'"
+     : "json_extract(pending.approval_review_json, '$.subject.id')";
+   const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
+-  // A public PAR can carry an untrusted instance id. That may constrain which signed-in
+-  // person can open the private request URI, but cannot enroll it in anyone's shared dashboard.
+-  const publicPar = postgres
+-    ? "pending.params_json @> '{\"public_par\":true}'::jsonb"
+-    : `json_type(${sqliteReadableParams}, '$.public_par') = 'true'`;
++  // A public app request can carry an untrusted instance id. That may constrain who can
++  // open the private request URI, but cannot enroll it in anyone's shared dashboard.
++  const publicAppStaging = postgres
++    ? "pending.params_json @> '{\"public_app_staging\":true}'::jsonb"
++    : `json_type(${sqliteReadableParams}, '$.public_app_staging') = 'true'`;
++  // Pre-upgrade rows need no migration: People has not shipped, so no install has several people yet.
+   const listGuard = forApprovalList
+-    ? `AND (NOT COALESCE(${publicPar}, FALSE) OR (SELECT COUNT(*) FROM people) = 1)`
++    ? `AND (NOT COALESCE(${publicAppStaging}, FALSE) OR (SELECT COUNT(*) FROM people) = 1)`
+     : "";
+   const explicitConnections = postgres
+     // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
+@@ -7349,10 +7351,7 @@ export async function initiateGrant(
+     if (preparedOpts.deviceAuthorization === true) {
+       normalized.device_authorization = "issued";
+     }
+-    if (preparedOpts.publicPar) {
+-      normalized.public_par = true;
+-    }
+-    await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
++    await createPendingConsent(deviceCode, userCode, normalized, expiresAt, preparedOpts.publicAppStaging);
+     const requestEventData = {
+       access_mode: normalized.selection.access_mode || null,
+       purpose_code: normalized.selection.purpose_code || null,
+@@ -7487,10 +7486,7 @@ async function initiateStagedGrantBatch(
+     if (opts.deviceAuthorization === true) {
+       batch.device_authorization = "issued";
+     }
+-    if (opts.publicPar) {
+-      batch.public_par = true;
+-    }
+-    await createPendingConsent(deviceCode, userCode, batch, expiresAt);
++    await createPendingConsent(deviceCode, userCode, batch, expiresAt, opts.publicAppStaging);
+     await emitSpineEvent({
+       actor_id: batch.client.client_id,
+       actor_type: "client",
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+index 7b743bb78..2c5ef8c77 100644
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -5375,6 +5375,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+           ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+           nativeManifest: resolveNativeManifest(opts),
+           onCimdTransportFailure,
++          publicAppStaging: true,
+         }
+       );
+       const initiatedR = initiated as unknown as Record<string, unknown>;
+@@ -7174,7 +7175,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+       (consentStore as unknown as Record<string, (...args: unknown[]) => unknown>).initiateGrant?.(body, {
+         ...(opts2 && typeof opts2 === "object" ? opts2 : {}),
+-        publicPar: true,
++        publicAppStaging: true,
+         ...(opts.acceptedProviderNativeRevision &&
+         requestSelectsSource(body, opts.acceptedProviderNativeRevision.sourceId)
+           ? {
+diff --git a/reference-implementation/test/fixtures/people/access-manifest.json b/reference-implementation/test/fixtures/people/access-manifest.json
+index 49c8bf618..56087851e 100644
+--- a/reference-implementation/test/fixtures/people/access-manifest.json
++++ b/reference-implementation/test/fixtures/people/access-manifest.json
+@@ -1551,7 +1551,7 @@
+ 			"class": "person",
+ 			"evidence": "replayed",
+ 			"result": "green_guard",
+-			"reason": "Replayed: B answered 200 with none of A's things.",
++			"reason": "The owner-pairing replay leaves A unchanged. The focused pending-isolation test also verifies that ordinary and batched grant-scoped app requests cannot enter another person's inbox before review.",
+ 			"readAuthority": "pending:S2",
+ 			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
+ 		},
+diff --git a/reference-implementation/test/people-par-pending-isolation.test.ts b/reference-implementation/test/people-par-pending-isolation.test.ts
+index c504fbb16..3b0c85853 100644
+--- a/reference-implementation/test/people-par-pending-isolation.test.ts
++++ b/reference-implementation/test/people-par-pending-isolation.test.ts
+@@ -4,28 +4,31 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+ import type { ActingClient } from "./helpers/people/actors.ts";
+-import { actAs, personActor } from "./helpers/people/actors.ts";
+-import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
++import { actAs, personActor, sendActorRequest } from "./helpers/people/actors.ts";
++import { gmailManifest, startPeopleWorld, uploadManifest } from "./helpers/people/world.ts";
+ 
+ const A_REQUEST = "PAR review for A";
+ const B_REQUEST = "PAR review for B";
+ const FOREIGN_HINT = "PAR with someone else's connection";
+ 
+-async function push(client: ActingClient, instanceId: string, purpose: string): Promise<string> {
++function detail(
++  instanceId: string,
++  purpose: string,
++  sourceId = gmailManifest().source.id,
++) {
++  return {
++    access_mode: "continuous",
++    purpose_code: "https://pdpp.dev/purpose/personalization",
++    purpose_description: purpose,
++    source: { id: sourceId, kind: "connector" },
++    streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
++    type: "https://pdpp.dev/data-access",
++  };
++}
++
++async function push(client: Pick<ActingClient, "as">, instanceId: string, purpose: string): Promise<string> {
+   const response = await client.as("/oauth/par", {
+-    body: {
+-      authorization_details: [
+-        {
+-          access_mode: "continuous",
+-          purpose_code: "https://pdpp.dev/purpose/personalization",
+-          purpose_description: purpose,
+-          source: { id: gmailManifest().source.id, kind: "connector" },
+-          streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
+-          type: "https://pdpp.dev/data-access",
+-        },
+-      ],
+-      client_id: "longview",
+-    },
++    body: { authorization_details: [detail(instanceId, purpose)], client_id: "longview" },
+     method: "POST",
+   });
+   assert.equal(response.status, 201, response.text);
+@@ -34,17 +37,43 @@ async function push(client: ActingClient, instanceId: string, purpose: string):
+   return requestUri as string;
+ }
+ 
+-async function pendingPar(client: ActingClient): Promise<string[]> {
++async function list(client: Pick<ActingClient, "as">) {
+   const response = await client.as("/_ref/approvals");
+   assert.equal(response.status, 200, response.text);
+-  const { data } = response.body as {
+-    data: Array<{ grant_preview: { purpose_description: string | null } | null }>;
+-  };
+-  return data
++  return (
++    response.body as {
++      data: Array<{ approval_id: string; grant_preview: { purpose_description: string | null } | null }>;
++    }
++  ).data;
++}
++
++async function pendingPar(client: ActingClient): Promise<string[]> {
++  return (await list(client))
+     .flatMap(({ grant_preview }) => grant_preview?.purpose_description ?? [])
+     .filter((purpose) => [A_REQUEST, B_REQUEST, FOREIGN_HINT].includes(purpose));
+ }
+ 
++async function approvalIds(client: Pick<ActingClient, "as">): Promise<string[]> {
++  return (await list(client)).map(({ approval_id }) => approval_id).sort();
++}
++
++async function pushDevice(
++  client: Pick<ActingClient, "as">,
++  resource: string,
++  details: ReturnType<typeof detail>[],
++): Promise<void> {
++  const response = await client.as("/oauth/device_authorization", {
++    body: new URLSearchParams({
++      authorization_details: JSON.stringify(details),
++      client_id: "longview",
++      resource: `${resource}/mcp`,
++    }),
++    method: "POST",
++  });
++  assert.equal(response.status, 200, response.text);
++  assert.equal(typeof (response.body as { device_code?: unknown }).device_code, "string");
++}
++
+ async function review(client: ActingClient, requestUri: string): Promise<void> {
+   const response = await client.as("/consent/review", { body: { request_uri: requestUri }, method: "POST" });
+   assert.equal(response.status, 200, response.text);
+@@ -70,3 +99,70 @@ test("public PAR enters only the signed-in reviewer's pending list", async () =>
+     await world.close();
+   }
+ });
++
++test("a public batched PAR leaves both shared pending lists unchanged before review", async () => {
++  const world = await startPeopleWorld();
++  try {
++    const A = actAs(world, personActor(world, "A"));
++    const B = actAs(world, personActor(world, "B"));
++    const beforeA = await approvalIds(A);
++    const beforeB = await approvalIds(B);
++    const request = await B.as("/oauth/par", {
++      body: {
++        authorization_details: [
++          detail(world.people.A.connectionId, "batch gmail"),
++          detail(world.people.A.upload.connectionId, "batch whatsapp", uploadManifest().source.id),
++        ],
++        client_id: "longview",
++      },
++      method: "POST",
++    });
++    assert.equal(request.status, 201, request.text);
++    assert.equal(typeof (request.body as { request_uri?: unknown }).request_uri, "string");
++    assert.deepEqual(await approvalIds(A), beforeA);
++    assert.deepEqual(await approvalIds(B), beforeB);
++  } finally {
++    await world.close();
++  }
++});
++
++test("public grant-scoped device authorization leaves both shared pending lists unchanged", async () => {
++  const world = await startPeopleWorld();
++  try {
++    const A = actAs(world, personActor(world, "A"));
++    const B = actAs(world, personActor(world, "B"));
++    const beforeA = await approvalIds(A);
++    const beforeB = await approvalIds(B);
++    await pushDevice(B, world.rsUrl, [detail(world.people.A.connectionId, "device gmail")]);
++    const afterOrdinaryA = await approvalIds(A);
++    const afterOrdinaryB = await approvalIds(B);
++    await pushDevice(B, world.rsUrl, [
++      detail(world.people.A.connectionId, "device batch gmail"),
++      detail(world.people.A.upload.connectionId, "device batch whatsapp", uploadManifest().source.id),
++    ]);
++    assert.deepEqual(
++      [afterOrdinaryA, afterOrdinaryB, await approvalIds(A), await approvalIds(B)],
++      [beforeA, beforeB, beforeA, beforeB],
++      "neither ordinary nor batched device selections can enroll an unreviewed item in a shared inbox",
++    );
++  } finally {
++    await world.close();
++  }
++});
++
++test("a genuine solo-owner inbox still lists unreviewed app consent requests", async () => {
++  const world = await startPeopleWorld({ soloOwner: true });
++  try {
++    const app: Pick<ActingClient, "as"> = { as: (path, init) => sendActorRequest(world.asUrl, path, {}, init) };
++    const owner: Pick<ActingClient, "as"> = {
++      as: (path, init) => sendActorRequest(world.asUrl, path, { Cookie: world.people.A.sessionCookie }, init),
++    };
++    await push(app, world.people.A.connectionId, "solo PAR");
++    await pushDevice(app, world.rsUrl, [detail(world.people.A.connectionId, "solo device")]);
++    const purposes = (await list(owner)).map(({ grant_preview }) => grant_preview?.purpose_description);
++    assert.ok(purposes.includes("solo PAR"));
++    assert.ok(purposes.includes("solo device"));
++  } finally {
++    await world.close();
++  }
++});

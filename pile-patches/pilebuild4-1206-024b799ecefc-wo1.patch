@@ -1,0 +1,103 @@
+diff --git a/docker/neko/install-patchright-chromium.sh b/docker/neko/install-patchright-chromium.sh
+index 31137390..3f47d0f6 100644
+--- a/docker/neko/install-patchright-chromium.sh
++++ b/docker/neko/install-patchright-chromium.sh
+@@ -42,6 +42,9 @@ $(node -e '
+   const browsers = JSON.parse(fs.readFileSync(dir + "browsers.json", "utf8"));
+   const chromium = browsers.browsers.find((b) => b.name === "chromium");
+   if (!chromium) throw new Error("no chromium descriptor in patchright browsers.json");
++  if (!/^\d+$/.test(String(chromium.revision)) || !/^\d+\.\d+\.\d+\.\d+$/.test(String(chromium.browserVersion))) {
++    throw new Error("invalid chromium revision/version in patchright browsers.json");
++  }
+   process.stdout.write(`${chromium.revision} ${chromium.browserVersion}`);
+ ')
+ EOF
+diff --git a/docker/neko/start-chromium.sh b/docker/neko/start-chromium.sh
+index 2822e49d..4bfb8d82 100644
+--- a/docker/neko/start-chromium.sh
++++ b/docker/neko/start-chromium.sh
+@@ -53,12 +53,20 @@ esac
+ SCREEN_WIDTH="${SCREEN%%x*}"
+ SCREEN_HEIGHT_WITH_RATE="${SCREEN#*x}"
+ SCREEN_HEIGHT="${SCREEN_HEIGHT_WITH_RATE%%@*}"
++case "${SCREEN}" in
++  *x*) ;;
++  *) SCREEN_WIDTH= ;;
++esac
+ case "${SCREEN_WIDTH}:${SCREEN_HEIGHT}" in
+-  *[!0-9:]*|:*)
++  *[!0-9:]*|:*|*:|*:*:*)
+     SCREEN_WIDTH=1440
+     SCREEN_HEIGHT=900
+     ;;
+ esac
++if ! [ "${SCREEN_WIDTH}" -gt 0 ] 2>/dev/null || ! [ "${SCREEN_HEIGHT}" -gt 0 ] 2>/dev/null; then
++  SCREEN_WIDTH=1440
++  SCREEN_HEIGHT=900
++fi
+ WIDTH="${SCREEN_WIDTH}"
+ HEIGHT="${SCREEN_HEIGHT}"
+ 
+diff --git a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+index ebe35999..0777e119 100644
+--- a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
++++ b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+@@ -242,6 +242,28 @@ test("Chromium defaults its launch size to the active n.eko screen", async () =>
+   assert.match(startScript, TOP_LEVEL_REGEX_18);
+ });
+ 
++test("Chromium falls back to a usable window size for malformed n.eko screen dimensions", async () => {
++  const source = await readFile(NEKO_CHROMIUM_START, "utf8");
++  const start = source.indexOf("SCREEN=");
++  const end = source.indexOf("# Binary selection", start);
++  assert.ok(start >= 0 && end > start, "startup script has a window sizing block");
++  const sizing = source.slice(start, end);
++  const run = (screen: string) => {
++    const result = spawnSync("/bin/sh", ["-eu", "-c", sizing + 'printf "%s,%s\\n" "$WIDTH" "$HEIGHT"'], {
++      encoding: "utf8",
++      env: { NEKO_DESKTOP_SCREEN: screen },
++    });
++    assert.equal(result.status, 0, result.stderr);
++    return result.stdout.trim();
++  };
++
++  assert.equal(run("390x844@30"), "390,844");
++  assert.equal(run("1280x720"), "1280,720");
++  for (const malformed of ["1600", "1440x", "x900", "1440x0", "14:40x900"]) {
++    assert.equal(run(malformed), "1440,900", malformed);
++  }
++});
++
+ test("Chromium resize watcher only grows undersized visible windows", async (t) => {
+   const startScript = await readFile(NEKO_CHROMIUM_START, "utf8");
+   const lines = startScript.split("\n");
+@@ -352,6 +374,29 @@ test("n.eko startup uses DISPLAY only when the dedicated desktop display is abse
+   assert.equal(await startupDisplay({ DISPLAY: ":7", NEKO_DESKTOP_DISPLAY: ":12" }), ":12");
+ });
+ 
++async function startupNekoDefaultArg(flag: string, env: NodeJS.ProcessEnv): Promise<string> {
++  const source = await readFile(REPO_ROOT + "docker/neko/start-neko.sh", "utf8");
++  const line = source.split("\n").map((value) => value.trim())
++    .find((value) => value.startsWith(flag + " "));
++  assert.ok(line, "n.eko defines " + flag + " on the serve command");
++  const args = line.slice(0, -1).trimEnd();
++  const result = spawnSync("/bin/sh", ["-eu", "-c", "set -- " + args + '\nprintf "%s" "$2"'], {
++    env, encoding: "utf8",
++  });
++  assert.equal(result.status, 0, result.stderr);
++  return result.stdout;
++}
++
++test("standalone n.eko remains loopback-bound unless the bind address is configured", async () => {
++  assert.equal(await startupNekoDefaultArg("--server.bind", {}), "127.0.0.1:8080");
++  assert.equal(await startupNekoDefaultArg("--server.bind", { NEKO_SERVER_BIND: "127.0.0.1:9090" }), "127.0.0.1:9090");
++});
++
++test("n.eko preserves the configured screen mode or supplies its default for an empty setting", async () => {
++  assert.equal(await startupNekoDefaultArg("--desktop.screen", { NEKO_DESKTOP_SCREEN: "" }), "1280x720@30");
++  assert.equal(await startupNekoDefaultArg("--desktop.screen", { NEKO_DESKTOP_SCREEN: "800x600@24" }), "800x600@24");
++});
++
+ test("ChatGPT large-history guardrails are wired into Docker runtime config", async () => {
+   const [compose, envExample] = await Promise.all([readFile(COMPOSE_FILE, "utf8"), readFile(ENV_EXAMPLE_FILE, "utf8")]);
+ 

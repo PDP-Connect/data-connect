@@ -1,0 +1,367 @@
+diff --git a/apps/console/src/app/(console)/components/views/standing-overview.tsx b/apps/console/src/app/(console)/components/views/standing-overview.tsx
+index e517d8b75..b69f8d030 100644
+--- a/apps/console/src/app/(console)/components/views/standing-overview.tsx
++++ b/apps/console/src/app/(console)/components/views/standing-overview.tsx
+@@ -65,6 +65,13 @@ function ReadFailure({ href, message }: { href: string; message: string }) {
+   );
+ }
+ 
++export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
++  return <>
++    {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
++    {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
++  </>;
++}
++
+ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
+   const second = need.status && need.source ? (
+     <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
+@@ -242,7 +249,7 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
+   );
+ }
+ 
+-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
++export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+   if (data.serverUnreachable) {
+     return <ListPage title="Today">
+       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
+@@ -263,8 +270,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
+       title="Today"
+     >
+       {notice ? <p className="rr-g-second">{notice}</p> : null}
+-      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
+-      {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
++      {summarySlot ?? <HomeSummaryFeedback data={data} />}
+       <div className="rr-g-split">
+         <div className="min-w-0">
+           <NeedsBlock data={data} />
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.ts b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+index 52db999d4..d7114a7d3 100644
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+@@ -63,7 +63,12 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
+ /** The apps reads have not finished (or not started). */
+ export const APPS_NOT_READ: AppsRead = { status: "not-read" };
+ 
+-export interface HomeReads {
++export type HomeSummaryRead =
++  | { status: "not-read" }
++  | { status: "failed" }
++  | { status: "read"; value: DatasetSummary | null };
++
++export type HomeReads = {
+   apps: AppsRead;
+   approvals: PendingApproval[];
+   approvalsFailed: boolean;
+@@ -76,10 +81,11 @@ export interface HomeReads {
+     kind: "error" | "ok";
+     sources: RefConnectorSummary[];
+   };
+-  summary: DatasetSummary | null;
+-  summaryFailed: boolean;
+   serverUnreachable?: boolean;
+-}
++} & (
++  | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
++  | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
++);
+ 
+ export interface HomeSourceRow {
+   href: string;
+@@ -195,13 +201,13 @@ export interface HomeData {
+   warning: boolean;
+ }
+ 
+-export interface HomeInputs extends HomeReads {
++export type HomeInputs = HomeReads & {
+   hrefs: HomeHrefs;
+   now: Date;
+   reloadHref: string;
+   offset?: number | null;
+   clock?: PersonClock | null;
+-}
++};
+ 
+ interface PreparedSource extends HomeSourceRow {
+   actionSurface: string | null;
+@@ -244,8 +250,16 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
+   return source.owner_state?.evidence_as_of ?? source.last_run?.started_at ?? null;
+ }
+ 
++function visibleInHome(source: RefConnectorSummary): boolean {
++  return setupAttemptVisibility(source) !== "hide";
++}
++
++export function homeHasVisibleSource(sources: readonly RefConnectorSummary[]): boolean {
++  return sources.some(visibleInHome);
++}
++
+ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
+-  const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
++  const visible = sources.filter(visibleInHome);
+   const labels = sourceAccountLabels(visible);
+   return visible.map((source) => ({
+     actionSurface: sourceActionSurface(source),
+@@ -348,6 +362,16 @@ function counted(value: number, one: string, many: string): string {
+   return `${number(value)} ${value === 1 ? one : many}`;
+ }
+ 
++export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
++  const projection = summary.status === "read" ? summary.value?.projection : undefined;
++  const summaryError = summary.status === "failed";
++  return {
++    warning: (summaryError && !hasRecordTotal) ||
++      projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
++    summaryError,
++  };
++}
++
+ export function buildHomeViewModel(input: HomeInputs): HomeData {
+   const sourceReadFailed = input.sourcePage.kind === "error";
+   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
+@@ -481,10 +505,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
+   // A stale total with no error is the ordinary state after a sync: nothing
+   // failed, and Home counts the source list itself. Only a failed rebuild, or a
+   // stale total that carries an error, means the totals could not be checked.
+-  const projection = input.summary?.projection;
+-  const warning =
+-    (input.summaryFailed && recordTotal === null) ||
+-    projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error));
++  const summaryRead: HomeSummaryRead = input.summaryState === "not-read"
++    ? { status: "not-read" }
++    : input.summaryFailed
++      ? { status: "failed" }
++      : { status: "read", value: input.summary };
++  const { warning, summaryError } = homeSummaryFeedback(summaryRead, recordTotal !== null);
+ 
+   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
+   const sourceTotalLink =
+@@ -531,7 +557,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
+     shownSourceCount: dataSources.length + needingSources.length,
+     sourceTotalLink,
+     subtitle,
+-    summaryError: input.summaryFailed,
++    summaryError,
+     serverUnreachable: input.serverUnreachable,
+     title,
+     tokensHref: input.hrefs.deploymentTokens,
+diff --git a/apps/console/src/app/(console)/home-apps-after-paint.behavior.test.ts b/apps/console/src/app/(console)/home-apps-after-paint.behavior.test.ts
+index 85e12fe93..36d83ad5f 100644
+--- a/apps/console/src/app/(console)/home-apps-after-paint.behavior.test.ts
++++ b/apps/console/src/app/(console)/home-apps-after-paint.behavior.test.ts
+@@ -20,10 +20,12 @@ let approvalReads = 0;
+ let appNames: string[] = [];
+ let sourceReadFails = false;
+ let summaryGate: Promise<void> = Promise.resolve();
++let summaryFail = false;
++let summaryReads = 0;
+ let todayChoicesGate: Promise<void> = Promise.resolve();
+ const list = () => ({ data: [], has_more: false });
+ const liveSource = {
+-  getDatasetSummary: async () => { await summaryGate; return null; },
++  getDatasetSummary: async () => { summaryReads++; await summaryGate; if (summaryFail) throw new Error("summary unavailable"); return null; },
+   listTraces: async () => { await appsGate; return list(); },
+   listPendingApprovals: async () => { approvalReads++; return list(); },
+   listExploreTimeline: async () => ({ data: [], has_more: false }),
+@@ -61,6 +63,7 @@ async function reset() {
+   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
+   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
+   appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false;
++  summaryFail = false; summaryReads = 0;
+ }
+ function gateSummary() {
+   let release!: () => void;
+@@ -131,6 +134,78 @@ test("Home returns Today and labelled reserved regions before the summary read f
+   }
+ });
+ 
++test("known source and app rows do not wait for the dataset summary", async () => {
++  const { default: Page } = await page;
++  for (const fail of [false, true]) {
++    await reset();
++    const { buildDemoInputs } = await demoInputs;
++    const named = buildDemoInputs("calm", HREFS).sourcePage.sources.find((source) => source.display_name === "Spotify");
++    assert.ok(named);
++    sources = [named]; appNames = ["Atlas"];
++    summaryFail = fail;
++    const release = gateSummary();
++    const result = await Page({ searchParams: Promise.resolve({}) });
++    const pending = standing(result);
++    let settled = false;
++    void pending.then(() => { settled = true; }, () => {});
++    try {
++      await new Promise((resolve) => setImmediate(resolve));
++      assert.equal(summaryReads, 1);
++      assert.equal(approvalReads, 1);
++      assert.equal(settled, true, "known Today rows waited for dataset summary");
++      const body = await pending;
++      assert.equal(body.type, await standingOverviewType());
++      const apps = body.props.appsSlot.props.children;
++      const appsContent = await apps.type(apps.props);
++      const before = renderToStaticMarkup(React.createElement(body.type, {
++        ...body.props, appsSlot: appsContent, summarySlot: null, recordsSlot: null,
++      }));
++      assert.match(before, /Spotify/);
++      assert.match(before, /Atlas/);
++      assert.doesNotMatch(before, /Set up DataConnect|No app can read your data yet|No data sources yet|Couldn.t load the Home summary/);
++      const feedback = body.props.summarySlot.props.children;
++      release();
++      const summaryContent = await feedback.type(feedback.props);
++      const after = renderToStaticMarkup(React.createElement(body.type, {
++        ...body.props, appsSlot: appsContent, summarySlot: summaryContent, recordsSlot: null,
++      }));
++      assert.match(after, /Spotify/);
++      assert.match(after, /Atlas/);
++      if (fail) {
++        assert.match(after, /Couldn’t load the Home summary\./);
++        assert.match(after, /href="\/"[^>]*>Try again/);
++      } else {
++        assert.doesNotMatch(after, /Couldn’t load the Home summary/);
++      }
++      assert.equal(summaryReads, 1);
++    } finally {
++      release();
++      await pending.catch(() => {});
++    }
++  }
++});
++
++test("a page containing only hidden setup attempts still waits for the summary", async () => {
++  const { default: Page } = await page;
++  await reset();
++  const { buildDemoInputs } = await demoInputs;
++  const source = buildDemoInputs("calm", HREFS).sourcePage.sources[0]!;
++  const hidden = { ...source, revoked_at: "2026-11-24T00:00:00Z", source_visibility: "setup_failed" as const };
++  sources = [hidden];
++  const release = gateSummary();
++  let settled = false;
++  const pending = standing(await Page({ searchParams: Promise.resolve({}) }));
++  void pending.then(() => { settled = true; }, () => {});
++  try {
++    await new Promise((resolve) => setImmediate(resolve));
++    assert.equal(summaryReads, 1);
++    assert.equal(settled, false);
++  } finally {
++    release();
++    await pending.catch(() => {});
++  }
++});
++
+ test("Apps fills while the Today records region waits for its own choices read", async () => {
+   const { default: Page } = await page;
+   await reset(); appNames = ["Atlas"];
+diff --git a/apps/console/src/app/(console)/page.tsx b/apps/console/src/app/(console)/page.tsx
+index 194ed0d69..1c125abe4 100644
+--- a/apps/console/src/app/(console)/page.tsx
++++ b/apps/console/src/app/(console)/page.tsx
+@@ -21,10 +21,13 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
+ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+ import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
+ import { ListPage } from "./components/page-kinds.tsx";
+-import { AppsBlock, AppsPending, StandingOverview } from "./components/views/standing-overview.tsx";
++import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
+ import {
+   buildHomeViewModel,
+   APPS_NOT_READ,
++  homeHasVisibleSource,
++  homeSummaryFeedback,
++  type HomeSummaryRead,
+   type HomeAppsReads,
+   type HomeHrefs,
+   type HomeInputs,
+@@ -120,14 +123,26 @@ async function readHomeApps(
+   };
+ }
+ 
+-async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<{ inputs: HomeInputs; apps: Promise<HomeAppsReads> }> {
++type DatasetRead = SafeRead<DatasetSummary | null>;
++type HomeContext = {
++  inputs: HomeInputs;
++  notice?: string;
++  apps: Promise<HomeAppsReads> | null;
++  summaryRead?: Promise<DatasetRead>;
++};
++
++async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeContext> {
+   const ds = liveDashboardDataSource;
+   const pageState = parseConnectorSummaryPageState(params);
+   const approvalsRead = ds.listPendingApprovals();
+   // Started with the reads below, awaited only where a statement needs it.
+   const apps = readHomeApps(ds, approvalsRead);
+-  const [summary, approvals, sourcePage] = await Promise.all([
+-    safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
++  void apps.catch(() => {});
++  const summaryRead = safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null);
++  // Observe errors while waiting on other reads, but leave the original rejection
++  // for the server boundary that eventually awaits it (including Next control flow).
++  void summaryRead.catch(() => {});
++  const [approvals, sourcePage] = await Promise.all([
+     safeRead("approvals", () => approvalsRead, listFallback<PendingApproval>()),
+     safeRead(
+       "source_page",
+@@ -155,20 +170,25 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
+           sources: [...sourceResult.items] as RefConnectorSummary[],
+         };
+ 
+-  const reads: HomeReads = {
++  const common = {
+     apps: APPS_NOT_READ,
+     approvals: approvals.value.data,
+     approvalsFailed: approvals.issue !== null,
+     approvalsHaveMore: approvals.value.has_more,
+     sourcePage: sourceRead,
++  };
++  const deferSummary = approvals.issue === null && sourceRead.kind === "ok" && homeHasVisibleSource(sourceRead.sources);
++  const reads: HomeReads = deferSummary ? { ...common, summaryState: "not-read" } : await summaryRead.then((summary) => ({
++    ...common,
+     summary: summary.value,
+     summaryFailed: summary.issue !== null,
+     // The source read reports "unreachable" as a result, not a throw: the loader catches the failed read.
+     serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
+-  };
++  }));
+ 
+   return {
+     apps,
++    ...(deferSummary ? { summaryRead } : {}),
+     inputs: {
+       ...reads,
+       hrefs: HREFS,
+@@ -207,7 +227,18 @@ async function HomeOfferedSources() {
+   return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
+ }
+ 
+-type HomeContext = { inputs: HomeInputs; notice?: string; apps: Promise<HomeAppsReads> | null };
++async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadHref }: {
++  read: Promise<DatasetRead>;
++  hasRecordTotal: boolean;
++  deploymentHref: string;
++  reloadHref: string;
++}) {
++  const result = await read;
++  const summary: HomeSummaryRead = result.issue === null
++    ? { status: "read", value: result.value }
++    : { status: "failed" };
++  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary, hasRecordTotal), deploymentHref, reloadHref }} />;
++}
+ 
+ function HomePending() {
+   return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
+@@ -253,7 +284,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
+   timeZone?: string;
+   skipped: boolean;
+ }) {
+-  const { inputs: standingInputs, notice, apps: appsRead } = await contextRead;
++  const { inputs: standingInputs, notice, apps: appsRead, summaryRead } = await contextRead;
+   const clock = reportedPersonClock(day, timeZone);
+   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
+   const timezoneOffset = offset === null ? null : -offset;
+@@ -279,7 +310,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
+   );
+   return <>
+     <DayCut />
+-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
++    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+   </>;
+ }
+ 

@@ -1,0 +1,111 @@
+diff --git a/apps/console/src/app/(console)/components/source-setup-catalog.test.ts b/apps/console/src/app/(console)/components/source-setup-catalog.test.ts
+index d5be2303e..19bc8f216 100644
+--- a/apps/console/src/app/(console)/components/source-setup-catalog.test.ts
++++ b/apps/console/src/app/(console)/components/source-setup-catalog.test.ts
+@@ -13,7 +13,7 @@ import {
+   parseConnectorInstallStatusResponse,
+ } from "../lib/connector-install-contract.ts";
+ import { connectorInstallCatalogFixture, connectorInstallStatusFixture } from "../lib/connector-install-fixtures.ts";
+-import { connectorInstallRowModel, type ConnectorInstallLifecycle } from "../lib/connector-install-presentation.ts";
++import { buildConnectorInstallLifecycleByConnector, connectorInstallRowModel, connectorLookupKey, type ConnectorInstallLifecycle } from "../lib/connector-install-presentation.ts";
+ 
+ // The catalog's import graph reaches `server-only`, which throws outside a
+ // server component, and its recovery notice calls `useRouter`, which needs a
+@@ -78,6 +78,20 @@ test("a busy package catalog does not hide an unregistered connector", async ()
+   assert.match(await render(true), />Reddit</);
+ });
+ 
++test("catalog search finds a connector by key even when the key is not its title", async () => {
++  const entry = { ...reddit, connectorKey: "fixture-feed", displayName: "Example News" };
++  const html = await render(true, entry, undefined, 0, "  FIXTURE-FEED  ");
++  assert.match(html, />Example News</);
++  assert.doesNotMatch(html, /No connector matched/);
++});
++
++test("catalog search reports no match without hiding the busy package warning", async () => {
++  const html = await render(true, reddit, undefined, 0, "calendar");
++  assert.match(html, /No connector matched .*calendar.*Try the source name or connector key/);
++  assert.match(html, /data-testid="connector-install-catalog-recovery"/);
++  assert.doesNotMatch(html, />Reddit</);
++});
++
+ test("a known-empty package catalog hides an unregistered connector with no package", async () => {
+   const empty = await render(false);
+   assert.doesNotMatch(empty, />Reddit</);
+@@ -128,6 +142,23 @@ const setupCapable: ConnectorCatalogEntry = {
+   ownerActionable: true,
+ };
+ 
++test("a hyphenated package row is indexed by its normalized manifest connector key", () => {
++  assert.ok(browserPackage.catalog);
++  const listing = { ...browserPackage.catalog, connector_key: "new-browser" };
++  const lifecycle = buildConnectorInstallLifecycleByConnector([listing], []);
++  assert.equal(lifecycle[connectorLookupKey("new_browser")]?.catalog, listing);
++});
++
++test("conflicting latest package digests produce no offered target", (t) => {
++  assert.ok(browserPackage.catalog);
++  const first = { ...browserPackage.catalog, connector_key: "new-browser" };
++  const second = { ...first, digest: "sha256:" + (first.digest.endsWith("f") ? "e" : "f").repeat(64) };
++  const warning = t.mock.method(console, "warn", () => undefined);
++  const lifecycle = buildConnectorInstallLifecycleByConnector([first, second], []);
++  assert.equal(lifecycle[connectorLookupKey("new_browser")]?.catalog, null);
++  assert.equal(warning.mock.callCount(), 1);
++});
++
+ test("an unregistered browser connector offers Install before account setup exists", async () => {
+   const html = await render(false, setupCapable, browserPackage);
+   assert.match(html, INSTALL_BUTTON, "the actual package control must remain reachable before registration");
+@@ -326,3 +357,37 @@ test("a newer package leaves the installed version visible and explicitly names
+   });
+   assert.deepEqual([noTarget.activationState, noTarget.installedVersion, noTarget.action], ["active", "1.0.0", null]);
+ });
++
++test("a required binding declaration alone does not block Install", () => {
++  assert.ok(browserPackage.catalog);
++  const model = connectorInstallRowModel(setupCapable, {
++    catalog: { ...browserPackage.catalog, bindings: { browser_session: { required: true } } },
++    installed: null,
++  });
++  assert.equal(model.hostBlockReason, null);
++  assert.deepEqual(model.action, {
++    digest: browserPackage.catalog.digest,
++    kind: "install",
++    version: browserPackage.catalog.version,
++  });
++});
++
++test("an unreadable availability claim blocks Update but still shows what is installed", () => {
++  assert.ok(browserPackage.catalog);
++  const [saved] = parseConnectorInstallStatusResponse(connectorInstallStatusFixture).data;
++  assert.ok(saved);
++  const installed = { ...saved, digest: "sha256:" + "a".repeat(64), version: "1.0.0" };
++  const model = connectorInstallRowModel(setupCapable, {
++    catalog: {
++      ...browserPackage.catalog,
++      digest: "sha256:" + "b".repeat(64),
++      version: "2.0.0",
++      bindings: { browser_session: { available: "unknown" } },
++    },
++    installed,
++  });
++  assert.equal(model.activationState, "update_available");
++  assert.equal(model.installedVersion, "1.0.0");
++  assert.equal(model.hostBlockReason, "browser session availability could not be read.");
++  assert.equal(model.action, null);
++});
+diff --git a/apps/console/src/app/(console)/settings/README.md b/apps/console/src/app/(console)/settings/README.md
+index 1fbd657f7..70fd44c31 100644
+--- a/apps/console/src/app/(console)/settings/README.md
++++ b/apps/console/src/app/(console)/settings/README.md
+@@ -34,7 +34,9 @@
+ ## Behavior
+ 
+ - Developer mode is off by default.
+-- When enabled, the Add source page shows the developer connector sources panel and the development connector filter.
++- When enabled, Add source shows development-tier connectors and the developer
++  connector sources panel. There is no separate development filter on Add
++  source; when any are hidden, its notice links back to Settings.
+ - Remote access is Off by default. Public URL requires an HTTPS origin and an
+   owner password in the same blocking flow.
+ 

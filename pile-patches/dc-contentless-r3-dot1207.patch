@@ -1,0 +1,121 @@
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+index 0edc1b3b0..6268855b7 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+@@ -299,14 +299,13 @@ test("a message inside the scan is marked, with no notice, and its next link car
+   assert.equal(laterParams(html).around, undefined);
+ });
+ 
+-test("a message with no text to read stays on its own page, not in a conversation that would drop it", async () => {
++test("opening a behind-the-scenes step shows the conversation title and plain explanation, not a redirect", async () => {
+   const html = await render("messages", "conv-big:attach-1");
+   assert.ok(html.includes("Whey isolate deals"));
+   assert.ok(html.includes("This is a behind-the-scenes step in this conversation. It has no text."));
+-  assert.ok(html.includes("Technical details"));
+   assert.ok(!html.includes("Children ids"));
+-
+   assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
++  assert.match(html, /href="\/data-sources\/cin_1\/messages\/conv-big%3Aattach-1\?technical=1">Technical details<\/a>/);
+ });
+ 
+ test("a message with no time stays on its own page", async () => {
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+index 2d1de23da..3e4db06d6 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -99,6 +99,7 @@ export default async function RecordDetailPage({
+   interface ManifestStream {
+     name: string;
+     query?: { expand?: Array<{ name: string }> };
++    schema?: { properties?: Record<string, unknown> };
+     relationships?: Array<{ name: string; stream?: string; foreign_key?: string; cardinality?: string }>;
+   }
+   let childManifestStream: ManifestStream | undefined;
+@@ -208,8 +209,9 @@ export default async function RecordDetailPage({
+         ? `${connectorHref}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`
+         : null;
+       const parentSchema = parent && connectorStreams.find((item) => item.name === parent.parentStream)?.schema?.properties;
++      const { zone } = await readRecordPageClock();
+       const title = parent && parentRecord
+-        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, undefined).preview.title
++        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, { sourceName: sourceLabel, zone }).preview.title
+         : undefined;
+       return (
+         <RecordroomShellWithPalette>
+@@ -261,7 +263,7 @@ export default async function RecordDetailPage({
+   const { now, zone } = await readRecordPageClock();
+   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
+   const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
+-  const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
++  const fieldProperties = childManifestStream?.schema?.properties;
+   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
+   const detail = recordDetailModel(
+     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
+diff --git a/apps/console/src/lib/contentless-record.test.ts b/apps/console/src/lib/contentless-record.test.ts
+index bb753c2b3..9cf409736 100644
+--- a/apps/console/src/lib/contentless-record.test.ts
++++ b/apps/console/src/lib/contentless-record.test.ts
+@@ -27,6 +27,27 @@ test("declarations distinguish a textless ChatGPT step from regular and projecte
+   assert.equal(isContentlessRecord({ schema: { properties: { content: { type: "string" } } } }, {}), false);
+ });
+ 
++test("a declared amount or money type is content even at zero", () => {
++  for (const declaration of [{ x_pdpp_role: "amount" }, { x_pdpp_type: "currency" }]) {
++    const stream = { schema: { properties: { total: declaration } } };
++    assert.equal(isContentlessRecord(stream, { total: 0 }), false);
++    assert.equal(isContentlessRecord(stream, { total: null }), true);
++    assert.equal(isContentlessRecord(stream, { other: 0 }), true);
++
++    const db = new DatabaseSync(":memory:");
++    db.exec("CREATE TABLE records (record_json TEXT NOT NULL)");
++    const insert = db.prepare("INSERT INTO records (record_json) VALUES (?)");
++    insert.run('{"total":0}');
++    insert.run('{"total":null}');
++    insert.run('{"other":0}');
++    const where: string[] = [];
++    const binds: string[] = [];
++    appendSqliteBrowsePredicate(where, binds, stream);
++    assert.deepEqual(db.prepare(`SELECT record_json FROM records WHERE ${where.join(" AND ")}`).all(...binds).map((row) => row.record_json), ['{"total":0}']);
++    db.close();
++  }
++});
++
+ test("browse query filters before LIMIT but leaves the stored count alone", () => {
+   const db = new DatabaseSync(":memory:");
+   db.exec("CREATE TABLE records (seq INTEGER PRIMARY KEY, record_json TEXT NOT NULL)");
+diff --git a/reference-implementation/server/search.ts b/reference-implementation/server/search.ts
+index a7f85fe7d..2f893f723 100644
+--- a/reference-implementation/server/search.ts
++++ b/reference-implementation/server/search.ts
+@@ -2728,7 +2728,8 @@ function applySearchPlanCandidateScan({
+   manifestStream: LexicalManifestStream;
+   compiledFilters: ReturnType<typeof compileRequestFilters>;
+ }): LexicalQueryPlanEntry {
+-  const shouldScanCandidates = browseText || needsCandidateRecordScan(streamGrant, compiledFilters);
++  const shouldScanCandidates = (browseText && declaredRecordContentFields(manifestStream).length > 0) ||
++    needsCandidateRecordScan(streamGrant, compiledFilters);
+   if (!(connectorInstanceId && shouldScanCandidates)) {
+     return planEntry;
+   }
+diff --git a/reference-implementation/vendor/display/src/record/contentless-record.ts b/reference-implementation/vendor/display/src/record/contentless-record.ts
+index e07d8e044..c22f1bdd4 100644
+--- a/reference-implementation/vendor/display/src/record/contentless-record.ts
++++ b/reference-implementation/vendor/display/src/record/contentless-record.ts
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import { parseFieldRole } from "./declared-field-roles.ts";
++import { isMonetaryDeclaredType } from "./record-format.ts";
+ 
+ // Same set as String.prototype.trim. The SQL backends use it explicitly too.
+ export const RECORD_TEXT_SPACE = "\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
+@@ -16,7 +17,8 @@ export function declaredRecordContentFields(stream: unknown): readonly string[]
+   const content = new Set(properties.flatMap(([key, raw]) => {
+     const field = object(raw);
+     const role = parseFieldRole(field.x_pdpp_role);
+-    return role === "primary-title" || role === "secondary" ||
++    return role === "primary-title" || role === "secondary" || role === "amount" ||
++      isMonetaryDeclaredType(field.x_pdpp_type) ||
+       (typeof field.contentMediaType === "string" && field.contentMediaType.trim() !== "") ? [key] : [];
+   }));
+   const textFields = new Set(content);

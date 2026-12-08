@@ -1,0 +1,420 @@
+diff --git a/apps/console/src/app/(console)/explore/explore-feed-grouping.ts b/apps/console/src/app/(console)/explore/explore-feed-grouping.ts
+index 7f04713bc..1ccab68e0 100644
+--- a/apps/console/src/app/(console)/explore/explore-feed-grouping.ts
++++ b/apps/console/src/app/(console)/explore/explore-feed-grouping.ts
+@@ -286,10 +286,25 @@ function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number
+   return { bursts, day, label: dayLabel(day, nowMs, offset), singles, units: orderDayUnits(orderedUnits) };
+ }
+ 
++/** Replace a parent row only when its one declared child is itself present in this view. */
++function withoutSingletonParents(feed: readonly ExplorerFeedEntry[]): readonly ExplorerFeedEntry[] {
++  const key = (e: ExplorerFeedEntry, stream: string, id: string) =>
++    JSON.stringify([e.connectorId, e.timelineInstanceId, stream, id]);
++  const collapsed = new Set<string>();
++  for (const entry of feed) {
++    const facts = entry.parentFacts;
++    if (entry.timelineInstanceId && facts?.childCount === 1 &&
++        (facts.stream !== entry.stream || facts.recordKey !== entry.recordId)) {
++      collapsed.add(key(entry, facts.stream, facts.recordKey));
++    }
++  }
++  return feed.filter(entry => !collapsed.has(key(entry, entry.stream, entry.recordId)));
++}
++
+ /** Group entries into ordered day buckets (insertion order preserved → already-sorted feed). */
+ function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts[] {
+   const dayMap = new Map<string, ExplorerFeedEntry[]>();
+-  for (const entry of feed) {
++  for (const entry of withoutSingletonParents(feed)) {
+     const day = entryDay(entry, offset);
+     const bucket = dayMap.get(day) ?? [];
+     bucket.push(entry);
+@@ -327,7 +342,7 @@ export function groupFeedDaysNoBursts(
+   offset: ViewerTimeZone = 0
+ ): DayGroupWithBursts[] {
+   const dayMap = new Map<string, ExplorerFeedEntry[]>();
+-  for (const entry of feed) {
++  for (const entry of withoutSingletonParents(feed)) {
+     const day = entryDay(entry, offset);
+     const bucket = dayMap.get(day) ?? [];
+     bucket.push(entry);
+@@ -373,7 +388,7 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
+   const cutoff = todayKey(nowMs, offset);
+   const futureEntries: ExplorerFeedEntry[] = [];
+   const pastEntries: ExplorerFeedEntry[] = [];
+-  for (const entry of feed) {
++  for (const entry of withoutSingletonParents(feed)) {
+     const day = entryDay(entry, offset);
+     if (day !== "" && day > cutoff) {
+       futureEntries.push(entry);
+diff --git a/apps/console/src/app/(console)/explore/explore-presentation.ts b/apps/console/src/app/(console)/explore/explore-presentation.ts
+index 5fde629d7..b7a2eeddb 100644
+--- a/apps/console/src/app/(console)/explore/explore-presentation.ts
++++ b/apps/console/src/app/(console)/explore/explore-presentation.ts
+@@ -77,7 +77,7 @@ function singularKind(label: string): string {
+   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
+ }
+ 
+-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & {
++type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
+   snippet?: string | undefined;
+   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
+   zone?: ViewerTimeZone;
+@@ -88,8 +88,8 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
+   return humanTitleText(preview?.title) ?? firstHumanText(preview);
+ }
+ 
+-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, zone }: TitleInput): { fromKind: boolean; title: string } {
+-  const named = namedRecordTitle(preview);
++function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput): { fromKind: boolean; title: string } {
++  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
+   if (named) return { fromKind: false, title: named };
+   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0) : "") || connectionDisplayName?.trim();
+   if (!from) return { fromKind: true, title: "Untitled record" };
+@@ -133,7 +133,7 @@ export function exploreDataSourceRows(
+ }
+ 
+ /** The one row's visible text, kept free of wire names and technical identifiers. */
+-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
++export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
+   return {
+     kind: exploreKindLabel(entry.stream),
+     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
+diff --git a/reference-implementation/operations/rs-explore-timeline/index.ts b/reference-implementation/operations/rs-explore-timeline/index.ts
+index f66938f19..57744a13d 100644
+--- a/reference-implementation/operations/rs-explore-timeline/index.ts
++++ b/reference-implementation/operations/rs-explore-timeline/index.ts
+@@ -186,6 +186,13 @@ export interface CompositeCursorPayload {
+  * Frontend note: never render raw `connector_instance_id` as a display name;
+  * resolve the human label via `connector_id` against the connector registry.
+  */
++export interface TimelineParentFacts {
++  readonly record_key: string;
++  readonly stream: string;
++  readonly child_count: number;
++  readonly title?: string;
++}
++
+ export interface ExploreTimelineRecord {
+   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
+   readonly connector_id: string;
+@@ -194,6 +201,7 @@ export interface ExploreTimelineRecord {
+   readonly data: unknown;
+   readonly emitted_at: string;
+   readonly object: "timeline_record";
++  readonly parent_facts?: TimelineParentFacts;
+   readonly record_key: string;
+   /**
+    * The SEMANTIC time this record is ORDERED by — COALESCE(NULLIF(semantic_time,
+@@ -388,6 +396,7 @@ export interface ExploreTimelineOutput {
+ }
+ 
+ export interface ExploreTimelineDependencies {
++  projectParentFacts?: (entries: readonly ExploreTimelineRecord[], snapshotSeq: number) => Promise<readonly ExploreTimelineRecord[]>;
+   /**
+    * Count records with `id > snapshotSeq` across all visible partitions.
+    * Used for the "N new" pill. May return 0 if the feature is expensive and
+@@ -1211,14 +1220,16 @@ export async function executeExploreTimeline(
+     deps
+   );
+ 
++  const upcoming = upcomingResult.rows.map(partitionRowToRecord);
++  const projected = await deps.projectParentFacts?.([...emitted, ...upcoming], snapshotSeq);
+   return {
+-    data: emitted,
++    data: projected?.slice(0, emitted.length) ?? emitted,
+     has_more: hasMore,
+     new_since_snapshot: newSinceSnapshot,
+     next_cursor: nextCursor,
+     object: "list",
+     snapshot_at: snapshotAt,
+-    upcoming: upcomingResult.rows.map(partitionRowToRecord),
++    upcoming: projected?.slice(emitted.length) ?? upcoming,
+     upcoming_has_more: upcomingNextCursor !== null,
+     upcoming_next_cursor: upcomingNextCursor,
+     upcoming_total: upcomingResult.total,
+@@ -1325,10 +1336,11 @@ export async function executeExploreUpcoming(
+     { nowCeiling: cursor.nowCeiling, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
+     deps
+   );
++  const upcoming = result.rows.map(partitionRowToRecord);
+   return {
+     object: "list",
+     snapshot_at: cursor.snapshotAt,
+-    upcoming: result.rows.map(partitionRowToRecord),
++    upcoming: await deps.projectParentFacts?.(upcoming, cursor.snapshotSeq) ?? upcoming,
+     upcoming_has_more: nextCursor !== null,
+     upcoming_next_cursor: nextCursor,
+   };
+diff --git a/reference-implementation/server/explore-timeline-substrate.ts b/reference-implementation/server/explore-timeline-substrate.ts
+index edc884933..19e76030e 100644
+--- a/reference-implementation/server/explore-timeline-substrate.ts
++++ b/reference-implementation/server/explore-timeline-substrate.ts
+@@ -45,6 +45,7 @@ import type {
+ } from "../operations/rs-explore-timeline/index.ts";
+ import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
+ import { mapWithConcurrency } from "./concurrency.ts";
++import { parentFactsJson, parentFactsQuery, projectParentFacts } from "./explore-parent-facts.ts";
+ import { getDb } from "./db.ts";
+ import {
+   type PersonScope,
+@@ -776,6 +777,13 @@ function compareUpcomingAsc(a: PartitionRow, b: PartitionRow): number {
+ export function buildSqliteExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
+   const person = requirePersonScope(scope);
+   return {
++    projectParentFacts(entries, snapshotSeq) {
++      const json = parentFactsJson(entries);
++      if (json === "[]") return Promise.resolve(entries);
++      const filter = sqlitePersonConnectionFilter(person, "p.connector_instance_id");
++      const rows = [...iterateDynamicSqlAcknowledged(parentFactsQuery("sqlite", filter.sql), [json, snapshotSeq, ...filter.binds])];
++      return Promise.resolve(projectParentFacts(entries, rows));
++    },
+     countNewSinceSnapshot(input) {
+       return Promise.resolve(sqliteCountNewSinceSnapshot(input, person));
+     },
+@@ -1175,6 +1183,13 @@ async function postgresFetchUpcomingPartition(
+ export function buildPostgresExploreTimelineDeps(scope: PersonScope): ExploreTimelineDependencies {
+   const person = requirePersonScope(scope);
+   return {
++    async projectParentFacts(entries, snapshotSeq) {
++      const json = parentFactsJson(entries);
++      if (json === "[]") return entries;
++      const filter = postgresPersonConnectionFilter(person, 3, "p.connector_instance_id");
++      const rows = await postgresQuery(parentFactsQuery("postgres", filter.sql), [json, snapshotSeq, filter.param]);
++      return projectParentFacts(entries, rows.rows);
++    },
+     countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person),
+     fetchPartitionPage: (input) => postgresFetchPartitionPage(input, person),
+     fetchSnapshotAnchor: () => postgresFetchSnapshotAnchor(person),
+diff --git a/reference-implementation/vendor/operator-ui/src/components/views/explorer-utils.ts b/reference-implementation/vendor/operator-ui/src/components/views/explorer-utils.ts
+index 45fbec61c..761a6ac14 100644
+--- a/reference-implementation/vendor/operator-ui/src/components/views/explorer-utils.ts
++++ b/reference-implementation/vendor/operator-ui/src/components/views/explorer-utils.ts
+@@ -44,6 +44,10 @@ export interface ExplorerFeedEntry {
+   accountLabel?: string | undefined;
+   /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
+   belongsToParent?: boolean | undefined;
++  /** Parent context projected by the owner feed from declared relations. */
++  parentFacts?: { readonly recordKey: string; readonly stream: string; readonly childCount: number; readonly title?: string } | undefined;
++  /** Exact wire instance, not a connector-type fallback. */
++  timelineInstanceId?: string | undefined;
+   /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */
+   connectionKnown?: boolean | undefined;
+   /**
+diff --git a/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts b/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
+index 608154f5e..c3f04a338 100644
+--- a/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
++++ b/reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
+@@ -801,6 +801,17 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
+  */
+ type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
+ 
++function timelineParentFacts(record: ExploreTimelinePage["data"][number]): ExplorerFeedEntry["parentFacts"] {
++  if (!("parent_facts" in record)) return undefined;
++  const facts = record.parent_facts;
++  if (!facts || typeof facts !== "object") return undefined;
++  const value = facts as Record<string, unknown>;
++  if (typeof value.record_key !== "string" || !value.record_key || typeof value.stream !== "string" || !value.stream ||
++      typeof value.child_count !== "number" || !Number.isSafeInteger(value.child_count) || value.child_count < 1) return undefined;
++  return { recordKey: value.record_key, stream: value.stream, childCount: value.child_count,
++    ...(typeof value.title === "string" ? { title: value.title } : {}) };
++}
++
+ function timelineRecordToEntry(
+   rec: ExploreTimelinePage["data"][number],
+   filteredSummaries: readonly TimelineSource[],
+@@ -883,6 +894,8 @@ function timelineRecordToEntry(
+     hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
+       ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
+     recordId: rec.record_key,
++    parentFacts: timelineParentFacts(rec),
++    timelineInstanceId: rec.connector_instance_id,
+     stream: rec.stream,
+   };
+ }
+diff --git a/apps/console/src/lib/records-thread-parent-facts.test.ts b/apps/console/src/lib/records-thread-parent-facts.test.ts
+new file mode 100644
+index 000000000..4e2e3b07b
+--- /dev/null
++++ b/apps/console/src/lib/records-thread-parent-facts.test.ts
+@@ -0,0 +1,46 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import test from "node:test";
++import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
++import { groupFeedWithBursts } from "../app/(console)/explore/explore-feed-grouping.ts";
++import { exploreRecordRow } from "../app/(console)/explore/explore-presentation.ts";
++
++const when = "2026-12-05T10:00:00Z";
++const source = { connection_id: "fixture-1", connector_display_name: "Fixture", connector_id: "fixture", connector_instance_id: "fixture-1", display_name: "Fixture", membership_state: "complete" as const, streams: [] };
++const property = { type: "string" };
++const manifest = {
++  connector_id: "fixture",
++  streams: [
++    { name: "topics", schema: { properties: { id: property, caption: { ...property, x_pdpp_role: "primary-title" } } } },
++    { name: "remarks", schema: { properties: { id: property, topic_ref: property, own_label: { ...property, x_pdpp_role: "primary-title" } } },
++      relationships: [{ cardinality: "has_one", foreign_key: "topic_ref", name: "container", stream: "topics" }] },
++  ],
++};
++const dataSource = { listConnectorManifests: async () => [manifest] } as never;
++const record = (stream: string, record_key: string, data: Record<string, unknown>) =>
++  ({ connector_id: "fixture", connector_instance_id: "fixture-1", emitted_at: when, semantic_time: when, object: "timeline_record" as const, stream, record_key, data });
++const topic = record("topics", "t1", { id: "t1", caption: "Trip itinerary" });
++const remark = (count: number, own?: string) => ({
++  ...record("remarks", "r1", { id: "r1", topic_ref: "t1", ...(own ? { own_label: own } : {}) }),
++  parent_facts: { record_key: "t1", stream: "topics", title: "Trip itinerary", child_count: count },
++});
++
++test("a topic with exactly one declared remark is represented by the remark", async () => {
++  const visible = async (count: number) => {
++    const rows = await presentTimelineRecords([topic, remark(count)], [source], dataSource);
++    return groupFeedWithBursts(rows, Date.parse(when)).flatMap(day => day.singles.map(entry => entry.recordId));
++  };
++  assert.deepEqual(await visible(1), ["r1"]);
++  assert.deepEqual((await visible(2)).sort(), ["r1", "t1"]);
++});
++
++test("a nameless remark uses its declared topic title without overriding its own title", async () => {
++  const title = async (own?: string) => {
++    const [entry] = await presentTimelineRecords([remark(2, own)], [source], dataSource);
++    assert.ok(entry);
++    return exploreRecordRow(entry, Date.parse(when), 0).title;
++  };
++  assert.equal(await title(), "Trip itinerary");
++  assert.equal(await title("Train times"), "Train times");
++});
+diff --git a/reference-implementation/server/explore-parent-facts.test.ts b/reference-implementation/server/explore-parent-facts.test.ts
+new file mode 100644
+index 000000000..36e8214cd
+--- /dev/null
++++ b/reference-implementation/server/explore-parent-facts.test.ts
+@@ -0,0 +1,34 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { DatabaseSync } from "node:sqlite";
++import test from "node:test";
++import { parentFactsJson, parentFactsQuery, projectParentFacts } from "./explore-parent-facts.ts";
++
++test("one batch projects only manifest-declared relations and title roles", () => {
++  const db = new DatabaseSync(":memory:");
++  try {
++    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER)");
++    const manifest = { streams: [
++      { name: "topics", schema: { properties: { caption: { x_pdpp_role: "primary-title" }, title: {} } } },
++      { name: "remarks", relationships: [{ cardinality: "has_one", stream: "topics", foreign_key: "topic_ref" }] },
++      { name: "messages" },
++    ] };
++    db.prepare("INSERT INTO connectors VALUES (?,?)").run("fixture", JSON.stringify(manifest));
++    const insert = db.prepare("INSERT INTO records VALUES (?,?,?,?,?,?)");
++    insert.run(1,"a","topics","t",JSON.stringify({caption:"Trip itinerary",title:"Wrong title"}),0);
++    insert.run(2,"a","remarks","r",JSON.stringify({topic_ref:"t"}),0);
++    insert.run(3,"b","remarks","same-key",JSON.stringify({topic_ref:"t"}),0);
++    insert.run(4,"a","remarks","later",JSON.stringify({topic_ref:"t"}),0);
++    insert.run(5,"a","remarks","deleted",JSON.stringify({topic_ref:"t"}),1);
++    const entries = ["remarks","messages"].map(stream => ({
++      connector_id:"fixture",connector_instance_id:"a",stream,data:{topic_ref:"t"},
++      object:"timeline_record" as const,record_key:"r",semantic_time:"",emitted_at:"",
++    }));
++    const rows = db.prepare(parentFactsQuery("sqlite","1=1")).all(parentFactsJson(entries),3);
++    assert.deepEqual(projectParentFacts(entries, rows), [
++      {...entries[0],parent_facts:{record_key:"t",stream:"topics",title:"Trip itinerary",child_count:1}},
++      entries[1],
++    ]);
++  } finally { db.close(); }
++});
+diff --git a/reference-implementation/server/explore-parent-facts.ts b/reference-implementation/server/explore-parent-facts.ts
+new file mode 100644
+index 000000000..db60ce83f
+--- /dev/null
++++ b/reference-implementation/server/explore-parent-facts.ts
+@@ -0,0 +1,88 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { ExploreTimelineRecord, TimelineParentFacts } from "../operations/rs-explore-timeline/index.ts";
++
++export function parentFactsJson(entries: readonly ExploreTimelineRecord[]): string {
++  return JSON.stringify(entries.flatMap((entry, item) =>
++    entry.data && typeof entry.data === "object" && !Array.isArray(entry.data)
++      ? [{ item, connector: entry.connector_id, connection: entry.connector_instance_id, stream: entry.stream, data: entry.data }]
++      : []));
++}
++
++export function parentFactsQuery(dialect: "sqlite" | "postgres", personFilter: string): string {
++  const pg = dialect === "postgres";
++  const json = (obj: string, field: string) => pg ? `${obj}->'${field}'` : `json_extract(${obj}, '$.${field}')`;
++  const scalar = (obj: string, field: string) => pg ? `${obj}->>'${field}'` : json(obj, field);
++  const unpack = (expr: string, alias: string) => pg
++    ? `jsonb_array_elements(${expr}) AS ${alias}(value)`
++    : `json_each(${expr}) AS ${alias}`;
++  const lookup = (doc: string, field: string) => pg
++    ? `(${doc} ->> (${field}))`
++    : `(SELECT value FROM json_each(${doc}) WHERE key = ${field} AND type IN ('text','integer','real'))`;
++  const param = (i: number) => pg ? `${i}::bigint` : "?";
++  const targets = `SELECT DISTINCT ${scalar("req.value", "item")} AS item,
++           ${scalar("req.value", "connection")} AS connection,
++           ${scalar("req.value", "stream")} AS child_stream, ${scalar("rel.value", "stream")} AS parent_stream,
++           ${scalar("rel.value", "foreign_key")} AS foreign_key,
++           CAST(${lookup(json("req.value", "data"), scalar("rel.value", "foreign_key"))} AS TEXT) AS parent_key,
++           kind.value AS definition
++      FROM ${unpack(pg ? "$1::jsonb" : "?", "req")}
++      JOIN connectors AS connector ON connector.connector_id = ${scalar("req.value", "connector")}
++      CROSS JOIN ${unpack(json("connector.manifest", "streams"), "child")}
++      CROSS JOIN ${unpack(json("child.value", "relationships"), "rel")}
++      CROSS JOIN ${unpack(json("connector.manifest", "streams"), "kind")}
++     WHERE ${scalar("child.value", "name")} = ${scalar("req.value", "stream")}
++       AND ${scalar("rel.value", "cardinality")} = 'has_one'
++       AND ${scalar("kind.value", "name")} = ${scalar("rel.value", "stream")}`;
++  return `WITH targets AS (${targets}), boundary(max_id) AS (SELECT ${param(2)}),
++    unique_targets AS (
++      SELECT DISTINCT connection, child_stream, parent_stream, parent_key, foreign_key FROM targets
++    ),
++    counts AS (
++      SELECT t.connection, t.child_stream, t.parent_stream, t.parent_key, t.foreign_key, COUNT(*) AS child_count
++        FROM unique_targets t JOIN records c ON c.connector_instance_id = t.connection AND c.stream = t.child_stream
++         AND CAST(${lookup("c.record_json", "t.foreign_key")} AS TEXT) = t.parent_key
++         AND c.deleted = ${pg ? "FALSE" : "0"} AND c.id <= (SELECT max_id FROM boundary)
++       GROUP BY t.connection, t.child_stream, t.parent_stream, t.parent_key, t.foreign_key
++    )
++    SELECT t.item, t.parent_key, t.parent_stream, t.definition, p.record_json AS parent_data, counts.child_count
++      FROM targets t
++      JOIN records p ON p.connector_instance_id = t.connection AND p.stream = t.parent_stream AND p.record_key = t.parent_key
++       AND p.deleted = ${pg ? "FALSE" : "0"} AND p.id <= (SELECT max_id FROM boundary)
++      JOIN counts ON counts.connection = t.connection AND counts.child_stream = t.child_stream
++       AND counts.parent_stream = t.parent_stream AND counts.parent_key = t.parent_key AND counts.foreign_key = t.foreign_key
++     WHERE t.parent_key <> '' AND (${personFilter})`;
++}
++
++function object(value: unknown): Record<string, unknown> | undefined {
++  if (typeof value === "string") {
++    try { return object(JSON.parse(value)); } catch { return undefined; }
++  }
++  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
++}
++
++export function projectParentFacts(
++  entries: readonly ExploreTimelineRecord[], rows: readonly unknown[]
++): readonly ExploreTimelineRecord[] {
++  const facts = new Map<number, TimelineParentFacts | null>();
++  for (const value of rows) {
++    const row = object(value);
++    if (!row || typeof row.parent_key !== "string" || typeof row.parent_stream !== "string") continue;
++    const item = Number(row.item), childCount = Number(row.child_count);
++    if (!Number.isSafeInteger(item) || !Number.isSafeInteger(childCount) || childCount < 1) continue;
++    if (facts.has(item)) {
++      facts.set(item, null); // Multiple possible declared parents: do not guess which is the container.
++      continue;
++    }
++    const fields = object(object(object(row.definition)?.schema)?.properties);
++    const parent = object(row.parent_data);
++    const titleField = Object.entries(fields ?? {}).find(([, field]) => object(field)?.x_pdpp_role === "primary-title")?.[0];
++    const title = titleField && parent && Object.hasOwn(parent, titleField) ? parent[titleField] : undefined;
++    facts.set(item, { record_key: row.parent_key, stream: row.parent_stream, child_count: childCount,
++      ...(typeof title === "string" && title.trim() ? { title: title.slice(0, 512) } : {}) });
++  }
++  return entries.map((entry, i) => {
++    const parentFacts = facts.get(i);
++    return parentFacts ? { ...entry, parent_facts: parentFacts } : entry;
++  });
++}

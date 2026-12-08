@@ -1,0 +1,373 @@
+diff --git a/apps/console/src/app/(console)/sources/add/add-source-catalog-read.ts b/apps/console/src/app/(console)/sources/add/add-source-catalog-read.ts
+index 8fdd4eb3d..ba23284b5 100644
+--- a/apps/console/src/app/(console)/sources/add/add-source-catalog-read.ts
++++ b/apps/console/src/app/(console)/sources/add/add-source-catalog-read.ts
+@@ -26,6 +26,7 @@ export interface AddSourceCatalogRead {
+   readonly existingConnectionCounts: Readonly<Record<string, number>>;
+   /** Ids of those accounts, by connector key. Empty when that read failed. */
+   readonly existingConnectionIds: Readonly<Record<string, readonly string[]>>;
++  readonly existingConnectionNames?: Readonly<Record<string, string>>;
+   /** Saved display name by connector key, for accounts whose service is not in the catalog. */
+   readonly uncataloguedNames?: Readonly<Record<string, string>>;
+   readonly keyStorage?: KeyStorageReadiness;
+@@ -83,12 +84,18 @@ export async function readAddSourceCatalog({
+   const accountIds = new Map<string, string[]>(
+     Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.map((link) => link.connectionId)])
+   );
++  const accountNames = new Map(
++    Object.values(existing?.byConnector ?? {}).flatMap((links) =>
++      links.map((link) => [link.connectionId, link.displayName] as const)
++    )
++  );
+   const uncataloguedNames: Record<string, string> = {};
+   for (const source of existing?.uncataloguedSources ?? []) {
+     const ids = accountIds.get(source.connectorId) ?? [];
+     ids.push(source.connectionId);
+     accountIds.set(source.connectorId, ids);
+     uncataloguedNames[source.connectorId] ??= source.displayName;
++    accountNames.set(source.connectionId, source.displayName);
+   }
+   return {
+     catalog,
+@@ -102,6 +109,7 @@ export async function readAddSourceCatalog({
+       [...accountIds].map(([key, ids]) => [key, ids.length])
+     ),
+     existingConnectionIds: Object.fromEntries(accountIds),
++    existingConnectionNames: Object.fromEntries(accountNames),
+     uncataloguedNames,
+     keyStorage,
+     lifecycleFor,
+diff --git a/apps/console/src/app/(console)/sources/add/add-source-list-model.test.ts b/apps/console/src/app/(console)/sources/add/add-source-list-model.test.ts
+index 7a9f47b6a..6eb28d5e0 100644
+--- a/apps/console/src/app/(console)/sources/add/add-source-list-model.test.ts
++++ b/apps/console/src/app/(console)/sources/add/add-source-list-model.test.ts
+@@ -498,3 +498,40 @@ test("catalog package suffixes are hidden on Add", () => {
+   const names = build({}, entries).rows.map(row => row.displayName);
+   assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
+ });
++
++
++test("one service row offers each connection method and is found by either service name", () => {
++  const catalog: ConnectorCatalogEntry[] = [
++    { ...amazon, connectorKey: "github-browser", displayName: "GitHub" },
++    { ...appleHealth, connectorKey: "github-export", displayName: "GitHub" },
++    { ...amazon, connectorKey: "claude-browser", displayName: "Claude (Anthropic)" },
++    { ...appleHealth, connectorKey: "claude-export", displayName: "Claude" },
++  ];
++  const model = build({}, catalog);
++  assert.deepEqual(model.rows.map((row) => row.displayName), ["Claude", "GitHub"]);
++  assert.deepEqual(model.rows.find((row) => row.displayName === "GitHub")?.methods?.map((method) => method.action?.href), [
++    "/data-sources/add/github-browser",
++    "/data-sources/add/github-export",
++  ]);
++  for (const query of ["Claude", "Claude (Anthropic)"]) {
++    const result = searchAddSourceList(model, query);
++    assert.equal(result.kind, "rows");
++    assert.deepEqual(result.rows.map((row) => row.displayName), ["Claude"]);
++  }
++});
++
++test("connections for one service retain separate named rows and exact account links", () => {
++  const model = buildAddSourceList({
++    catalog: [{ ...amazon, connectorKey: "github-browser", displayName: "GitHub" }],
++    catalogTransientlyUnavailable: false,
++    existingAccountsUnavailable: false,
++    existingConnectionIds: { "github-browser": ["cin_first", "cin_second"] },
++    existingConnectionNames: { cin_first: "Work account", cin_second: "Personal account" },
++    lifecycleFor: (entry) => installed(entry.connectorKey),
++  });
++  assert.deepEqual(model.rows.map((row) => [row.displayName, row.accountName, row.accountHref]), [
++    ["GitHub", "Work account", "/data-sources/github-browser?connection_id=cin_first"],
++    ["GitHub", "Personal account", "/data-sources/github-browser?connection_id=cin_second"],
++  ]);
++  assert.equal(new Set(model.rows.map((row) => row.rowId)).size, 2);
++});
+diff --git a/apps/console/src/app/(console)/sources/add/add-source-list-model.ts b/apps/console/src/app/(console)/sources/add/add-source-list-model.ts
+index ae8ce13be..bc8732c71 100644
+--- a/apps/console/src/app/(console)/sources/add/add-source-list-model.ts
++++ b/apps/console/src/app/(console)/sources/add/add-source-list-model.ts
+@@ -17,7 +17,19 @@ export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer"
+ 
+ const SETUP_GROUP_ORDER: Readonly<Record<SetupGroup, number>> = { "sign-in": 0, key: 1, file: 2, unspecified: 3, "computer": 4 };
+ 
++interface AddSourceMethod {
++  readonly connectorKey: string;
++  readonly label: string;
++  readonly action: SetupLink | null;
++  readonly block: AddSourceBlock | null;
++}
++
+ export interface AddSourceRow {
++  readonly accountHref?: string;
++  readonly accountName?: string;
++  readonly rowId?: string;
++  readonly aliases?: readonly string[];
++  readonly methods?: readonly AddSourceMethod[];
+   readonly accountCount: number;
+   readonly action: SetupLink | null;
+   readonly block: AddSourceBlock | null;
+@@ -51,6 +63,7 @@ export interface AddSourceListInput {
+   readonly catalogUnavailableReason?: ConnectorInstallSnapshot["catalogUnavailableReason"];
+   /** Ids of the accounts the person already has, by connector key. */
+   readonly existingConnectionIds: Readonly<Record<string, readonly string[]>>;
++  readonly existingConnectionNames?: Readonly<Record<string, string>>;
+   /** Saved display name by connector key, for saved services that are no longer in the catalog. */
+   readonly uncataloguedNames?: Readonly<Record<string, string>>;
+   readonly keyStorage?: KeyStorageReadiness;
+@@ -220,6 +233,70 @@ export function selectCatalogAlias(
+     ?? null;
+ }
+ 
++// Connector identity still owns setup and saved accounts. These groups only present
++// differently named catalog offers for the same service together on the Add page.
++function serviceName(name: string): string {
++  return /^claude \(anthropic\)$/i.test(name) ? "Claude" : name;
++}
++
++function groupServiceRows(
++  rows: readonly AddSourceRow[],
++  blocked: readonly AddSourceRow[],
++  accounts: ReadonlyMap<string, ReadonlyMap<string, string>>,
++  names: NonNullable<AddSourceListInput["existingConnectionNames"]>,
++): { rows: AddSourceRow[]; blocked: AddSourceRow[] } {
++  const visible = new Set(rows);
++  const groups = new Map<string, AddSourceRow[]>();
++  for (const row of [...rows, ...blocked]) {
++    // Never reveal development-only setup options inside a public row.
++    const tier = row.publicTier === "development" && row.accountCount === 0 ? "development" : "listed";
++    const key = JSON.stringify([tier, serviceName(row.displayName).trim().toLowerCase()]);
++    const group = groups.get(key) ?? [];
++    group.push(row);
++    groups.set(key, group);
++  }
++  const result = { rows: [] as AddSourceRow[], blocked: [] as AddSourceRow[] };
++  for (const variants of groups.values()) {
++    const primary = variants.find((row) => !row.block && visible.has(row)) ??
++      variants.find((row) => visible.has(row)) ?? variants[0]!;
++    const serviceAccounts = new Map<string, string>();
++    for (const variant of variants) {
++      for (const [id, key] of accounts.get(connectorLookupKey(variant.connectorKey)) ?? []) {
++        serviceAccounts.set(id, key);
++      }
++    }
++    const grouped = variants.length === 1 ? primary : {
++      ...primary,
++      accountCount: serviceAccounts.size,
++      displayName: serviceName(primary.displayName),
++      aliases: [...new Set(variants.flatMap((row) => [row.displayName, ...(row.aliases ?? [])]))],
++      methods: variants.map((row) => ({
++        connectorKey: row.connectorKey,
++        label: row.method ?? row.action?.label ?? ADD_SOURCE_COPY.openSetup,
++        action: row.block ? null : row.action,
++        block: row.block,
++      })),
++    };
++    const destination = variants.some((row) => visible.has(row)) ? result.rows : result.blocked;
++    if (serviceAccounts.size < 2) {
++      destination.push(grouped);
++      continue;
++    }
++    for (const [index, [id, key]] of [...serviceAccounts].entries()) {
++      destination.push({
++        ...grouped,
++        rowId: `${grouped.connectorKey}-account-${id}`,
++        accountName: (Object.hasOwn(names, id) ? names[id]?.trim() : undefined) || `Account ${index + 1}`,
++        accountHref: existingSourceHref(key, id),
++        action: index === 0 ? grouped.action : null,
++        block: index === 0 ? grouped.block : null,
++        methods: index === 0 ? grouped.methods : undefined,
++      });
++    }
++  }
++  return result;
++}
++
+ export function buildAddSourceList(input: AddSourceListInput): AddSourceListModel {
+   const rows: AddSourceRow[] = [];
+   const blocked: AddSourceRow[] = [];
+@@ -259,6 +336,9 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
+       block,
+       connectorKey: entry.connectorKey,
+       displayName: formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey }),
++      aliases: (publicAliases.length ? publicAliases : aliases).map((alias) =>
++        formatConnectorNameForDisplay({ displayName: alias.displayName, connectorId: alias.connectorKey })
++      ),
+       group: setupGroup(entry),
+       icon: entry.icon,
+       method,
+@@ -285,16 +365,17 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
+       publicTier: "development",
+     });
+   }
+-  rows.sort(compareByGroupThenName);
+-  blocked.sort(compareByName);
++  const grouped = groupServiceRows(rows, blocked, accounts, input.existingConnectionNames ?? {});
++  grouped.rows.sort(compareByGroupThenName);
++  grouped.blocked.sort(compareByName);
+   return {
+     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
+-    blocked,
++    blocked: grouped.blocked,
+     catalogLoading: input.catalogLoading,
+     catalogTransientlyUnavailable: input.catalogTransientlyUnavailable,
+     catalogUnavailableReason: input.catalogUnavailableReason,
+     existingAccountsUnavailable: input.existingAccountsUnavailable,
+-    rows,
++    rows: grouped.rows,
+   };
+ }
+ 
+@@ -304,10 +385,14 @@ export type AddSourceSearchResult =
+ 
+ export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
+   const needle = query.trim().toLowerCase();
+-  const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
++  const rank = (row: AddSourceRow) => {
++    if (!needle) return 1;
++    const names = [row.displayName, ...(row.aliases ?? []), row.accountName ?? ""].map((name) => name.toLowerCase());
++    return names.includes(needle) ? 2 : names.some((name) => name.includes(needle)) ? 1 : 0;
++  };
+   const methodMatches = (row: AddSourceRow) => row.group === "file"
+     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
+-    : row.method?.toLowerCase().includes(needle);
++    : row.method?.toLowerCase().includes(needle) || row.methods?.some((method) => method.label.toLowerCase().includes(needle));
+   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
+     .sort((a, b) => rank(b) - rank(a));
+   const rows = matchingRows(model.rows);
+diff --git a/apps/console/src/app/(console)/sources/add/add-source-list.test.ts b/apps/console/src/app/(console)/sources/add/add-source-list.test.ts
+index cba7e1038..f81f935ef 100644
+--- a/apps/console/src/app/(console)/sources/add/add-source-list.test.ts
++++ b/apps/console/src/app/(console)/sources/add/add-source-list.test.ts
+@@ -20,6 +20,7 @@ const model = buildAddSourceList({
+   catalogTransientlyUnavailable: false,
+   existingAccountsUnavailable: false,
+   existingConnectionIds: { chase: ["first", "second"] },
++  existingConnectionNames: { first: "Work account", second: "Personal account" },
+   lifecycleFor: (entry) => installed(entry.connectorKey),
+ });
+ 
+@@ -35,10 +36,13 @@ test("a search with no matches hides connected services and shows the empty mess
+   assert.doesNotMatch(html, /data-testid="add-source-row-/);
+ });
+ 
+-test("service rows show method and existing account count with an explicit add action", () => {
++test("each saved account is named under its service and the add action stays available", () => {
+   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+   assert.match(html, />Sign in</);
+-  assert.match(html, />2 connected</);
++  assert.match(html, />Work account</);
++  assert.match(html, />Personal account</);
++  assert.match(html, /connection_id=first/);
++  assert.match(html, /connection_id=second/);
+   assert.match(html, /href="\/data-sources\/add\/chase"[^>]*>Add another account</);
+   assert.doesNotMatch(html, />Clear search</);
+ });
+@@ -104,3 +108,21 @@ test("a server with only computer services still draws the list, with no heading
+   assert.match(html, /run a short command on the computer that has the data/);
+   assert.equal(html.includes("On another computer"), false);
+ });
++
++test("multiple ways to connect render below one service as regular rows", () => {
++  const folded = buildAddSourceList({
++    catalog: [
++      { ...amazon, connectorKey: "github-browser", displayName: "GitHub" },
++      { ...claudeCode, connectorKey: "github-local", displayName: "GitHub" },
++    ],
++    catalogTransientlyUnavailable: false,
++    existingAccountsUnavailable: false,
++    existingConnectionIds: {},
++    lifecycleFor: (entry) => installed(entry.connectorKey),
++  });
++  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: folded, query: "GitHub" }));
++  assert.equal((html.match(/data-testid="add-source-row-/g) ?? []).length, 1);
++  assert.match(html, /href="\/data-sources\/add\/github-browser"/);
++  assert.match(html, /href="\/data-sources\/add\/github-local"/);
++  assert.doesNotMatch(html, /<details/);
++});
+diff --git a/apps/console/src/app/(console)/sources/add/add-source-list.tsx b/apps/console/src/app/(console)/sources/add/add-source-list.tsx
+index 8d08b8b99..f3529b006 100644
+--- a/apps/console/src/app/(console)/sources/add/add-source-list.tsx
++++ b/apps/console/src/app/(console)/sources/add/add-source-list.tsx
+@@ -23,24 +23,42 @@ import { SourceSetupLink } from "./source-setup-link.tsx";
+ import { useDeveloperMode } from "./use-developer-mode.ts";
+ 
+ function ServiceRow({ row }: { row: AddSourceRow }) {
+-  const { action, block } = row;
++  const { accountHref, accountName, methods } = row;
++  const { action, block } = methods ? { action: null, block: null } : row;
+   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
+   const isSimpleLink = action && !block && row.accountCount === 0;
+   return (
+-    <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
++    <li className="break-inside-avoid" data-testid={`add-source-row-${row.rowId ?? row.connectorKey}`}>
+       <Row
+         action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
+-        href={isSimpleLink ? action.href : undefined}
++        href={accountHref ?? (isSimpleLink ? action.href : undefined)}
+         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
+         name={row.displayName}
+         prefetch={false}
+-        second={row.method || row.accountCount > 0 ? (
++        second={accountName || (!methods && row.method) || row.accountCount > 0 ? (
+           <>
+-            {row.method ? <span className="block">{row.method}</span> : null}
+-            {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
++            {accountName ?? (!methods && row.method ? <span className="block">{row.method}</span> : null)}
++            {row.accountCount > 0 && !accountName ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
+           </>
+         ) : undefined}
+       >
++        {methods ? (
++          <div className="rr-g-stack">
++            {methods.map((method) => (
++              <Row key={method.connectorKey} name={method.label} href={method.action?.href} prefetch={false}
++                second={method.block?.message}>
++                {method.block ? (
++                  <div className="rr-g-stack">
++                    {method.block.links.filter((link) => link.href !== "/data-sources/add").map((link) =>
++                      <SourceSetupLink key={link.href} link={link} tone="plain" />
++                    )}
++                    {method.block.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
++                  </div>
++                ) : null}
++              </Row>
++            ))}
++          </div>
++        ) : null}
+         {block ? (
+           <div className="rr-g-stack">
+             <p className="rr-g-second">{block.message}</p>
+@@ -152,21 +170,21 @@ export function AddSourceList({
+         <>
+           {mainRows.length ? (
+             <ul className={LIST_COLUMNS} data-testid="add-source-list">
+-              {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
++              {mainRows.map((row) => <ServiceRow key={row.rowId ?? row.connectorKey} row={row} />)}
+             </ul>
+           ) : null}
+           {computerRows.length && !mainRows.length ? (
+             <>
+               <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
+               <ul className={LIST_COLUMNS} data-testid="add-source-list">
+-                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
++                {computerRows.map((row) => <ServiceRow key={row.rowId ?? row.connectorKey} row={row} />)}
+               </ul>
+             </>
+           ) : null}
+           {computerRows.length && mainRows.length ? (
+             <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
+               <ul className={LIST_COLUMNS} data-testid="add-source-computer">
+-                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
++                {computerRows.map((row) => <ServiceRow key={row.rowId ?? row.connectorKey} row={row} />)}
+               </ul>
+             </RowGroup>
+           ) : null}
+@@ -183,7 +201,7 @@ export function AddSourceList({
+               note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
+             >
+               <ul className={LIST_COLUMNS}>
+-                {result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
++                {result.blocked.map((row) => <ServiceRow key={row.rowId ?? row.connectorKey} row={row} />)}
+               </ul>
+             </RowGroup>
+           ) : null}

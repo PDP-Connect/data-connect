@@ -1,0 +1,349 @@
+diff --git a/apps/console/src/app/(console)/components/web-push-settings.tsx b/apps/console/src/app/(console)/components/web-push-settings.tsx
+index cd4b1b872..ec1bb87b2 100644
+--- a/apps/console/src/app/(console)/components/web-push-settings.tsx
++++ b/apps/console/src/app/(console)/components/web-push-settings.tsx
+@@ -15,6 +15,7 @@ import {
+   webPushUnavailableCause,
+ } from "../lib/web-push-availability.ts";
+ import { Button } from "./button.tsx";
++import { earlierPushAddressLabel } from "../../../lib/push-device-origin.ts";
+ 
+ type SwState = "registered" | "absent" | "unknown" | "unsupported";
+ 
+@@ -842,6 +843,7 @@ export function WebPushSettings({
+ 
+   const enabled = matchesThisBrowser && !unavailable;
+   const checking = status === "Checking this browser…";
++  const currentWebOrigin = practice === "devices" ? "https://current.example" : config.current_web_origin;
+   const receivingDevices = currentSubscriptions.filter(
+     (subscription) => !subscription.revoked_at && !removedEndpoints.includes(subscription.endpoint)
+   );
+@@ -850,7 +852,7 @@ export function WebPushSettings({
+ 
+   if (plain || practice) {
+     const on = practice ? ["on", "devices"].includes(practice) : enabled;
+-    const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone", user_agent: null }, { endpoint: "practice-tablet", device_label: "Tablet", user_agent: null }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
++    const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone", user_agent: null, subscription_origin: "https://previous.example" }, { endpoint: "practice-tablet", device_label: "Tablet", user_agent: null, subscription_origin: null }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
+     return <section aria-label="Notification settings" className="grid gap-4">
+       {unavailable === "permission_denied" ? <>
+         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
+@@ -864,7 +866,7 @@ export function WebPushSettings({
+         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
+       </>}
+       {cleanupNotice}
+-      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{receivingDeviceLabel(row, endpoint)}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
++      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><div><p>{receivingDeviceLabel(row, endpoint)}</p>{earlierPushAddressLabel(row.subscription_origin, currentWebOrigin) ? <p className="rr-g-text-small text-muted-foreground">{earlierPushAddressLabel(row.subscription_origin, currentWebOrigin)}</p> : null}</div><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
+       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
+       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
+       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
+@@ -895,10 +897,14 @@ export function WebPushSettings({
+         <ul aria-label="Devices receiving notifications" className="divide-y divide-border/70 border-y border-border/70">
+           {receivingDevices.map((subscription) => {
+             const label = receivingDeviceLabel(subscription, endpoint);
++            const earlier = earlierPushAddressLabel(subscription.subscription_origin, currentWebOrigin);
+             const confirming = confirmingEndpoint === subscription.endpoint;
+             return (
+               <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" key={subscription.endpoint}>
+-                <p className="rr-g-text-body text-foreground">{label}</p>
++                <div>
++                  <p className="rr-g-text-body text-foreground">{label}</p>
++                  {earlier ? <p className="rr-g-text-small text-muted-foreground">{earlier}</p> : null}
++                </div>
+                 {confirming ? (
+                   <div aria-label={`Turn off notifications for ${label}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
+                     <p className="rr-g-text-small text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
+diff --git a/apps/console/src/app/(console)/lib/ref-client.ts b/apps/console/src/app/(console)/lib/ref-client.ts
+index 914ce4ff9..25d59adf4 100644
+--- a/apps/console/src/app/(console)/lib/ref-client.ts
++++ b/apps/console/src/app/(console)/lib/ref-client.ts
+@@ -1450,6 +1450,7 @@ export type WebPushServerUnavailableCause =
+   | "stored_keys_unreadable";
+ 
+ export interface WebPushConfig {
++  current_web_origin?: string;
+   enabled: boolean;
+   object: "web_push_config";
+   public_key: string | null;
+@@ -1459,6 +1460,7 @@ export interface WebPushConfig {
+ 
+ export interface WebPushSubscriptionSummary {
+   created_at: string;
++  subscription_origin?: string | null;
+   device_label: string | null;
+   endpoint: string;
+   endpoint_redacted: string | null;
+diff --git a/apps/console/src/lib/push-link-current-address.test.ts b/apps/console/src/lib/push-link-current-address.test.ts
+index 43e8aec18..1fb759b12 100644
+--- a/apps/console/src/lib/push-link-current-address.test.ts
++++ b/apps/console/src/lib/push-link-current-address.test.ts
+@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
+ import { readFileSync } from "node:fs";
+ import { test } from "node:test";
+ import { runInNewContext } from "node:vm";
++import { earlierPushAddressLabel } from "./push-device-origin.ts";
+ 
+ const oldAddress = "https://previous.example";
+ const currentAddress = "https://current.example";
+@@ -68,3 +69,12 @@ test("missing, untrusted or inaccessible configuration stays on the worker origi
+     assert.equal(outcome.opened, `${oldAddress}/notifications`);
+   }
+ });
++
++
++test("only a recorded, different subscription origin earns the earlier-address label", () => {
++  assert.equal(earlierPushAddressLabel(oldAddress, currentAddress), "Subscribed on this server’s earlier address");
++  assert.equal(earlierPushAddressLabel(currentAddress, currentAddress), null);
++  assert.equal(earlierPushAddressLabel(null, currentAddress), null);
++  assert.equal(earlierPushAddressLabel("not an origin", currentAddress), null);
++  assert.equal(earlierPushAddressLabel(oldAddress, undefined), null);
++});
+diff --git a/reference-implementation/server/db.ts b/reference-implementation/server/db.ts
+index 5b2f08542..1086127ab 100644
+--- a/reference-implementation/server/db.ts
++++ b/reference-implementation/server/db.ts
+@@ -1223,7 +1223,8 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
+   last_used_at        TEXT,
+   user_agent          TEXT,
+   platform            TEXT,
+-  device_label        TEXT
++  device_label        TEXT,
++  subscription_origin TEXT
+ );
+ 
+ CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
+@@ -7292,6 +7293,7 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
+   // (safe baseline — the column default also ensures new rows without an
+   // explicit value start at 1). See docs/research/slvp-ideal-stuck-run-liveness-2026-06-14.md §2.6 / §8.
+   addColumnIfMissing(raw, "controller_active_runs", "run_generation", "INTEGER NOT NULL DEFAULT 1");
++  addColumnIfMissing(raw, "web_push_subscriptions", "subscription_origin", "TEXT");
+   raw.transaction(() => ensureConnectorSummarySourceRevisionPrimitive(raw)).immediate();
+ }
+ 
+diff --git a/reference-implementation/server/postgres-storage.ts b/reference-implementation/server/postgres-storage.ts
+index e4bedd88a..f349371d1 100644
+--- a/reference-implementation/server/postgres-storage.ts
++++ b/reference-implementation/server/postgres-storage.ts
+@@ -3006,8 +3006,10 @@ async function bootstrapPostgresSchemaOnce({
+         last_used_at TEXT,
+         user_agent TEXT,
+         platform TEXT,
+-        device_label TEXT
++        device_label TEXT,
++        subscription_origin TEXT
+       );
++      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS subscription_origin TEXT;
+       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
+         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
+ 
+diff --git a/reference-implementation/server/queries/web-push/get-by-endpoint.sql b/reference-implementation/server/queries/web-push/get-by-endpoint.sql
+index f77d22df0..b083c23fc 100644
+--- a/reference-implementation/server/queries/web-push/get-by-endpoint.sql
++++ b/reference-implementation/server/queries/web-push/get-by-endpoint.sql
+@@ -1,5 +1,5 @@
+ -- @terminator: one
+-SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
++SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, subscription_origin
+ FROM web_push_subscriptions
+ WHERE endpoint = ?
+ LIMIT 1
+diff --git a/reference-implementation/server/queries/web-push/list-active-subscriptions.sql b/reference-implementation/server/queries/web-push/list-active-subscriptions.sql
+index fb647fc2c..ff1020c0f 100644
+--- a/reference-implementation/server/queries/web-push/list-active-subscriptions.sql
++++ b/reference-implementation/server/queries/web-push/list-active-subscriptions.sql
+@@ -2,7 +2,7 @@
+ -- @bounded_by: small_enumeration_table
+ -- @table: web_push_subscriptions
+ -- @max_rows: 512
+-SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
++SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, subscription_origin
+ FROM web_push_subscriptions
+ WHERE owner_subject_id = ?
+   AND revoked_at IS NULL
+diff --git a/reference-implementation/server/queries/web-push/list-subscriptions.sql b/reference-implementation/server/queries/web-push/list-subscriptions.sql
+index fd23ab368..102f6f61c 100644
+--- a/reference-implementation/server/queries/web-push/list-subscriptions.sql
++++ b/reference-implementation/server/queries/web-push/list-subscriptions.sql
+@@ -2,7 +2,7 @@
+ -- @bounded_by: small_enumeration_table
+ -- @table: web_push_subscriptions
+ -- @max_rows: 512
+-SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
++SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, subscription_origin
+ FROM web_push_subscriptions
+ WHERE owner_subject_id = ?
+ ORDER BY updated_at DESC, id ASC
+diff --git a/reference-implementation/server/queries/web-push/upsert-subscription.sql b/reference-implementation/server/queries/web-push/upsert-subscription.sql
+index 69baf01d5..6c2d9418b 100644
+--- a/reference-implementation/server/queries/web-push/upsert-subscription.sql
++++ b/reference-implementation/server/queries/web-push/upsert-subscription.sql
+@@ -1,8 +1,8 @@
+ -- @terminator: exec
+ INSERT INTO web_push_subscriptions(
+   id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
+-  user_agent, platform, device_label
+-) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
++  user_agent, platform, device_label, subscription_origin
++) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
+ ON CONFLICT(endpoint) DO UPDATE SET
+   owner_subject_id = excluded.owner_subject_id,
+   p256dh = excluded.p256dh,
+@@ -11,4 +11,9 @@ ON CONFLICT(endpoint) DO UPDATE SET
+   revoked_at = NULL,
+   user_agent = excluded.user_agent,
+   platform = excluded.platform,
+-  device_label = excluded.device_label
++  device_label = excluded.device_label,
++  subscription_origin = CASE
++    WHEN web_push_subscriptions.owner_subject_id = excluded.owner_subject_id
++    THEN COALESCE(web_push_subscriptions.subscription_origin, excluded.subscription_origin)
++    ELSE excluded.subscription_origin
++  END
+diff --git a/reference-implementation/server/web-push-notifications.ts b/reference-implementation/server/web-push-notifications.ts
+index 91887d313..eae177e58 100644
+--- a/reference-implementation/server/web-push-notifications.ts
++++ b/reference-implementation/server/web-push-notifications.ts
+@@ -33,12 +33,15 @@ export interface NormalizedWebPushSubscription {
+ }
+ 
+ export interface WebPushPlatformInput {
++  /** Set only by a caller that checked the browser request's origin. */
++  subscription_origin?: unknown;
+   device_label?: unknown;
+   platform?: unknown;
+   user_agent?: unknown;
+ }
+ 
+ interface NormalizedWebPushPlatform {
++  subscription_origin: string | null;
+   device_label: string | null;
+   platform: string | null;
+   user_agent: string | null;
+@@ -296,9 +299,18 @@ function normalizeSubscription(input: WebPushSubscriptionInput | null | undefine
+   return { endpoint, keys: { auth, p256dh } };
+ }
+ 
++function normalizeSubscriptionOrigin(value: unknown): string | null {
++  if (typeof value !== "string") return null;
++  const parsed = URL.parse(value);
++  return parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin === value
++    ? parsed.origin
++    : null;
++}
++
+ function normalizePlatform(input: WebPushPlatformInput = {}): NormalizedWebPushPlatform {
+   return {
+     device_label: nonEmptyString(input.device_label) || null,
++    subscription_origin: normalizeSubscriptionOrigin(input.subscription_origin),
+     platform: nonEmptyString(input.platform) || null,
+     user_agent: nonEmptyString(input.user_agent) || null,
+   };
+@@ -314,6 +326,7 @@ function publicRecord(
+   return {
+     created_at: record.created_at,
+     device_label: record.device_label,
++    subscription_origin: record.subscription_origin ?? null,
+     endpoint: includeEndpoint ? record.endpoint : redactEndpoint(record.endpoint),
+     endpoint_redacted: redactEndpoint(record.endpoint),
+     id: record.id,
+@@ -438,6 +451,9 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
+       const record = {
+         ...recordInput,
+         created_at: existing?.created_at || recordInput.created_at,
++        subscription_origin: existing?.owner_subject_id === ownerSubjectId
++          ? existing.subscription_origin ?? recordInput.subscription_origin
++          : recordInput.subscription_origin,
+         id: existing?.id || recordInput.id,
+         keys: { auth: recordInput.auth, p256dh: recordInput.p256dh },
+         last_failure_at: existing?.last_failure_at || null,
+@@ -539,6 +555,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
+         record.user_agent,
+         record.platform,
+         record.device_label,
++        record.subscription_origin,
+       ]);
+       return publicRecord(getByEndpoint(record.endpoint));
+     },
+@@ -548,7 +565,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
+ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
+   async function getByEndpoint(endpoint: string): Promise<WebPushSubscriptionRecord | null> {
+     const result = await postgresQuery(
+-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
++      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, subscription_origin
+        FROM web_push_subscriptions
+        WHERE endpoint = $1`,
+       [endpoint]
+@@ -565,7 +582,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
+       { activeOnly = true, includeEndpoint = true }: WebPushListOptions = {}
+     ): Promise<(PublicWebPushSubscription | null)[]> {
+       const result = await postgresQuery<WebPushSubscriptionRecord>(
+-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
++        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, subscription_origin
+          FROM web_push_subscriptions
+          WHERE owner_subject_id = $1
+            AND ($2::boolean = FALSE OR revoked_at IS NULL)
+@@ -580,7 +597,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
+         return [];
+       }
+       const result = await postgresQuery<WebPushSubscriptionRecord>(
+-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
++        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, subscription_origin
+          FROM web_push_subscriptions
+          WHERE owner_subject_id = $1
+            AND revoked_at IS NULL
+@@ -660,8 +677,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
+       await postgresQuery(
+         `INSERT INTO web_push_subscriptions(
+            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
+-           user_agent, platform, device_label
+-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10)
++           user_agent, platform, device_label, subscription_origin
++         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11)
+          ON CONFLICT(endpoint) DO UPDATE SET
+            owner_subject_id = EXCLUDED.owner_subject_id,
+            p256dh = EXCLUDED.p256dh,
+@@ -670,7 +687,12 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
+            revoked_at = NULL,
+            user_agent = EXCLUDED.user_agent,
+            platform = EXCLUDED.platform,
+-           device_label = EXCLUDED.device_label`,
++           device_label = EXCLUDED.device_label,
++           subscription_origin = CASE
++             WHEN web_push_subscriptions.owner_subject_id = EXCLUDED.owner_subject_id
++             THEN COALESCE(web_push_subscriptions.subscription_origin, EXCLUDED.subscription_origin)
++             ELSE EXCLUDED.subscription_origin
++           END`,
+         [
+           record.id,
+           record.owner_subject_id,
+@@ -682,6 +704,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
+           record.user_agent,
+           record.platform,
+           record.device_label,
++          record.subscription_origin,
+         ]
+       );
+       return publicRecord(await getByEndpoint(record.endpoint));
+diff --git a/apps/console/src/lib/push-device-origin.ts b/apps/console/src/lib/push-device-origin.ts
+new file mode 100644
+index 000000000..89f2309f1
+--- /dev/null
++++ b/apps/console/src/lib/push-device-origin.ts
+@@ -0,0 +1,18 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++function knownOrigin(value: unknown): string | null {
++  if (typeof value !== "string") return null;
++  const url = URL.parse(value);
++  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
++  return value === url.origin ? url.origin : null;
++}
++
++/** Historical rows and unknown configuration should not carry a guessed address. */
++export function earlierPushAddressLabel(recorded: unknown, configured: unknown): string | null {
++  const oldOrigin = knownOrigin(recorded);
++  const currentOrigin = knownOrigin(configured);
++  return oldOrigin && currentOrigin && oldOrigin !== currentOrigin
++    ? "Subscribed on this server’s earlier address"
++    : null;
++}

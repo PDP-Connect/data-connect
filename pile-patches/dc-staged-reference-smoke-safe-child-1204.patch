@@ -1,0 +1,281 @@
+diff --git a/scripts/reference-stack-smoke.mjs b/scripts/reference-stack-smoke.mjs
+index d9be2490a..0715e1f98 100644
+--- a/scripts/reference-stack-smoke.mjs
++++ b/scripts/reference-stack-smoke.mjs
+@@ -26,27 +26,119 @@ function freePort() {
+   })
+ }
+ 
+-async function waitForHealth(asPort, rsPort, child) {
+-  const deadline = Date.now() + 30_000
+-  let lastError = null
+-  while (Date.now() < deadline) {
+-    if (child.exitCode !== null)
+-      throw new Error(`RI exited before health check (${child.exitCode})`)
+-    try {
+-      const asResponse = await fetch(`http://127.0.0.1:${asPort}/`)
+-      const rsResponse = await fetch(
+-        `http://127.0.0.1:${rsPort}/.well-known/oauth-protected-resource`
+-      )
+-      if (asResponse.status === 200 && rsResponse.status === 200) return
+-      lastError = new Error(
+-        `health routes returned HTTP ${asResponse.status}/${rsResponse.status}`
+-      )
+-    } catch (error) {
+-      lastError = error
++export function smokeEnv(env, dataDir, asPort, rsPort) {
++  const { DATABASE_URL: _databaseUrl, PDPP_DATABASE_URL: _pdppDatabaseUrl, ...clean } = env
++  return {
++    ...clean,
++    AS_PORT: String(asPort),
++    RS_PORT: String(rsPort),
++    PDPP_DATA_DIR: dataDir,
++    PDPP_DB_PATH: join(dataDir, "pdpp.sqlite"),
++    PDPP_STORAGE_BACKEND: "sqlite",
++    PDPP_BIND_HOST: "127.0.0.1",
++    PDPP_PARENT_LIFELINE: "stdin",
++    PDPP_EMBEDDING_DOWNLOAD_ALLOWED: "0",
++    PDPP_REFERENCE_OPERATIONAL_DEFAULTS: "1",
++    PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
++    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
++  }
++}
++
++export function observeChild(child) {
++  let result
++  let resolveExit
++  const settled = new Promise(resolve => { resolveExit = resolve })
++  const observe = value => {
++    if (result) return
++    result = value
++    resolveExit(value)
++  }
++  child.on("error", error => observe({ error, notSpawned: !child.pid }))
++  child.once("exit", (code, signal) => observe({ code, signal }))
++  if (child.exitCode != null || child.signalCode != null) {
++    observe({ code: child.exitCode, signal: child.signalCode })
++  }
++  return { settled, result: () => result }
++}
++
++function earlyExit(result) {
++  if (result.error) return result.error
++  return new Error(`RI exited before health check (${result.code ?? result.signal})`)
++}
++
++export async function waitForHealth(
++  asPort, rsPort, observed,
++  { fetchHealth = fetch, readinessMs = 30_000, requestMs = 1_000, retryMs = 250 } = {},
++) {
++  const stop = new AbortController()
++  const exit = observed.settled.then(result => {
++    stop.abort()
++    return { exit: result }
++  })
++  const deadline = Date.now() + readinessMs
++  let lastError
++  try {
++    while (Date.now() < deadline) {
++      const gone = observed.result()
++      if (gone) throw earlyExit(gone)
++      const perRequest = Math.min(requestMs, Math.max(1, deadline - Date.now()))
++      const request = new AbortController()
++      const signal = AbortSignal.any([stop.signal, request.signal])
++      async function readStatus(url) {
++        const response = await fetchHealth(url, { signal })
++        if (response.body) void response.body.cancel().catch(() => {})
++        return response.status
++      }
++      const batch = Promise.all([
++        readStatus(`http://127.0.0.1:${asPort}/`),
++        readStatus(`http://127.0.0.1:${rsPort}/.well-known/oauth-protected-resource`),
++      ]).then(statuses => ({ statuses }), error => ({ error }))
++      let timeoutId
++      const expired = new Promise(resolve => {
++        timeoutId = setTimeout(() => resolve({ error: new Error("RI health request timed out") }), perRequest)
++      })
++      const result = await Promise.race([exit, batch, expired]).finally(() => {
++        clearTimeout(timeoutId)
++        request.abort()
++      })
++      const stopped = observed.result()
++      if (stopped) throw earlyExit(stopped)
++      if (result.statuses?.every(status => status === 200)) return
++      lastError = result.error ?? new Error(`health routes returned HTTP ${result.statuses.join("/")}`)
++      const pause = new Promise(resolve => {
++        const timer = setTimeout(resolve, Math.min(retryMs, Math.max(0, deadline - Date.now())))
++        exit.then(() => { clearTimeout(timer); resolve() })
++      })
++      if ((await Promise.race([exit, pause]))?.exit) throw earlyExit(observed.result())
+     }
+-    await new Promise(resolveDelay => setTimeout(resolveDelay, 250))
++    throw new Error("RI health check exceeded its deadline", { cause: lastError })
++  } finally {
++    stop.abort()
+   }
+-  throw lastError || new Error("RI health route did not respond")
++}
++
++export async function stopSmokeChild(child, observed, dataDir, {
++  shutdownMs = 6_000, remove = rmSync, warn = console.warn,
++} = {}) {
++  // The launcher inherits this pipe into its server subprocess. EOF asks the
++  // server itself to shut down, unlike killing the forwarding PID on Windows.
++  child.stdin?.on("error", () => {})
++  child.stdin?.end()
++  let timer
++  const result = await Promise.race([
++    observed.settled,
++    new Promise(resolve => { timer = setTimeout(resolve, shutdownMs) }),
++  ]).finally(() => clearTimeout(timer))
++  child.stdin?.destroy()
++  // A zero exit is a clean acknowledgement from the server/launcher. A signal
++  // or abnormal launcher exit doesn't prove a forwarding subprocess is gone.
++  if (result?.code === 0 || result?.notSpawned) {
++    remove(dataDir, { force: true, recursive: true })
++    return true
++  }
++  child.unref?.()
++  warn(`Reference stack shutdown could not be confirmed; kept scratch at ${dataDir}`)
++  return false
+ }
+ 
+ function parseRoot(argv) {
+@@ -55,36 +147,30 @@ function parseRoot(argv) {
+ 
+ async function runSmoke(root) {
+   verifyReferenceStackRoot(root)
+-  const dataDir = mkdtempSync(join(root, ".smoke-data-"))
+   const asPort = await freePort()
+   const rsPort = await freePort()
++  const dataDir = mkdtempSync(join(root, ".smoke-data-"))
+   const nodeBinary = process.env.PDPP_NODE_BINARY || process.execPath
+-  const child = spawn(nodeBinary, ["launch.mjs"], {
+-    cwd: root,
+-    env: {
+-      ...process.env,
+-      AS_PORT: String(asPort),
+-      RS_PORT: String(rsPort),
+-      PDPP_DATA_DIR: dataDir,
+-      PDPP_DB_PATH: join(dataDir, "pdpp.sqlite"),
+-      PDPP_BIND_HOST: "127.0.0.1",
+-      PDPP_EMBEDDING_DOWNLOAD_ALLOWED: "0",
+-      PDPP_REFERENCE_OPERATIONAL_DEFAULTS: "1",
+-      PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+-    },
+-    stdio: "inherit",
+-  })
++  let child
+   try {
+-    await waitForHealth(asPort, rsPort, child)
+-    console.log(
+-      `Reference stack health routes returned 200 on ${asPort}/${rsPort}`
+-    )
+-  } finally {
+-    if (child.exitCode === null) child.kill("SIGTERM")
+-    await new Promise(resolveExit => child.once("exit", resolveExit))
++    child = spawn(nodeBinary, ["launch.mjs"], {
++      cwd: root,
++      env: smokeEnv(process.env, dataDir, asPort, rsPort),
++      stdio: ["pipe", "inherit", "inherit"],
++    })
++  } catch (error) {
+     rmSync(dataDir, { force: true, recursive: true })
++    throw error
++  }
++  const observed = observeChild(child)
++  let checked
++  try {
++    await waitForHealth(asPort, rsPort, observed)
++  } finally {
++    checked = await stopSmokeChild(child, observed, dataDir)
+   }
++  if (!checked) throw new Error("Reference stack was healthy, but shutdown was not confirmed")
++  console.log(`Reference stack health routes returned 200 on ${asPort}/${rsPort}`)
+ }
+ 
+ if (
+diff --git a/scripts/reference-stack-smoke.test.mjs b/scripts/reference-stack-smoke.test.mjs
+new file mode 100644
+index 000000000..6c69f6bca
+--- /dev/null
++++ b/scripts/reference-stack-smoke.test.mjs
+@@ -0,0 +1,77 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict"
++import { EventEmitter } from "node:events"
++import { join } from "node:path"
++import test from "node:test"
++import { observeChild, smokeEnv, stopSmokeChild, waitForHealth } from "./reference-stack-smoke.mjs"
++
++function child(props = {}) {
++  return Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }, props)
++}
++
++test("smoke owns SQLite, loopback and the launcher lifeline", () => {
++  const ambient = { PDPP_DATABASE_URL: "bogus", DATABASE_URL: "bogus", PDPP_STORAGE_BACKEND: "postgres" }
++  const env = smokeEnv(ambient, "scratch", 5001, 5002)
++  assert.equal(env.PDPP_STORAGE_BACKEND, "sqlite")
++  assert.equal(env.PDPP_DB_PATH, join("scratch", "pdpp.sqlite"))
++  assert.equal(env.PDPP_BIND_HOST, "127.0.0.1")
++  assert.equal(env.PDPP_PARENT_LIFELINE, "stdin")
++  assert.equal(Object.hasOwn(env, "PDPP_DATABASE_URL"), false)
++  assert.equal(Object.hasOwn(env, "DATABASE_URL"), false)
++  assert.equal(ambient.DATABASE_URL, "bogus")
++})
++
++test("already-exited and failed-spawn children never start a health request", async () => {
++  const incorrect = () => assert.fail("unexpected health fetch")
++  await assert.rejects(waitForHealth(1, 2, observeChild(child({ exitCode: 3 })), { fetchHealth: incorrect }), /RI exited.*3/)
++  const failing = child()
++  const observed = observeChild(failing)
++  failing.emit("error", new Error("synthetic spawn failure"))
++  await assert.rejects(waitForHealth(1, 2, observed, { fetchHealth: incorrect }), /synthetic spawn failure/)
++})
++
++test("exit during health cancels the pending requests", async () => {
++  const active = child()
++  const observed = observeChild(active)
++  const seen = []
++  const fetchHealth = (_url, { signal }) => {
++    seen.push(signal)
++    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
++  }
++  const waiting = waitForHealth(1, 2, observed, { fetchHealth })
++  active.emit("exit", 2, null)
++  await assert.rejects(waiting, /RI exited.*2/)
++  assert.equal(seen.length, 2)
++  assert.ok(seen.every(signal => signal.aborted))
++})
++
++test("a healthy launch requires both loopback routes and an unconfirmed stop keeps scratch", async () => {
++  const active = child()
++  const observed = observeChild(active)
++  const urls = []
++  await waitForHealth(1, 2, observed, { fetchHealth: async url => {
++    urls.push(url)
++    return { status: 200 }
++  } })
++  assert.deepEqual(urls, ["http://127.0.0.1:1/", "http://127.0.0.1:2/.well-known/oauth-protected-resource"])
++  const warnings = []
++  assert.equal(await stopSmokeChild(active, observed, "scratch", {
++    shutdownMs: 2, remove: () => assert.fail("cannot remove live scratch"), warn: line => warnings.push(line),
++  }), false)
++  assert.match(warnings[0], /kept scratch at scratch/)
++  const deleted = []
++  const stopped = child({ exitCode: 0 })
++  assert.equal(await stopSmokeChild(stopped, observeChild(stopped), "scratch", {
++    remove: name => deleted.push(name),
++  }), true)
++  assert.deepEqual(deleted, ["scratch"])
++})
++
++test("a health request that never settles cannot overrun the readiness deadline", async () => {
++  const observed = observeChild(child())
++  const fetchHealth = () => new Promise(() => {})
++  await assert.rejects(waitForHealth(1, 2, observed, {
++    fetchHealth, readinessMs: 20, requestMs: 5, retryMs: 2,
++  }), /exceeded its deadline/)
++})

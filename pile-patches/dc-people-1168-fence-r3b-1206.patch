@@ -1,0 +1,46 @@
+diff --git a/reference-implementation/server/stores/people-oidc-store.ts b/reference-implementation/server/stores/people-oidc-store.ts
+index c1f3deca4..9c38c60df 100644
+--- a/reference-implementation/server/stores/people-oidc-store.ts
++++ b/reference-implementation/server/stores/people-oidc-store.ts
+@@ -377,10 +377,6 @@ function* checkLiveProviderProofSteps(
+ 	return { personId: person.person_id, sessionEndsAt: Number(session.expires_at) * 1000 };
+ }
+ 
+-async function checkLiveProviderProof(tx: FenceTransaction, input: ProviderProof) {
+-	return runAsyncProviderSteps(tx, checkLiveProviderProofSteps(input));
+-}
+-
+ /**
+  * One clock decides: the server's. It is read after the locks are held and every read is done, so waiting for the
+  * fence or a slow query cannot stand in for the moment of the write; nothing about the database's own clock is
+@@ -426,18 +422,20 @@ export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof
+  * it: the same proof as `linkOidcIdentity`, and that the provider account is still this person's. Any failure
+  * writes nothing.
+  */
++export function* providerPasswordFenceSteps(input: ProviderProof): ProviderSteps<Awaited<ReturnType<FirstPasswordFence["check"]>>> {
++	const proof = yield* checkLiveProviderProofSteps(input);
++	if (typeof proof === "string") return proof;
++	const [linked] = yield* providerQuery<QueryResultRow>(
++		"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ? AND person_id = ?",
++		[input.identity.issuer, input.identity.subject, proof.personId],
++	);
++	if (!linked) return "not_linked";
++	return proofRunsOut(input.deadline, proof.sessionEndsAt) ? "expired" : null;
++}
++
+ export function providerPasswordFence(input: ProviderProof): FirstPasswordFence {
+ 	return {
+ 		lockTables: ["people_oidc_config", "people", "people_oidc_identities"],
+-		async check(tx) {
+-			const proof = await checkLiveProviderProof(tx, input);
+-			if (typeof proof === "string") return proof;
+-			const [linked] = await tx.query(
+-				"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ? AND person_id = ?",
+-				[input.identity.issuer, input.identity.subject, proof.personId],
+-			);
+-			if (!linked) return "not_linked";
+-			return proofRunsOut(input.deadline, proof.sessionEndsAt) ? "expired" : null;
+-		},
++		check: (tx) => runAsyncProviderSteps(tx, providerPasswordFenceSteps(input)),
+ 	};
+ }

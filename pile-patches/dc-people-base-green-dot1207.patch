@@ -1,0 +1,138 @@
+diff --git a/reference-implementation/scripts/test-accounting/receipt.ts b/reference-implementation/scripts/test-accounting/receipt.ts
+index 54e17176a..dd7ef189d 100644
+--- a/reference-implementation/scripts/test-accounting/receipt.ts
++++ b/reference-implementation/scripts/test-accounting/receipt.ts
+@@ -147,7 +147,7 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
+   "Postgres migrates legacy accepted outcomes to equal named terminal cursor facts",
+   "Postgres preserves new run identity and rejects an unbound writer",
+   "Postgres replacement ledger matches SQLite append/order/selection contract",
+-  "Postgres retained-size reads shape identically to SQLite for global/connection/stream/record-family/top grains",
++  "Postgres retained-size reads shape identically to SQLite for connection/stream/record-family/top grains",
+   "Postgres retained-size top rows preserve rejection byte and count measures after reconcile",
+   "Postgres revokeDevice cascades revoked status when PDPP_TEST_POSTGRES_URL is set",
+   "Postgres revokeDevice spares shared connector_instance when PDPP_TEST_POSTGRES_URL is set",
+diff --git a/reference-implementation/test/owner-live.test.ts b/reference-implementation/test/owner-live.test.ts
+index 3cff5fb94..b18a07532 100644
+--- a/reference-implementation/test/owner-live.test.ts
++++ b/reference-implementation/test/owner-live.test.ts
+@@ -89,22 +89,21 @@ test("the tick reports external writes only while someone is subscribed", async
+   })
+ })
+ 
+-test("a tab connecting late does not hide a pending change from tabs already attached", async () => {
+-  await withTempDir(async dir => {
+-    const path = join(dir, "autostart.json")
+-    await writeFile(path, "{}")
+-    const live = createLiveRevisions({ tickMs: 50 })
+-    live.register("desktop.autostart", () => fileRevision(path))
+-    const first: string[] = []
+-    live.subscribe(topic => first.push(topic))
+-    await live.snapshot()
+-    await writeFile(path, '{"enabled":true}')
+-    // The second tab's hello snapshot lands before the tick sees the write.
+-    live.subscribe(() => undefined)
+-    await live.snapshot()
+-    await sleep(150)
+-    assert.deepEqual(first, ["desktop.autostart"])
+-  })
++test("a tab connecting late does not hide a pending change from tabs already attached", async t => {
++  t.mock.timers.enable({ apis: ["setInterval"] })
++  let revision = "old"
++  const live = createLiveRevisions({ tickMs: 50 })
++  live.register("desktop.autostart", async () => revision)
++  const first: string[] = []
++  t.after(live.subscribe(topic => first.push(topic)))
++  await live.snapshot()
++  revision = "new"
++  // The second tab's hello snapshot lands before the tick sees the write.
++  t.after(live.subscribe(() => undefined))
++  await live.snapshot()
++  t.mock.timers.tick(50)
++  await new Promise(resolve => setImmediate(resolve))
++  assert.deepEqual(first, ["desktop.autostart"])
+ })
+ 
+ test("bump emits at once, even when the content hash did not change", async () => {
+diff --git a/reference-implementation/test/people-access-replay.test.ts b/reference-implementation/test/people-access-replay.test.ts
+index 7862c7a79..6e54747f2 100644
+--- a/reference-implementation/test/people-access-replay.test.ts
++++ b/reference-implementation/test/people-access-replay.test.ts
+@@ -35,6 +35,7 @@ import type { AddressInfo } from "node:net";
+ import { after, before, test } from "node:test";
+ 
+ import { createLiveRevisions } from "../server/live-revisions.ts";
++import { closeHttpServer } from "./helpers/close-test-server.ts";
+ import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
+ import { consoleReach, driveConsoleSeam, seamLeaks as bearerLeaks, type SeamObservation } from "./helpers/people/console-reach.ts";
+ import {
+@@ -725,23 +726,44 @@ test("a no-twin change is green only with a stated reason, a read with its own c
+ 	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
+ });
+ 
+-test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", async () => {
++test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 2000 }, async () => {
++	function gate() {
++		let resolve!: () => void;
++		const promise = new Promise<void>((release) => { resolve = release; });
++		return { promise, resolve };
++	}
++	const reachedHandler = gate();
++	const allowWrite = gate();
++	const committed = gate();
+ 	let landed = 0;
+ 	const server = createServer((_request, response) => {
+-		// A write the server takes only after a delay: it lands after the client has given up.
+-		setTimeout(() => {
++		reachedHandler.resolve();
++		void allowWrite.promise.then(() => {
+ 			landed += 1;
+ 			response.end("ok");
+-		}, 250);
++			committed.resolve();
++		});
+ 	});
+ 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+ 	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
++	const requestAbort = new AbortController();
+ 	try {
+-		const slow = await guarded((signal) => sendActorRequest(base, "/write", {}, { method: "POST", signal }), 40);
++		const response = sendActorRequest(base, "/write", {}, { method: "POST", signal: requestAbort.signal });
++		// Start the deadline only after the server has accepted the write. Hold
++		// the write until the client settles, rather than racing two wall-clock sleeps.
++		await Promise.race([
++			reachedHandler.promise,
++			response.then(() => assert.fail("the write returned before the handler gate")),
++		]);
++		const slow = await guarded((signal) => {
++			signal.addEventListener("abort", () => requestAbort.abort(), { once: true });
++			return response;
++		}, 40);
+ 		assert.equal(slow.kind, "timeout");
+ 		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
+ 		assert.equal(landed, 0, "at the abort the write has not landed yet");
+-		await new Promise((resolve) => setTimeout(resolve, 500));
++		allowWrite.resolve();
++		await committed.promise;
+ 		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
+ 		// A request that ignores the abort is reported as not settled, never awaited for ever.
+ 		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
+@@ -749,7 +771,9 @@ test("a request over its limit is aborted and awaited; a write that lands after
+ 		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
+ 		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
+ 	} finally {
+-		await new Promise((resolve) => server.close(resolve));
++		requestAbort.abort();
++		allowWrite.resolve();
++		await closeHttpServer(server);
+ 	}
+ });
+ 
+@@ -830,7 +854,6 @@ test("a leak in B's completed answer is kept when its unknown-id control then ti
+ 		// The replay still stops: the route after it is not sent.
+ 		assert.deepEqual(seen.get(keys[1] as string)?.unobservedLegs, ["stopped"]);
+ 	} finally {
+-		stub.closeAllConnections();
+-		await new Promise((resolve) => stub.close(resolve));
++		await closeHttpServer(stub);
+ 	}
+ });

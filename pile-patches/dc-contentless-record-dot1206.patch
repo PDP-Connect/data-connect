@@ -1,0 +1,85 @@
+diff --git a/apps/console/src/app/(console)/explore/explore-presentation.ts b/apps/console/src/app/(console)/explore/explore-presentation.ts
+index 5fde629d7..7d2876a95 100644
+--- a/apps/console/src/app/(console)/explore/explore-presentation.ts
++++ b/apps/console/src/app/(console)/explore/explore-presentation.ts
+@@ -203,22 +203,7 @@ export function exploreResultsLine(descriptor: SetDescriptor, shown: number): st
+   return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
+ }
+ 
+-/**
+- * Whether a record leads a mixed list (Home, Explore, Newest records). Choosing a kind keeps every
+- * record of it reachable. Otherwise a declared part, facet or account stays out, and so does a
+- * record that its own parent key places inside a parent and that says nothing itself (an empty
+- * system message): it is shown inside its parent. `hasOwnContent` is judged from the record's
+- * declared fields, not from how its title would be worded; when it is unknown the record stays.
+- */
+-export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "belongsToParent" | "feedRole" | "hasOwnContent">>, selectedStreams: readonly string[] = []) {
+-  if (selectedStreams.length > 0) {
+-    return true;
+-  }
+-  if (entry.feedRole && entry.feedRole !== "row") {
+-    return false;
+-  }
+-  return !(entry.belongsToParent && entry.hasOwnContent === false);
+-}
++export { isMixedFeedRow } from "./record-feed-visibility.ts";
+ 
+ type FallbackSource = Pick<ExplorerFeedEntry, "connectionId" | "connectorId" | "stream"> & TitleInput;
+ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: string; run: readonly T[] };
+diff --git a/apps/console/src/app/(console)/explore/record-feed-visibility.test.ts b/apps/console/src/app/(console)/explore/record-feed-visibility.test.ts
+new file mode 100644
+index 000000000..3acf18304
+--- /dev/null
++++ b/apps/console/src/app/(console)/explore/record-feed-visibility.test.ts
+@@ -0,0 +1,25 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { isMixedFeedRow } from "./record-feed-visibility.ts";
++
++test("confirmed empty records do not appear in mixed or selected-kind browse rows", () => {
++  assert.equal(isMixedFeedRow({ belongsToParent: true, hasOwnContent: false }), false);
++  assert.equal(isMixedFeedRow({ belongsToParent: false, hasOwnContent: false }), false);
++  assert.equal(isMixedFeedRow({ feedRole: "row", hasOwnContent: false }, ["system"]), false);
++});
++
++test("a system-named record with declared content, or an unknown record, can still be read", () => {
++  const withContent = { stream: "system", feedRole: "row", hasOwnContent: true };
++  assert.equal(isMixedFeedRow(withContent), true);
++  assert.equal(isMixedFeedRow(withContent, ["system"]), true);
++  assert.equal(isMixedFeedRow({ belongsToParent: true }), true);
++});
++
++test("selecting a kind preserves non-row roles unless the producer has established emptiness", () => {
++  assert.equal(isMixedFeedRow({ feedRole: "facet" }), false);
++  assert.equal(isMixedFeedRow({ feedRole: "facet" }, ["facet"]), true);
++  assert.equal(isMixedFeedRow({ feedRole: "facet", hasOwnContent: false }, ["facet"]), false);
++});
+diff --git a/apps/console/src/app/(console)/explore/record-feed-visibility.ts b/apps/console/src/app/(console)/explore/record-feed-visibility.ts
+new file mode 100644
+index 000000000..c22a7c61e
+--- /dev/null
++++ b/apps/console/src/app/(console)/explore/record-feed-visibility.ts
+@@ -0,0 +1,20 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++type BrowseVisibility = {
++  belongsToParent?: boolean;
++  feedRole?: string | null;
++  hasOwnContent?: boolean | null;
++};
++
++/**
++ * Declared emptiness is different from unknown content. A record that the
++ * feed producer has established has no content is not browseable, even
++ * when a person selected its kind. Unknown content remains visible.
++ */
++export function isMixedFeedRow(entry: BrowseVisibility, selectedStreams: readonly string[] = []): boolean {
++  if (entry.hasOwnContent === false) {
++    return false;
++  }
++  return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
++}

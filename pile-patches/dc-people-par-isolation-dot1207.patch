@@ -1,0 +1,284 @@
+diff --git a/reference-implementation/server/auth.ts b/reference-implementation/server/auth.ts
+index 3103d248f..874fad63d 100644
+--- a/reference-implementation/server/auth.ts
++++ b/reference-implementation/server/auth.ts
+@@ -154,6 +154,8 @@ interface InitiateGrantOptions {
+   /** Required when nativeManifest supplies storage only for an accepted provider-native revision. */
+   nativeManifestMode?: "fulfillment_only" | "local_operator_provisioning";
+   onCimdTransportFailure?: (event: CimdTransportFailureEvent) => void;
++  /** Server-only route provenance; PAR cannot authenticate a person when it stages a request. */
++  publicPar?: boolean;
+   scenarioId?: string;
+ }
+ 
+@@ -208,6 +210,7 @@ interface PendingRequestClient {
+ 
+ interface PendingRequest {
+   device_authorization?: "issued" | "consumed";
++  public_par?: true;
+   client: PendingRequestClient;
+   manifest_version?: string | undefined;
+   request_kind: string;
+@@ -229,6 +232,7 @@ interface BatchEntry {
+ 
+ interface StagedBatchRequest {
+   device_authorization?: "issued" | "consumed";
++  public_par?: true;
+   client: PendingRequestClient;
+   entries: BatchEntry[];
+   entry_count: number;
+@@ -1013,6 +1017,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
+   "device_authorization",
+   "client",
+   "manifest_version",
++  "public_par",
+   "request_kind",
+   "request_version",
+   "selection",
+@@ -4276,7 +4281,7 @@ export async function getPendingConsentRowByApprovalId(approvalId: unknown): Pro
+ export async function getPersonalPendingConsent(
+   selector: { deviceCode: string } | { approvalId: string },
+   scope: PersonScope,
+-  { allowUnbound }: { allowUnbound: boolean | "single-person" }
++  { allowUnbound, forApprovalList = false }: { allowUnbound: boolean | "single-person"; forApprovalList?: boolean }
+ ): Promise<PendingConsentRow | null> {
+   const subjectId = requirePersonScope(scope).personId;
+   const postgres = isPostgresStorageBackend();
+@@ -4290,6 +4295,14 @@ export async function getPersonalPendingConsent(
+     ? "pending.approval_review_json #>> '{subject,id}'"
+     : "json_extract(pending.approval_review_json, '$.subject.id')";
+   const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
++  // A public PAR can carry an untrusted instance id. That may constrain which signed-in
++  // person can open the private request URI, but cannot enroll it in anyone's shared dashboard.
++  const publicPar = postgres
++    ? "pending.params_json @> '{\"public_par\":true}'::jsonb"
++    : `json_type(${sqliteReadableParams}, '$.public_par') = 'true'`;
++  const listGuard = forApprovalList
++    ? `AND (NOT COALESCE(${publicPar}, FALSE) OR (SELECT COUNT(*) FROM people) = 1)`
++    : "";
+   const explicitConnections = postgres
+     // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
+     ? `SELECT connection_id
+@@ -4311,6 +4324,7 @@ export async function getPersonalPendingConsent(
+           ${unbound} = 1 OR (${unbound} = 2 AND (SELECT COUNT(*) FROM people) = 1)
+           OR EXISTS (SELECT 1 FROM explicit_connections)
+         )
++          ${listGuard}
+           AND NOT EXISTS (
+             SELECT 1 FROM explicit_connections requested
+              WHERE requested.connection_id <> COALESCE(${configured}, '')
+@@ -4402,7 +4416,7 @@ export async function readPendingConsentForRegistration(deviceCode: string): Pro
+ export async function canReadPendingConsent(
+   deviceCode: string,
+   scope: PersonScope,
+-  options: { allowUnbound: boolean | "single-person" }
++  options: { allowUnbound: boolean | "single-person"; forApprovalList?: boolean }
+ ): Promise<boolean> {
+   return Boolean(await getPersonalPendingConsent({ deviceCode }, scope, options));
+ }
+@@ -7335,6 +7349,9 @@ export async function initiateGrant(
+     if (preparedOpts.deviceAuthorization === true) {
+       normalized.device_authorization = "issued";
+     }
++    if (preparedOpts.publicPar) {
++      normalized.public_par = true;
++    }
+     await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
+     const requestEventData = {
+       access_mode: normalized.selection.access_mode || null,
+@@ -7470,6 +7487,9 @@ async function initiateStagedGrantBatch(
+     if (opts.deviceAuthorization === true) {
+       batch.device_authorization = "issued";
+     }
++    if (opts.publicPar) {
++      batch.public_par = true;
++    }
+     await createPendingConsent(deviceCode, userCode, batch, expiresAt);
+     await emitSpineEvent({
+       actor_id: batch.client.client_id,
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+index a198ed978..7b743bb78 100644
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -7174,6 +7174,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+       (consentStore as unknown as Record<string, (...args: unknown[]) => unknown>).initiateGrant?.(body, {
+         ...(opts2 && typeof opts2 === "object" ? opts2 : {}),
++        publicPar: true,
+         ...(opts.acceptedProviderNativeRevision &&
+         requestSelectsSource(body, opts.acceptedProviderNativeRevision.sourceId)
+           ? {
+diff --git a/reference-implementation/server/ref-control.ts b/reference-implementation/server/ref-control.ts
+index 32f365537..ee02cd7e3 100644
+--- a/reference-implementation/server/ref-control.ts
++++ b/reference-implementation/server/ref-control.ts
+@@ -10065,7 +10065,7 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
+   async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
+     const [consentRows, deviceRows] = await Promise.all([
+       Promise.all(consents.map(async (row) =>
+-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound })) ? buildConsentApproval(row) : null
++        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, forApprovalList: true })) ? buildConsentApproval(row) : null
+       )),
+       Promise.all(devices.map(async (row) => {
+         if (!row.approval_id) {
+diff --git a/reference-implementation/test/fixtures/people/access-manifest.json b/reference-implementation/test/fixtures/people/access-manifest.json
+index 607dcc961..49c8bf618 100644
+--- a/reference-implementation/test/fixtures/people/access-manifest.json
++++ b/reference-implementation/test/fixtures/people/access-manifest.json
+@@ -1566,9 +1566,8 @@
+ 		"AS POST /oauth/par": {
+ 			"class": "person",
+ 			"evidence": "replayed",
+-			"result": "known_red",
+-			"note": "Observed: B's call changed A's things. The route is anonymous by protocol and is accepted whatever connection it names, and the person whose connection it names sees the request in their own pending list; the replay compares A's pages and stored rows after B's call, and A's pending list grew. A decision is needed on whether a request naming another person's connection should reach that person's list.",
+-			"slice": "S2",
++			"result": "green_guard",
++			"reason": "Public staging does not put a request in another person’s pending list based on its app-supplied connection hint. The signed-in review binds the request.",
+ 			"reads": "pending grant requests (pending consents)",
+ 			"readAuthority": "pending:S2"
+ 		},
+diff --git a/reference-implementation/test/people-access-manifest.test.ts b/reference-implementation/test/people-access-manifest.test.ts
+index 5509b7315..4d3bf2087 100644
+--- a/reference-implementation/test/people-access-manifest.test.ts
++++ b/reference-implementation/test/people-access-manifest.test.ts
+@@ -58,7 +58,7 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
+ ];
+ const PEOPLE_TEST_START = ["people", "Test"].join("");
+ 
+-const RED_BUDGET = { conflict: 0, known_red: 1, needs_decision: 0 };
++const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
+ 
+ /**
+  * Entries that hold today. A route moves between these and the red budget only
+@@ -66,7 +66,7 @@ const RED_BUDGET = { conflict: 0, known_red: 1, needs_decision: 0 };
+  */
+ const SETTLED_BUDGET = {
+ 	cannot_drive: 131,
+-	green_guard: 180,
++	green_guard: 181,
+ 	not_applicable: 103,
+ 	refused: 186,
+ };
+diff --git a/reference-implementation/test/people-risks.test.ts b/reference-implementation/test/people-risks.test.ts
+index 1c8dd151d..ab394f1e6 100644
+--- a/reference-implementation/test/people-risks.test.ts
++++ b/reference-implementation/test/people-risks.test.ts
+@@ -566,7 +566,7 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
+ 	);
+ });
+ 
+-test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
++test("a pushed request does not reveal connection existence and only the signed-in reviewer sees it in their list", async () => {
+ 	const parBody = (instanceId: string, purpose: string) => ({
+ 		authorization_details: [{
+ 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
+@@ -581,7 +581,7 @@ test("a pushed authorization request names a person's connection: only that pers
+ 	const seen = async (who: typeof a, purpose: string) => JSON.stringify((await who.as("/_ref/approvals")).body).includes(purpose);
+ 	const post = (body: Record<string, unknown>) => actAs(world, personActor(world, "B")).as("/oauth/par", { method: "POST", body });
+ 	const forA = await post(parBody(A().connectionId, "par-marker-for-a"));
+-	await post(parBody(B().connectionId, "par-marker-for-b"));
++	const forB = await post(parBody(B().connectionId, "par-marker-for-b"));
+ 	const forNobody = await post(parBody("cin_nobody_has_this_connection", "par-marker-for-nobody"));
+ 	const shape = (reply: { status: number; body: unknown }) => JSON.stringify({
+ 		status: reply.status,
+@@ -590,10 +590,20 @@ test("a pushed authorization request names a person's connection: only that pers
+ 	});
+ 	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
+ 	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
+-	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
++	assert.equal(await seen(a, "par-marker-for-a"), false, "a connection hint cannot list a request before review");
++	assert.equal(await seen(b, "par-marker-for-b"), false, "the PAR cookie does not bypass the signed-in review");
++	const review = async (who: typeof a, pushed: typeof forA) => {
++		assert.equal(pushed.status, 201, pushed.text);
++		const { request_uri } = pushed.body as { request_uri: string };
++		const response = await who.as("/consent/review", { body: { request_uri }, method: "POST" });
++		assert.equal(response.status, 200, response.text);
++	};
++	await review(a, forA);
++	await review(b, forB);
++	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request A reviewed");
+ 	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
+ 	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
+-	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
++	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request B reviewed");
+ });
+ 
+ test("rebuilding the search index covers each person's own connection and invents no other", async () => {
+diff --git a/reference-implementation/test/people-par-pending-isolation.test.ts b/reference-implementation/test/people-par-pending-isolation.test.ts
+new file mode 100644
+index 000000000..c504fbb16
+--- /dev/null
++++ b/reference-implementation/test/people-par-pending-isolation.test.ts
+@@ -0,0 +1,72 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import type { ActingClient } from "./helpers/people/actors.ts";
++import { actAs, personActor } from "./helpers/people/actors.ts";
++import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
++
++const A_REQUEST = "PAR review for A";
++const B_REQUEST = "PAR review for B";
++const FOREIGN_HINT = "PAR with someone else's connection";
++
++async function push(client: ActingClient, instanceId: string, purpose: string): Promise<string> {
++  const response = await client.as("/oauth/par", {
++    body: {
++      authorization_details: [
++        {
++          access_mode: "continuous",
++          purpose_code: "https://pdpp.dev/purpose/personalization",
++          purpose_description: purpose,
++          source: { id: gmailManifest().source.id, kind: "connector" },
++          streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
++          type: "https://pdpp.dev/data-access",
++        },
++      ],
++      client_id: "longview",
++    },
++    method: "POST",
++  });
++  assert.equal(response.status, 201, response.text);
++  const requestUri = (response.body as { request_uri?: unknown }).request_uri;
++  assert.equal(typeof requestUri, "string");
++  return requestUri as string;
++}
++
++async function pendingPar(client: ActingClient): Promise<string[]> {
++  const response = await client.as("/_ref/approvals");
++  assert.equal(response.status, 200, response.text);
++  const { data } = response.body as {
++    data: Array<{ grant_preview: { purpose_description: string | null } | null }>;
++  };
++  return data
++    .flatMap(({ grant_preview }) => grant_preview?.purpose_description ?? [])
++    .filter((purpose) => [A_REQUEST, B_REQUEST, FOREIGN_HINT].includes(purpose));
++}
++
++async function review(client: ActingClient, requestUri: string): Promise<void> {
++  const response = await client.as("/consent/review", { body: { request_uri: requestUri }, method: "POST" });
++  assert.equal(response.status, 200, response.text);
++}
++
++test("public PAR enters only the signed-in reviewer's pending list", async () => {
++  const world = await startPeopleWorld();
++  try {
++    const A = actAs(world, personActor(world, "A"));
++    const B = actAs(world, personActor(world, "B"));
++    const requestA = await push(A, world.people.A.connectionId, A_REQUEST);
++    const requestB = await push(B, world.people.B.connectionId, B_REQUEST);
++    await push(B, world.people.A.connectionId, FOREIGN_HINT);
++
++    assert.deepEqual(await pendingPar(A), [], "a public PAR connection hint must not select A's pending list");
++    assert.deepEqual(await pendingPar(B), [], "a PAR without a signed-in reviewer is not visible");
++
++    await review(A, requestA);
++    await review(B, requestB);
++    assert.deepEqual(await pendingPar(A), [A_REQUEST]);
++    assert.deepEqual(await pendingPar(B), [B_REQUEST]);
++  } finally {
++    await world.close();
++  }
++});

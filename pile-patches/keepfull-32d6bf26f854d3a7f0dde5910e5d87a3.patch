@@ -1,0 +1,118 @@
+diff --git a/reference-implementation/scripts/run-tests-discovery.ts b/reference-implementation/scripts/run-tests-discovery.ts
+index 9740ad92c..eca9de688 100644
+--- a/reference-implementation/scripts/run-tests-discovery.ts
++++ b/reference-implementation/scripts/run-tests-discovery.ts
+@@ -60,14 +60,18 @@ export async function discoverTestFiles(repoRoot: string, testDir: string): Prom
+ // supplied, it drives selection directly instead of this runner maintaining
+ // its own second, independently-hand-maintained discovery list that can
+ // silently drift from the manifest. Each authority-issued path is still
+-// validated to resolve inside the RI tree and exist on disk, so a corrupted
+-// or malicious authority file cannot smuggle in an arbitrary path.
++// validated to resolve inside the RI tree, exist on disk, and name a test
++// file, so a corrupted or malicious authority file cannot smuggle in an
++// arbitrary path.
+ export function riRelativeFromAuthorityPath(repoRoot: string, path: string): string {
+   const prefix = "reference-implementation/";
+   if (!path.startsWith(prefix)) {
+     throw new Error(`authority file is outside reference-implementation: ${path}`);
+   }
+   const relative = path.slice(prefix.length);
++  if (!NODE_TEST_EXTENSIONS.some((extension) => relative.endsWith(extension))) {
++    throw new Error(`authority file is not a test file: ${path}`);
++  }
+   containedPath(repoRoot, relative, { existing: true, label: "authority file" });
+   return relative;
+ }
+diff --git a/scripts/kx_bh_data_connect_pdpp_runtime_d89389dc_r1129q6i00030.test.mjs b/scripts/kx_bh_data_connect_pdpp_runtime_d89389dc_r1129q6i00030.test.mjs
+new file mode 100644
+index 000000000..1f1cd56ab
+--- /dev/null
++++ b/scripts/kx_bh_data_connect_pdpp_runtime_d89389dc_r1129q6i00030.test.mjs
+@@ -0,0 +1,87 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import test from "node:test";
++import {
++  discoverSelectedTestFiles,
++  riRelativeFromAuthorityPath,
++} from "../scripts/run-tests-discovery.ts";
++
++const NOT_A_TEST_FILE_PATTERN = /not a test file/;
++
++async function makeRiFixture() {
++  const repoRoot = await mkdtemp(join(tmpdir(), "ri-discovery-r1129-"));
++  const testDir = join(repoRoot, "test");
++  await mkdir(join(testDir, "helpers"), { recursive: true });
++  await writeFile(join(testDir, "top-level.test.ts"), "");
++  await writeFile(join(testDir, "top-level.test.mjs"), "");
++  await writeFile(
++    join(testDir, "helpers", "crash-harness.ts"),
++    "export const x = 1;\n"
++  );
++  await writeFile(join(testDir, "data.json"), "{}\n");
++  return {
++    cleanup: () => rm(repoRoot, { force: true, recursive: true }),
++    repoRoot,
++    testDir,
++  };
++}
++
++test("an authority file that exists inside the RI tree but is not a test file is rejected fail-closed", async () => {
++  const fixture = await makeRiFixture();
++  try {
++    // A helper module that exists on disk: the previous validation (prefix,
++    // containment, existence) accepted it as a selected test file, so the
++    // runner would execute it as a test.
++    for (const path of [
++      "reference-implementation/test/helpers/crash-harness.ts",
++      "reference-implementation/test/data.json",
++    ]) {
++      assert.throws(
++        () => riRelativeFromAuthorityPath(fixture.repoRoot, path),
++        NOT_A_TEST_FILE_PATTERN
++      );
++    }
++  } finally {
++    await fixture.cleanup();
++  }
++});
++
++test("authority-driven selection rejects a non-test file instead of selecting it", async () => {
++  const fixture = await makeRiFixture();
++  try {
++    await assert.rejects(
++      discoverSelectedTestFiles(fixture.repoRoot, fixture.testDir, [
++        "reference-implementation/test/helpers/crash-harness.ts",
++      ]),
++      NOT_A_TEST_FILE_PATTERN
++    );
++  } finally {
++    await fixture.cleanup();
++  }
++});
++
++test("authority-driven selection still accepts .test.ts and .test.mjs files", async () => {
++  const fixture = await makeRiFixture();
++  try {
++    assert.equal(
++      riRelativeFromAuthorityPath(
++        fixture.repoRoot,
++        "reference-implementation/test/top-level.test.ts"
++      ),
++      "test/top-level.test.ts"
++    );
++    assert.deepEqual(
++      await discoverSelectedTestFiles(fixture.repoRoot, fixture.testDir, [
++        "reference-implementation/test/top-level.test.mjs",
++      ]),
++      ["test/top-level.test.mjs"]
++    );
++  } finally {
++    await fixture.cleanup();
++  }
++});

@@ -1,0 +1,281 @@
+diff --git a/apps/console/src/app/(console)/components/reading-view.tsx b/apps/console/src/app/(console)/components/reading-view.tsx
+index 8f58ecf7e..c733c2b48 100644
+--- a/apps/console/src/app/(console)/components/reading-view.tsx
++++ b/apps/console/src/app/(console)/components/reading-view.tsx
+@@ -12,7 +12,7 @@ import { Row, RowGroup } from "./row.tsx";
+  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
+  * name ("messages").
+  */
+-export function ReadingView({ items, focusId, earlierHref, laterHref, kind, fromStartHref, parentKind, sourceName }: {
++export function ReadingView({ items, focusId, earlierHref, laterHref, kind, fromStartHref, parentKind, sourceName, anchorDetailsHref }: {
+   items: readonly ReadingItem[];
+   focusId?: string | undefined;
+   earlierHref?: string | undefined;
+@@ -24,6 +24,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
+   parentKind?: string | undefined;
+   /** What the service is called: the data source's own name. */
+   sourceName: string;
++  anchorDetailsHref?: string | undefined;
+ }) {
+   const marked = (id: string) => (id === focusId ? "" : undefined);
+   return (
+@@ -39,6 +40,11 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
+                 ))}
+               </TechnicalDisclosure>
+             </li>
++          ) : item.kind === "anchor" ? (
++            <li key={item.id} id={`record-${item.id}`} className="rr-g-reading__item" data-focus={marked(item.id)}>
++              <p className="rr-g-reading__notice">No text in this record.</p>
++              {anchorDetailsHref ? <TechnicalDisclosure label="Technical details"><a href={anchorDetailsHref}>Open this record’s technical details</a></TechnicalDisclosure> : null}
++            </li>
+           ) : (
+             <li key={item.id} id={`record-${item.id}`} className="rr-g-reading__item" data-focus={marked(item.id)}>
+               {item.by ? <p className="rr-g-reading__who">{readingAuthorLabel(item.by, sourceName)}</p> : null}
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+index 1ee2bc122..21ab1fcbd 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.reading-view.behavior.test.ts
+@@ -265,9 +265,14 @@ test("a message inside the scan is marked, with no notice, and its next link car
+   assert.equal(laterParams(html).around, undefined);
+ });
+ 
+-test("a message with no text to read stays on its own page, not in a conversation that would drop it", async () => {
+-  const html = await render("messages", "conv-big:attach-1");
+-  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
++test("a datable contentless message opens its conversation once; own=1 still opens the message", async () => {
++  await assert.rejects(render("messages", "conv-big:attach-1"), (error: { digest?: string }) => {
++    assert.match(String(error.digest), /NEXT_REDIRECT/);
++    assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Aattach-1"));
++    return true;
++  });
++  const html = await render("messages", "conv-big:attach-1", { own: "1" });
++  assert.ok(html.includes("Open the conversation"));
+ });
+ 
+ test("a message with no time stays on its own page", async () => {
+@@ -276,10 +281,12 @@ test("a message with no time stays on its own page", async () => {
+   assert.ok(html.includes("Open the conversation"));
+ });
+ 
+-test("a conversation opened at a message it cannot draw shows its first page, marks nothing and does not say far into", async () => {
++test("a conversation places the focused blank message without redirecting", async () => {
+   const html = await render("conversations", "conv-big", { around: "conv-big:attach-1" });
+-  assert.ok(html.includes("message-number-0<"));
+-  assert.equal((html.match(/data-focus/g) ?? []).length, 0);
++  assert.match(html, /id="record-conv-big:attach-1"[^>]*data-focus=""/);
++  assert.match(html, /No text in this record\./);
++  assert.match(html, /attach-1\?technical=1&amp;own=1/);
++  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+   assert.ok(!html.includes("far into"));
+ });
+ 
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+index 5881bbecd..95a09012f 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -175,8 +175,8 @@ export default async function RecordDetailPage({
+   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
+   // conversation), the record is read inside its parent, scrolled to. Only when the parent can be read.
+   const readingStreams = connectorStreams as unknown as ReadingStream[];
+-  // A record the parent's reading cannot draw (a regenerated reply off the path read, one with nothing to read
+-  // or no time) stays on its own page, with a link to the conversation, rather than opening a conversation
++  // A record the parent's reading cannot place (an off-path alternative or one with no time)
++  // stays on its own page, with a link to the conversation, rather than opening a conversation
+   // that does not show it. `own=1` is how a conversation that could not place a message sends it here.
+   let parentLink: { href: string; name: string } | null = null;
+   if (!technical) {
+@@ -184,7 +184,7 @@ export default async function RecordDetailPage({
+     if (parent && (await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, { connectionId, connectorInstanceId: readInstanceId })))) {
+       const parentHref = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`;
+       // A page reached by a parent redirect carries `around`; it is never sent on again, so two records that name each other cannot loop.
+-      if (parent.readable && query?.own !== "1" && !query?.around) {
++      if ((parent.readable || parent.anchorable) && query?.own !== "1" && !query?.around) {
+         redirect(`${parentHref}?around=${encodeURIComponent(record.id)}`);
+       }
+       parentLink = { href: parentHref, name: `Open the ${singularKind(sourceRecordLabel(parent.parentStream, connectorStreams as never))}` };
+@@ -349,6 +349,7 @@ export default async function RecordDetailPage({
+       sourceName={serviceName}
+       earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
+       focusId={reading.focusId}
++      anchorDetailsHref={reading.focusId ? `${connectorHref}/${encodeURIComponent(readingEdge.childStream)}/${encodeURIComponent(reading.focusId)}?technical=1&own=1` : undefined}
+       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
+       fromStartHref={reading.farIn ? recordPath : undefined}
+       parentKind={singularKind(sourceRecordLabel(streamName, connectorStreams as never))}
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view-read.ts b/apps/console/src/app/(console)/sources/lib/reading-view-read.ts
+index 4790018c7..076306699 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view-read.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view-read.ts
+@@ -3,7 +3,7 @@
+ import { unstable_rethrow } from "next/navigation";
+ import { getRecord, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
+ import { optionalServerData } from "../../lib/server-read.ts";
+-import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries, validReadingBound } from "./reading-view.ts";
++import { isPlaceableContentlessChild, isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries, validReadingBound } from "./reading-view.ts";
+ 
+ export interface ReadingPage {
+   items: ReadingItem[];
+@@ -47,7 +47,7 @@ export async function readReadingPage(args: {
+       ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
+       : null;
+     // Only a child of this record that the reading view can draw can be opened inside it.
+-    const focus = opened && opened.data[edge.foreignKey] === parentKey && isReadableChild(edge, opened) ? opened : null;
++    const focus = opened && opened.data[edge.foreignKey] === parentKey && (isReadableChild(edge, opened) || isPlaceableContentlessChild(edge, opened.data)) ? opened : null;
+     const orderValue = focus?.data[edge.orderField];
+     const window = await loadReadingWindow<StreamRecord>({
+       ...(cursor ? { cursor } : {}),
+@@ -58,8 +58,8 @@ export async function readReadingPage(args: {
+       query: (options) => queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options }),
+     });
+     const farIn = Boolean(focus && !window.found && window.far);
+-    const items = readingEntries(farIn && focus ? [focus] : window.records, edge);
+-    // Children with nothing to read leave nothing to draw: the page keeps its plain list of them.
++    const items = readingEntries(farIn && focus ? [focus] : window.records, edge, focus?.id);
++    // Unopened blank children leave nothing to draw; a verified opened child may have a quiet anchor.
+     if (!items.length && !(focus && !window.found && !window.far)) {
+       return null;
+     }
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view.ts b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+index 485f83200..6e8b7374b 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+@@ -66,6 +66,7 @@ export interface ReadingEdge {
+   actorField: string;
+   /** The child field holding the text. */
+   bodyField: string;
++  secondaryField?: string;
+   /** The text encoding the manifest declares for the body, when it declares one. */
+   bodyEncoding?: string;
+   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
+@@ -84,6 +85,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+   );
+   const actorField = fieldWithRole(child, "actor");
+   const bodyField = fieldWithRole(child, "primary-title");
++  const secondaryField = fieldWithRole(child, "secondary");
+   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
+   const bounds = child.cursor_field ? child.query?.range_filters?.[child.cursor_field] : undefined;
+   if (!(relation?.foreign_key && child.cursor_field && actorField && bodyField && bounds?.includes("gte") && bounds.includes("lt"))) {
+@@ -98,6 +100,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+     ...(actorValues ? { actorValues } : {}),
+     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
+     bodyField,
++    ...(secondaryField ? { secondaryField } : {}),
+     childStream: child.name,
+     foreignKey: relation.foreign_key,
+     orderField: child.cursor_field,
+@@ -126,12 +129,24 @@ export function isReadableChild(edge: ReadingEdge, record: { id: string; data: R
+   return (!edge.pathField || record.data[edge.pathField] === true) && typeof order === "string" && order !== "" && readingEntries([record], edge).length > 0;
+ }
+ 
++/** A quiet anchor can be placed only when declared text is empty and the child has a real reading position. */
++export function isPlaceableContentlessChild(edge: ReadingEdge, data: Record<string, unknown>): boolean {
++  const order = data[edge.orderField];
++  if ((edge.pathField && data[edge.pathField] !== true) || !validReadingBound(edge, typeof order === "string" ? order : undefined)) return false;
++  const body = data[edge.bodyField];
++  const secondary = edge.secondaryField ? data[edge.secondaryField] : undefined;
++  return (
++    (body == null || (typeof body === "string" && !decodeDeclaredText(body, edge.bodyEncoding).trim())) &&
++    (secondary == null || (typeof secondary === "string" && !secondary.trim()))
++  );
++}
++
+ /** The parent a child record is read inside, from the declared foreign key. Null when it has none. */
+ export function readingParentOf(
+   streams: readonly ReadingStream[],
+   childStream: string,
+   data: Record<string, unknown>,
+-): { parentStream: string; parentKey: string; /** False when the reading view cannot draw this record (see `isReadableChild`). */ readable: boolean } | null {
++): { parentStream: string; parentKey: string; /** False when the reading view cannot draw this record (see `isReadableChild`). */ readable: boolean; anchorable?: true } | null {
+   const child = streams.find((stream) => stream.name === childStream);
+   for (const relation of child?.relationships ?? []) {
+     // A stream related to itself has no parent to read inside, and following it could loop.
+@@ -142,7 +157,12 @@ export function readingParentOf(
+     const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream) : null;
+     if (typeof key === "string" && edge) {
+       // The reading query keeps only records where the path field is true, so only those are found in it.
+-      return { parentKey: key, parentStream: relation.stream, readable: isReadableChild(edge, { data, id: key }) };
++      return {
++        parentKey: key,
++        parentStream: relation.stream,
++        readable: isReadableChild(edge, { data, id: key }),
++        ...(isPlaceableContentlessChild(edge, data) ? { anchorable: true } as const : {}),
++      };
+     }
+   }
+   return null;
+@@ -196,7 +216,8 @@ export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): strin
+ /** A message to read, or a run of steps between messages that is not read unless opened. */
+ export type ReadingItem =
+   | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string }
+-  | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
++  | { kind: "steps"; id: string; steps: { id: string; text: string }[] }
++  | { kind: "anchor"; id: string };
+ 
+ /**
+  * The records with something to read. A record with no text is not a row. A record whose actor the
+@@ -206,12 +227,16 @@ export type ReadingItem =
+ export function readingEntries(
+   records: readonly { id: string; data: Record<string, unknown> }[],
+   edge: ReadingEdge,
++  anchorId?: string,
+ ): ReadingItem[] {
+   const items: ReadingItem[] = [];
+   for (const record of records) {
+     const raw = record.data[edge.bodyField];
+     const text = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
+     if (!text.trim()) {
++      if (record.id === anchorId && isPlaceableContentlessChild(edge, record.data)) {
++        items.push({ id: record.id, kind: "anchor" });
++      }
+       continue;
+     }
+     const actor = record.data[edge.actorField];
+diff --git a/apps/console/src/lib/record-pages-content-only.test.ts b/apps/console/src/lib/record-pages-content-only.test.ts
+new file mode 100644
+index 000000000..5e02b982b
+--- /dev/null
++++ b/apps/console/src/lib/record-pages-content-only.test.ts
+@@ -0,0 +1,44 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import { readingEntries, readingParentOf, readingViewEdge } from "../app/(console)/sources/lib/reading-view.ts";
++import type { ReadingStream } from "../app/(console)/sources/lib/reading-view.ts";
++
++const child: ReadingStream = {
++  name: "entry",
++  cursor_field: "instant",
++  query: { range_filters: { instant: ["gte", "lt"] } },
++  relationships: [{ cardinality: "has_one", stream: "container", foreign_key: "group" }],
++  schema: { properties: {
++    instant: { format: "date-time" },
++    speaker: { x_pdpp_role: "actor" },
++    content: { x_pdpp_role: "primary-title" },
++    more: { x_pdpp_role: "secondary" },
++    main: { x_pdpp_role: "reading-path" },
++  } },
++};
++const streams = [{ name: "container" }, child];
++const blank = { group: "g", instant: "2026-12-01T00:00:00Z", content: " ", main: true };
++const edge = readingViewEdge(streams, "container");
++assert.ok(edge);
++
++test("the verified contentless child is anchored only when focused", () => {
++  assert.deepEqual(readingParentOf(streams, "entry", blank), { parentKey: "g", parentStream: "container", readable: false, anchorable: true });
++  assert.deepEqual(readingEntries([{ id: "blank", data: blank }], edge), []);
++  assert.deepEqual(readingEntries([{ id: "blank", data: blank }], edge, "blank"), [{ id: "blank", kind: "anchor" }]);
++});
++
++test("a missing position, off-path child, or secondary text is not guessed to be an empty anchor", () => {
++  for (const data of [{ ...blank, instant: null }, { ...blank, main: false }, { ...blank, more: "The record actually contains text." }]) {
++    assert.equal(readingParentOf(streams, "entry", data)?.anchorable, undefined);
++    assert.deepEqual(readingEntries([{ id: "blank", data }], edge, "blank"), []);
++  }
++});
++
++test("a child with primary text keeps the normal message projection", () => {
++  const data = { ...blank, content: "A real message" };
++  assert.equal(readingParentOf(streams, "entry", data)?.readable, true);
++  assert.deepEqual(readingEntries([{ id: "message", data }], edge, "message"), [{ id: "message", by: null, kind: "message", text: "A real message" }]);
++});

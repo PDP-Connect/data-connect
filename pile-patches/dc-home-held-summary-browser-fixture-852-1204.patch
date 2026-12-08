@@ -1,0 +1,362 @@
+diff --git a/e2e/scenes/delay-proxy.test.ts b/e2e/scenes/delay-proxy.test.ts
+index 8766c4fc2..12cb19894 100644
+--- a/e2e/scenes/delay-proxy.test.ts
++++ b/e2e/scenes/delay-proxy.test.ts
+@@ -36,3 +36,70 @@ test("one failed read leaves other requests open, but a server outage cuts both
+     await new Promise<void>(resolve => upstream.close(() => resolve()))
+   }
+ })
++
++test("only a summary GET waits, then releases or fails within its own hold", { timeout: 10_000 }, async () => {
++  const forwarded: string[] = []
++  const upstream = createServer((request, response) => {
++    forwarded.push(`${request.method} ${request.url}`)
++    response.end("available")
++  })
++  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve))
++  const proxy = await startDelayProxy(0, url(upstream))
++  const origin = url(proxy.server)
++  const summary = "/_ref/dataset/summary"
++  let clear = () => {}
++  try {
++    const release = proxy.holdSummaryRead()
++    clear = release.clear
++    let finished = false
++    const response = fetch(`${origin}/_ref/dataset/summ%61ry?view=owner`).then(result => {
++      finished = true
++      return result
++    })
++    await release.entered
++    assert.equal(await (await fetch(origin + summary, { method: "POST" })).text(), "available")
++    assert.equal(await (await fetch(origin + summary + "/other")).text(), "available")
++    assert.equal(finished, false)
++    assert.deepEqual(forwarded, [`POST ${summary}`, `GET ${summary}/other`])
++    release.release()
++    assert.equal(await release.answered, 200)
++    assert.equal(await (await response).text(), "available")
++    release.clear()
++
++    const reject = proxy.holdSummaryRead()
++    clear = reject.clear
++    const refusal = fetch(origin + summary)
++    await reject.entered
++    reject.reject()
++    assert.equal(await reject.answered, 503)
++    assert.equal((await refusal).status, 503)
++    assert.equal(forwarded.length, 3)
++    reject.clear()
++
++    const abandoned = proxy.holdSummaryRead()
++    clear = abandoned.clear
++    const lost = assert.rejects(fetch(origin + summary), TypeError)
++    await abandoned.entered
++    abandoned.clear()
++    const later = proxy.holdSummaryRead()
++    clear = later.clear
++    // A late release/clear from the old navigation has no authority over this one.
++    abandoned.release()
++    abandoned.clear()
++    await lost
++    let laterFinished = false
++    const fresh = fetch(origin + summary).then(result => {
++      laterFinished = true
++      return result
++    })
++    await later.entered
++    assert.equal(await (await fetch(origin + summary + "/other")).text(), "available")
++    assert.equal(laterFinished, false)
++    later.release()
++    assert.equal(await (await fresh).text(), "available")
++  } finally {
++    clear()
++    await new Promise<void>(resolve => proxy.server.close(() => resolve()))
++    await new Promise<void>(resolve => upstream.close(() => resolve()))
++  }
++})
+diff --git a/e2e/scenes/delay-proxy.ts b/e2e/scenes/delay-proxy.ts
+index 5b3b91231..17765adfd 100644
+--- a/e2e/scenes/delay-proxy.ts
++++ b/e2e/scenes/delay-proxy.ts
+@@ -14,11 +14,71 @@ export interface DelayProxy {
+   delayMs: number
+   unavailable?: boolean
+   failRead?: RegExp | undefined
++  holdSummaryRead(): SummaryReadHold
++}
++
++type SummaryReadDisposition = "release" | "reject" | "cancel"
++
++export interface SummaryReadHold {
++  readonly entered: Promise<void>
++  /** Status sent by the first intercepted HTTP response, if it finished. */
++  readonly answered: Promise<number | null>
++  release(): void
++  reject(): void
++  clear(): void
++}
++
++function isSummaryRead(method: string | undefined, url: string | undefined): boolean {
++  if (method !== "GET" || !url) return false
++  try {
++    return decodeURIComponent(new URL(url, "http://localhost").pathname) === "/_ref/dataset/summary"
++  } catch {
++    return false
++  }
+ }
+ 
+ export async function startDelayProxy(port: number, target: string): Promise<DelayProxy> {
+   const upstream = new URL(target)
+-  const proxy: DelayProxy = { delayMs: 0, server: createServer() }
++  let active: {
++    enter(): boolean
++    answer(status: number | null): void
++    readonly disposition: Promise<SummaryReadDisposition>
++  } | undefined
++  const proxy: DelayProxy = {
++    delayMs: 0,
++    server: createServer(),
++    holdSummaryRead() {
++      if (active) throw new Error("A summary read hold is already in use")
++      let enteredOnce = false
++      let signalEntered!: () => void
++      let answer!: (status: number | null) => void
++      let decide!: (result: SummaryReadDisposition) => void
++      const entered = new Promise<void>(resolve => { signalEntered = resolve })
++      const answered = new Promise<number | null>(resolve => { answer = resolve })
++      const disposition = new Promise<SummaryReadDisposition>(resolve => { decide = resolve })
++      const owned = {
++        enter() {
++          if (enteredOnce) return false
++          enteredOnce = true
++          signalEntered()
++          return true
++        },
++        answer,
++        disposition,
++      }
++      active = owned
++      return {
++        entered,
++        answered,
++        release: () => decide("release"),
++        reject: () => decide("reject"),
++        clear() {
++          if (active === owned) active = undefined
++          decide("cancel")
++        },
++      }
++    },
++  }
+   proxy.server.on("request", (req, res) => {
+     if (proxy.unavailable) {
+       req.socket.destroy()
+@@ -43,7 +103,19 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
+       })
+       req.pipe(out)
+     }
+-    if (proxy.delayMs > 0) setTimeout(forward, proxy.delayMs)
++    const hold = active
++    if (hold && isSummaryRead(req.method, req.url)) {
++      if (hold.enter()) {
++        res.once("finish", () => hold.answer(res.statusCode))
++        res.once("close", () => hold.answer(null))
++      }
++      void hold.disposition.then(result => {
++        if (res.destroyed) return
++        if (result === "release") forward()
++        else if (result === "reject") res.writeHead(503).end()
++        else res.destroy()
++      })
++    } else if (proxy.delayMs > 0) setTimeout(forward, proxy.delayMs)
+     else forward()
+   })
+   await new Promise<void>(done => proxy.server.listen(port, "127.0.0.1", done))
+diff --git a/e2e/scenes/scene-types.ts b/e2e/scenes/scene-types.ts
+index abd941353..4b0be9b7a 100644
+--- a/e2e/scenes/scene-types.ts
++++ b/e2e/scenes/scene-types.ts
+@@ -167,6 +167,8 @@ export interface ScenePage {
+   readonly file?: SceneFile
+   /** Fail this reference-server read with HTTP 503 while photographing the page. */
+   readonly failRead?: string
++  /** Check Home sections while only the owner summary read is deliberately pending. */
++  readonly holdHomeSummary?: { readonly result: "release" | "reject"; readonly errorText: string | RegExp }
+   /** Fail this reference-server read only once the page is ready to submit. */
+   readonly failReadBeforePress?: string
+   /** Expected fault states are photographed and still checked for their expected text. */
+diff --git a/e2e/scenes/scenes/pages.ts b/e2e/scenes/scenes/pages.ts
+index 0e9e9af00..44e3e935e 100644
+--- a/e2e/scenes/scenes/pages.ts
++++ b/e2e/scenes/scenes/pages.ts
+@@ -8,6 +8,15 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
+ 
+ const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
+ 
++const homeReadyRows = [
++  { in: "Data sources", text: "Steam" },
++  { in: "Apps that can read your data", text: "Scene Assistant" },
++] as const
++const homeFalseEmpty = ["Set up DataConnect", "No data sources yet", "No app can read your data yet.", "Your newest records will appear here."] as const
++// The summary warning must specifically name Today’s overview or summary, not
++// an unrelated section failure or a generic Retry link.
++const homeSummaryError = /^(?=.*(?:overview|summary))(?=.*(?:unavailable|couldn.t|could not|can.t|failed|unable)).+$/i
++
+ export const pageScenes = [
+   defineScene({
+     id: "home-nothing-connected",
+@@ -20,7 +29,11 @@ export const pageScenes = [
+   defineScene({
+     id: "home-one-healthy",
+     journey: "home",
+-    pages: [{ expect: "Nothing needs you", path: "/" }],
++    pages: [
++      { expect: "Nothing needs you", path: "/" },
++      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Nothing needs you", heading: "Today", holdHomeSummary: { result: "release", errorText: homeSummaryError }, name: "home-summary-released", path: "/" },
++      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Try again", heading: "Today", holdHomeSummary: { result: "reject", errorText: homeSummaryError }, name: "home-summary-rejected", path: "/" },
++    ],
+     step: 2,
+     steps: [
+       { clock: "-2d" },
+diff --git a/e2e/scenes/shoot.ts b/e2e/scenes/shoot.ts
+index 5f53e8b49..f556611f8 100644
+--- a/e2e/scenes/shoot.ts
++++ b/e2e/scenes/shoot.ts
+@@ -104,6 +104,8 @@ export interface ShotRecord {
+   reveal?: { kind: RevealCandidate["kind"]; role: string; name: string }
+   /** On a page's base shot: the revealing controls found, opened, and left closed (and why). */
+   reveals?: { found: number; opened: string[]; skipped: { alike: number; cap: number; shell: number; stale: number } }
++  /** Verified summary response order for the held Home fixture. */
++  homeSummary?: readonly ("held" | "released" | "rejected")[]
+   codeRev: string
+   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
+ }
+@@ -258,6 +260,75 @@ async function describeState(page: Page, viewport: { width: number; height: numb
+   return { hash: { picture, text: hashOf(stableText(whole)) } }
+ }
+ 
++async function boundedSummary<T>(result: Promise<T>, stage: string): Promise<T> {
++  let timer: ReturnType<typeof setTimeout> | undefined
++  try {
++    return await Promise.race([
++      result,
++      new Promise<never>((_resolve, reject) => {
++        timer = setTimeout(() => reject(new Error(`Home summary: timed out waiting for ${stage}`)), 15_000)
++      }),
++    ])
++  } finally {
++    clearTimeout(timer)
++  }
++}
++
++async function waitForHeldHomeRows(page: Page) {
++  const visible = { state: "visible", timeout: 15_000 } as const
++  const row = (heading: string, name: string) =>
++    page.getByRole("heading", { exact: true, name: heading }).first()
++      .locator("xpath=ancestor::section[1]").getByText(name, { exact: true }).first()
++  await Promise.all([
++    page.getByRole("heading", { exact: true, name: "Today" }).first().waitFor(visible),
++    row("Data sources", "Steam").waitFor(visible),
++    row("Apps that can read your data", "Scene Assistant").waitFor(visible),
++  ])
++}
++
++async function captureHeldHome(
++  page: Page, href: string, proxy: DelayProxy, control: NonNullable<ScenePage["holdHomeSummary"]>,
++): Promise<{ status: number | null; observations: NonNullable<ShotRecord["homeSummary"]> }> {
++  const hold = proxy.holdSummaryRead()
++  const visible = { state: "visible", timeout: 15_000 } as const
++  const warning = page.getByText(control.errorText).first()
++  let responseFinished = false
++  const answered = hold.answered.then(status => { responseFinished = true; return status })
++  try {
++    // Network-idle would wait for the very response this test is holding.
++    const [response] = await Promise.all([
++      page.goto(href, { timeout: 15_000, waitUntil: "commit" }),
++      boundedSummary(hold.entered, "the authorization-server proxy to receive the summary read"),
++    ])
++    await waitForHeldHomeRows(page)
++    if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
++    if (await warning.isVisible() || await page.getByRole("link", { name: "Try again", exact: true }).first().isVisible())
++      throw new Error("Home displayed a summary error before the held response was answered")
++    if (control.result === "release") hold.release()
++    else hold.reject()
++    const status = await boundedSummary(answered, "the controlled summary HTTP response")
++    if (control.result === "release") {
++      if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
++      await page.getByText("Nothing needs you", { exact: true }).first().waitFor(visible)
++      if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
++    } else {
++      if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
++      await warning.waitFor(visible)
++      const retry = page.getByRole("link", { name: "Try again", exact: true }).first()
++      await retry.waitFor(visible)
++      const target = await retry.getAttribute("href")
++      if (!target) throw new Error("Home summary retry link is missing its destination")
++      const retryUrl = new URL(target, href)
++      if (retryUrl.origin !== new URL(href).origin || retryUrl.pathname !== "/")
++        throw new Error("Home summary retry link does not point back to Home")
++    }
++    await waitForHeldHomeRows(page)
++    return { status: response?.status() ?? null, observations: ["held", control.result === "release" ? "released" : "rejected"] }
++  } finally {
++    hold.clear()
++  }
++}
++
+ async function capture(
+   browser: Browser,
+   owner: BrowserContext,
+@@ -296,7 +367,7 @@ async function capture(
+         const serverUnavailable = scenePage.captureFault === "server-unavailable"
+         const backendProxies = stack.proxies.slice(0, 2)
+         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
+-        for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
++        for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
+           const page = await context.newPage()
+           // Sample forbidden text during rendering as well as checking the settled page.
+           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
+@@ -310,6 +381,7 @@ async function capture(
+           // Stand-in calls made while this page loads: which outside dependencies it touches.
+           const callsBefore = readCalls(stack.worldDir).length
+           let status: number | null = null
++          let homeSummary: ShotRecord["homeSummary"]
+           const rejectCapture = async (candidate: Page, consoleErrors: string[], isLoading: boolean) => {
+             const code = await capturePageFailure(candidate, isLoading)
+             if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
+@@ -323,7 +395,18 @@ async function capture(
+             })
+             return true
+           }
+-          if (loading) {
++          if (scenePage.holdHomeSummary) {
++            try {
++              if (!asProxy) throw new Error("The authorization-server proxy is missing")
++              const observed = await captureHeldHome(page, `${stack.baseUrl}${path}`, asProxy, scenePage.holdHomeSummary)
++              status = observed.status
++              homeSummary = observed.observations
++            } catch (error) {
++              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
++              await page.close().catch(() => null)
++              continue
++            }
++          } else if (loading) {
+             for (const proxy of backendProxies) proxy.delayMs = prolongedLoading ? 12_000 : 6_000
+             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
+             await delay(prolongedLoading ? 8_000 : 1500)
+@@ -432,6 +515,7 @@ async function capture(
+             consoleErrors: errors,
+             expect,
+             journey: scene.journey ?? null,
++            ...(homeSummary ? { homeSummary } : {}),
+             loading,
+             ms: Date.now() - started,
+             page: scenePage.path,
+@@ -531,7 +615,7 @@ async function capture(
+         }
+         // Compare each loading shot with the page that followed it.
+         const pair = records.slice(-2)
+-        if (pair.length === 2 && options.loading && !scenePage.captureFault && pair[0].loading && !pair[1].loading) {
++        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
+           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
+           const loadedFacts = await (async () => {
+             // The fresh navigation compares the same state as the loading shot.

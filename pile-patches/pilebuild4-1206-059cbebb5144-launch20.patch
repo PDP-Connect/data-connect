@@ -1,0 +1,237 @@
+diff --git a/reference-implementation/server/record-derived-repair.ts b/reference-implementation/server/record-derived-repair.ts
+index 0555002e0..a8c44419f 100644
+--- a/reference-implementation/server/record-derived-repair.ts
++++ b/reference-implementation/server/record-derived-repair.ts
+@@ -250,6 +250,30 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[]): Promise
+   return recontended ? "recontended" : "completed";
+ }
+ 
++
++async function hasPendingRecordDerivedRepairs(connectorId: string | undefined): Promise<boolean> {
++  const id = connectorId ?? null;
++  // Unlike the work snapshot, this presence query includes future backoff rows.
++  if (isPostgresStorageBackend()) {
++    const result = await postgresQuery<{ present: number }>(
++      "SELECT 1 AS present FROM record_derived_repair_pending WHERE ($1::text IS NULL OR connector_id = $1) LIMIT 1",
++      [id]
++    );
++    return result.rows.length > 0;
++  }
++  return Boolean(getDb()
++    .prepare("SELECT 1 AS present FROM record_derived_repair_pending WHERE (? IS NULL OR connector_id = ?) LIMIT 1")
++    .get<{ present: number }>(id, id));
++}
++
++export async function finishRecordDerivedRepairRound(
++  result: RecordDerivedRepairRoundResult,
++  connectorId: string | undefined,
++  hasPending: (connectorId: string | undefined) => Promise<boolean> = hasPendingRecordDerivedRepairs
++): Promise<RecordDerivedRepairRoundResult> {
++  return { ...result, incomplete: result.incomplete || (await hasPending(connectorId)) };
++}
++
+ const repairsInFlight = new Set<string>();
+ 
+ /**
+@@ -314,5 +338,5 @@ export async function runRecordDerivedRepairRound(
+       for (const key of keys) repairsInFlight.delete(key);
+     }
+   }
+-  return { attempted, completed, failed, incomplete };
++  return finishRecordDerivedRepairRound({ attempted, completed, failed, incomplete }, options.connectorId);
+ }
+diff --git a/reference-implementation/test/connection-identity.test.ts b/reference-implementation/test/connection-identity.test.ts
+index 7bb755954..6eaea5de9 100644
+--- a/reference-implementation/test/connection-identity.test.ts
++++ b/reference-implementation/test/connection-identity.test.ts
+@@ -10,3 +10,8 @@ test("a matching connector's own display name is preserved", () => {
+   assert.equal(projectPinnedConnectionDisplayName(instance, "example-connection", "example"), "Example workspace");
+   assert.equal(projectPinnedConnectionDisplayName(instance, "example-connection", null), "Example workspace");
+ });
++
++test("a display name is not projected for a different pinned connector", () => {
++  const instance = { connectorId: "example", displayName: "Example workspace" };
++  assert.equal(projectPinnedConnectionDisplayName(instance, "example-connection", "other"), null);
++});
+diff --git a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+index ebe359995..ca6ae1a0b 100644
+--- a/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
++++ b/reference-implementation/test/run-interaction-stream-neko-compose.test.ts
+@@ -47,7 +47,7 @@ const TOP_LEVEL_REGEX_41 = /neko:[\s\S]*ports:[\s\S]*"\$\{NEKO_WEBRTC_PORT:-5900
+ 
+ import assert from "node:assert/strict";
+ import { spawnSync } from "node:child_process";
+-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
++import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+@@ -232,6 +232,37 @@ test("the n.eko image installs the executable named by the proxy supervisor", as
+   assert.ok(lines.some((line) => line.startsWith("RUN chmod +x ") && line.split(" ").includes(command)));
+ });
+ 
++test("Patchright installer refuses a missing browser destination before reading packages", async () => {
++  const script = join(REPO_ROOT, "docker/neko/install-patchright-chromium.sh");
++  const result = spawnSync("/bin/bash", [script], { env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 5_000 });
++  assert.equal(result.error, undefined);
++  assert.equal(result.status, 1);
++  assert.match(result.stderr, /PLAYWRIGHT_BROWSERS_PATH must be set/);
++  assert.doesNotMatch(result.stdout, /downloading/);
++});
++
++test("Patchright installer refuses a package without Chromium without a download or output", async () => {
++  const root = await mkdtemp(join(tmpdir(), "neko-patchright-failure-"));
++  try {
++    const mod = join(root, "node_modules", "patchright-core");
++    await mkdir(mod, { recursive: true });
++    await writeFile(join(mod, "package.json"), JSON.stringify({ name: "patchright-core" }));
++    await writeFile(join(mod, "browsers.json"), JSON.stringify({ browsers: [] }));
++    const destination = join(root, "browser-output");
++    const result = spawnSync("/bin/bash", [join(REPO_ROOT, "docker/neko/install-patchright-chromium.sh"), root], {
++      env: { PATH: process.env.PATH, PLAYWRIGHT_BROWSERS_PATH: destination }, encoding: "utf8", timeout: 5_000,
++    });
++    assert.equal(result.error, undefined);
++    assert.equal(result.status, 1);
++    assert.match(result.stderr, /no chromium descriptor/);
++    assert.match(result.stderr, /failed to resolve chromium revision\/version/);
++    assert.doesNotMatch(result.stdout, /downloading/);
++    await assert.rejects(readFile(destination), { code: "ENOENT" });
++  } finally {
++    await rm(root, { recursive: true, force: true });
++  }
++});
++
+ test("Chromium defaults its launch size to the active n.eko screen", async () => {
+   const startScript = await readFile(NEKO_CHROMIUM_START, "utf8");
+ 
+@@ -242,6 +273,28 @@ test("Chromium defaults its launch size to the active n.eko screen", async () =>
+   assert.match(startScript, TOP_LEVEL_REGEX_18);
+ });
+ 
++test("Chromium falls back to a usable window size for malformed n.eko screen dimensions", async () => {
++  const source = await readFile(NEKO_CHROMIUM_START, "utf8");
++  const start = source.indexOf("SCREEN=");
++  const end = source.indexOf("# Binary selection", start);
++  assert.ok(start >= 0 && end > start, "startup script has a window sizing block");
++  const sizing = source.slice(start, end);
++  const run = (screen: string) => {
++    const result = spawnSync("/bin/sh", ["-eu", "-c", sizing + 'printf "%s,%s\\n" "$WIDTH" "$HEIGHT"'], {
++      encoding: "utf8",
++      env: { NEKO_DESKTOP_SCREEN: screen },
++    });
++    assert.equal(result.status, 0, result.stderr);
++    return result.stdout.trim();
++  };
++
++  assert.equal(run("390x844@30"), "390,844");
++  assert.equal(run("1280x720"), "1280,720");
++  for (const malformed of ["1600", "1440x", "x900", "1440x0", "14:40x900"]) {
++    assert.equal(run(malformed), "1440,900", malformed);
++  }
++});
++
+ test("Chromium resize watcher only grows undersized visible windows", async (t) => {
+   const startScript = await readFile(NEKO_CHROMIUM_START, "utf8");
+   const lines = startScript.split("\n");
+@@ -352,6 +405,29 @@ test("n.eko startup uses DISPLAY only when the dedicated desktop display is abse
+   assert.equal(await startupDisplay({ DISPLAY: ":7", NEKO_DESKTOP_DISPLAY: ":12" }), ":12");
+ });
+ 
++async function startupNekoDefaultArg(flag: string, env: NodeJS.ProcessEnv): Promise<string> {
++  const source = await readFile(REPO_ROOT + "docker/neko/start-neko.sh", "utf8");
++  const line = source.split("\n").map((value) => value.trim())
++    .find((value) => value.startsWith(flag + " "));
++  assert.ok(line, "n.eko defines " + flag + " on the serve command");
++  const args = line.slice(0, -1).trimEnd();
++  const result = spawnSync("/bin/sh", ["-eu", "-c", "set -- " + args + '\nprintf "%s" "$2"'], {
++    env, encoding: "utf8",
++  });
++  assert.equal(result.status, 0, result.stderr);
++  return result.stdout;
++}
++
++test("standalone n.eko remains loopback-bound unless the bind address is configured", async () => {
++  assert.equal(await startupNekoDefaultArg("--server.bind", {}), "127.0.0.1:8080");
++  assert.equal(await startupNekoDefaultArg("--server.bind", { NEKO_SERVER_BIND: "127.0.0.1:9090" }), "127.0.0.1:9090");
++});
++
++test("n.eko preserves the configured screen mode or supplies its default for an empty setting", async () => {
++  assert.equal(await startupNekoDefaultArg("--desktop.screen", { NEKO_DESKTOP_SCREEN: "" }), "1280x720@30");
++  assert.equal(await startupNekoDefaultArg("--desktop.screen", { NEKO_DESKTOP_SCREEN: "800x600@24" }), "800x600@24");
++});
++
+ test("ChatGPT large-history guardrails are wired into Docker runtime config", async () => {
+   const [compose, envExample] = await Promise.all([readFile(COMPOSE_FILE, "utf8"), readFile(ENV_EXAMPLE_FILE, "utf8")]);
+ 
+@@ -465,3 +541,29 @@ test("runtime config routes USAA to a managed n.eko surface from the committed c
+   assert.equal(options.browserSurfaceLeaseManager.isManagedConnector(USAA_CONNECTOR_ID), true);
+   assert.equal(options.browserSurfaceLeaseManager.isManagedConnector("usaa"), true);
+ });
++
++async function nekoLauncherArgs(env: NodeJS.ProcessEnv): Promise<string[]> {
++  const source = await readFile(`${REPO_ROOT}docker/neko/start-neko.sh`, "utf8");
++  assert.ok(source.includes("exec /usr/bin/neko serve"));
++  const fixture = source.replace("exec /usr/bin/neko serve", 'set -- serve');
++  const result = spawnSync("/bin/sh", ["-eu", "-c", fixture + '\nfor arg do printf "%s\\n" "$arg"; done\n'], {
++    encoding: "utf8",
++    env,
++  });
++  assert.equal(result.status, 0, result.stderr);
++  return result.stdout.trimEnd().split("\n");
++}
++
++test("n.eko launch retains the configured path prefix and proxy flag", async () => {
++  const args = await nekoLauncherArgs({ NEKO_SERVER_PATH_PREFIX: "/fixture/", NEKO_SERVER_PROXY: "true" });
++  assert.equal(args[args.indexOf("--server.path_prefix") + 1], "/fixture/");
++  assert.ok(args.includes("--server.proxy=true"));
++});
++
++test("n.eko launch passes each ICE settings array as a single argument", async () => {
++  const front = '[{ "urls": ["stun:front.invalid"] }]';
++  const back = '[{ "urls": ["stun:back.invalid"] }]';
++  const args = await nekoLauncherArgs({ NEKO_WEBRTC_ICESERVERS: front, NEKO_WEBRTC_ICESERVERS_BACKEND: back });
++  assert.equal(args[args.indexOf("--webrtc.iceservers.frontend") + 1], front);
++  assert.equal(args[args.indexOf("--webrtc.iceservers.backend") + 1], back);
++});
+diff --git a/reference-implementation/server/record-derived-repair.test.ts b/reference-implementation/server/record-derived-repair.test.ts
+new file mode 100644
+index 000000000..0f9861333
+--- /dev/null
++++ b/reference-implementation/server/record-derived-repair.test.ts
+@@ -0,0 +1,36 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { finishRecordDerivedRepairRound } from "./record-derived-repair.ts";
++
++test("a completed snapshot is incomplete when its connector still has repairs pending", async () => {
++  const pending = new Map([["fixture", 5], ["other", 8]]);
++  const result = await finishRecordDerivedRepairRound(
++    { attempted: 1000, completed: 1000, failed: 0, incomplete: false },
++    "fixture",
++    async (connectorId) => (pending.get(connectorId ?? "") ?? 0) > 0,
++  );
++  assert.deepEqual(result, { attempted: 1000, completed: 1000, failed: 0, incomplete: true });
++});
++
++test("a round with nothing due is incomplete when only backoff rows remain", async () => {
++  const pending = [{ connectorId: "fixture", nextAttemptAt: "2099-01-01T00:00:00Z" }];
++  const result = await finishRecordDerivedRepairRound(
++    { attempted: 0, completed: 0, failed: 0, incomplete: false },
++    "fixture",
++    async (connectorId) => pending.some((row) => row.connectorId === connectorId),
++  );
++  assert.equal(result.incomplete, true);
++});
++
++test("an empty connector queue is complete even when another connector is pending", async () => {
++  const pending = [{ connectorId: "other" }];
++  const result = await finishRecordDerivedRepairRound(
++    { attempted: 0, completed: 0, failed: 0, incomplete: false },
++    "fixture",
++    async (connectorId) => pending.some((row) => row.connectorId === connectorId),
++  );
++  assert.equal(result.incomplete, false);
++});

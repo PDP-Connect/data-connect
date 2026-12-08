@@ -1,0 +1,21 @@
+diff --git a/apps/console/src/app/(console)/components/record-detail-visible.test.ts b/apps/console/src/app/(console)/components/record-detail-visible.test.ts
+index 2ad012296..59e084ce6 100644
+--- a/apps/console/src/app/(console)/components/record-detail-visible.test.ts
++++ b/apps/console/src/app/(console)/components/record-detail-visible.test.ts
+@@ -61,6 +61,16 @@ test("an explicit denied role never becomes a title, sender, or body through the
+   assert.doesNotMatch(html, /Confirm the library pickup|Taylor Reed|The front desk has your package/);
+ });
+ 
++test("a denied actor cannot displace a granted author or appear in the title", () => {
++  const data = { ...fixture, author: "Jordan Lee" };
++  const properties = { ...exhibit, author: { x_pdpp_role: "actor" } };
++  const capabilities = { subject: { granted: false }, sender: { granted: false }, author: { granted: true } };
++  const html = render(data, properties, capabilities);
++
++  assert.match(html, /From Jordan Lee · Dec 6, 2026/);
++  assert.doesNotMatch(html, /Taylor Reed|Confirm the library pickup/);
++});
++
+ test("a declared subject stays visible beyond the generic preview field limit", () => {
+   const data = {
+     labels: ["INBOX"], attachment_count: 0, is_draft: false, is_important: false,

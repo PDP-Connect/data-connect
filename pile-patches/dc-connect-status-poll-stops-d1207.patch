@@ -1,0 +1,275 @@
+diff --git a/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-poll.ts b/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-poll.ts
+--- a/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-poll.ts
++++ b/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-poll.ts
+@@ -11,3 +11,56 @@
+     (outcome === "unavailable" && (status.running || status.pending))
+   );
+ }
++
++type RunEvidence = {
++  readonly requestedRunId?: string;
++  readonly setupRunId?: string | null;
++  readonly snapshotStatus?: string | null;
++  readonly snapshotFinished: boolean;
++  readonly timelineTerminalStatus?: string | null;
++  readonly hasTerminalEvent: boolean;
++  readonly truncated: boolean;
++  readonly runReadsUnavailable: boolean;
++};
++
++export type ConnectionPollDecision = {
++  readonly ended: boolean;
++  readonly enabled: boolean;
++  readonly unavailable: boolean;
++};
++
++const isRetryableAttempt = (status?: string | null): boolean => status === "deferred" || status === "released";
++
++/** The requested run wins over the server's most recent run; an ended attempt need not end setup. */
++export function resolveConnectionSetupPolling(
++  run: RunEvidence, outcome: string, status: SetupFlags,
++): ConnectionPollDecision {
++  const matches = Boolean(run.setupRunId && (!run.requestedRunId || run.requestedRunId === run.setupRunId));
++  const unfinishedAttempt = isRetryableAttempt(run.snapshotStatus) || isRetryableAttempt(run.timelineTerminalStatus);
++  const ended = matches && !unfinishedAttempt && (
++    run.snapshotFinished || run.hasTerminalEvent || (!run.truncated && Boolean(run.timelineTerminalStatus))
++  );
++  const outstanding = status.pending || status.running;
++  return {
++    ended,
++    enabled: !ended && ((!matches || unfinishedAttempt) && outstanding ||
++      shouldPollConnectionSetup(ended, outcome, status)),
++    unavailable: run.runReadsUnavailable,
++  };
++}
++
++const UNAVAILABLE_REFRESH_LIMIT = 3;
++
++export function nextConnectionPoll(
++  decision: ConnectionPollDecision, failed: number,
++): { readonly refresh: boolean; readonly failed: number } {
++  if (!decision.enabled) {
++    return { refresh: false, failed: 0 };
++  }
++  if (!decision.unavailable) {
++    return { refresh: true, failed: 0 };
++  }
++  return failed >= UNAVAILABLE_REFRESH_LIMIT
++    ? { refresh: false, failed }
++    : { refresh: true, failed: failed + 1 };
++}
+diff --git a/apps/console/src/app/(console)/connect/status/[connectionId]/page.tsx b/apps/console/src/app/(console)/connect/status/[connectionId]/page.tsx
+--- a/apps/console/src/app/(console)/connect/status/[connectionId]/page.tsx
++++ b/apps/console/src/app/(console)/connect/status/[connectionId]/page.tsx
+@@ -4,7 +4,6 @@
+ import { notFound, redirect, unstable_rethrow } from "next/navigation";
+ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+ import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
+-import { LivePoller } from "../../../components/live-poller.tsx";
+ import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+ import {
+   getConnectionSetupStatus,
+@@ -30,7 +29,8 @@
+ import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+ import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
+ import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
+-import { shouldPollConnectionSetup } from "./connect-status-poll.ts";
++import { resolveConnectionSetupPolling } from "./connect-status-poll.ts";
++import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
+ import { FirstSyncBody } from "./first-sync-body.tsx";
+ import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+ import { noAppConnected } from "./no-app-connected.ts";
+@@ -70,7 +70,10 @@
+ 
+ async function readFacts(
+   status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
+-): Promise<FirstSyncFacts & { scheduleUnavailable: boolean; terminalRun: boolean }> {
++): Promise<FirstSyncFacts & {
++  scheduleUnavailable: boolean;
++  pollEvidence: Parameters<typeof resolveConnectionSetupPolling>[0];
++}> {
+   const runId = status.run?.run_id;
+   // The schedule endpoint only accepts active connections. A draft can already be syncing.
+   const scheduleReadPromise = scheduleReadApplies(status)
+@@ -84,9 +87,9 @@
+   // Same read the data source's own page makes. A failed read stays unknown
+   // (undefined); the server having no schedule is null, which the list calls "Manual".
+   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
+-    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
++    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null), (error) => error.status === 404),
+     scheduleReadPromise,
+-    readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
++    readResult(runId ? getRunStatus(runId) : Promise.resolve(null), (error) => error.status === 404),
+   ]);
+   const timeline = timelineRead.available ? timelineRead.data : null;
+   const runStatus = runStatusRead.available ? runStatusRead.data : null;
+@@ -127,10 +130,16 @@
+       ? terminal.data.records_emitted
+       : null,
+     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
+-    terminalRun: Boolean(
+-      terminal || timeline?.terminal_status || runStatus?.completed_at ||
+-      mapRunHandleStatusToDisplay(runStatus?.status ?? null)
+-    ),
++    pollEvidence: {
++      setupRunId: runId,
++      snapshotStatus: runStatus?.status ?? status.run?.status,
++      snapshotFinished: Boolean(runStatus?.completed_at || status.run?.finished_at ||
++        mapRunHandleStatusToDisplay(runStatus?.status ?? null)),
++      timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
++      hasTerminalEvent: Boolean(terminal),
++      truncated: Boolean(timeline?.truncated || timeline?.next_cursor),
++      runReadsUnavailable: !timelineRead.available || !runStatusRead.available,
++    },
+     timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
+     resultUnavailable: !(timelineRead.available && runStatusRead.available),
+   };
+@@ -175,6 +184,7 @@
+       : undefined;
+     return (
+       <RecordroomShellWithPalette>
++        <ConnectionStatusPoller key={runId ?? connectionId} decision={{ enabled: true, ended: false, unavailable: true }} />
+         <FirstSyncBody
+           connectionId={connectionId}
+           name={NO_NAME_FALLBACK}
+@@ -204,9 +214,7 @@
+     noAppConnected: noApp,
+     streams: manifest?.streams as FirstSyncFacts["streams"],
+   }, runId);
+-  // Do not stop watching a new run based on a previous run's result.
+-  const selectedRunEnded =
+-    Boolean(runId && runId === status.run?.run_id && (facts.terminalRun || status.run?.finished_at));
++  const decision = resolveConnectionSetupPolling({ ...facts.pollEvidence, requestedRunId: runId }, outcome.kind, status);
+   const { connection_id: accountId, connector_id: connectorId } = status;
+   async function retryAction() {
+     "use server";
+@@ -224,10 +232,10 @@
+ 
+   return (
+     <RecordroomShellWithPalette>
++      <ConnectionStatusPoller key={runId ?? connectionId} decision={decision} />
+       {facts.scheduleUnavailable && !facts.resultUnavailable ? (
+         <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
+       ) : null}
+-      <LivePoller enabled={shouldPollConnectionSetup(selectedRunEnded, outcome.kind, status)} />
+       <FirstSyncBody
+         connectionId={accountId}
+         connectorId={connectorId}
+diff --git a/apps/console/src/app/(console)/connect/status/[connectionId]/connection-status-poller.tsx b/apps/console/src/app/(console)/connect/status/[connectionId]/connection-status-poller.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/console/src/app/(console)/connect/status/[connectionId]/connection-status-poller.tsx
+@@ -0,0 +1,40 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++"use client";
++
++import { useRouter } from "next/navigation";
++import { useEffect, useState, useTransition } from "react";
++import { type ConnectionPollDecision, nextConnectionPoll } from "./connect-status-poll.ts";
++
++export function ConnectionStatusPoller({ decision }: { readonly decision: ConnectionPollDecision }) {
++  const router = useRouter();
++  const [isPending, startTransition] = useTransition();
++  const [poll, setPoll] = useState({ failed: 0, tick: 0 });
++  const next = nextConnectionPoll(decision, poll.failed);
++
++  useEffect(() => {
++    if (!next.refresh || isPending) {
++      return;
++    }
++    const timer = window.setTimeout(() => {
++      setPoll({ failed: next.failed, tick: poll.tick + 1 });
++      startTransition(() => router.refresh());
++    }, 2000);
++    return () => window.clearTimeout(timer);
++  }, [isPending, next.failed, next.refresh, poll.tick, router, startTransition]);
++
++  if (!decision.enabled || !decision.unavailable || next.refresh || isPending) {
++    return null;
++  }
++
++  return (
++    <div>
++      <p role="status">We couldn’t check this sync. Automatic checks are paused.</p>
++      <button type="button" onClick={() => {
++        setPoll({ failed: 0, tick: poll.tick + 1 });
++        startTransition(() => router.refresh());
++      }}>Try again</button>
++    </div>
++  );
++}
+diff --git a/apps/console/src/lib/connect-status-stops-polling.test.ts b/apps/console/src/lib/connect-status-stops-polling.test.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/console/src/lib/connect-status-stops-polling.test.ts
+@@ -0,0 +1,68 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import {
++  nextConnectionPoll,
++  resolveConnectionSetupPolling,
++} from "../app/(console)/connect/status/[connectionId]/connect-status-poll.ts";
++
++const pending = { pending: true, running: false };
++const input = {
++  requestedRunId: "current",
++  setupRunId: "current",
++  snapshotStatus: "running",
++  snapshotFinished: false,
++  timelineTerminalStatus: undefined,
++  hasTerminalEvent: false,
++  truncated: false,
++  runReadsUnavailable: false,
++};
++
++test("a result for a different run cannot stop watching the requested run", () => {
++  assert.deepEqual(resolveConnectionSetupPolling({
++    ...input, setupRunId: "previous", snapshotStatus: "completed", snapshotFinished: true,
++  }, "worked", pending), { ended: false, enabled: true, unavailable: false });
++});
++
++test("a truncated timeline is not evidence that a selected run ended", () => {
++  assert.deepEqual(resolveConnectionSetupPolling({
++    ...input, truncated: true,
++  }, "unavailable", pending), { ended: false, enabled: true, unavailable: false });
++  assert.equal(resolveConnectionSetupPolling({
++    ...input, truncated: true, hasTerminalEvent: true,
++  }, "running", pending).ended, true, "an explicit terminal event is still evidence");
++});
++
++test("three consecutive unavailable refreshes pause polling, but successful reads reset the budget", () => {
++  const decision = resolveConnectionSetupPolling({
++    ...input, runReadsUnavailable: true,
++  }, "unavailable", pending);
++  assert.deepEqual(decision, { ended: false, enabled: true, unavailable: true });
++  let failed = 0;
++  for (let i = 0; i < 3; i += 1) {
++    const attempt = nextConnectionPoll(decision, failed);
++    assert.equal(attempt.refresh, true);
++    failed = attempt.failed;
++  }
++  assert.deepEqual(nextConnectionPoll(decision, failed), { refresh: false, failed: 3 });
++  assert.deepEqual(nextConnectionPoll({ ...decision, unavailable: false }, failed), { refresh: true, failed: 0 });
++});
++
++for (const status of ["deferred", "released"]) {
++  test(status + " is not a final outcome while setup is pending", () => {
++    assert.deepEqual(resolveConnectionSetupPolling({
++      ...input, snapshotStatus: status, snapshotFinished: true, timelineTerminalStatus: status, hasTerminalEvent: true,
++    }, "failed", pending), { ended: false, enabled: true, unavailable: false });
++    assert.equal(resolveConnectionSetupPolling({
++      ...input, snapshotStatus: status, snapshotFinished: true,
++    }, "failed", { pending: false, running: false }).enabled, false);
++  });
++}
++
++test("a final result for the selected run stops polling despite stale running flags", () => {
++  assert.deepEqual(resolveConnectionSetupPolling({
++    ...input, snapshotStatus: "completed", snapshotFinished: true,
++  }, "running", { pending: true, running: true }), { ended: true, enabled: false, unavailable: false });
++});

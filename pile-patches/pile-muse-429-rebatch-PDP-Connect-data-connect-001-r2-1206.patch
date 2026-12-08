@@ -1,0 +1,161 @@
+diff --git a/.github/dependabot.yml b/.github/dependabot.yml
+index 591a4222c..371fb6949 100644
+--- a/.github/dependabot.yml
++++ b/.github/dependabot.yml
+@@ -49,7 +49,7 @@ updates:
+     ignore:
+       # Keep soup3 on the 0.5 line that webkit2gtk links; see the soup3 pin in src-tauri/Cargo.toml.
+       - dependency-name: soup3
+-        versions: [">= 0.6.0"]
++        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+     groups:
+       cargo:
+         applies-to: version-updates
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index cba201032..9164b5673 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -250,6 +250,10 @@ jobs:
+           rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle/appimage"
+           rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle/appimage_deb"
+ 
++      - name: Record build commit
++        shell: bash
++        run: echo "DATACONNECT_BUILD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
++
+       # On macOS the shipped DMG is not the one Tauri builds. "Finalize platform bundles"
+       # below deletes every Tauri-produced .dmg and rebuilds it with
+       # scripts/create-macos-dmg.mjs, which retries and detaches stale devices on hdiutil
+diff --git a/.github/workflows/rust-unit-tests.yml b/.github/workflows/rust-unit-tests.yml
+index f6e8c4918..cc3faf324 100644
+--- a/.github/workflows/rust-unit-tests.yml
++++ b/.github/workflows/rust-unit-tests.yml
+@@ -145,6 +145,7 @@ jobs:
+         # wry. WebKitGTK drops a cookie it will not send without an error, so
+         # this ignored test builds a real webview on its own X display and
+         # session bus and checks the Cookie header a local server receives.
++        # Bound synchronous GTK calls and teardown, not just the inner wait loop.
+         working-directory: src-tauri
+         run: |
+           set -euo pipefail
+@@ -159,7 +160,7 @@ jobs:
+             TMPDIR="$test_tmp" TMP="$test_tmp" TEMP="$test_tmp" \
+             CARGO_BUILD_JOBS=4 \
+             TAURI_CONFIG='{"bundle":{"resources":null,"externalBin":[]}}' \
+-            xvfb-run -a dbus-run-session -- \
++            timeout --signal=TERM --kill-after=5s 90s xvfb-run -a dbus-run-session -- \
+             cargo test --lib -- --ignored --exact \
+             unified::tests::the_console_webview_sends_the_session_and_reveal_cookies \
+             --nocapture 2>&1 | tee "$RUNNER_TEMP/webkitgtk-cookie-test.log"
+diff --git a/src-tauri/build.rs b/src-tauri/build.rs
+index f9dd32dce..b1b7567ee 100644
+--- a/src-tauri/build.rs
++++ b/src-tauri/build.rs
+@@ -1,6 +1,11 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ fn main() {
++    println!("cargo:rerun-if-env-changed=DATACONNECT_BUILD_SHA");
++    let sha = std::env::var("DATACONNECT_BUILD_SHA").unwrap_or_default();
++    // Cargo treats newlines as separate build instructions.
++    let sha = if sha.contains(['\r', '\n']) { "" } else { &sha };
++    println!("cargo:rustc-env=DATACONNECT_BUILD_SHA={sha}");
+     stage_development_node_sidecar();
+     tauri_build::build()
+ }
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index aaa4b422a..7cfe95a5d 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -1,5 +1,6 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
++mod build_receipt;
+ mod commands;
+ mod webview_cookies;
+ #[cfg(desktop)]
+@@ -187,6 +188,14 @@ pub fn run() {
+ 
+             let version = app.config().version.clone().unwrap_or_default();
+             log::info!("DataConnect v{} starting", version);
++            log::info!(
++                "{}",
++                build_receipt::format_build_receipt(
++                    &version,
++                    option_env!("DATACONNECT_BUILD_SHA"),
++                    None,
++                )
++            );
+ 
+             #[cfg(desktop)]
+             if main_thread_watchdog::is_enabled() {
+diff --git a/src-tauri/src/build_receipt.rs b/src-tauri/src/build_receipt.rs
+new file mode 100644
+index 000000000..a203702a8
+--- /dev/null
++++ b/src-tauri/src/build_receipt.rs
+@@ -0,0 +1,64 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++pub(crate) fn format_build_receipt(
++    version: &str,
++    sha: Option<&str>,
++    profile: Option<&str>,
++) -> String {
++    let build = sha
++        .filter(|sha| {
++            (7..=40).contains(&sha.len())
++                && sha
++                    .bytes()
++                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
++        })
++        .map(|sha| &sha[..sha.len().min(12)])
++        .unwrap_or("unknown");
++    let profile = profile.unwrap_or("default");
++    format!("DataConnect {version} build {build} profile {profile}")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::format_build_receipt;
++
++    #[test]
++    fn truncates_a_full_sha_to_twelve_characters() {
++        assert_eq!(
++            format_build_receipt(
++                "0.5.5",
++                Some("0123456789abcdef0123456789abcdef01234567"),
++                Some("preview"),
++            ),
++            "DataConnect 0.5.5 build 0123456789ab profile preview"
++        );
++    }
++
++    #[test]
++    fn keeps_a_valid_short_sha_and_defaults_the_profile() {
++        assert_eq!(
++            format_build_receipt("0.5.5", Some("a1b2c3d"), None),
++            "DataConnect 0.5.5 build a1b2c3d profile default"
++        );
++    }
++
++    #[test]
++    fn does_not_echo_missing_or_invalid_shas() {
++        for sha in [
++            None,
++            Some(""),
++            Some("ABCDEF0"),
++            Some("not-hex"),
++            Some("abcdef"),
++            Some("0123456789abcdef0123456789abcdef012345678"),
++            Some("abc\n123"),
++            Some("éabcdef"),
++        ] {
++            assert_eq!(
++                format_build_receipt("0.5.5", sha, None),
++                "DataConnect 0.5.5 build unknown profile default"
++            );
++        }
++    }
++}

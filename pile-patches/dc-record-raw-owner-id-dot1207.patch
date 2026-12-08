@@ -1,0 +1,100 @@
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
+index e1364241d..ec2924790 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.record-details.behavior.test.ts
+@@ -83,12 +83,34 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
+   },
+ });
+ 
+-async function render() {
++async function render(technical = false) {
+   const { default: Page } = await import("./page.tsx");
+-  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey: "m-1", stream: "messages" }), searchParams: Promise.resolve({}) });
++  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey: "m-1", stream: "messages" }), searchParams: Promise.resolve(technical ? { technical: "1" } : {}) });
+   return renderToStaticMarkup(element as React.ReactElement);
+ }
+ 
++test("raw group owner IDs stay on Technical details while names stay on the ordinary page", async () => {
++  const syntheticOwner = "15550000001@c.us";
++  const syntheticActor = "120363000000000000@g.us";
++  withBody = false;
++  actorNames = ["from_name"];
++  try {
++    data.owner = syntheticOwner;
++    data.from_name = syntheticActor;
++    const normal = await render();
++    assert.ok(!normal.includes("@c.us") && !normal.includes("@g.us"));
++    const technical = await render(true);
++    assert.ok(technical.includes(syntheticOwner) && technical.includes(syntheticActor));
++    data.owner = "Alex Rivera";
++    data.from_name = "Taylor Example";
++    assert.ok((await render()).includes("Alex Rivera"));
++  } finally {
++    delete data.owner;
++    data.from_name = "Alex Rivera";
++    withBody = true;
++  }
++});
++
+ test("a record with a body keeps plain values and dates under Details, reads yes/no as Yes or No, and leaves ids and objects off the page", async () => {
+   withBody = true;
+   const html = await render();
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+index 78a500368..894192b56 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx
+@@ -62,7 +62,7 @@ import { partLinksForRecord } from "../../../../explore/explore-peek-relationshi
+ import { RecordPage } from "../../../../components/record-page.tsx";
+ import { ReadingView } from "../../../../components/reading-view.tsx";
+ import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+-import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
++import { declaredIdentifiers, fieldPlacement, isMachineActorIdentifier, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
+ import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
+ import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
+ 
+@@ -272,9 +272,12 @@ export default async function RecordDetailPage({
+   // title when present, else the first honest generic field, else the record key rendered
+   // quiet/derived — never a raw uuid styled as an authored title.
+   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
+-  const detailKind = classifyRecordKind(streamName, record.data, declaredTypes, undefined, declaredRoles).kind;
++  const presentationData = Object.fromEntries(Object.entries(record.data).filter(([name, value]) =>
++    !isMachineActorIdentifier(name, value, fieldCapabilities.find((field) => field.name === name)?.role)
++  ));
++  const detailKind = classifyRecordKind(streamName, presentationData, declaredTypes, undefined, declaredRoles).kind;
+   const detailPreview = recordTitlePreview(
+-    buildRecordPreview(detailKind, record.data, declaredTypes, declaredRoles),
++    buildRecordPreview(detailKind, presentationData, declaredTypes, declaredRoles),
+     detailKind,
+     streamName,
+     recordLabel,
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-details.ts b/apps/console/src/app/(console)/sources/lib/reading-details.ts
+index ed03e8de5..c1102279c 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-details.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-details.ts
+@@ -41,6 +41,18 @@ function declared(schema: unknown, key: string): unknown {
+   return schema && typeof schema === "object" ? (schema as Record<string, unknown>)[key] : undefined;
+ }
+ 
++/** Person-like fields can contain provider IDs even when the manifest declares no identifier. */
++export function isMachineActorIdentifier(name: string, value: unknown, role?: string): boolean {
++  if (role !== "actor" && !/^(?:owner|actor)(?:$|[_ -]|[A-Z])/.test(name)) return false;
++  const isIdentifier = (item: unknown): boolean => {
++    if (typeof item === "number") return Number.isSafeInteger(item) && Math.abs(item) >= 1_000_000_000;
++    if (typeof item !== "string") return false;
++    const normalized = item.trim();
++    return /^\d{10,}$/.test(normalized) || /^\+?\d+(?:[-:]\d+)*@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(normalized);
++  };
++  return Array.isArray(value) ? value.some(isIdentifier) : isIdentifier(value);
++}
++
+ export function fieldPlacement(field: {
+   name: string;
+   value: unknown;
+@@ -54,6 +66,7 @@ export function fieldPlacement(field: {
+   leftoverIsTechnical: boolean;
+ }): FieldPlacement {
+   const { name, value, schema } = field;
++  if (isMachineActorIdentifier(name, value, field.role)) return "technical";
+   if (typeof value === "boolean") return "yes-no";
+   if (typeof value === "object" && value !== null && !isPlainList(value)) return "technical";
+   const format = declared(schema, "format");

@@ -1,0 +1,258 @@
+diff --git a/apps/console/src/app/(console)/components/reading-view.tsx b/apps/console/src/app/(console)/components/reading-view.tsx
+index 8f58ecf7e..f40bf126a 100644
+--- a/apps/console/src/app/(console)/components/reading-view.tsx
++++ b/apps/console/src/app/(console)/components/reading-view.tsx
+@@ -5,9 +5,14 @@ import { TechnicalDisclosure } from "./page-kinds.tsx";
+ import { ReadingFocus } from "./reading-focus.tsx";
+ import { Row, RowGroup } from "./row.tsx";
+ 
++const READING_TIME = new Intl.DateTimeFormat("en-US", {
++  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short",
++});
++
+ /**
+  * A record's children read in order. A message names its author only when the manifest says which
+- * actor values are the owner ("You"), the service (the source's name) or another (as written). Steps between messages are one
++ * actor values are the owner ("You"), the service (the source's name) or another (as written),
++ * or declares a display name. Consecutive named-sender messages share a visible name. Steps between messages are one
+  * quiet line that opens them in place. The record the person opened is marked and scrolled to. Earlier
+  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
+  * name ("messages").
+@@ -41,7 +46,8 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
+             </li>
+           ) : (
+             <li key={item.id} id={`record-${item.id}`} className="rr-g-reading__item" data-focus={marked(item.id)}>
+-              {item.by ? <p className="rr-g-reading__who">{readingAuthorLabel(item.by, sourceName)}</p> : null}
++              {item.by ? <p className={item.sameSender ? "sr-only" : "rr-g-reading__who"}>{readingAuthorLabel(item.by, sourceName)}</p> : null}
++              {item.sentAt ? <time className="rr-g-reading__time" dateTime={item.sentAt}>{READING_TIME.format(new Date(item.sentAt))}</time> : null}
+               <p className="rr-g-record-text">{item.text}</p>
+             </li>
+           ),
+diff --git a/apps/console/src/app/(console)/sources/lib/reading-view.ts b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+index 485f83200..0578cf660 100644
+--- a/apps/console/src/app/(console)/sources/lib/reading-view.ts
++++ b/apps/console/src/app/(console)/sources/lib/reading-view.ts
+@@ -11,7 +11,11 @@
+  *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
+  *   - who the actor values are: the actor field's `x_pdpp_actor_values`, lists of actor values by class:
+  *     `self` (the owner: "You"), `service` (the data source: its own name), `other` (shown as written)
+- *     and `step` (system or tool rows, not shown by themselves). Without it no author is named;
++ *     and `step` (system or tool rows, not shown by themselves);
++ *   - a human sender name: an actor field declares `x_pdpp_actor_kind: name` or an
++ *     `x_pdpp_actor_id_field` pointing to a separate declared identity field on the same record;
++ *   - the time to display on named-sender messages: a date-time field with `x_pdpp_role: event-time`;
++ *   - mention form: `x_pdpp_mention_syntax: numeric-at` on a plain body; only names from the visible window resolve;
+  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
+  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
+  *     declare the field would have them interleaved, so the manifest must declare it.
+@@ -19,13 +23,25 @@
+  * transactions never turn their account into a conversation.
+  */
+ 
++interface ReadingField {
++  format?: unknown;
++  x_pdpp_role?: unknown;
++  x_pdpp_text_encoding?: unknown;
++  x_pdpp_actor_values?: unknown;
++  /** A displayable sender name, not a class or technical identifier. */
++  x_pdpp_actor_kind?: unknown;
++  /** When present, this name is associated with an opaque identifier on the same record. */
++  x_pdpp_actor_id_field?: unknown;
++  x_pdpp_mention_syntax?: unknown;
++}
++
+ export interface ReadingStream {
+   name: string;
+   cursor_field?: string;
+   query?: { range_filters?: Record<string, readonly string[] | undefined> };
+   relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
+   schema?: {
+-    properties?: Record<string, { format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
++    properties?: Record<string, ReadingField | undefined>;
+   };
+ }
+ 
+@@ -70,6 +86,12 @@ export interface ReadingEdge {
+   bodyEncoding?: string;
+   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
+   actorValues?: Record<string, ActorClass>;
++  /** The declared display name, optionally associated with a separate actor identifier. */
++  namedActor?: { field: string; identifierField?: string };
++  /** The declared human event time, not necessarily the field used to paginate. */
++  timestampField?: string;
++  /** A manifest opt-in for inline @numeric participant identifiers in plain text. */
++  numericMentions?: boolean;
+   /** The boolean child field that is true on the path to read, when the manifest declares one. */
+   pathField?: string;
+ }
+@@ -91,7 +113,14 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+   }
+   const pathField = fieldWithRole(child, "reading-path");
+   const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
+-  const encoding = child.schema?.properties?.[bodyField]?.x_pdpp_text_encoding;
++  const properties = child.schema?.properties;
++  const namedActor = Object.entries(properties ?? {}).find(([, property]) =>
++    property?.x_pdpp_role === "actor" && (property.x_pdpp_actor_kind === "name" || typeof property.x_pdpp_actor_id_field === "string"));
++  const actorIdentifier = namedActor?.[1]?.x_pdpp_actor_id_field;
++  const identifierField = typeof actorIdentifier === "string" && actorIdentifier !== namedActor?.[0] && properties?.[actorIdentifier] ? actorIdentifier : undefined;
++  const timestampField = Object.entries(properties ?? {}).find(([, property]) =>
++    property?.x_pdpp_role === "event-time" && property.format === "date-time")?.[0];
++  const encoding = properties?.[bodyField]?.x_pdpp_text_encoding;
+   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
+   return {
+     actorField,
+@@ -100,6 +129,9 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
+     bodyField,
+     childStream: child.name,
+     foreignKey: relation.foreign_key,
++    ...(namedActor ? { namedActor: { field: namedActor[0], ...(identifierField ? { identifierField } : {}) } } : {}),
++    ...(namedActor && timestampField ? { timestampField } : {}),
++    ...(properties?.[bodyField]?.x_pdpp_mention_syntax === "numeric-at" ? { numericMentions: true } : {}),
+     orderField: child.cursor_field,
+     ...(typeof orderFormat === "string" ? { orderFormat } : {}),
+     ...(pathField ? { pathField } : {}),
+@@ -195,22 +227,55 @@ export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): strin
+ 
+ /** A message to read, or a run of steps between messages that is not read unless opened. */
+ export type ReadingItem =
+-  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string }
++  | { kind: "message"; id: string; /** Who wrote it, when the manifest declares an actor class or display name. */ by: ReadingAuthor | null; text: string; sentAt?: string; sameSender?: true }
+   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
+ 
++function displayedActorName(value: unknown): string | undefined {
++  if (typeof value !== "string") return undefined;
++  const name = value.trim();
++  return name.length > 0 && !/^\+?\d+$/u.test(name) ? name : undefined;
++}
++
++/** Only resolve a name from a declared identity field in this conversation window. Ambiguous IDs stay anonymous. */
++function mentionNames(records: readonly { data: Record<string, unknown> }[], edge: ReadingEdge): Map<string, string | null> {
++  const names = new Map<string, string | null>();
++  const actor = edge.namedActor;
++  if (!actor?.identifierField) return names;
++  for (const { data } of records) {
++    if (edge.pathField && data[edge.pathField] !== true) continue;
++    const identifier = data[actor.identifierField];
++    const name = displayedActorName(data[actor.field]);
++    if (typeof identifier === "string" && name) {
++      const previous = names.get(identifier);
++      names.set(identifier, previous === undefined || previous === name ? name : null);
++    }
++  }
++  return names;
++}
++
++function messageTime(value: unknown): string | undefined {
++  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu.test(value)) return undefined;
++  return Number.isFinite(Date.parse(value)) ? value : undefined;
++}
++
+ /**
+  * The records with something to read. A record with no text is not a row. A record whose actor the
+  * manifest declares a `step` joins the run of steps around it; messages name their author only when
+- * the manifest declares what the actor value is.
++ * the manifest declares an actor class or a display-name field.
+  */
+ export function readingEntries(
+   records: readonly { id: string; data: Record<string, unknown> }[],
+   edge: ReadingEdge,
+ ): ReadingItem[] {
+   const items: ReadingItem[] = [];
++  const names = edge.numericMentions ? mentionNames(records, edge) : undefined;
++  let previousSender: string | undefined;
+   for (const record of records) {
+     const raw = record.data[edge.bodyField];
+-    const text = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
++    const decoded = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
++    const text = names
++      ? decoded.replace(/(^|[^\p{L}\p{N}_.@/+\-])@(\d+)(?![\p{L}\p{N}_@])/gu, (_, prefix: string, id: string) => `${prefix}@${names.get(id) ?? "someone"}`)
++      : decoded;
+     if (!text.trim()) {
+       continue;
+     }
+@@ -218,13 +283,21 @@ export function readingEntries(
+     const actorClass = typeof actor === "string" ? edge.actorValues?.[actor] : undefined;
+     const last = items.at(-1);
+     if (actorClass === "step") {
++      previousSender = undefined;
+       if (last?.kind === "steps") {
+         last.steps.push({ id: record.id, text });
+       } else {
+         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
+       }
+     } else {
+-      items.push({ by: readingAuthorOf(edge.actorValues, actor), id: record.id, kind: "message", text });
++      const namedActor = edge.namedActor;
++      const name = namedActor ? displayedActorName(record.data[namedActor.field]) : undefined;
++      const identifier = namedActor?.identifierField ? record.data[namedActor.identifierField] : undefined;
++      const sender = name ? JSON.stringify([typeof identifier === "string" ? identifier : null, name]) : undefined;
++      const sentAt = edge.timestampField ? messageTime(record.data[edge.timestampField]) : undefined;
++      const by = readingAuthorOf(edge.actorValues, actor) ?? (name ? { name, who: "other" as const } : null);
++      items.push({ by, id: record.id, kind: "message", text, ...(sentAt ? { sentAt } : {}), ...(sender && sender === previousSender ? { sameSender: true } : {}) });
++      previousSender = sender;
+     }
+   }
+   return items;
+diff --git a/apps/console/src/styles/grammar.css b/apps/console/src/styles/grammar.css
+index c41d57beb..e8b74bcd0 100644
+--- a/apps/console/src/styles/grammar.css
++++ b/apps/console/src/styles/grammar.css
+@@ -990,6 +990,7 @@ button.rr-g-chip:focus-visible {
+ .rr-g-reading__item:last-child { border-bottom: 0; }
+ .rr-g-reading__item[data-focus] { padding-inline: var(--gap-stack); margin-inline: calc(var(--gap-stack) * -1); background: var(--accent); border-radius: var(--gap-inline); }
+ .rr-g-reading__who, .rr-g-record-author { margin: 0 0 var(--gap-tight); font-size: var(--text-second); font-weight: var(--weight-label); line-height: var(--leading-second); color: var(--muted-foreground); }
++.rr-g-reading__time { display: block; margin-block-end: var(--gap-tight); font-size: var(--text-second); color: var(--muted-foreground); }
+ .rr-g-reading__notice { margin: 0; padding-block: var(--pad-block); font-size: var(--text-second); line-height: var(--leading-second); color: var(--muted-foreground); }
+ .rr-g-reading__steps { padding-block: var(--gap-tight); }
+ .rr-g-reading__step { margin-block: var(--gap-tight); padding-inline-start: var(--gap-stack); border-inline-start: var(--hairline) solid var(--border); color: var(--muted-foreground); }
+diff --git a/apps/console/src/app/(console)/components/reading-view-senders.test.ts b/apps/console/src/app/(console)/components/reading-view-senders.test.ts
+new file mode 100644
+index 000000000..9f25ce048
+--- /dev/null
++++ b/apps/console/src/app/(console)/components/reading-view-senders.test.ts
+@@ -0,0 +1,45 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import test from "node:test";
++import React from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { readingEntries, readingViewEdge } from "../sources/lib/reading-view.ts";
++import { ReadingView } from "./reading-view.tsx";
++
++Object.assign(globalThis, { React });
++
++test("an export reads as sender runs with individual times and human mention labels", () => {
++  const streams = [{
++    name: "messages",
++    cursor_field: "sent_at",
++    query: { range_filters: { sent_at: ["gte", "lt"] } },
++    relationships: [{ cardinality: "has_one", stream: "chats", foreign_key: "chat" }],
++    schema: { properties: {
++      sender: { x_pdpp_role: "actor", x_pdpp_actor_id_field: "sender_ref" },
++      sender_ref: {},
++      sent_at: { format: "date-time", x_pdpp_role: "event-time" },
++      body: { x_pdpp_role: "primary-title", x_pdpp_mention_syntax: "numeric-at" },
++    } },
++  }];
++  const edge = readingViewEdge(streams, "chats");
++  assert.ok(edge);
++  const records = [
++    { id: "a", sender: "Jamie", sender_ref: "700000000000001", body: "Hi @700000000000002, check with @700000000000003." },
++    { id: "b", sender: "Jamie", sender_ref: "700000000000001", body: "Is tomorrow okay?" },
++    { id: "c", sender: "Ari", sender_ref: "700000000000002", body: "Works for me." },
++    { id: "d", sender: "Jamie", sender_ref: "700000000000001", body: "See you there." },
++  ].map(({ id, ...record }, index) => ({ id, data: { ...record, sent_at: `2026-12-01T12:0${index}:00Z` } }));
++  const html = renderToStaticMarkup(React.createElement(ReadingView, {
++    items: readingEntries(records, edge), kind: "messages", sourceName: "Example chat export",
++  }));
++  const words = ["Jamie", "12:00", "Hi @Ari, check with @someone.", "12:01", "Is tomorrow okay?", ">Ari<", "12:02", "Works for me.", "12:03", "See you there."];
++  const positions = words.map((word) => {
++    assert.ok(html.includes(word), `${word} is visible`);
++    return html.indexOf(word);
++  });
++  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
++  assert.equal(html.match(/class="rr-g-reading__who">Jamie</g)?.length, 2);
++  assert.equal(html.match(/<time /g)?.length, 4);
++  assert.ok(!html.includes("70000000000000") && !html.includes("<details"));
++});
