@@ -65,7 +65,10 @@ export interface AgentConnectAttemptStore {
   /** Create and register a new pending attempt, if consent remains pending. */
   create: (opts: {
     id: string;
-    /** Read inside the store, after it holds the request's row, so a request that expires while it waits is not registered. */
+    /**
+     * Read inside the store, after it holds the request's row, so a request that expires while it waits is not
+     * registered. The deadline is compared to this time, read after the lock, not to the database clock at commit.
+     */
     now: () => number;
     pollingCode: string;
     requestUri: string;
