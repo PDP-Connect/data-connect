@@ -133,10 +133,12 @@ test("the scan lists every call of a scope maker", () => {
     "server/x.ts",
     `function route(req) { return read(personScopeFromOwnerSession(req, null)); }
      function job() { return sweep(systemScope("nightly sweep")); }
-     function owner(row) { return personScopeForConnectionOwner(systemScope("scheduled syncs"), row.owner); }`
+     function owner(row) { return personScopeForConnectionOwner(systemScope("scheduled syncs"), row.owner); }
+     function mine(req) { return read(ownPersonScope(req)); }`
   );
   assert.deepEqual(listing.scopeMakers, {
     "server/x.ts#job": 1,
+    "server/x.ts#mine": 1,
     "server/x.ts#owner": 2,
     "server/x.ts#route": 1,
   });

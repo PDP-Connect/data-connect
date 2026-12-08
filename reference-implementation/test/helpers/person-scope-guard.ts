@@ -22,7 +22,7 @@
  *   file; sit in a function that takes a `SystemScope` (declared
  *   install-wide by its caller).
  * - scopeMakers: calls of the scope makers (`personScopeFrom*`,
- *   `personScopeFor*`, `systemScope`), so each new place that decides whose data a call reads
+ *   `personScopeFor*`, `ownPersonScope`, `systemScope`), so each new place that decides whose data a call reads
  *   is reviewed.
  *
  * Known limits of a syntax scan: a parameter whose type is a named interface
@@ -54,7 +54,7 @@ const SUBJECT_NAME = /^(?:owner_?subject_?id|subject_?id|data_?owner_?subject_?i
 const SCOPE_TYPE = /\b(?:PersonScope|StorageScope|SystemScope)\b/;
 const STRINGISH_TYPE = /^(?:string|String)(?:\s*\|\s*(?:null|undefined|string))*$/;
 const PERSON_FILTER_HELPERS = new Set(["sqlitePersonConnectionFilter", "postgresPersonConnectionFilter"]);
-const SCOPE_MAKERS = /^(?:personScope(?:From|For)[A-Z]\w*|systemScope)$/;
+const SCOPE_MAKERS = /^(?:personScope(?:From|For)[A-Z]\w*|ownPersonScope|systemScope)$/;
 // A statement, not a fragment: a predicate or subquery is judged as part of the statement it is put in.
 const STATEMENT_START = /^\s*(?:WITH|SELECT|INSERT|UPDATE|DELETE)\b/i;
 
