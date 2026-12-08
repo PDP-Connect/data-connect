@@ -7,9 +7,10 @@
  * removal or the app's refresh fail. The lock order is written above `lockAccessRows` in `server/auth.ts` and
  * modelled in `docs/formal/access-lock-order/AccessLockOrder.tla`.
  *
- * Rotation takes the family advisory lock, then its refresh row, then the one grant or package it spends. The
- * real rotation cannot be paused between those steps, so the "rotation" here is a transaction that takes the same
- * row locks in the same order with plain statements. The removal is the real `endAppAccess`. Each test parks one
+ * Rotation takes its grant's or package's advisory key, then its refresh row, then the one grant or package it
+ * spends. The real rotation cannot be paused between those steps, so the "rotation" here is a transaction that takes
+ * the same row locks in the same order with plain statements, without the key: it checks the row order alone, and
+ * `test/access-grant-key.test.ts` checks the keys. The removal is the real `endAppAccess`. Each test parks one
  * side behind a lock the other side needs, in both start orders, and `NOWAIT` makes a wait that would have been a
  * cycle fail the test at once instead of hanging.
  *

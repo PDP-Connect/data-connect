@@ -101,6 +101,26 @@ function button(container: HTMLElement, label: string) {
   return element;
 }
 
+test("offers the configured address when the sign-in settings are open at a different address", async () => {
+  const configuredOrigin = "https://home.example.test:8443";
+  await withSettings(
+    (path) => {
+      assert.equal(path, configPath);
+      return Response.json(
+        { error: { code: "provider_origin_mismatch", configured_origin: configuredOrigin } },
+        { status: 400 }
+      );
+    },
+    (container) => {
+      const alert = container.querySelector('[role="alert"]');
+      assert.equal(alert?.textContent, `Open DataConnect at ${configuredOrigin} to manage the sign-in service.`);
+      const link = alert?.querySelector("a");
+      assert.equal(link?.textContent, configuredOrigin);
+      assert.equal(link?.getAttribute("href"), `${configuredOrigin}${settingsPath}`);
+    }
+  );
+});
+
 test("stages the draft and uses a new browser CSRF token in the native test form", async () => {
   let draft: typeof active | null = null;
   const actions: string[] = [];

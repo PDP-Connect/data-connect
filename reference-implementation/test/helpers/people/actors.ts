@@ -160,7 +160,7 @@ export async function sendActorRequest(
 		...(init.signal ? { signal: init.signal } : {}),
 	});
 	const text = await response.text();
-	let body: unknown = null;
+	let body: unknown;
 	try {
 		body = text ? JSON.parse(text) : null;
 	} catch {

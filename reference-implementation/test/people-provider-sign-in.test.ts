@@ -16,6 +16,7 @@ import { buildAsApp, startServer } from "../server/index.ts";
 import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { parseReachabilityContract } from "../server/reachability-contract.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { enableOidc, isOidcIdentityLinked, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { changePersonAccess, createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, previewPeopleInvite, setPersonAdmin } from "../server/stores/people-store.ts";
@@ -61,9 +62,46 @@ function location(response: Response): string {
 	return url;
 }
 
+async function verifyBundledConsoleProviderOrigin() {
+	const configured = "https://vault.example";
+	const reachabilityContract = parseReachabilityContract({
+		env: {},
+		bindHost: "127.0.0.1",
+		referenceOrigin: configured,
+		trustedHosts: "other.example",
+	});
+	const app = buildAsApp({
+		asPublicUrl: configured,
+		reachabilityContract,
+		ownerAuthPassword: OWNER_PASSWORD,
+		ownerAuthSubjectId: ownerSubject,
+		...TEST_INTROSPECTION_SERVER_OPTS,
+	});
+	try {
+		const provider = (host: string) => app.fastify.inject({
+			method: "GET",
+			url: "/owner/provider",
+			remoteAddress: "127.0.0.1",
+			headers: { host: "127.0.0.1", "x-forwarded-host": host, "x-forwarded-proto": "https" },
+		});
+		const canonical = await provider("vault.example");
+		assert.equal(canonical.statusCode, 200);
+		assert.deepEqual(canonical.json(), { provider: null });
+		const otherAddress = await provider("other.example");
+		assert.equal(otherAddress.statusCode, 400);
+		assert.deepEqual(otherAddress.json().error, {
+			code: "provider_origin_mismatch",
+			configured_origin: configured,
+		});
+	} finally {
+		await app.fastify.close();
+	}
+}
+
 async function providerJourney(dbPath: string, databaseUrl?: string) {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
+	await verifyBundledConsoleProviderOrigin();
 	const port = await loopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
 	const app = buildAsApp({ asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject, ...TEST_INTROSPECTION_SERVER_OPTS });

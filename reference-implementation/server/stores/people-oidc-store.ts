@@ -201,7 +201,7 @@ export async function enableOidc(people: PeopleStore, input: {
 		);
 		if (linked && linked.person_id !== input.personId) return "identity_taken" as const;
 		const [active] = yield* providerQuery<{ issuer: string; client_id: string }>(
-			"SELECT issuer, client_id FROM people_oidc_config WHERE slot = 'active'",
+			"SELECT issuer, client_id FROM people_oidc_config WHERE slot = 'active'", [],
 		);
 		// A new client registration can use a different OIDC pairwise subject sector.
 		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
@@ -218,10 +218,10 @@ export async function enableOidc(people: PeopleStore, input: {
 			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
 			ON CONFLICT(issuer, oidc_subject) DO NOTHING`, [draft.issuer, draft.tested_oidc_subject, input.personId],
 		);
-		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active'");
+		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active'", []);
 		yield* providerExec(
 			`UPDATE people_oidc_config SET slot = 'active', tested_person_id = NULL, tested_oidc_subject = NULL,
-				tested_session_id_hash = NULL, tested_until = NULL WHERE slot = 'draft'`,
+				tested_session_id_hash = NULL, tested_until = NULL WHERE slot = 'draft'`, [],
 		);
 		return "enabled" as const;
 	});

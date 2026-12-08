@@ -23,12 +23,13 @@ const configSchema = z.object({
   canConfirmWithProvider: z.boolean().optional(),
 });
 const revisionSchema = z.object({ revision: z.string().min(1) });
-const errorSchema = z.object({ error: z.object({ code: z.string() }) });
+const errorSchema = z.object({ error: z.object({ code: z.string(), configured_origin: z.unknown().optional() }) });
 
 type Config = z.infer<typeof configSchema>;
 type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
+export type ProviderProblemMessage = { message: string; configuredOrigin: string | null };
 /** `unconfirmed`: a change may have been saved, so what is offered is "Check", which reads the saved state again. */
-type Load = { config: Config } | { problem: string; unconfirmed: boolean } | null;
+type Load = { config: Config } | { problem: ProviderProblemMessage; unconfirmed: boolean } | null;
 const base = "/owner/provider";
 
 /** A request that has not finished, body included, by now is given up on. */
@@ -139,12 +140,59 @@ function request(path: string, payload?: object, signal?: AbortSignal) {
   });
 }
 
-async function problem(response: Response, fallback: string): Promise<Error> {
+function safeConfiguredOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value)) {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.href !== `${url.origin}/`) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+class ProviderSettingsError extends Error {
+  readonly code: string;
+  readonly configuredOrigin: string | null;
+
+  constructor(message: string, code: string, configuredOrigin: string | null) {
+    super(message);
+    this.code = code;
+    this.configuredOrigin = configuredOrigin;
+  }
+}
+
+function toProblemMessage(error: unknown, fallback: string): ProviderProblemMessage {
+  return {
+    message: error instanceof Error ? error.message : fallback,
+    configuredOrigin: error instanceof ProviderSettingsError ? error.configuredOrigin : null,
+  };
+}
+
+/** The message for a refusal the server sent; an address mismatch also carries the address to open. */
+function refusedMessage(
+  messages: ReadonlyMap<string, string>,
+  code: string,
+  fallback: string,
+  configuredOrigin: string | null
+): string | ProviderProblemMessage {
+  const message = messages.get(code) ?? fallback;
+  return code === "provider_origin_mismatch" && configuredOrigin ? { message, configuredOrigin } : message;
+}
+
+async function problem(response: Response, fallback: string): Promise<ProviderSettingsError> {
   const parsed = errorSchema.safeParse(await response.json().catch(() => null));
-  const message = parsed.success
-    ? (saveProblems.get(parsed.data.error.code) ?? testProblems.get(parsed.data.error.code))
-    : undefined;
-  return new Error(message ?? fallback);
+  const code = parsed.success ? parsed.data.error.code : "";
+  const message = saveProblems.get(code) ?? testProblems.get(code) ?? fallback;
+  const configuredOrigin =
+    code === "provider_origin_mismatch" && parsed.success
+      ? safeConfiguredOrigin(parsed.data.error.configured_origin)
+      : null;
+  return new ProviderSettingsError(message, code, configuredOrigin);
 }
 
 function readConfig(lifetime: AbortSignal, deadlineMs: number): Promise<Config> {
@@ -172,7 +220,7 @@ function readConfig(lifetime: AbortSignal, deadlineMs: number): Promise<Config> 
  * cannot be read) is "unknown": the change may have gone through, so nothing further is written until the
  * settings have been read again.
  */
-type Written<T> = { kind: "done"; value: T } | { kind: "refused"; code: string } | { kind: "unknown" };
+type Written<T> = { kind: "done"; value: T } | { kind: "refused"; code: string; configuredOrigin: string | null } | { kind: "unknown" };
 
 async function write<T>(
   path: string,
@@ -190,7 +238,16 @@ async function write<T>(
           return value === undefined ? { kind: "unknown" } : { kind: "done", value };
         }
         const body = errorSchema.safeParse(await response.json().catch(() => null));
-        return body.success ? { kind: "refused", code: body.data.error.code } : { kind: "unknown" };
+        return body.success
+          ? {
+              kind: "refused",
+              code: body.data.error.code,
+              configuredOrigin:
+                body.data.error.code === "provider_origin_mismatch"
+                  ? safeConfiguredOrigin(body.data.error.configured_origin)
+                  : null,
+            }
+          : { kind: "unknown" };
       },
       lifetime,
       deadlineMs,
@@ -237,7 +294,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "" }));
   const [secretPresent, setSecretPresent] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(() => initialFeedback(testResult));
+  const [feedback, setFeedback] = useState<string | ProviderProblemMessage | null>(() => initialFeedback(testResult));
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
@@ -257,14 +314,17 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   }
 
   function loadFailed(error: unknown) {
-    const message = error instanceof Error ? error.message : "Couldn’t load the sign-in settings. Try again.";
-    setLoad({ problem: outcomeNote.current ?? message, unconfirmed: outcomeNote.current === unconfirmedMessage });
+    const issue = toProblemMessage(error, loadFailedMessage);
+    setLoad({
+      problem: outcomeNote.current ? { message: outcomeNote.current, configuredOrigin: null } : issue,
+      unconfirmed: outcomeNote.current === unconfirmedMessage,
+    });
   }
 
   /** The change may or may not have gone through: only reading the settings again can say. */
   function uncertain() {
     outcomeNote.current = unconfirmedMessage;
-    setLoad({ problem: unconfirmedMessage, unconfirmed: true });
+    setLoad({ problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true });
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first load runs once; `deadlineMs` is fixed for the page.
@@ -343,9 +403,12 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
         }
         if (written.kind === "refused") {
           setFeedback(
-            saveProblems.get(written.code) ??
-              testProblems.get(written.code) ??
-              "Couldn’t save the sign-in settings. Try again."
+            refusedMessage(
+              new Map([...testProblems, ...saveProblems]),
+              written.code,
+              "Couldn’t save the sign-in settings. Try again.",
+              written.configuredOrigin
+            )
           );
           return;
         }
@@ -369,7 +432,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
           // The draft was saved but what is on screen is now out of date, and nothing newer could be read.
           uncertain();
         } else {
-          setFeedback(error instanceof Error ? error.message : "Couldn’t prepare the test sign-in. Try again.");
+          setFeedback(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
         }
       }
     } finally {
@@ -383,7 +446,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   async function settle<T>(
     written: Written<T>,
     lifetime: AbortSignal,
-    refusal: (code: string) => Promise<void> | void,
+    refusal: (code: string, configuredOrigin: string | null) => Promise<void> | void,
     confirmed: string
   ): Promise<void> {
     if (lifetime.aborted) {
@@ -393,7 +456,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.
       uncertain();
     } else if (written.kind === "refused") {
-      await refusal(written.code);
+      await refusal(written.code, written.configuredOrigin);
     } else {
       outcomeNote.current = confirmed;
       await retry();
@@ -409,11 +472,11 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     setBusy(true);
     try {
       const written = await write("/enable", { revision: config.draft.revision }, lifetime, deadlineMs, async () => true);
-      await settle(written, lifetime, (code) => {
+      await settle(written, lifetime, (code, configuredOrigin) => {
         if (code === "stale") {
           setNeedsTest(true);
         }
-        setFeedback(saveProblems.get(code) ?? "Couldn’t turn on the sign-in service. Try again.");
+        setFeedback(refusedMessage(saveProblems, code, "Couldn’t turn on the sign-in service. Try again.", configuredOrigin));
       }, "The sign-in service is on, but the settings couldn’t be reloaded. Try again to see them.");
     } catch (error) {
       if (!lifetime.aborted) {
@@ -441,8 +504,15 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
         deadlineMs,
         async () => true
       );
-      await settle(written, lifetime, async (code) => {
-        setFeedback(turnOffProblems.get(code) ?? "Couldn’t turn off the sign-in service. Try again.");
+      await settle(written, lifetime, async (code, configuredOrigin) => {
+        setFeedback(
+          refusedMessage(
+            new Map([...saveProblems, ...turnOffProblems]),
+            code,
+            "Couldn’t turn off the sign-in service. Try again.",
+            configuredOrigin
+          )
+        );
         // The list of people may have changed under the page: show the current one.
         if (code === "provider_only_people" || code === "stale") {
           const current = await readConfig(lifetime, deadlineMs);

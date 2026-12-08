@@ -530,6 +530,13 @@ that migration is a separate, larger, not-yet-scoped change. There is no
 `PDPP_BIND_HOST` env var in this server today — `bindHost` is an in-process
 start option, not a config-store or bootstrap candidate.
 
+When the reference listener binds to loopback and `PDPP_TRUSTED_PROXIES` is
+unset, it accepts the bundled console's forwarded host/protocol pair from
+`127.0.0.1` or `::1` only. Other forwarded headers are still discarded under
+this default. Set `PDPP_TRUSTED_PROXIES` explicitly (even to an empty value)
+to control the trust list yourself, with no implicit entries. A non-loopback
+bind does not gain implicit proxy trust.
+
 ### Reference-only hosted-UI layer
 
 Server-rendered HTML pages (`GET /consent`, `GET /device` and its result pages, `POST /consent/approve`/`deny` result pages, and the stable owner-entry page at `GET /owner/login`) all go through a small shared hosted-UI module, [`server/hosted-ui.ts`](server/hosted-ui.ts). That module renders the DataConnect product mark and wordmark (plus the `PDPP_INSTANCE_NAME` label when one is set) with the PDPP typography, reuses the `data-surface="human"` / `data-surface="protocol"` language from `packages/pdpp-brand/styles/base.css`, and serves a single shared stylesheet at `GET /__pdpp/hosted-ui.css`.
