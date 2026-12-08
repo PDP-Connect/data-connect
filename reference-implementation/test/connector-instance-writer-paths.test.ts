@@ -54,6 +54,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
@@ -345,7 +346,7 @@ test("SQLite connection purge is fenced through its durable delete and post-comm
     });
     held = await holdInstance(connectorInstanceId);
     let teardownRan = false;
-    deletion = store.deleteConnection(connectorInstanceId, {
+    deletion = store.deleteConnection(scopeForOwner("owner_writer_paths"), connectorInstanceId, {
       now: "2026-07-16T00:00:01.000Z",
       ownerSubjectId: "owner_writer_paths",
       purge: {
@@ -502,7 +503,7 @@ test("Postgres sort repair fences all manifest streams for an instance and blob 
     });
     held = await holdInstance(purgeInstanceId);
     let teardownRan = false;
-    connectionPurge = store.deleteConnection(purgeInstanceId, {
+    connectionPurge = store.deleteConnection(scopeForOwner("owner_writer_paths"), purgeInstanceId, {
       now: "2026-07-16T00:00:01.000Z",
       ownerSubjectId: "owner_writer_paths",
       purge: {

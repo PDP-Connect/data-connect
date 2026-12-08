@@ -31,6 +31,8 @@ import {
   insertOrReplaySqliteRecordRejection,
 } from "../server/stores/record-rejection-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import type { PersonScope } from "../server/person-scope.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const TOP_REGEX_0 = /injected record-purge failure/;
 const TOP_REGEX_1 = /injected post-purge cleanup failure/;
@@ -64,6 +66,7 @@ type DeleteConnectionRecordRowsSqliteFn = (connectorInstanceId: string) => numbe
 const deleteConnectionRecordRowsSqlite = deleteConnectionRecordRowsSqliteUntyped as DeleteConnectionRecordRowsSqliteFn;
 
 type TeardownConnectionSearchProjectionFn = (args: {
+  scope: PersonScope;
   connectorId: string;
   connectorInstanceId: string;
   streams: string[];
@@ -90,6 +93,7 @@ interface ConnectorInstanceDeletePurgeLike {
     streams: string[];
   }>;
   teardownProjection: (args: {
+    scope: PersonScope;
     connectorId: string;
     connectorInstanceId: string;
     streams: string[];
@@ -108,6 +112,7 @@ const realSqlitePurge = {
   enumerateStreams: (storageTarget: { connector_id: string; connector_instance_id: string }) =>
     enumerateConnectionStreams(storageTarget),
   teardownProjection: (args: {
+    scope: PersonScope;
     connectorId: string;
     connectorInstanceId: string;
     streams: string[];
@@ -207,6 +212,7 @@ interface ConformanceStoreLike {
     connectorIds: readonly string[]
   ) => Map<string, number> | Promise<Map<string, number>>;
   deleteConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     args: { ownerSubjectId: string; now: string; purge: ConnectorInstanceDeletePurgeLike }
   ) => unknown;
@@ -1132,7 +1138,7 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
 
     let purgeCalls = 0;
     let purgedId: string | undefined;
-    const summary = await store.deleteConnection("cin_del", {
+    const summary = await store.deleteConnection(scopeForOwner("owner_1"), "cin_del", {
       now: LATER,
       ownerSubjectId: "owner_1",
       purge: stubPurge({
@@ -1208,7 +1214,7 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
 
     // Repeat delete → typed not-found (idempotency I4).
     await assert.rejects(
-      () => store.deleteConnection("cin_del", { now: LATER, ownerSubjectId: "owner_1", purge: stubPurge() }),
+      () => store.deleteConnection(scopeForOwner("owner_1"), "cin_del", { now: LATER, ownerSubjectId: "owner_1", purge: stubPurge() }),
       (err) => err instanceof ConnectorInstanceResolutionError && err.code === "connector_instance_not_found"
     );
 
@@ -1224,7 +1230,7 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
     let foreignPurge = 0;
     await assert.rejects(
       () =>
-        store.deleteConnection("cin_foreign", {
+        store.deleteConnection(scopeForOwner("owner_1"), "cin_foreign", {
           now: LATER,
           ownerSubjectId: "owner_1",
           purge: stubPurge({
@@ -1252,7 +1258,7 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
     let runPurge = 0;
     await assert.rejects(
       () =>
-        store.deleteConnection("cin_run", {
+        store.deleteConnection(scopeForOwner("owner_1"), "cin_run", {
           now: LATER,
           ownerSubjectId: "owner_1",
           purge: stubPurge({
@@ -1287,7 +1293,7 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
       ownerSubjectId: "owner_1",
     });
     let defaultPurge = 0;
-    await store.deleteConnection(defaultId, {
+    await store.deleteConnection(scopeForOwner("owner_1"), defaultId, {
       now: LATER,
       ownerSubjectId: "owner_1",
       purge: stubPurge({
@@ -1339,7 +1345,7 @@ test("SQLite tombstone survives a process restart (file-backed DB, close + reope
       updatedAt: NOW,
     });
     assert.ok(original, "upsert must return the written row");
-    await store.deleteConnection(original.connectorInstanceId, {
+    await store.deleteConnection(scopeForOwner("owner_restart"), original.connectorInstanceId, {
       now: LATER,
       ownerSubjectId: "owner_restart",
       purge: stubPurge(),
@@ -1443,7 +1449,7 @@ test("SQLite startup migration (migrateLocalDeviceConnectorInstances) does not r
     // The owner deletes the connection through the REAL cascade (not a
     // hand-rolled UPDATE) -- this is what actually clears
     // device_source_instances.connector_instance_id in production.
-    await store.deleteConnection(original.connectorInstanceId, {
+    await store.deleteConnection(scopeForOwner("owner_migration_restart"), original.connectorInstanceId, {
       now: LATER,
       ownerSubjectId: "owner_migration_restart",
       purge: stubPurge(),
@@ -1604,7 +1610,7 @@ test("SQLite mutation proof: without the tombstone check, the resurrecting upser
       updatedAt: NOW,
     });
     assert.ok(original, "upsert must return the written row");
-    await store.deleteConnection(original.connectorInstanceId, {
+    await store.deleteConnection(scopeForOwner("owner_mutation"), original.connectorInstanceId, {
       now: LATER,
       ownerSubjectId: "owner_mutation",
       purge: stubPurge(),
@@ -1723,7 +1729,7 @@ test("SQLite deleteConnection is all-or-nothing: a record-purge failure rolls ba
     // failure rolls EVERYTHING back: the connection is fully present afterward.
     await assert.rejects(
       () =>
-        store.deleteConnection("cin_atomic", {
+        store.deleteConnection(scopeForOwner("owner_1"), "cin_atomic", {
           now: LATER,
           ownerSubjectId: "owner_1",
           purge: {
@@ -1780,7 +1786,7 @@ test("SQLite deleteConnection is all-or-nothing: a schedule/device/row failure A
     let purgeRan = false;
     await assert.rejects(
       () =>
-        store.deleteConnection("cin_atomic", {
+        store.deleteConnection(scopeForOwner("owner_1"), "cin_atomic", {
           now: LATER,
           ownerSubjectId: "owner_1",
           purge: {
@@ -1854,7 +1860,7 @@ test("SQLite deleteConnection rolls back record-rejection receipt and quota when
     let rejectionPurgeRan = false;
     await assert.rejects(
       () =>
-        store.deleteConnection("cin_atomic", {
+        store.deleteConnection(scopeForOwner("owner_1"), "cin_atomic", {
           now: LATER,
           ownerSubjectId: "owner_1",
           purge: {
@@ -1892,7 +1898,7 @@ test("SQLite deleteConnection rolls back record-rejection receipt and quota when
       "rejection receipt restored after rollback"
     );
 
-    await store.deleteConnection("cin_atomic", {
+    await store.deleteConnection(scopeForOwner("owner_1"), "cin_atomic", {
       now: LATER,
       ownerSubjectId: "owner_1",
       purge: {
@@ -2023,7 +2029,7 @@ test("Postgres startup migration does not resurrect deleted or revoked local-dev
       [sourceInstanceId, deviceId, original.connectorInstanceId, NOW]
     );
 
-    await store.deleteConnection(original.connectorInstanceId, {
+    await store.deleteConnection(scopeForOwner(ownerSubjectId), original.connectorInstanceId, {
       now: LATER,
       ownerSubjectId,
       purge: stubPurge(),
@@ -2391,7 +2397,7 @@ test("SQLite deleteConnection REFUSES to delete a connection that grouped fragme
     let canonicalPurge = 0;
     await assert.rejects(
       () =>
-        store.deleteConnection("cin_canonical_target", {
+        store.deleteConnection(scopeForOwner("owner_1"), "cin_canonical_target", {
           now: LATER,
           ownerSubjectId: "owner_1",
           purge: stubPurge({
@@ -2414,7 +2420,7 @@ test("SQLite deleteConnection REFUSES to delete a connection that grouped fragme
     for (const fragmentId of ["cin_fragment_a", "cin_fragment_b"]) {
       exec(referenceQueries.connectorInstanceGroupsDeleteByFragment, [fragmentId]);
     }
-    await store.deleteConnection("cin_canonical_target", {
+    await store.deleteConnection(scopeForOwner("owner_1"), "cin_canonical_target", {
       now: LATER,
       ownerSubjectId: "owner_1",
       purge: stubPurge(),
@@ -2423,7 +2429,7 @@ test("SQLite deleteConnection REFUSES to delete a connection that grouped fragme
 
     // A fragment itself stays deletable while grouped — the guard is about
     // inbound canonical references only, not about being grouped.
-    await store.deleteConnection("cin_fragment_a", {
+    await store.deleteConnection(scopeForOwner("owner_1"), "cin_fragment_a", {
       now: LATER,
       ownerSubjectId: "owner_1",
       purge: stubPurge(),

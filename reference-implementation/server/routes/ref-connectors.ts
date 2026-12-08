@@ -48,6 +48,7 @@ import {
 } from "../../operations/ref-connectors-list/pagination.ts";
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
@@ -192,6 +193,7 @@ export interface MountRefConnectorsContext {
   // same injected `purge` phases the bearer route receives so the console path
   // cannot diverge from the agent path.
   deleteConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     options: { ownerSubjectId: string; now?: string | undefined }
   ) => Promise<ConnectionDeleteSummary>;
@@ -1782,7 +1784,7 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
       let connectorKey: string | null = null;
       try {
         const now = ctx.now ? ctx.now() : undefined;
-        const summary = await ctx.deleteConnection(connectionId as string, { now, ownerSubjectId });
+        const summary = await ctx.deleteConnection(ownPersonScope(req), connectionId as string, { now, ownerSubjectId });
         connectionId = summary.connection_id;
         connectorKey = ctx.canonicalConnectorKey(summary.connector_id) ?? summary.connector_id;
         ctx.invalidateConnectorSummariesCache?.();

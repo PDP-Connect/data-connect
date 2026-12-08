@@ -101,6 +101,7 @@ const deleteRecord = deleteRecordUntyped as unknown as (
 ) => Promise<unknown>;
 
 const deleteAllRecords = deleteAllRecordsUntyped as unknown as (
+  scope: unknown,
   storageTarget: string,
   stream: string
 ) => Promise<unknown>;
@@ -489,7 +490,7 @@ test("deleteAllRecords (per-stream) leaves no drift on success", async () => {
   try {
     await upsert("a", { v: 1 });
     await upsert("b", { v: 1 });
-    await deleteAllRecords(CONNECTOR_ID, STREAM);
+    await deleteAllRecords(defaultOwnerScope, CONNECTOR_ID, STREAM);
     // Both tables emptied for the scope → nothing to be inconsistent about.
     assertNoCurrentProjectionDrift();
     assert.equal(detectCurrentProjectionDrift().length, 0);

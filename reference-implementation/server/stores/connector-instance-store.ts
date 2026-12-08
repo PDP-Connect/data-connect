@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isPersonDisabled } from "./people-store.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { createHash } from "node:crypto";
 import {
   type ConnectorInstanceGroupRow,
@@ -158,6 +159,7 @@ interface ConnectorInstanceDeletePurge {
     streams: string[];
   }>;
   teardownProjection: (args: {
+    scope: PersonScope;
     connectorId: string;
     connectorInstanceId: string;
     streams: string[];
@@ -627,6 +629,21 @@ function assertDeletableConnection(
     );
   }
   return instance;
+}
+
+// A purge acts as the person it was asked for. The row's owner must be that
+// person; a row owned by someone else is refused as not-found, like a foreign
+// id, so existence is not leaked. This is the same refusal the ingest
+// namespace resolver makes.
+function refuseForeignScope(scope: PersonScope, instance: ConnectorInstance, connectorInstanceId: string): void {
+  requirePersonScope(scope);
+  if (instance.ownerSubjectId !== scope.personId) {
+    throw new ConnectorInstanceResolutionError(
+      "connector_instance_not_found",
+      `Connector instance '${connectorInstanceId}' does not exist for owner '${scope.personId}'.`,
+      { connectorInstanceId, ownerSubjectId: scope.personId }
+    );
+  }
 }
 
 // Non-secret deletion summary returned by `deleteConnection` for the audit
@@ -1366,6 +1383,7 @@ export function createSqliteConnectorInstanceStore() {
     // import cycle. It exposes `enumerateStreams`, `deleteRecordRowsSqlite`, and
     // `teardownProjection`; the host wires these to the `records.js` phases.
     async deleteConnection(
+      scope: PersonScope,
       connectorInstanceId: string,
       {
         ownerSubjectId,
@@ -1396,6 +1414,7 @@ export function createSqliteConnectorInstanceStore() {
         inboundFragmentCount,
         ownerSubjectId,
       });
+      refuseForeignScope(scope, instance, connectorInstanceId);
 
       const storageTarget = { connector_id: instance.connectorId, connector_instance_id: connectorInstanceId };
       const { streams } = await purge.enumerateStreams(storageTarget);
@@ -1475,6 +1494,7 @@ export function createSqliteConnectorInstanceStore() {
       // orphaned (but unreachable — the records are gone) index rows; it does
       // NOT mean the committed delete failed.
       await purge.teardownProjection({
+        scope,
         connectorId: instance.connectorId,
         connectorInstanceId,
         deletedRecordCount,
@@ -2101,9 +2121,9 @@ export function createSqliteConnectorInstanceStore() {
     });
   };
   const deleteConnectionUncoordinated = store.deleteConnection;
-  store.deleteConnection = (connectorInstanceId, options) =>
+  store.deleteConnection = (scope, connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
-      deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
+      deleteConnectionUncoordinated.call(store, scope, connectorInstanceId, options)
     );
   // The synchronous SQLite write uses the synchronous lifecycle fence. It
   // fails fast when an async uninstall owns the fence, so it cannot block the
@@ -2324,6 +2344,7 @@ export function createPostgresConnectorInstanceStore() {
     // cascade is one BEGIN/COMMIT (I8). Search-index teardown runs post-commit.
     // See the SQLite `deleteConnection` for the full ordering rationale.
     async deleteConnection(
+      scope: PersonScope,
       connectorInstanceId: string,
       {
         ownerSubjectId,
@@ -2356,6 +2377,7 @@ export function createPostgresConnectorInstanceStore() {
         inboundFragmentCount,
         ownerSubjectId,
       });
+      refuseForeignScope(scope, instance, connectorInstanceId);
 
       const storageTarget = { connector_id: instance.connectorId, connector_instance_id: connectorInstanceId };
       const { streams } = await purge.enumerateStreams(storageTarget);
@@ -2446,6 +2468,7 @@ export function createPostgresConnectorInstanceStore() {
 
       // Post-commit, rebuildable projection teardown (see SQLite arm).
       await purge.teardownProjection({
+        scope,
         connectorId: instance.connectorId,
         connectorInstanceId,
         deletedRecordCount,
@@ -3142,9 +3165,9 @@ export function createPostgresConnectorInstanceStore() {
     },
   };
   const deleteConnectionUncoordinated = store.deleteConnection;
-  store.deleteConnection = (connectorInstanceId, options) =>
+  store.deleteConnection = (scope, connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
-      deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
+      deleteConnectionUncoordinated.call(store, scope, connectorInstanceId, options)
     );
   // Close the delete/upsert TOCTOU: without this, a concurrent delete and
   // upsert for the SAME identity could interleave between the tombstone

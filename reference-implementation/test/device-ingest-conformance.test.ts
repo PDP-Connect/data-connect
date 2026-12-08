@@ -3039,7 +3039,7 @@ async function runWriterCollisionOracle(driver: Driver): Promise<void> {
       name: "direct-delete",
     },
     {
-      apply: async (target) => await deleteAllRecords(target, "messages"),
+      apply: async (target) => await deleteAllRecords(defaultOwnerScope, target, "messages"),
       name: "stream-delete",
     },
   ];

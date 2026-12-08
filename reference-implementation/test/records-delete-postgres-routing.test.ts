@@ -6,7 +6,7 @@
  *
  * Two paths share one durable-tail construction in postgres-records.js:
  *
- *   1. `deleteAllRecords(storageTarget, stream)` — owner-authenticated
+ *   1. `deleteAllRecords(scope, storageTarget, stream)` — owner-authenticated
  *      per-stream reset (called from `rs.records.delete_stream`).
  *   2. `deleteAllRecordsForConnector(connectorId)` — connector-wide
  *      invalidation called by the polyfill manifest reconciler on the
@@ -45,6 +45,7 @@ import {
   postgresQuery,
 } from "../server/postgres-storage.ts";
 import { deleteAllRecords, deleteAllRecordsForConnector } from "../server/records.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
@@ -287,7 +288,7 @@ if (POSTGRES_URL) {
       );
       assert.equal(Number(targetBaseline.rows[0]?.count || 0), 2, "baseline: two records on target stream");
 
-      const deletedCount = await deleteAllRecords(storageTarget, streamTarget);
+      const deletedCount = await deleteAllRecords(defaultOwnerScope, storageTarget, streamTarget);
       assert.equal(deletedCount, 2, "per-stream delete reports the live-record count it removed");
 
       // Target stream is drained for records, record_changes, version_counter.

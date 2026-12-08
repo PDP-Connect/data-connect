@@ -29,6 +29,8 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import type { PersonScope } from "../server/person-scope.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const NOW = "2026-09-28T12:00:00.000Z";
 const LATER = "2026-09-28T12:01:00.000Z";
@@ -203,6 +205,7 @@ const postgresBackend: Backend = {
 interface StoreLike {
   clearDefaultAccountTombstone: (args: { ownerSubjectId: string; connectorId: string }) => unknown;
   deleteConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     args: { ownerSubjectId: string; now: string; purge: typeof stubPurge }
   ) => unknown;
@@ -226,7 +229,7 @@ async function deleteAndRecreate(store: StoreLike): Promise<void> {
     // biome-ignore lint/performance/noAwaitInLoops: sequential fixture setup.
     await store.ensureDefaultAccountConnection({ connectorId, now: NOW, ownerSubjectId: OWNER });
   }
-  await store.deleteConnection(TARGET_ID, { now: LATER, ownerSubjectId: OWNER, purge: stubPurge });
+  await store.deleteConnection(scopeForOwner(OWNER), TARGET_ID, { now: LATER, ownerSubjectId: OWNER, purge: stubPurge });
   await store.clearDefaultAccountTombstone({ connectorId: CONNECTOR, ownerSubjectId: OWNER });
   const recreated = await store.ensureDefaultAccountConnection({
     connectorId: CONNECTOR,

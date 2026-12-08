@@ -41,6 +41,7 @@ import { createInterface } from "node:readline";
 import { closePostgresStorage, initPostgresStorage } from "../../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
+import { scopeForOwner } from "../helpers/people/owner-scope.ts";
 
 interface GoPayload {
   connectorId: string;
@@ -77,7 +78,7 @@ try {
   const startedAt = Date.now();
   let outcome: unknown;
   if (goPayload.op === "delete") {
-    const summary = await store.deleteConnection(goPayload.connectorInstanceId, {
+    const summary = await store.deleteConnection(scopeForOwner(goPayload.ownerSubjectId), goPayload.connectorInstanceId, {
       now: goPayload.now,
       ownerSubjectId: goPayload.ownerSubjectId,
       purge: {

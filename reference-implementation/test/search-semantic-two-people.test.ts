@@ -11,9 +11,17 @@ import assert from "node:assert/strict";
 
 import { registerConnector } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
-import { drainConnectorInstanceIndexWork, ingestRecord } from "../server/records.ts";
+import {
+  deleteAllRecords,
+  deleteConnectionRecordRowsPostgres,
+  deleteConnectionRecordRowsSqlite,
+  drainConnectorInstanceIndexWork,
+  enumerateConnectionStreams,
+  ingestRecord,
+  teardownConnectionSearchProjection,
+} from "../server/records.ts";
 import {
   configureSemanticBackend,
   encodeScopeKey,
@@ -25,6 +33,14 @@ import {
   semanticIndexDeleteByConnectorStream,
   semanticIndexUpsert,
 } from "../server/search-semantic.ts";
+import {
+  createPostgresConnectorInstanceStore,
+  createSqliteConnectorInstanceStore,
+} from "../server/stores/connector-instance-store.ts";
+import {
+  deletePostgresRecordRejectionsForConnectionWithClient,
+  deleteSqliteRecordRejectionsForConnectionWithinTransaction,
+} from "../server/stores/record-rejection-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
 
@@ -314,5 +330,100 @@ eachBackend("semantic index query (SQLite): a named connection still answers whe
       scopeKeys: [encodeScopeKey(STREAM, "subject")],
     });
     assert.deepEqual(other, [], "person B still gets nothing from A's connection");
+  });
+});
+
+// --- Deleting a connection, and deleting one stream, as the person who asks. ---
+
+function purgeCollaborators() {
+  return {
+    deleteRecordRejectionsPostgres: (client: unknown, connectorInstanceId: string, ownerSubjectId: string) =>
+      deletePostgresRecordRejectionsForConnectionWithClient(
+        client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
+        { connectorInstanceId, ownerSubjectId }
+      ),
+    deleteRecordRejectionsSqlite: (connectorInstanceId: string, ownerSubjectId: string) =>
+      deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId, ownerSubjectId }),
+    deleteRecordRowsPostgres: (client: unknown, connectorInstanceId: string) =>
+      deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], connectorInstanceId),
+    deleteRecordRowsSqlite: (connectorInstanceId: string) => deleteConnectionRecordRowsSqlite(connectorInstanceId),
+    enumerateStreams: (storageTarget: { connector_id: string; connector_instance_id: string }) =>
+      enumerateConnectionStreams(storageTarget),
+    teardownProjection: (args: {
+      scope: PersonScope;
+      connectorId: string;
+      connectorInstanceId: string;
+      streams: string[];
+      deletedRecordCount: number;
+    }) => teardownConnectionSearchProjection(args),
+  };
+}
+
+function purgeAs(scope: PersonScope, connectorInstanceId: string, ownerSubjectId: string) {
+  const store = isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+  return store.deleteConnection(scope, connectorInstanceId, {
+    now: "2026-07-17T00:00:00.000Z",
+    ownerSubjectId,
+    purge: purgeCollaborators(),
+  });
+}
+
+async function connectionRowCount(connectorInstanceId: string): Promise<number> {
+  if (isPostgresStorageBackend()) {
+    const { rows } = await postgresQuery<{ n: number }>(
+      "SELECT COUNT(*)::int AS n FROM connector_instances WHERE connector_instance_id = $1",
+      [connectorInstanceId]
+    );
+    return Number(rows[0]?.n ?? 0);
+  }
+  const row = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM connector_instances WHERE connector_instance_id = ?")
+    .get(connectorInstanceId) as { n: number } | undefined;
+  return Number(row?.n ?? 0);
+}
+
+eachBackend("connection purge: person B cannot purge person A's connection, and A's index stays", async () => {
+  await withTwoPeople(async () => {
+    const before = await vectorCount(CIN_A);
+    assert.ok(before > 0, "person A's record is indexed");
+    // B names A's connection under B's own scope, and again with A named as the owner.
+    for (const owner of [PERSON_B, PERSON_A]) {
+      await assert.rejects(
+        () => purgeAs(scopeB, CIN_A, owner),
+        (error: unknown) => (error as { code?: string }).code === "connector_instance_not_found"
+      );
+    }
+    assert.equal(await connectionRowCount(CIN_A), 1, "A's connection is still there");
+    assert.equal(await vectorCount(CIN_A), before, "A's index rows are untouched");
+    assert.equal(await hasSemanticIndexState(scopeA, { connectorInstanceId: CIN_A, stream: STREAM }), true);
+  });
+});
+
+eachBackend("connection purge: person A's purge tears down only A's index, even after the row is gone", async () => {
+  await withTwoPeople(async () => {
+    const bBefore = await vectorCount(CIN_B);
+    assert.ok(bBefore > 0, "person B's record is indexed");
+    await purgeAs(scopeA, CIN_A, PERSON_A);
+    assert.equal(await connectionRowCount(CIN_A), 0, "A's connection row is deleted before the teardown runs");
+    assert.equal(await vectorCount(CIN_A), 0, "A's index rows went with it");
+    assert.equal(await vectorCount(CIN_B), bBefore, "B's index rows are untouched");
+    assert.equal(await hasSemanticIndexState(scopeB, { connectorInstanceId: CIN_B, stream: STREAM }), true);
+  });
+});
+
+eachBackend("stream delete: person B's bulk delete of B's stream leaves A's index alone", async () => {
+  await withTwoPeople(async () => {
+    const aBefore = await vectorCount(CIN_A);
+    assert.ok((await vectorCount(CIN_B)) > 0, "person B's record is indexed");
+    await deleteAllRecords(scopeB, { connector_id: CONNECTOR_ID, connector_instance_id: CIN_B }, STREAM);
+    assert.equal(await vectorCount(CIN_B), 0, "B's stream is gone from B's index");
+    assert.equal(await vectorCount(CIN_A), aBefore, "A's index rows are untouched");
+    // B's scope cannot reach A's index through a stream delete either.
+    await semanticIndexDeleteByConnectorStream(scopeB, {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: CIN_A,
+      stream: STREAM,
+    });
+    assert.equal(await vectorCount(CIN_A), aBefore, "a stream delete under B's scope removes nothing of A's");
   });
 });

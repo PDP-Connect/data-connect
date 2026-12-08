@@ -86,7 +86,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope, systemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -206,9 +206,17 @@ async function connectionOwnerIndexScope(connectorInstanceId: string): Promise<P
   );
 }
 
-async function semanticIndexDeleteByConnectorStream(args: RecordIndexStreamIdentity): Promise<void> {
+/** The person a connection's own row names, for a background sweep that holds the install-wide scope. */
+async function semanticOwnerScopeUnder(system: SystemScope, connectorInstanceId: string): Promise<PersonScope> {
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
-  await semanticModule.semanticIndexDeleteByConnectorStream(await connectionOwnerIndexScope(args.connectorInstanceId), args);
+  return semanticModule.resolveSemanticConnectionScope(system, connectorInstanceId);
+}
+
+/** Drops one stream's semantic index rows, as the person the caller already acts for. */
+async function semanticIndexDeleteByConnectorStream(scope: PersonScope, args: RecordIndexStreamIdentity): Promise<void> {
+  requirePersonScope(scope);
+  const semanticModule = await import(SEMANTIC_INDEX_MODULE);
+  await semanticModule.semanticIndexDeleteByConnectorStream(scope, args);
 }
 
 type HookContext = Record<string, unknown>;
@@ -540,6 +548,7 @@ interface ConnectionStreamStore {
   listInstanceStreams: (connectorInstanceId: string) => Promise<readonly ConnectionStreamRow[]>;
 }
 interface ConnectionTeardown {
+  scope: PersonScope;
   connectorId: string;
   connectorInstanceId: string;
   deletedRecordCount: number;
@@ -6367,6 +6376,7 @@ export function listAllStreams(storageTarget: RecordStorageTarget) {
  * Delete all records for a connector+stream (owner-authenticated reference reset use)
  */
 export function deleteAllRecords(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   stream: string,
   coordinatorOwnership?: ConnectorInstanceWriteOwnership
@@ -6375,7 +6385,7 @@ export function deleteAllRecords(
   const coordinationInstanceId = resolveStorageConnectorInstanceId(storageTarget, coordinationConnectorId);
   return withConnectorInstanceWrite(
     coordinationInstanceId,
-    () => deleteAllRecordsWithinCoordinator(storageTarget, stream),
+    () => deleteAllRecordsWithinCoordinator(scope, storageTarget, stream),
     coordinatorOwnership
   );
 }
@@ -6413,7 +6423,8 @@ function advanceSqliteRecordResetGenerationForStreams(connectorInstanceId: strin
   exec(referenceQueries.recordsDeleteAdvanceRecordResetGeneration, [touchedCount, connectorInstanceId]);
 }
 
-async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTarget, stream: string) {
+async function deleteAllRecordsWithinCoordinator(scope: PersonScope, storageTarget: RecordStorageTarget, stream: string) {
+  requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -6429,7 +6440,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
       });
     }
     await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+    await semanticIndexDeleteByConnectorStream(scope, { connectorId, connectorInstanceId, stream });
     return deletedRecordCount;
   }
 
@@ -6454,7 +6465,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     });
   }
   await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+  await semanticIndexDeleteByConnectorStream(scope, { connectorId, connectorInstanceId, stream });
   return deletedRecordCount;
 }
 
@@ -6489,8 +6500,11 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     return { deletedCount: 0, streams: [] };
   }
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
+  // Connector-wide invalidation runs for no request: each connection's index rows
+  // go as the person that connection's own row names.
+  const system = systemScope("drop the search rows of every connection of a connector whose records were invalidated");
   if (isPostgresStorageBackend()) {
-    return postgresDeleteAllRecordsForConnector(storageConnectorId, instanceIdFilter);
+    return postgresDeleteAllRecordsForConnector(system, storageConnectorId, instanceIdFilter);
   }
   // Take exactly one instance fence at a time in stable id order.  The former
   // connector-wide transaction bypassed sibling instance coordination; this
@@ -6557,7 +6571,11 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
         crashPoint("connector-teardown:after-summary-dirty");
         await lexicalIndexDeleteByConnectorStream({ connectorId: storageConnectorId, connectorInstanceId, stream });
         crashPoint("connector-teardown:after-lexical-delete");
-        await semanticIndexDeleteByConnectorStream({ connectorId: storageConnectorId, connectorInstanceId, stream });
+        await semanticIndexDeleteByConnectorStream(await semanticOwnerScopeUnder(system, connectorInstanceId), {
+          connectorId: storageConnectorId,
+          connectorInstanceId,
+          stream,
+        });
         crashPoint("connector-teardown:after-semantic-delete");
       });
     })
@@ -6581,7 +6599,11 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
 // version_counter, lexical/semantic search tables) and drop `blob_bindings`
 // separately, mirroring the SQLite per-connector path's extra fourth delete
 // vs. the per-stream owner-reset path.
-async function postgresDeleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+async function postgresDeleteAllRecordsForConnector(
+  system: SystemScope,
+  connectorId: string,
+  instanceIdFilter?: ReadonlySet<string>
+) {
   // Union of (instance, stream) pairs across `records`, `record_changes`,
   // `blob_bindings`, AND `version_counter` so a stream that has only
   // history rows, only surviving blob bindings (records already pruned), or
@@ -6693,7 +6715,11 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
         crashPoint("connector-teardown:after-summary-dirty");
         await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
         crashPoint("connector-teardown:after-lexical-delete");
-        await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+        await semanticIndexDeleteByConnectorStream(await semanticOwnerScopeUnder(system, connectorInstanceId), {
+          connectorId,
+          connectorInstanceId,
+          stream,
+        });
         crashPoint("connector-teardown:after-semantic-delete");
       });
     })
@@ -6987,13 +7013,14 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
  * doc above). Idempotent if a stream had no index.
  */
 export async function teardownConnectionSearchProjection({
+  scope,
   connectorId,
   connectorInstanceId,
   streams,
 }: ConnectionTeardown) {
   await mapWithConcurrency([...streams], 1, async (stream) => {
     await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+    await semanticIndexDeleteByConnectorStream(scope, { connectorId, connectorInstanceId, stream });
   });
 }
 

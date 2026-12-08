@@ -16,6 +16,7 @@ import { getManualImportSetForRun, manualImportSetDirectory } from "../server/st
 import { seedCollision, type Query } from "./helpers/rename-collision-fixtures.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const purge = {
   deleteRecordRejectionsPostgres: async () => 0,
@@ -128,7 +129,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const content = Buffer.from([0, 255, 48, 9, 10]);
       await mkdir(manualImportSetDirectory(base, "set_old"), { recursive: true });
       await writeFile(file, content);
-      const remove = () => store.deleteConnection("inst_old", { importBaseDir: base, ownerSubjectId: "owner_local", purge });
+      const remove = () => store.deleteConnection(scopeForOwner("owner_local"), "inst_old", { importBaseDir: base, ownerSubjectId: "owner_local", purge });
       await assert.rejects(remove, { code: "connection_run_active" });
 
       await query("UPDATE manual_import_sets SET run_id = NULL WHERE connection_id = 'inst_old' AND run_id NOT IN (SELECT run_id FROM run_history)");
@@ -180,7 +181,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
         throw Object.assign(new Error("injected removal failure"), { code: "EACCES" });
       });
       try {
-        await store.deleteConnection("inst_old", { importBaseDir: base, ownerSubjectId: "owner_local", purge });
+        await store.deleteConnection(scopeForOwner("owner_local"), "inst_old", { importBaseDir: base, ownerSubjectId: "owner_local", purge });
       } finally {
         removal.mock.restore();
       }

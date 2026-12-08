@@ -25,6 +25,7 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const CONNECTOR_ID = "record_ingest_admission_probe";
 const CONNECTOR_URI = "https://registry.pdpp.dev/connectors/record-ingest-admission-probe";
@@ -175,7 +176,7 @@ test("SQLite: delete-first record ingest is refused and cannot create a zombie r
     await registerConnector(manifest());
     const connectorInstanceId = "cin_sqlite_deleted";
     const store = await seedSqlite(connectorInstanceId);
-    await store.deleteConnection(connectorInstanceId, {
+    await store.deleteConnection(scopeForOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID), connectorInstanceId, {
       now: NOW,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
       purge: sqlitePurge(),

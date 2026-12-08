@@ -34,6 +34,7 @@ import {
   readPostgresCheckpoint,
 } from "../server/record-source-checkpoint.ts";
 import { deleteAllRecords, ingestRecord } from "../server/records.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -208,7 +209,7 @@ test("a reset advances the read checkpoint even though the bare version vector c
     });
     const before = await readRecordSourceCheckpoint(instanceId);
 
-    await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
     await ingestRecord(storageTargetFor(instanceId), {
       data: { id: "rec_1_reinserted" },
       emitted_at: NOW,

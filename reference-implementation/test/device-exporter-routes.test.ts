@@ -38,6 +38,8 @@ import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconc
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
+import type { PersonScope } from "../server/person-scope.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CONNECTOR_INSTANCE_ID_PATTERN = /^cin_/;
@@ -2293,7 +2295,7 @@ test("enrollment against an owner-deleted binding fails closed with a typed 409,
     );
 
     const store = createSqliteConnectorInstanceStore();
-    await store.deleteConnection(first.connector_instance_id, {
+    await store.deleteConnection(scopeForOwner(ownerRow.owner_subject_id), first.connector_instance_id, {
       now: new Date().toISOString(),
       ownerSubjectId: ownerRow.owner_subject_id,
       purge: {
@@ -2310,6 +2312,7 @@ test("enrollment against an owner-deleted binding fails closed with a typed 409,
           };
         },
         teardownProjection: (args: {
+          scope: PersonScope;
           connectorId: string;
           connectorInstanceId: string;
           streams: string[];
