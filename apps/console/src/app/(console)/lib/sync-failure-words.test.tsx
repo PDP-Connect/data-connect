@@ -32,9 +32,11 @@ interface Ended {
   tries?: number;
   /** How long a save may stall before a sync stops, in effect on the server (ms). */
   limitMs?: number;
+  /** The server's `saving_chain_spent`: the newest run ended a chain of saving stops. */
+  chainSpent?: boolean;
 }
 
-function endedSource({ code, status, trigger, accepted, armed = true, connectorError, tries, limitMs }: Ended): RefConnectorSummary {
+function endedSource({ code, status, trigger, accepted, armed = true, connectorError, tries, limitMs, chainSpent }: Ended): RefConnectorSummary {
   const base = buildSourcesDemoSummaries("mixed")[0]!;
   return {
     ...base,
@@ -53,6 +55,7 @@ function endedSource({ code, status, trigger, accepted, armed = true, connectorE
     schedule: { ...base.schedule!, enabled: armed },
     ...(tries === undefined ? {} : { saving_resume_tries: tries }),
     ...(limitMs === undefined ? {} : { saving_stalled_after_ms: limitMs }),
+    ...(chainSpent === undefined ? {} : { saving_chain_spent: chainSpent }),
   } as RefConnectorSummary;
 }
 // Pages read as the run's owner unless a test says otherwise; the default with no viewer context is neutral (own test below).
@@ -547,6 +550,24 @@ test("after the last automatic try fails the page says so, promises nothing, and
 test("a person's Sync again after the chain is spent starts a fresh chain: its stop carries no ordinal and promises tries again", () => {
   assert.match(page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, tries: 0 }).words, /try again on its own/);
   assert.doesNotMatch(page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, tries: 0 }).words, /tried again 3 times/);
+});
+
+test("a restart that cut short the last automatic try says saving stopped and the tries are spent, not that DataConnect closed", () => {
+  for (const cut of [{ code: "controller_terminated_before_run_finished", status: "abandoned" }, { code: "orphaned_started_run", status: "failed" }] as const) {
+    for (const trigger of ["scheduled", "manual"]) {
+      const answer = page({ ...cut, trigger, accepted: 0, tries: 3, chainSpent: true });
+      assert.equal(answer.words, `${SAVE_FAILED} ${SPENT}`);
+      assert.doesNotMatch(answer.words, /closed while this sync was running|try again on its own/);
+      assert.equal(answer.action?.label, "Sync again");
+      assert.equal(answer.problem, true, "a fault for Home");
+      assert.equal(answer.needsYou, true, "and the next step is the person's");
+    }
+  }
+});
+
+test("a restart that cut short an earlier automatic try is still a plain interruption: another try is coming", () => {
+  const answer = page({ code: "controller_terminated_before_run_finished", status: "abandoned", trigger: "scheduled", accepted: 0, tries: 2, chainSpent: false });
+  assert.equal(answer.words, `${CLOSED} ${ON_ITS_OWN}`);
 });
 
 test("the number of minutes is the limit in effect on the server, 20 at the default", () => {

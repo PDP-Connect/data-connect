@@ -15,7 +15,7 @@
 import { labelsForConnectionBindings } from "./account-labels.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { recordCount, resolveSyncCause, SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
+import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -1014,6 +1014,13 @@ export interface ConnectorSummary {
    * automatic try is still coming or the last one has failed. `null`: the newest run did not stop that way.
    */
   readonly saving_resume_tries?: number | null;
+  /**
+   * The newest run ended a chain of saving stops: the last automatic try (the third) either stopped because DataConnect
+   * could not save or was cut short when DataConnect closed, and none comes after it. Said as its own fact so the words
+   * never infer it from how the run ended: a run cut short reads as an interruption, which hides that saving stopped.
+   * Only a person can start the next sync.
+   */
+  readonly saving_chain_spent?: boolean;
   /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`, so the words name the real limit. */
   readonly saving_stalled_after_ms?: number | null;
   /**
@@ -6451,6 +6458,8 @@ function refreshConnectorSummariesCache(
 interface ConnectorSummaryProjectionDeps {
   /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
   readonly savingResumeTries: ReadonlyMap<string, number>;
+  /** Per connection whose saving chain ended with its newest run: the last automatic try failed or was cut short, and none comes after it. */
+  readonly savingChainSpent: ReadonlySet<string>;
   readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
@@ -6806,6 +6815,7 @@ function savingStalledAfterMs(): number {
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly savingChainSpent: boolean;
   readonly savingResumeTries: number | null;
   readonly liveCounts: readonly StreamLiveCount[] | null;
   readonly scheduledFailureStreak: number | null;
@@ -7423,6 +7433,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
     saving_resume_tries: input.savingResumeTries,
+    saving_chain_spent: input.savingChainSpent,
     saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
     // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
     // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
@@ -8250,6 +8261,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
     savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
     scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
@@ -8591,22 +8603,38 @@ async function loadConnectorSummaryProjectionDeps(
     readBrowserSurfaceRuntimeInventory(controller),
     readConnectorImplementationStates(controller, connectorRows, manifestsByConnectorId),
   ]);
-  // A saving stop's automatic-try ordinal, read once per connection whose newest settled run stopped that way (rare):
-  // the same read the scheduler resumes from, so the page and the scheduler never count differently.
+  // A saving stop's automatic-try ordinal, read once per connection whose newest run may end a saving chain (rare): the
+  // same read the scheduler resumes from, so the page and the scheduler never count differently. Two kinds of run may:
+  // the newest settled run stopped for a saving reason, or the newest run was cut short (DataConnect closed under it),
+  // which `getSavingStop` reads as the end of the chain when it was an automatic try. The read stays inside the asking
+  // person's own runs (`options.readNewestRun`): which connections to ask about comes from rows, never who may be read.
+  const savingChainCandidates = new Map<string, string>();
+  for (const [instanceId, row] of latestSettledRunHistoryByInstanceId ?? []) {
+    if (SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
+      savingChainCandidates.set(instanceId, row.connectorId);
+    }
+  }
+  for (const [instanceId, row] of latestRunHistoryByInstanceId ?? []) {
+    if (row.status === "abandoned" || (row.status === "running" && !activeRunsByInstanceId.has(instanceId))) {
+      savingChainCandidates.set(instanceId, row.connectorId);
+    }
+  }
   const savingResumeTries = new Map<string, number>();
+  const savingChainSpent = new Set<string>();
   await Promise.all(
-    [...(latestSettledRunHistoryByInstanceId ?? [])].map(async ([instanceId, row]) => {
-      if (!SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
-        return;
-      }
-      const stop = await getSavingStop(row.connectorId, instanceId, options.readNewestRun).catch(() => null);
+    [...savingChainCandidates].map(async ([instanceId, connectorId]) => {
+      const stop = await getSavingStop(connectorId, instanceId, options.readNewestRun).catch(() => null);
       if (stop) {
         savingResumeTries.set(instanceId, stop.tries);
+        if (savingStopStep(stop.tries)?.final === true) {
+          savingChainSpent.add(instanceId);
+        }
       }
     })
   );
   return {
     activeRunsByInstanceId,
+    savingChainSpent,
     savingResumeTries,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,

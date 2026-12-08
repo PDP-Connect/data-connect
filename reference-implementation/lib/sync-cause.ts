@@ -205,6 +205,13 @@ const STOPS = {
   faultyConnector: { head: (name) => `${name}'s connector has a fault that stops it syncing.`, list: () => "Can't sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
 } satisfies Record<string, WordedStop>;
 
+/**
+ * The words for a source whose chain of saving stops ended on a run DataConnect's closing cut short (see `getSavingStop`):
+ * that run says "interrupted", but what the person needs is that saving stopped and the tries are spent. The same entry
+ * as a save that kept failing, so the sentence, the button and the problem flag cannot drift from it.
+ */
+export const SPENT_SAVING_CHAIN_STOP: WordedStop = STOPS.savingFailed;
+
 /** Failure codes with their own entry. The two the connector reports itself are matched last: its own error may name a cause the table words better. */
 const CONNECTOR_REPORTED_CODES = ["connector_reported_failed", "connector_reported_cancelled"];
 /**

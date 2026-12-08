@@ -2717,6 +2717,48 @@ test("a source whose newest run stopped because DataConnect could not save proje
   assert.equal((await summary())?.saving_resume_tries, 0, "a new stop starts a new chain");
 }));
 
+test("a restart that cuts short the last automatic try reads end to end as saving stopped and needing the person", withTmpDb(async () => {
+  seedConnector();
+  await createPeopleStore().adoptInstallOwner("owner_local");
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
+  // One run: the history row the page reads and the spine events the scheduler reads the ordinal from.
+  const run = async (id: string, at: string, end: { status: "failed" | "abandoned"; reason?: string }, resumeTry?: number) => {
+    insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, end.status, end.reason ?? null, at, at, 0);
+    const base = { object_id: id, object_type: "run", run_id: id, source_id: CONNECTOR_ID, source_kind: "connector" };
+    await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1, ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: "run.started", occurred_at: at, status: "started" });
+    await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(end.reason ? { reason: end.reason } : {}) }, event_type: end.status === "abandoned" ? "run.abandoned" : "run.failed", occurred_at: at, status: end.status });
+  };
+  const summary = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
+  const consoleLib = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
+  const wordsPath: string = new URL("source-status-words.ts", consoleLib).href;
+  const { sourceAnswer } = await import(wordsPath) as { sourceAnswer: (source: unknown, options: { now: Date; viewerIsRunOwner?: boolean }) => { words: string; needsYou: boolean; action: { kind?: string } | null; problem: boolean } };
+  const words = async () => sourceAnswer(await summary(), { now: new Date("2026-06-11T00:00:00.000Z"), viewerIsRunOwner: true });
+
+  await run("chain-1", "2026-06-10T12:00:00.000Z", { status: "failed", reason: "ingest_storage_stalled" });
+  await run("chain-2", "2026-06-10T12:10:00.000Z", { status: "failed", reason: "ingest_retries_exhausted" }, 1);
+  await run("chain-3", "2026-06-10T12:20:00.000Z", { status: "abandoned" }, 2);
+  assert.equal((await summary())?.saving_chain_spent, false, "an interrupted second try leaves a third to come");
+  assert.equal((await summary())?.saving_resume_tries, 2);
+
+  await run("chain-4", "2026-06-10T12:40:00.000Z", { status: "abandoned" }, 3);
+  const spent = await summary();
+  assert.equal(spent?.saving_resume_tries, 3, "the ordinal the scheduler stamped on the interrupted run");
+  assert.equal(spent?.saving_chain_spent, true, "the third try was the last, and nothing resumes it");
+  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_chain_spent, true, "the source's own page reads the same fact");
+  const answer = await words();
+  assert.match(answer.words, /could not save/);
+  assert.match(answer.words, /tried again 3 times and still could not save/);
+  assert.doesNotMatch(answer.words, /closed while this sync was running/);
+  assert.equal(answer.needsYou, true, "the tries are spent: the next step is the person's");
+  assert.equal(answer.problem, true, "the last try is a fault for Home to count");
+  assert.equal(answer.action?.kind, "sync_now", "only the person can start the next sync");
+
+  // A person's sync after it starts a fresh chain: the fact ends with the chain it belonged to.
+  await run("chain-5", "2026-06-10T13:00:00.000Z", { status: "failed", reason: "session_expired" });
+  assert.notEqual((await summary())?.saving_chain_spent, true);
+}));
+
 test("the limit in effect follows the storage hold limit when it is shorter than the saving wait", withTmpDb(async () => {
   seedConnector();
   await createPeopleStore().adoptInstallOwner("owner_local");

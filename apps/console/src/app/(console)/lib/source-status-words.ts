@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -488,7 +488,7 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   // A bounded stop (DataConnect could not save) is tried again by the scheduler a few times, whoever started it; once the
   // last try has failed none is coming and the page says so.
-  const final = stop.bounded === true && savingStopStep(source.saving_resume_tries ?? 0)?.final === true;
+  const final = stop.bounded === true && (source.saving_chain_spent === true || savingStopStep(source.saving_resume_tries ?? 0)?.final === true);
   // A scheduled check runs again by itself; so does a saving stop, whoever started it (the scheduler resumes it).
   const retryByItself = !stop.connectorTerminal && !final && scheduleArmed(source, now) && (startedBySchedule(run.trigger_kind) || stop.resumedByScheduler === true);
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
@@ -501,11 +501,25 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
+/**
+ * The newest run was the last automatic try of a chain of saving stops, and DataConnect closing cut it short. The
+ * server says so as its own fact (`saving_chain_spent`); this reads it before the run is worded as a plain interruption,
+ * which would hide that saving stopped and nothing will try again.
+ */
+function spentChainAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, name: string, now: Date): MatchedStatus | null {
+  const cutShort = run.status === "abandoned" || run.terminal_reason === CUT_OFF_REASON;
+  return source.saving_chain_spent === true && cutShort ? wordedStopAnswer(source, run, SPENT_SAVING_CHAIN_STOP, name, now) : null;
+}
+
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
 function endedRunAnswer(source: RefConnectorSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
   const run = source.last_run;
   if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
     return null;
+  }
+  const spent = spentChainAnswer(source, run, name, options.now);
+  if (spent) {
+    return spent;
   }
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
   return stop ? wordedStopAnswer(source, run, stop, name, options.now) : null;
@@ -517,6 +531,10 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const failed = run.status === "failed";
+  const spent = failed ? spentChainAnswer(source, run, name, options.now) : null;
+  if (spent) {
+    return spent;
+  }
   // A run that finished with gaps has no failure, but each gap carries its own cause.
   const gaps = Array.isArray(run.known_gaps) ? run.known_gaps : [];
   if (!failed && gaps.length === 0) {

@@ -755,6 +755,8 @@ export interface RefConnectorSummary {
   scheduled_failure_streak_since?: string | null;
   /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
   saving_resume_tries?: number | null;
+  /** The newest run ended a chain of saving stops (the last automatic try failed or was cut short): nothing resumes it again. */
+  saving_chain_spent?: boolean;
   /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`. */
   saving_stalled_after_ms?: number | null;
   /**
