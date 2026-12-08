@@ -16,6 +16,7 @@ import {
 } from "../server/explore-timeline-substrate.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-session-constants.ts";
 import {
+  detachFromRequest,
   type PersonScope,
   personScopeForConnectionOwner,
   personScopeFromBearer,
@@ -23,6 +24,7 @@ import {
   personScopeFromOwnerToken,
   requirePersonScope,
   requireStorageScope,
+  runAsRequest,
   systemScope,
 } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -65,6 +67,21 @@ test("a connection owner's scope is made only during install-wide work", () => {
     /only during install-wide work/
   );
   assert.throws(() => personScopeForConnectionOwner(sweep, ""), /no default owner/);
+});
+
+test("a request cannot act as a connection's owner, unless it hands the work off", async () => {
+  const sweep = systemScope("repair a new connection's summary evidence");
+  await runAsRequest(async () => {
+    assert.throws(() => personScopeForConnectionOwner(sweep, "alice"), /a request cannot act as a connection's owner/);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.throws(() => personScopeForConnectionOwner(sweep, "alice"), /a request cannot act as a connection's owner/);
+    const handedOff = await detachFromRequest(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      return personScopeForConnectionOwner(sweep, "alice");
+    });
+    assert.equal(handedOff.personId, "alice");
+  });
+  assert.equal(personScopeForConnectionOwner(sweep, "alice").personId, "alice");
 });
 
 test("a made scope cannot be changed", () => {

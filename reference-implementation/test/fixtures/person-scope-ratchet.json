@@ -492,6 +492,7 @@
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
+  "serverWorkOwnerScopes": {},
   "unscopedPersonalSql": {
     "lib/app-history.ts#readAppHistory": 1,
     "lib/controller-boot.ts#emitRunAbandoned": 1,
