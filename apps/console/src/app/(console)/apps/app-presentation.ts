@@ -64,3 +64,26 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
     }];
   });
 }
+
+/** Display grouping only. This never combines or grants access to the registrations it returns. */
+export function earlierAppRegistrations<T extends AppPresentationInput>(current: T, entries: readonly T[]): T[] {
+  if (!current.presentationIdentity) return [];
+  const same = entries.filter((entry) => entry.presentationIdentity === current.presentationIdentity);
+  const [group] = presentAppRegistrations(same);
+  if (group?.hrefId !== current.hrefId) return [];
+  return group.earlier.flatMap(({ hrefId }) => same.find((entry) => entry.hrefId === hrefId) ?? []);
+}
+
+/** The address classification describes this server, not the app's verified origin or redirect host. */
+export function earlierConnectionWords(
+  input: { readonly earlierServerAddress?: boolean; readonly connectedAt: string | null; readonly lastRead: string | null },
+  format: (date: string) => string,
+): string {
+  const knownDate = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? format(value) : null;
+  const connected = knownDate(input.connectedAt);
+  const used = knownDate(input.lastRead);
+  const description = input.earlierServerAddress
+    ? "Registered for this server's earlier address"
+    : connected ? `Connected earlier, on ${connected}` : "Connected earlier";
+  return `${description} · ${used ? `last used ${used}` : "never used"}`;
+}

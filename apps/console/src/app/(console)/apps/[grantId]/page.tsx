@@ -7,8 +7,7 @@ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-wi
 import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
-import { Row, RowGroup } from "../../components/row.tsx";
-import { presentAppRegistrations } from "../app-presentation.ts";
+import { earlierAppRegistrations, earlierConnectionWords } from "../app-presentation.ts";
 import { AppPage } from "./app-page.tsx";
 export const dynamic = "force-dynamic";
 export default async function AppDetailPage({ params, searchParams }: { params: Promise<{ grantId: string }>; searchParams: Promise<{ demo?: string }> }) {
@@ -24,14 +23,20 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   if (!app) notFound();
   const hasSeparateAccess = keyPage?.data.some((key) => key.active_token_count > 0 && pendingApprovalAppName(key.client_name, "Unnamed app") === app.name);
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
-  const identity = app.presentationIdentity;
-  const [presentation] = identity ? presentAppRegistrations(apps.filter((row) => row.presentationIdentity === identity)) : [];
-  const earlier = presentation?.hrefId === app.hrefId ? presentation.earlier : [];
+  const earlier = earlierAppRegistrations(app, apps).map((registration) => {
+    const connection = registration.connections?.length === 1 ? registration.connections[0] : undefined;
+    const clientId = registration.clientIds.length === 1 && connection?.inForce
+      && registration.clientIds[0] === connection.clientId ? connection.clientId : null;
+    return {
+      rowId: registration.hrefId,
+      // The loaded redirect and verified origin belong to the app, not the address of this DataConnect.
+      words: earlierConnectionWords({ connectedAt: connection?.since ?? null, lastRead: registration.lastRead },
+        (at) => formatAppLastRead(at, loaded.now)),
+      clientId,
+    };
+  });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} hasSeparateAccess={hasSeparateAccess} recent={recent} />
-    {earlier.length ? <RowGroup label="Earlier connections">{earlier.map((row) =>
-      <Row key={row.hrefId} href={`/apps/${encodeURIComponent(row.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`} name={row.lastRead ? `Last used ${formatAppLastRead(row.lastRead, loaded.now)}` : "Never used"} second="Review this connection’s access" />
-    )}</RowGroup> : null}
+    <AppPage app={app} demo={demo} earlier={earlier} hasSeparateAccess={hasSeparateAccess} recent={recent} />
   </RecordroomShellWithPalette>;
 }

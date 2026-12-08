@@ -17,6 +17,7 @@ import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
+import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
 
@@ -28,11 +29,13 @@ export const LAST_SOURCE_REMOVED = "The data sources this app could read were re
 export function AppPage({
   app,
   demo,
+  earlier = [],
   recent,
   hasSeparateAccess = false,
 }: {
   app: AppAccess;
   demo?: string;
+  earlier?: readonly { readonly rowId: string; readonly words: string; readonly clientId: string | null }[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
@@ -261,6 +264,22 @@ export function AppPage({
       ) : null}
       {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
+      <EarlierConnections rows={earlier.flatMap((row) => {
+        const key = `earlier:${row.rowId}`;
+        if (removal.removed.includes(key)) return [];
+        const clientId = row.clientId;
+        if (!clientId) return [{ key, words: row.words }];
+        const remove = () => void removal.remove(key, undefined, [clientId]);
+        return [{
+          key,
+          words: row.words,
+          action: <Button aria-expanded={removal.question === key} disabled={removal.busy} onClick={() => removal.setQuestion(key)} tone="outlined">Remove connection</Button>,
+          details: <>
+            {question(key, "Remove this earlier connection?", "It will no longer be able to read your data. It keeps anything it already read.", remove, "Remove connection")}
+            {failure(key, remove)}
+          </>,
+        }];
+      })} />
       {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
           <Row expanded={removal.question === "all"} label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
