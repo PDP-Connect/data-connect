@@ -53,6 +53,9 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
 ];
 const PEOPLE_TEST_START = ["people", "Test"].join("");
 
+/** The only readAuthority values; the manifest is JSON, so the loader's type alone does not reject others. */
+const READ_AUTHORITY_VALUES: ReadonlySet<string> = new Set(["function", "pending:S2", "pending:S3"]);
+
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -265,7 +268,7 @@ test("no entry is known_red, conflict or needs_decision", () => {
 	assert.deepEqual(red, []);
 });
 
-test("each of the six background job kinds has an entry, and every job names its kind", () => {
+test("each of the seven background job kinds has an entry, and every job names its kind", () => {
 	assert.deepEqual(manifest.jobKinds, [
 		"sync",
 		"schedule",
@@ -308,7 +311,7 @@ test("a server route that reads a person's data goes through the read authority 
 				problems.push(`${key}: uses the function but the manifest calls it data-free`);
 			continue;
 		}
-		if (entry.readAuthority === undefined) {
+		if (entry.readAuthority === undefined || !READ_AUTHORITY_VALUES.has(entry.readAuthority)) {
 			problems.push(`${key}: needs readAuthority (function, pending:S2 or pending:S3)`);
 			continue;
 		}
