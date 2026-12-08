@@ -2103,7 +2103,7 @@ export function createSqliteConnectorInstanceStore() {
   const deleteConnectionUncoordinated = store.deleteConnection;
   store.deleteConnection = (connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
-      deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
+      deleteConnectionUncoordinated.call(store, connectorInstanceId, options), undefined, { purpose: "other" }
     );
   // The synchronous SQLite write uses the synchronous lifecycle fence. It
   // fails fast when an async uninstall owns the fence, so it cannot block the
@@ -3144,7 +3144,7 @@ export function createPostgresConnectorInstanceStore() {
   const deleteConnectionUncoordinated = store.deleteConnection;
   store.deleteConnection = (connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
-      deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
+      deleteConnectionUncoordinated.call(store, connectorInstanceId, options), undefined, { purpose: "other" }
     );
   // Close the delete/upsert TOCTOU: without this, a concurrent delete and
   // upsert for the SAME identity could interleave between the tombstone
@@ -3176,7 +3176,7 @@ export function createPostgresConnectorInstanceStore() {
     return withConnectorLifecycleLock(dataDir, connectorId, async () => {
       assertConnectorLifecycleAvailable(dataDir, connectorId);
       return await withConnectorInstanceWrite(normalizeRecord(record).connectorInstanceId, () =>
-        upsertUncoordinated.call(store, record)
+        upsertUncoordinated.call(store, record), undefined, { purpose: "other" }
       );
     });
   };
