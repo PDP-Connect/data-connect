@@ -4,7 +4,7 @@
 // already reports; it never creates publication, proof or cleanup claims.
 
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
-import { type AddressStability, addressPortNote, wayAddressStability } from "./way-text.ts";
+import { type AddressStability, addressPortNote, wayAddressStability } from "./way-words.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {

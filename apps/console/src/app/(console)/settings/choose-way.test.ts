@@ -3,16 +3,15 @@
 // The recommended way and the Other ways list: a projection of the catalog.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import { readdirSync, statSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { WAY_IDS, lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
-import { stableAddressNeeded } from "./way-text.ts";
+import { lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
+import { stableAddressNeeded } from "./way-words.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
-import { projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
+import { approvedWayWords, libraryWayWords, projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 
@@ -44,6 +43,7 @@ const available = { reason: "admitted", state: "available" };
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
 const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   providerId,
+  ...libraryWayWords(providerId),
   label: `Label ${providerId}`,
   // The reach each way declares in the dependency's own definition.
   reach: ({ lan: "lan", "tailscale-private": "tailnet", "own-address": "unknown" } as Record<string, string>)[providerId] ?? "internet",
@@ -197,25 +197,56 @@ test("a way this computer cannot run is not listed at all", () => {
   assert.equal(wayRow(broken as never, caps).missing?.cannotRun, true);
 });
 
-test("every way the dependency declares has words of ours, and nothing else is printed for it", () => {
-  const dir = new URL("../../../../../../node_modules/@tnunamak/gozar/adapters/providers/", import.meta.url);
-  const declared = readdirSync(dir).filter((name) => !name.startsWith("_") && statSync(new URL(`${name}/`, dir)).isDirectory());
-  assert.ok(declared.length >= 10, `found ${declared.join()}`);
-  assert.deepEqual(declared.filter((id) => !WAY_IDS.includes(id)), [], "a way with no text of ours would be hidden");
-  for (const id of WAY_IDS) {
-    const row = wayRow(way(id) as never, caps);
-    assert.notEqual(row.title, "", id);
-    assert.doesNotMatch(`${row.title} ${row.line}`, /Label |gozar/i, id);
+// A catalog of the library's ten ways, each with the words it declares, sent through the server's own projection.
+const libraryTen = () => projectCatalogFixture({
+  ...noTailscale,
+  providers: Object.keys(approvedWayWords).map((id) => way(id)),
+}) as unknown as Inv;
+
+test("the page lists the ways the library offers, in its order, with the way's own words and no others", () => {
+  const rows = allRows(libraryTen());
+  assert.deepEqual(rows.map((row) => row.providerId), [
+    "localhost-run", "tailscale-funnel", "own-address", "cloudflare-named", "ngrok-https-edge",
+    "tunnl-gg", "tailscale-private", "lan", "ngrok-tls-passthrough",
+  ]);
+  for (const row of rows) {
+    const words = approvedWayWords[row.providerId as keyof typeof approvedWayWords];
+    assert.equal(row.title, words.title, row.providerId);
+    assert.equal(row.line, words.line, row.providerId);
+    assert.doesNotMatch(`${row.title} ${row.line}`, /Label |gozar/i, row.providerId);
   }
-  // The dependency's own label never reaches the page.
-  assert.equal(wayRow(way("localhost-run", { label: "Gozar tunnel (ssh)" }) as never, caps).title, "Temporary address");
-  const unknown = wayList(inv({ ...noTailscale, providers: [way("not-a-known-way", { label: "Gozar thing" })] }), caps);
-  assert.deepEqual([...unknown.featured, ...unknown.more], []);
+  // The library does not offer the detect-only way: it is not listed, whatever its words say.
+  assert.equal(rows.some((row) => row.providerId === "ngrok-tcp-passthrough"), false);
+  // Three up front, the rest under "More ways".
+  const { featured, more } = wayList(libraryTen(), caps);
+  assert.deepEqual(featured.map((row) => row.providerId), ["localhost-run", "tailscale-funnel", "own-address"]);
+  assert.equal(more.length, 6);
+});
+
+test("a way whose words or offer the library leaves unknown is listed under no name", () => {
+  const unknown = { known: false as const, reason: "not-declared" };
+  const field = (name: string) => ({ ...libraryWayWords("lan").person, [name]: unknown });
+  const project = (over: Record<string, unknown>) => allRows(projectCatalogFixture({ ...noTailscale, providers: [way("lan", over)] }) as unknown as Inv).map((row) => row.providerId);
+  assert.deepEqual(project({}), ["lan"]);
+  for (const name of ["title", "line", "sentenceName", "reader"]) assert.deepEqual(project({ person: field(name) }), [], `${name} unknown`);
+  assert.deepEqual(project({ person: undefined }), [], "the library sent no words");
+  assert.deepEqual(project({ offered: { known: false, reason: "not-declared" } }), [], "offered unknown");
+  assert.deepEqual(project({ offered: { known: true, value: false } }), [], "offered false");
+  assert.deepEqual(project({ offered: undefined }), [], "no offer fact");
+  // The library's own label and id never stand in for a name.
+  const rows = allRows(projectCatalogFixture({ ...noTailscale, providers: [way("not-a-known-way", { person: field("title"), label: "Gozar thing" })] }) as unknown as Inv);
+  assert.deepEqual(rows, []);
+});
+
+test("a way the library words and offers is listed with no change to the app", () => {
+  const made = { title: known("Made-up way"), line: known("Free. Made up."), sentenceName: known("the made-up way"), reader: known("The made-up service") };
+  const rows = allRows(projectCatalogFixture({ ...noTailscale, providers: [way("made-up-way", { person: made, offered: known(true) })] }) as unknown as Inv);
+  assert.deepEqual(rows.map((row) => [row.providerId, row.title, row.line]), [["made-up-way", "Made-up way", "Free. Made up."]]);
 });
 
 test("the two ngrok passthrough ways have distinct plain names and facts", () => {
   // RAISE rule 4: the two alternatives use distinct plain words.
-  const rows = allRows(inv({ ...noTailscale, providers: [way("ngrok-tls-passthrough"), way("ngrok-tcp-passthrough")] }));
+  const rows = allRows(inv({ ...noTailscale, providers: [way("ngrok-tls-passthrough"), way("ngrok-tcp-passthrough", { offered: known(true) })] }));
   const tls = rows.find((row) => row.providerId === "ngrok-tls-passthrough");
   const tcp = rows.find((row) => row.providerId === "ngrok-tcp-passthrough");
   assert.ok(tls);

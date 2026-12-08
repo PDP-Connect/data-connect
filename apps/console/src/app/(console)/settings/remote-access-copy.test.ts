@@ -23,7 +23,8 @@ import { ProviderSetup } from "./provider-setup.tsx";
 import { ConsentDisclosures, PlainDisclosure, RuntimeRouteConsentCard, SetupApprovalCard } from "./reachability-consent.tsx";
 import { diagnosticsText } from "./diagnostics.tsx";
 import { setupCards } from "./setup-services.ts";
-import { trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { libraryWayWords, projectCatalogFixture, trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { serviceHeading, wayWordsById } from "./way-words.ts";
 import { TurnOnCard } from "./turn-on.tsx";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
@@ -330,6 +331,7 @@ const isoA = "2026-11-18T13:00:01.000Z";
 const isoB = "2026-11-18T13:05:42.477Z";
 const provider = (providerId: string, label: string, reach: string) => ({
   providerId,
+  ...libraryWayWords(providerId),
   label,
   reach,
   transport: "https_tunnel",
@@ -963,7 +965,8 @@ test("the Tailscale setup card names the family, not the way", () => {
     providerId, providerLabel, draftId: null, usage: "durable", committed: false,
     setup: { operationId: `op-${providerId}`, actionId: "tailscale-setup", expectedConfigurationRevision: "r" },
   });
-  const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")]);
+  const catalog = projectCatalogFixture({ catalogRevision: "c", observedAt: "x", schemaVersion: 1, providers: ["tailscale-funnel", "localhost-run"].map((id) => provider(id, `Library label ${id}`, "internet")) });
+  const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")], (id) => serviceHeading(wayWordsById(catalog, id)));
   assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "Temporary address"]);
 });
 

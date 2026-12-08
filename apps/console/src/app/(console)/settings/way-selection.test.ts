@@ -18,7 +18,7 @@ import { knownFalseConditions } from "./known-false-conditions.ts";
 import { ConsentDisclosures, ConsentFacts } from "./reachability-consent.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { projectCatalogFixture } from "./real-gozar-shapes.fixture.ts";
+import { projectCatalogFixture, libraryWayWords } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -50,6 +50,7 @@ const available = { reason: "admitted", state: "available" };
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
 const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   providerId,
+  ...libraryWayWords(providerId),
   label: `Label ${providerId}`,
   reach: providerId === "lan" ? "lan" : "internet",
   transport: "https",

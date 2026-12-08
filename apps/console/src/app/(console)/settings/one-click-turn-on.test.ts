@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import { type Action, type FactLine, MAX_PREPARATION_RESTARTS, PreparationStopped, hasEffects, operationOutcome, prepareTurnOn, shortFactLines } from "./prepare-remote-access.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { trialConsentAction, libraryWayWords } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -59,6 +59,7 @@ const review = (id: string, digest: string, facts?: ReturnType<typeof fact>[], e
 });
 const provider = {
   providerId: "localhost-run",
+  ...libraryWayWords("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",

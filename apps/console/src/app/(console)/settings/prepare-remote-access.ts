@@ -16,7 +16,7 @@ import type {
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
-import { readerName } from "./way-text.ts";
+import { readerName, type WayWords } from "./way-words.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -323,8 +323,8 @@ export type FactKind = "access" | "traffic" | "deal";
 export type FactLine = { kind: FactKind; text: string };
 
 /** One short line per material fact, all read from the review being shown. */
-export function disclosureLines(candidate: Candidate): string[] {
-  return formatDisclosures(candidate).lines.map((line) => line.text);
+export function disclosureLines(candidate: Candidate, words: WayWords | null = null): string[] {
+  return formatDisclosures(candidate, words).lines.map((line) => line.text);
 }
 
 const isDisclosureRecord = (value: unknown): value is Record<string, unknown> =>
@@ -342,7 +342,7 @@ const listOf = (item: (value: unknown) => boolean) => (value: unknown): value is
  * or identified as metadata. The unclassified remainder is still available to the generic text walker.
  * Invalid known values open Details even if they happen to look like machine words.
  */
-export function formatDisclosures(candidate: Candidate): { lines: FactLine[]; remaining: unknown; unread: boolean } {
+export function formatDisclosures(candidate: Candidate, words: WayWords | null = null): { lines: FactLine[]; remaining: unknown; unread: boolean } {
   const consent = candidate.consent;
   const original = consent?.disclosures;
   const rest: Record<string, unknown> = isDisclosureRecord(original) ? { ...original } : {};
@@ -390,7 +390,7 @@ export function formatDisclosures(candidate: Candidate): { lines: FactLine[]; re
   } else if (rest.transport === "tcp") {
     lines.push({ kind: "traffic", text: "This connection is not encrypted. Others may be able to read what passes through." });
   }
-  const service = readerName(candidate.providerId);
+  const service = readerName(words);
   let payloadReading = `${service} may be able to read what passes through. DataConnect can't check.`;
   section("traffic", (traffic) => {
     const reads = take(traffic, "providerCanReadPayload", (v): v is boolean | null => v === null || isBoolean(v));

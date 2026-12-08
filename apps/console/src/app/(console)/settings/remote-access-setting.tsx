@@ -17,7 +17,7 @@ import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } fr
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { type ServiceEntry, setupCards } from "./setup-services.ts";
-import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way-text.ts";
+import { serviceHeading, serviceName, stableAddressNeeded, wayWords, wayWordsById } from "./way-words.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
@@ -377,7 +377,7 @@ export function RemoteAccessSetting({
       mounted.current = false;
     };
   }, []);
-  const reservations = setupCards(state.services);
+  const reservations = setupCards(state.services, (providerId) => serviceHeading(wayWordsById(inventory, providerId)));
   // Bumped when an action starts and when it ends. A poll started in an earlier
   // epoch is dropped. `loadSeq` and `appliedSeq` order the polls themselves.
   const actionEpoch = useRef(0);
@@ -618,9 +618,8 @@ export function RemoteAccessSetting({
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
   const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName, scope) : null;
-  const wayLabel = way ? serviceName(way.providerId) : undefined;
-  // The selected way's card title, as the Turn on card's caption reads it.
-  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
+  const wayNow = way ? wayWords(way) : null;
+  const wayLabel = way ? serviceName(wayNow) : undefined;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
@@ -1537,10 +1536,10 @@ export function RemoteAccessSetting({
                   onTurnOn={(review) => turnOn(review)}
                   review={done.review}
                   steps={done.steps}
-                  wayTitle={wayTitle}
+                  words={wayNow}
                 />
               ) : null}
-              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title ?? ourWayTitle(wayId) ?? "The way you chose"} /> : null}
+              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title || "The way you chose"} /> : null}
             </div>
             </>}
           </div>
@@ -1701,7 +1700,7 @@ export function RemoteAccessSetting({
             const onWay = routeProvider && onRow
               ? {
                   title: plain(onRow.title),
-                  provider: serviceName(routeProvider.providerId),
+                  provider: serviceName(wayWords(routeProvider)),
                   reach: routeProvider.reach,
                   portNote: onRow.portNote,
                 }
@@ -1717,7 +1716,7 @@ export function RemoteAccessSetting({
                 synthetic={state.evidenceSource === "synthetic"}
                 way={onWay}
               >
-                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(routeProvider.providerId) : serviceLabel} reports`}>
+                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(wayWords(routeProvider)) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
               </OnCard>
