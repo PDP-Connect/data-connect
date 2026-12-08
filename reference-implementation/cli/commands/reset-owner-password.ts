@@ -67,8 +67,40 @@ function readSecret(prompt: string): Promise<string> {
   });
 }
 
-/** Reset an admin's sign-in from the server. `signInName` is needed once several people share the install. */
-export async function resetOwnerPassword(signInName?: string): Promise<void> {
+interface ResetSelector {
+  readonly newSignInName: string | undefined;
+  readonly personId: string | undefined;
+  readonly signInName: string | undefined;
+}
+
+/** `[<sign-in-name>] [--person <person-id>] [--new-sign-in-name <name>]`: who to reset, and the name to give an admin who has none. */
+export function parseResetArguments(args: readonly string[]): ResetSelector {
+  let signInName: string | undefined;
+  let personId: string | undefined;
+  let newSignInName: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] as string;
+    if (arg === "--person" || arg === "--new-sign-in-name") {
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error(`${arg} needs a value.`);
+      if (arg === "--person") personId = value;
+      else newSignInName = value;
+      index += 1;
+    } else if (arg.startsWith("--")) {
+      throw new Error(`Unknown option ${arg}.`);
+    } else if (signInName === undefined) {
+      signInName = arg;
+    } else {
+      throw new Error("Pass one sign-in name at most.");
+    }
+  }
+  if (signInName !== undefined && personId !== undefined) throw new Error("Pass a sign-in name or --person, not both.");
+  return { newSignInName, personId, signInName };
+}
+
+/** Reset an admin's sign-in from the server. A sign-in name or --person is needed once several people share the install. */
+export async function resetOwnerPassword(args: readonly string[] = []): Promise<void> {
+  const { newSignInName, personId, signInName } = parseResetArguments(args);
   if (typeof process.env.PDPP_OWNER_PASSWORD === "string" && process.env.PDPP_OWNER_PASSWORD.length > 0) {
     throw new Error(
       "PDPP_OWNER_PASSWORD is set and remains authoritative. Change it in the environment and restart the server; unset it before using this CLI."
@@ -102,10 +134,17 @@ export async function resetOwnerPassword(signInName?: string): Promise<void> {
     const passwordStore = createOwnerPasswordVerifierStore(subjectId);
     if (!passwordStore.isDurable()) throw new Error("The configured owner password store is not durable.");
     await people.adoptInstallOwner(subjectId);
-    if (!signInName && (await people.count()) > 1) {
-      throw new Error("Several people share this install. Pass the admin's sign-in name.");
+    if (!signInName && !personId && (await people.count()) > 1) {
+      const unnamed = (await people.list()).filter(
+        (person) => person.isAdmin && person.signInName === null && person.removedAt === null && person.pausedAt === null,
+      );
+      throw new Error(
+        `Several people share this install. Pass the admin's sign-in name, or --person <person-id> for an admin who has none.${
+          unnamed.length > 0 ? ` Admins with no sign-in name: ${unnamed.map((person) => `${person.name} (${person.personId})`).join(", ")}.` : ""
+        }`
+      );
     }
-    if (!signInName && !(await passwordStore.read()))
+    if (!signInName && !personId && !(await passwordStore.read()))
       throw new Error("No app-managed owner password exists. Claim the install at /setup first.");
     await resetAdminPassword({
       installOwnerSubjectId: subjectId,
@@ -113,6 +152,8 @@ export async function resetOwnerPassword(signInName?: string): Promise<void> {
       passwordStore,
       people,
       signInName,
+      personId,
+      newSignInName,
     });
     process.stdout.write("Owner password reset. All browser sessions and owner tokens were signed out.\n");
   } finally {

@@ -61,6 +61,7 @@ import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-
 import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
+import { FILL_LEGACY_LINK_CLIENT_SQL } from "./people-oidc-legacy-links.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -1004,9 +1005,9 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
 }
 
 /**
- * Links made before they carried a client id were made under the active client, if there is one: fill them in once,
- * with the column. With no active client they stay null, which counts as stale and goes at the next enable. The column
- * and the fill commit together, so a crash between them leaves no column and the next boot does both.
+ * Links made before they carried a client id: fill in only those with evidence (people-oidc-legacy-links.ts), once,
+ * with the column. The column and the fill commit together, so a crash between them leaves no column and the next
+ * boot does both.
  */
 async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
   const column = await client.query(`
@@ -1017,10 +1018,7 @@ async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Prom
   await client.query("BEGIN");
   try {
     await client.query("ALTER TABLE people_oidc_identities ADD COLUMN client_id TEXT");
-    await client.query(
-      `UPDATE people_oidc_identities i SET client_id = c.client_id
-       FROM people_oidc_config c WHERE c.slot = 'active' AND c.issuer = i.issuer`,
-    );
+    await client.query(FILL_LEGACY_LINK_CLIENT_SQL);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

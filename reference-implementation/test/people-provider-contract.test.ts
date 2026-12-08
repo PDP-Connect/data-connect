@@ -32,7 +32,7 @@ import { createConsentChallengeStore } from "../server/stores/consent-challenge-
 import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
-import { createPeopleStore, type PeopleStore } from "../server/stores/people-store.ts";
+import { createPeopleStore, type PeopleStore, setPersonAdmin } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
@@ -1085,8 +1085,9 @@ peopleTest("turning-the-provider-off-and-on-with-a-new-client-makes-members-link
 	assert.ok(await signInAs(world.origin, "maya", password), "the password works the whole time");
 })));
 
-peopleTest("links-made-before-they-carried-a-client-take-the-active-client-and-count-as-stale-without-one", () => onConfiguredStorage(async (reopen) => {
-	// The column is new: take it away, as an install from before it has it, and start the server again.
+peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-with-evidence", () => onConfiguredStorage(async (reopen) => {
+	// An install that was already moved from one client to another before the column existed: take the column away,
+	// as an install from before it has it, and start the server again.
 	const sql = async (text: string, params: unknown[] = []) => {
 		let n = 0;
 		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
@@ -1102,7 +1103,14 @@ peopleTest("links-made-before-they-carried-a-client-take-the-active-client-and-c
 	};
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
+	const owner = await people.findBySubject(ownerSubject);
+	assert.ok(owner);
+	const password = await createOwnerPasswordVerifier("a password for the upgrade test");
+	// Only the old rule's guard tells who joined after the last change: someone with no way in by password.
 	const ada = await people.createPerson({ isAdmin: false, name: "Ada", signInName: "ada", subjectId: "person_ada_upgrade", verifier: null });
+	const dee = await people.createPerson({ isAdmin: false, name: "Dee", signInName: null, subjectId: "person_dee_upgrade", verifier: password });
+	// A password and a name: they may well have linked under the client before this one.
+	const mia = await people.createPerson({ isAdmin: false, name: "Mia", signInName: "mia", subjectId: "person_mia_upgrade", verifier: password });
 	const bo = await people.createPerson({ isAdmin: false, name: "Bo", signInName: "bo", subjectId: "person_bo_upgrade", verifier: null });
 	const link = (issuer: string, subject: string, personId: string) =>
 		sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [issuer, subject, personId]);
@@ -1113,34 +1121,161 @@ peopleTest("links-made-before-they-carried-a-client-take-the-active-client-and-c
 			person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
 			PRIMARY KEY (issuer, oidc_subject), UNIQUE (issuer, person_id))`);
 		await link("https://id.example.test", "ada-subject", ada.personId);
+		await link("https://id.example.test", "dee-subject", dee.personId);
+		await link("https://id.example.test", "mia-subject", mia.personId);
+		await link("https://id.example.test", "owner-subject", owner.personId);
 		await link("https://other.example.test", "bo-subject", bo.personId);
 	};
 
-	// With a provider on, links at it take its client; links at some other provider have no client to take.
+	// The provider is on with the client it moved to. Whoever depends on it joined after that move, so their link
+	// is the new client's. Everyone with a password they can use may have linked before it: that is not known, so
+	// they link again, and the install's first admin, who signs in with the server's own password, does too.
 	await sql(
 		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('active', 'upgrade-rev', 'https://id.example.test', 'client-now', 'Household')",
 	);
 	await oldShape();
 	await reopen();
-	assert.equal(await clientOf("ada-subject"), "client-now");
-	assert.equal(await clientOf("bo-subject"), null);
+	assert.equal(await clientOf("ada-subject"), "client-now", "no password: joined after the last move");
+	assert.equal(await clientOf("dee-subject"), "client-now", "a password with no sign-in name cannot be used: the same");
+	assert.equal(await clientOf("mia-subject"), null, "could be the old client's");
+	assert.equal(await clientOf("owner-subject"), null);
+	assert.equal(await clientOf("bo-subject"), null, "a provider that is not the active one has no client to take");
 	// Starting again changes nothing: a later client is never given to links made before it.
 	await sql("UPDATE people_oidc_config SET client_id = 'client-later' WHERE slot = 'active'");
 	await reopen();
 	assert.equal(await clientOf("ada-subject"), "client-now");
+	assert.equal(await clientOf("mia-subject"), null);
 
-	// With the provider off there is no client to take: every link has none, and counts as stale.
+	// With the provider off there is no client to take: every link has none.
 	await sql("DROP TABLE people_oidc_config");
 	await sql(`CREATE TABLE people_oidc_config (
 		slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')), revision TEXT NOT NULL, issuer TEXT NOT NULL,
 		client_id TEXT NOT NULL, sealed_client_secret TEXT, label TEXT NOT NULL,
 		tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE, tested_oidc_subject TEXT,
-		tested_session_id_hash TEXT, tested_until BIGINT)`);
+		tested_session_id_hash TEXT, tested_until BIGINT, tested_name TEXT, tested_contact TEXT)`);
 	await oldShape();
 	await reopen();
-	assert.equal(await clientOf("ada-subject"), null);
-	assert.equal(await clientOf("bo-subject"), null);
+	for (const subject of ["ada-subject", "dee-subject", "mia-subject", "owner-subject", "bo-subject"]) {
+		assert.equal(await clientOf(subject), null, subject);
+	}
 }));
+
+peopleTest("a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const holderOf = async (subject: string) => {
+		const text = "SELECT p.name FROM people_oidc_identities i JOIN people p ON p.person_id = i.person_id WHERE i.oidc_subject = ?";
+		return isPostgresStorageBackend()
+			? (await postgresQuery<{ name: string }>(text.replace("?", "$1"), [subject])).rows.map((row) => row.name)
+			: getDb().prepare(text).all<{ name: string }>(subject).map((row) => row.name);
+	};
+	const password = "a password for Maya";
+	const maya = await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_stale", verifier: await createOwnerPasswordVerifier(password),
+	});
+	const zed = await people.createPerson({
+		isAdmin: false, name: "Zed", signInName: "zed", subjectId: "person_zed_stale", verifier: await createOwnerPasswordVerifier(password),
+	});
+	const stale = (subject: string, personId: string, client: string | null) =>
+		sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, subject, personId, client]);
+
+	// Zed's link, made before links carried a client, holds the subject Alex is now invited under. It names no one
+	// under the active client, so it does not stop Alex joining, and Alex's link replaces it.
+	await stale("household-maya-other", zed.personId, null);
+	const alex = await joinThroughProvider(world, "Alex", "maya-other");
+	assert.ok(alex);
+	assert.deepEqual(await holderOf("household-maya-other"), ["Maya Other"]);
+
+	// Maya's old link is to a subject the provider issued to another client. The page does not show her as linked,
+	// Add is allowed, and linking replaces the old one instead of running into it.
+	await stale("household-maya-old-client", maya.personId, "an-older-client");
+	const mayaSession = await signInAs(world.origin, "maya", password);
+	const linked = async () => ((await (await world.get("/owner/provider", mayaSession)).json()) as { linked?: boolean }).linked;
+	assert.equal(await linked(), false);
+	const first = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
+	assert.equal((await world.get(first.callback, `${mayaSession}; ${first.browser}`)).status, 200);
+	assert.equal(await linked(), true);
+	assert.deepEqual(await holderOf("household-maya-old-client"), [], "the older subject is gone");
+	assert.equal((await world.providerSignIn("maya")).status, 303);
+
+	// A link with no client at all, to the very subject she proves now, is no obstacle either.
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
+	assert.equal(await linked(), false);
+	assert.notEqual((await world.providerSignIn("maya")).status, 303, "the old link signs no one in");
+	const again = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
+	assert.equal((await world.get(again.callback, `${mayaSession}; ${again.browser}`)).status, 200);
+	assert.equal(await linked(), true);
+	assert.deepEqual(await holderOf("household-maya"), ["Maya"]);
+	assert.equal((await world.providerSignIn("maya")).status, 303);
+})));
+
+peopleTest("a-person-can-take-the-provider-out-only-while-their-password-works-at-the-sign-in-page", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const password = "a password for Dee";
+	const dee = await people.createPerson({
+		isAdmin: false, name: "Dee", signInName: "dee", subjectId: "person_dee_unlink_name", verifier: await createOwnerPasswordVerifier(password),
+	});
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya", dee.personId, fixture.clientId]);
+	const session = await signInAs(world.origin, "dee", password);
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const unlink = () => unlinkOidcIdentity(people, { revision: active.revision, person: dee, sessionHash: sessionHash(session), passwordBackedInstallOwner: null });
+
+	// With several people the password page finds a person only by sign-in name. A stored password for someone with
+	// none is no way in, so taking the provider out would lock them out.
+	await sql("UPDATE people SET sign_in_name = NULL WHERE person_id = ?", [dee.personId]);
+	assert.equal(await unlink(), "no_other_way_in");
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya" }), true);
+	await sql("UPDATE people SET sign_in_name = ? WHERE person_id = ?", ["dee", dee.personId]);
+	assert.equal(await unlink(), "unlinked");
+})));
+
+peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { people } = world;
+	// What redeeming a provider invite really makes: a person with no sign-in name and no password. Promoting them needs neither.
+	await joinThroughProvider(world, "Jo", "maya");
+	const jo = (await people.list()).find((person) => person.name === "Maya Rivera");
+	assert.ok(jo);
+	assert.equal(jo.signInName, null);
+	assert.equal(jo.hasVerifier, false);
+	assert.equal((await setPersonAdmin(ownerSubject, jo.personId, true)).kind, "changed");
+	const passwordStore = createOwnerPasswordVerifierStore();
+	const reset = (extra: { signInName?: string; personId?: string; newSignInName?: string }) =>
+		resetAdminPassword({ installOwnerSubjectId: ownerSubject, newPassword: "jo's first password, set on the server", passwordStore, people, ...extra });
+	const signIn = (name: string, password: string) => fetch(new URL("/owner/login", world.origin), {
+		method: "POST", body: JSON.stringify({ signInName: name, password }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
+	});
+	const refusedWith = (reason: string) => (error: unknown) => error instanceof AdminResetRefusedError && error.reason === reason;
+
+	// The provider is down, and there is no name to type: the person id finds them. Each refusal writes nothing.
+	await world.fixture.close();
+	await assert.rejects(reset({ personId: jo.personId }), refusedWith("sign_in_name_needed"));
+	await assert.rejects(reset({ personId: jo.personId, newSignInName: "Bad Name!" }), refusedWith("sign_in_name_invalid"));
+	await assert.rejects(reset({ personId: jo.personId, newSignInName: "sam" }), refusedWith("sign_in_name_taken"));
+	await assert.rejects(reset({ personId: "person_nobody", newSignInName: "jo" }), refusedWith("unknown_person"));
+	const kit = await people.createPerson({ isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_by_id", verifier: null });
+	await assert.rejects(reset({ personId: kit.personId, newSignInName: "kit2" }), refusedWith("not_admin"));
+	const untouched = (await people.list()).find((person) => person.personId === jo.personId);
+	assert.equal(untouched?.hasVerifier, false);
+	assert.equal(untouched?.signInName, null);
+
+	await reset({ personId: jo.personId, newSignInName: "Jo" });
+	assert.equal((await signIn("jo", "jo's first password, set on the server")).status, 302, "the admin signs in by name with the new password");
+	assert.equal((await signIn("jo", "jo has no other password")).status, 401);
+	assert.equal((await people.findBySignInName("kit"))?.hasVerifier, false, "nobody else was given a password");
+	// A name is only for someone who has none.
+	await assert.rejects(reset({ personId: jo.personId, newSignInName: "jo-again" }), refusedWith("already_named"));
+})));
 
 peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { admin, fixture, people } = world;

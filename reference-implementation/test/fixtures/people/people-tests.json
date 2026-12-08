@@ -456,9 +456,27 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
-		"links-made-before-they-carried-a-client-take-the-active-client-and-count-as-stale-without-one": {
+		"links-made-before-they-carried-a-client-keep-the-active-client-only-with-evidence": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "An install upgraded from before sign-in links recorded their client gives each existing link the client the household signs in with now, once; with the sign-in service off they have none and count as stale.",
+			"reason": "An install upgraded from before sign-in links recorded their client, after the household had already moved to another client: a link gets the active client only when its person depends on the sign-in service; every other link is left to be made again with the person's password, and with the service off none gets a client.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A sign-in link with no client, or from an older client, does not show as linked, does not stop someone else joining or linking the same subject, and is replaced when its person links again with their password.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-person-can-take-the-provider-out-only-while-their-password-works-at-the-sign-in-page": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "With several people sharing the install, someone whose stored password the sign-in page cannot find (no sign-in name) is refused when they try to take the sign-in service out of their own sign-in.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "An admin who joined through the sign-in service and was made admin has no sign-in name and no password; the server's reset command finds them by person id and gives them a sign-in name with a first password while the service is down, and refuses everyone else.",
 			"slice": "S5",
 			"status": "green_guard"
 		},

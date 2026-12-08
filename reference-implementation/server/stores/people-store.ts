@@ -678,6 +678,9 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const providerCurrent = `SELECT 1 FROM people_oidc_config
 		WHERE slot = 'active' AND revision = ? AND issuer = ?
 		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
+	// A link made under another client names no one under the active one, so it does not hold the subject.
+	const dropStaleLink = `DELETE FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?
+		AND (client_id IS NULL OR client_id <> (SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?))`;
 	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact, client_id)
 		SELECT ?, ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
@@ -706,6 +709,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				)).rows[0];
 				if (!claimed) return undefined;
 				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+				if (provider) await client.query(forPostgres(dropStaleLink), [provider.issuer, provider.subject, provider.revision]);
 				if (provider && !(await client.query(forPostgres(linkIdentity),
 					[provider.issuer, provider.subject, personId, provider.contact ?? null, provider.revision, provider.issuer])).rowCount) throw new InviteProviderConflict("identity_taken");
 				return person;
@@ -721,6 +725,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				).get<{ name: string }>(tokenHash);
 				if (!claimed) return undefined;
 				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
+				if (provider) db.prepare(dropStaleLink).run(provider.issuer, provider.subject, provider.revision);
 				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId, provider.contact ?? null, provider.revision, provider.issuer).changes) {
 					throw new InviteProviderConflict("identity_taken");
 				}

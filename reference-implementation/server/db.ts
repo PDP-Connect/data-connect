@@ -46,6 +46,7 @@ import {
   resolveDatabaseEncryptionKey,
   type SqliteEncryptionOptions,
 } from "./sqlite-encryption.ts";
+import { FILL_LEGACY_LINK_CLIENT_SQL } from "./people-oidc-legacy-links.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
@@ -2977,18 +2978,11 @@ function rekeyRecordRejectionReplayKeys(raw: SqliteDatabase): void {
   }
 }
 
-/**
- * Links made before they carried a client id were made under the active client, if there is one: fill them in once, when
- * the column is added. With no active client they stay null, which counts as stale and goes at the next enable.
- */
+/** Links made before they carried a client id: fill in only those with evidence, once, with the column (people-oidc-legacy-links.ts). */
 function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
   raw.transaction(() => {
     if (!addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT")) return;
-    raw.exec(
-      `UPDATE people_oidc_identities SET client_id = (
-         SELECT c.client_id FROM people_oidc_config c WHERE c.slot = 'active' AND c.issuer = people_oidc_identities.issuer
-       )`,
-    );
+    raw.exec(FILL_LEGACY_LINK_CLIENT_SQL);
   })();
 }
 
