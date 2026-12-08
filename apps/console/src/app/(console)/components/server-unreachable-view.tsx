@@ -16,6 +16,7 @@ import {
 import { markerFromCookie, markUnreachableLaunch, stateAfterLaunchChange } from "./server-unreachable-state.ts";
 import { restartDataConnect } from "../settings/failure-recovery.ts";
 import { isDesktopWebview } from "../settings/desktop-restart.ts";
+import { TryAgain } from "./try-again.tsx";
 
 function operatingSystem(): string {
   const platform = navigator.platform || "";
@@ -78,7 +79,7 @@ export function ServerUnreachableView({
     <div className="rounded-r-md border border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-3">
       <h2 className="pdpp-title text-destructive">{title}</h2>
       <p className="pdpp-body mt-1 text-muted-foreground">
-        {desktop ? unreachableDesktopBody(state, canRestart) : "Check that your server is running, then reload this page."}
+        {desktop ? unreachableDesktopBody(state, canRestart) : "Check that your server is running, then try again."}
       </p>
       {!desktop ? (
         <>
@@ -88,6 +89,7 @@ export function ServerUnreachableView({
           >
             Server checks
           </Link>
+          <TryAgain tone="quiet" />
           <details className="pdpp-caption mt-3 text-muted-foreground">
             <summary className="cursor-pointer">Technical details</summary>
             <p>

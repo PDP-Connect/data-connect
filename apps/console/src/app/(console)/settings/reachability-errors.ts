@@ -22,10 +22,10 @@ export const genericErrorFor = (action: ActionKind): string => GENERIC_BY_ACTION
 
 export const CLEANUP_UNCONFIRMED = "DataConnect couldn't confirm that your address closed. Turn it off again to check.";
 const TRY_AGAIN = "Something changed while we were connecting. Try again.";
-const SERVICE_DOWN = "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Reload this page.";
+const SERVICE_DOWN = "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Try again.";
 export const SERVICE_DETAILS = "We couldn't load this service's details. Try again.";
 const CHANGE_BLOCKED = "Remote access can't change right now. Check its status, then try again.";
-const STEP_GONE = "That step is no longer available. Reload this page and try again.";
+const STEP_GONE = "That step is no longer available. Try again.";
 const KEYCHAIN = "DataConnect couldn't use your saved sign-in details. Enter them again.";
 
 export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
