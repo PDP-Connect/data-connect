@@ -53,6 +53,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { deleteAllRecords, deleteAllRecordsForConnector, deleteRecord, ingestRecord } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -224,7 +225,7 @@ test("deleteRecord dirties the matching connection summary evidence", async () =
     assert.equal(beforeDelete.dirty, false);
 
     // Deleting the record moves this connection's count evidence.
-    const deleted = await deleteRecord(storageTarget, SPOTIFY_STREAM, "rec_1");
+    const deleted = await deleteRecord(defaultOwnerScope, storageTarget, SPOTIFY_STREAM, "rec_1");
     assert.equal(deleted, 1, "an existing record delete reports one row removed");
 
     const after = await getConnectorSummaryEvidence(instanceId);
@@ -248,7 +249,7 @@ test("deleteRecord of a missing record does not dirty summary evidence", async (
     assert.equal(beforeDelete.dirty, false);
 
     // No such record → the delete is a no-op and must not dirty evidence.
-    const deleted = await deleteRecord(storageTarget, SPOTIFY_STREAM, "rec_absent");
+    const deleted = await deleteRecord(defaultOwnerScope, storageTarget, SPOTIFY_STREAM, "rec_absent");
     assert.equal(deleted, 0, "deleting a missing record is a no-op");
     const afterDelete = await getConnectorSummaryEvidence(instanceId);
     assert.ok(afterDelete, "evidence row must exist after no-op delete");
@@ -280,7 +281,7 @@ test("deleteAllRecords dirties only the connection whose stream was cleared", as
     assert.ok(untouchedBefore, "untouched connection evidence row must exist");
     assert.equal(untouchedBefore.dirty, false);
 
-    const deletedCount = await deleteAllRecords(storageTargetFor(cleared), SPOTIFY_STREAM);
+    const deletedCount = await deleteAllRecords(defaultOwnerScope, storageTargetFor(cleared), SPOTIFY_STREAM);
     assert.equal(deletedCount, 1, "one record was cleared from the stream");
 
     const clearedAfter = await getConnectorSummaryEvidence(cleared);
@@ -308,7 +309,7 @@ test("deleteAllRecords on an empty stream does not dirty summary evidence", asyn
     assert.ok(beforeEmptyDelete, "evidence row must exist after rebuild");
     assert.equal(beforeEmptyDelete.dirty, false);
 
-    const deletedCount = await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
+    const deletedCount = await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
     assert.equal(deletedCount, 0, "no records to clear is a no-op");
     const afterEmptyDelete = await getConnectorSummaryEvidence(instanceId);
     assert.ok(afterEmptyDelete, "evidence row must exist after no-op bulk delete");

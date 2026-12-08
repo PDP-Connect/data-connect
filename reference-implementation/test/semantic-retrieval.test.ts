@@ -65,6 +65,7 @@ import {
   semanticIndexDelete,
   semanticIndexDeleteByConnectorStream,
 } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 // ─── harness ────────────────────────────────────────────────────────────────
@@ -1742,7 +1743,7 @@ for (const kind of ["sqlite-vec", "blob-flat"] as const) {
           for (const table of tables) assert.equal(rows(table).length, 32);
           for (const target of ["a_b", "a%b"]) {
             const before = new Map(tables.map((table) => [table, rows(table)]));
-            await semanticIndexDelete({
+            await semanticIndexDelete(TEST_PERSON_SCOPE, {
               connectorId,
               connectorInstanceId: instanceScoped ? instances[0] : "",
               recordKey: "K",
@@ -1825,7 +1826,7 @@ test("interrupted semantic backfill with existing meta resumes instead of rebuil
           }>(MANIFEST_A.connector_id);
         assert.ok(meta, "completed meta exists before simulated interrupted resume");
 
-        await semanticIndexDelete({
+        await semanticIndexDelete(TEST_PERSON_SCOPE, {
           connectorId: MANIFEST_A.connector_id,
           connectorInstanceId: meta.connector_instance_id,
           recordKey: "meta-resume-2",
@@ -2560,7 +2561,7 @@ for (const indexKind of ["sqlite-vec", "blob-flat"] as const) {
         const expected = (names: string[]) => names.map((name) => JSON.stringify([name, "title"])).sort();
         assert.deepEqual(scopeKeys(table), expected(streams), "all streams are indexed before deletion");
         for (const stream of ["a_b", "a%b"]) {
-          await semanticIndexDeleteByConnectorStream({
+          await semanticIndexDeleteByConnectorStream(TEST_PERSON_SCOPE, {
             connectorId: MANIFEST_A.connector_id,
             connectorInstanceId: SEMANTIC_A_TEST_INSTANCE_ID,
             stream,

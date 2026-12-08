@@ -40,6 +40,7 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -131,7 +132,7 @@ test("a repair-candidate upsert failure with a checkpoint that already moved for
       key: "msg_seed",
       stream: STREAM,
     });
-    await deleteRecord(storageTarget(), STREAM, "msg_seed");
+    await deleteRecord(defaultOwnerScope, storageTarget(), STREAM, "msg_seed");
     const first = await reconcileConnectorSummaryEvidence(null);
     assert.equal(first.failed, 0);
     const beforeSummary = summaryFor(await listBypassCache());

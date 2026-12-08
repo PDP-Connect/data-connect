@@ -98,7 +98,7 @@ import {
   type AcceptedSourceDeclarationRevisionStore,
   acceptedRevisionEvidenceReference,
 } from "./source-declaration-trust/revision-store.ts";
-import { type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { detachFromRequest, type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { type AccessKeyQuery, lockGrantKeys, lockPackageKeys, lockPersonAccessShared } from "./access-keys.ts";
 import { getAcceptedProviderNativeDeclarationRevision } from "./source-declaration-trust/service.ts";
 import {
@@ -6490,11 +6490,16 @@ export async function registerConnector(
   // === false at startServer time) or when no stream declares semantic_fields.
   const { semanticIndexBackfillForManifest, getSemanticBackend } = await import("./search-semantic.ts");
   if (getSemanticBackend()) {
-    await semanticIndexBackfillForManifest({
-      manifest: storedManifest as NonNullable<
-        NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[0]>["manifest"]
-      >,
-    });
+    // Registering a connector rebuilds the search index for every connection of it, whoever owns each.
+    // The rebuild is install-wide work the request only triggers: it acts for each connection's
+    // owner, not for the person who registered the connector.
+    await detachFromRequest(() =>
+      semanticIndexBackfillForManifest(systemScope("rebuild the search index for every connection of a newly registered connector"), {
+        manifest: storedManifest as NonNullable<
+          NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[1]>["manifest"]
+        >,
+      })
+    );
   }
   return connectorId;
 }

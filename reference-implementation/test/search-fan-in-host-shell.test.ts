@@ -28,6 +28,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { drainConnectorInstanceIndexWork, ingestRecord } from "../server/records.ts";
 import { runLexicalSearch } from "../server/search.ts";
 import { buildSemanticSearchPlanForGrant as buildSemanticSearchPlanForGrantUntyped } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
@@ -55,7 +56,7 @@ interface SemanticSearchPlanInput {
 
 function buildSemanticSearchPlanForGrant(input: SemanticSearchPlanInput): SemanticSearchPlanEntry[] {
   const untyped = buildSemanticSearchPlanForGrantUntyped as (input: unknown) => unknown;
-  return untyped(input) as SemanticSearchPlanEntry[];
+  return untyped({ scope: TEST_PERSON_SCOPE, ...input }) as SemanticSearchPlanEntry[];
 }
 
 const CONNECTOR_ID = "search-fan-in";

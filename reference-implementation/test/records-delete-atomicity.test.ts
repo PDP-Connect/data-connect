@@ -32,6 +32,7 @@ import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __setDeleteFaultHookForTest, deleteRecord, ingestRecord } from "../server/records.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const REGEXP_1 = /injected fault/;
 
@@ -114,7 +115,7 @@ test("successful direct delete appends exactly one delete change and advances ve
     assert.equal(counterBefore, 1);
     assert.equal(changesBefore.length, 1);
 
-    const result = await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    const result = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     assert.equal(result, 1);
 
     // Exactly one new change row was appended, and it is a delete row at
@@ -150,7 +151,7 @@ test("direct delete on an absent record returns 0 and does not append record_cha
     const counterBefore = readVersionCounter();
     const changesBefore = readChangeRows();
 
-    const result = await deleteRecord(CONNECTOR_ID, STREAM, "never-was");
+    const result = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "never-was");
     assert.equal(result, 0);
 
     assert.deepEqual(
@@ -173,13 +174,13 @@ test("direct delete on an already-deleted record returns 0 and does not append r
   setup();
   try {
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 1 }));
-    const firstDelete = await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    const firstDelete = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     assert.equal(firstDelete, 1);
 
     const counterAfterDelete = readVersionCounter();
     const changesAfterDelete = readChangeRows();
 
-    const repeat = await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    const repeat = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     assert.equal(repeat, 0);
 
     assert.equal(
@@ -218,7 +219,7 @@ test("injected failure after live delete mutation rolls back before history appe
       }
     });
 
-    await assert.rejects(() => deleteRecord(CONNECTOR_ID, STREAM, "a"), REGEXP_1);
+    await assert.rejects(() => deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a"), REGEXP_1);
 
     __setDeleteFaultHookForTest(null);
 
@@ -231,7 +232,7 @@ test("injected failure after live delete mutation rolls back before history appe
     // A subsequent successful direct delete must not collide with or skip
     // around a partially written version. It should take version =
     // baselineCounter + 1.
-    const recovered = await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    const recovered = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     assert.equal(recovered, 1);
     assert.equal(readVersionCounter(), baselineCounter + 1);
     const recoveredChanges = readChangeRows();
@@ -252,10 +253,10 @@ test("record_changes is contiguous across mixed ingest/delete/direct-delete writ
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 1 })); // no-op
     await ingestRecord(CONNECTOR_ID, makeIngestDelete("b")); // v=3 (ingest delete)
     await ingestRecord(CONNECTOR_ID, makeIngestDelete("b")); // no-op
-    const directNoop = await deleteRecord(CONNECTOR_ID, STREAM, "b"); // already-deleted no-op
+    const directNoop = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "b"); // already-deleted no-op
     assert.equal(directNoop, 0);
     await ingestRecord(CONNECTOR_ID, makeUpsert("c", { v: 1 })); // v=4
-    const directDelete = await deleteRecord(CONNECTOR_ID, STREAM, "a"); // v=5 (direct delete)
+    const directDelete = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a"); // v=5 (direct delete)
     assert.equal(directDelete, 1);
 
     const changes = readChangeRows();
@@ -284,7 +285,7 @@ test("test-only delete fault hook is fully cleared and has no effect on subseque
     });
     __setDeleteFaultHookForTest(null);
 
-    const result = await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    const result = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     assert.equal(result, 1);
     assert.equal(readVersionCounter(), 2);
   } finally {

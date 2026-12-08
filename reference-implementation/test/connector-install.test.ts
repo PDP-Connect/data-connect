@@ -53,6 +53,7 @@ import {
   writeConnectorUninstallJournal,
 } from "../server/connector-uninstall-journal.ts";
 import { mountOwnerConnectorInstall } from "../server/routes/owner-connector-install.ts";
+import { personScopeForConnectionOwner, runAsRequest, systemScope } from "../server/person-scope.ts";
 
 const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const configDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -2600,6 +2601,30 @@ test("derived-state repair runs after the install returns and its locks are rele
     assert.equal((await service.status())[0]?.digest, installed.digest);
   } finally {
     repairRelease.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("an install made while a request is handled still lets the repair act for a connection's owner", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const repairErrors: unknown[] = [];
+  let ownerScopeMade = false;
+  try {
+    const service = fixtureService(dataDir, {
+      onDerivedRepairError: (_connectorId, error) => {
+        repairErrors.push(error);
+      },
+      repairManifestDerivedState: async () => {
+        // What the search repair does for each connection it finds.
+        personScopeForConnectionOwner(systemScope("repair the derived state of an installed connector"), "person_a");
+        ownerScopeMade = true;
+      },
+    });
+    await runAsRequest(() => service.install("github", digest));
+    await waitFor(() => ownerScopeMade || repairErrors.length > 0);
+    assert.deepEqual(repairErrors, [], "the repair queued by an install request is not refused as a request");
+    assert.equal(ownerScopeMade, true);
+  } finally {
     rmSync(dataDir, { force: true, recursive: true });
   }
 });

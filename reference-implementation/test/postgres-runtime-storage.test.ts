@@ -75,6 +75,7 @@ import {
   semanticIndexBackfillForManifest,
   semanticIndexUpsert,
 } from "../server/search-semantic.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { createBlobStore } from "../server/stores/blob-store.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -86,6 +87,7 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { retainedTotals } from "./helpers/retained-size-totals.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -180,7 +182,7 @@ function aggregateRecords(
   ) as unknown as Promise<AggregateResult>;
 }
 function deleteRecord(storageTarget: unknown, stream: unknown, key: unknown): Promise<DeleteOutcome> {
-  return _deleteRecord(storageTarget as never, stream as never, key as never) as Promise<DeleteOutcome>;
+  return _deleteRecord(defaultOwnerScope, storageTarget as never, stream as never, key as never) as Promise<DeleteOutcome>;
 }
 function castIntrospect(raw: unknown): IntrospectResult {
   return raw as IntrospectResult;
@@ -543,7 +545,7 @@ if (POSTGRES_URL) {
         ]
       );
 
-      await semanticIndexBackfillForManifest({ manifest });
+      await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, { manifest });
 
       const pgRows = await postgresQuery(
         "SELECT scope_key, record_key FROM semantic_search_blob WHERE connector_instance_id = $1 ORDER BY scope_key, record_key",
@@ -1636,7 +1638,7 @@ if (POSTGRES_URL) {
         ["shared"]
       );
 
-      await semanticIndexUpsert({
+      await semanticIndexUpsert(scopeFor(ownerSubjectId), {
         connectorId,
         connectorInstanceId: defaultConnectorInstanceId,
         data: {
@@ -1648,7 +1650,7 @@ if (POSTGRES_URL) {
         recordKey: "a",
         stream,
       });
-      await semanticIndexUpsert({
+      await semanticIndexUpsert(scopeFor(ownerSubjectId), {
         connectorId,
         connectorInstanceId: defaultConnectorInstanceId,
         data: {

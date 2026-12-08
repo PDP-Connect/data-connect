@@ -32,6 +32,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import * as recordsModule from "../server/records.ts";
 import { deleteAllRecords, ingestRecord, queryRecords, queryRecordsAcrossBindings } from "../server/records.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -846,7 +847,7 @@ fanInCase("D5 a session or sync token that spans a stream reset on one connectio
   assert.equal(typeof first.next_cursor, "string");
   // A bulk reset reissues b's versions from 1; writes carry them past the
   // versions the session and the token name.
-  await deleteAllRecords({ connector_id: f.connectorId, connector_instance_id: f.instance("b") }, EVENTS);
+  await deleteAllRecords(defaultOwnerScope, { connector_id: f.connectorId, connector_instance_id: f.instance("b") }, EVENTS);
   for (const id of ["b3", "b4", "b5", "b6"]) {
     await f.ingest(f.instance("b"), EVENTS, { id, occurred_at: iso(3) });
   }

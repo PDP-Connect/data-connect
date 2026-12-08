@@ -45,6 +45,7 @@ import {
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
 import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
+import { detachFromRequest } from "../person-scope.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1426,7 +1427,9 @@ export function createConnectorInstallService(options: {
       return;
     }
     const report = options.onDerivedRepairError ?? reportDerivedRepairError;
-    derivedRepairTail = derivedRepairTail
+    // The repair is install-wide work the install request only queues: it acts for each connection's owner.
+    derivedRepairTail = detachFromRequest(() =>
+        derivedRepairTail
       .then(() =>
         runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs, {
           onStuck: (error) => callRepairReporter(record.connectorId, report, error),
@@ -1438,7 +1441,8 @@ export function createConnectorInstallService(options: {
         (error: unknown) => {
           callRepairReporter(record.connectorId, report, error);
         }
-      );
+      )
+    );
   };
   /** The target `update` picks: the catalog's current entry for this connector. */
   const currentCatalogTarget = async (connectorId: string, signal?: AbortSignal): Promise<ConnectorCatalogEntry | undefined> =>

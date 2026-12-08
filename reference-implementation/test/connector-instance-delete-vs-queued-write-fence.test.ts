@@ -78,6 +78,8 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import type { PersonScope } from "../server/person-scope.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
@@ -188,6 +190,7 @@ function sqlitePurge() {
       recordsModule.deleteConnectionRecordRowsSqlite(connectorInstanceId),
     enumerateStreams: (storageTarget: StorageTarget) => recordsModule.enumerateConnectionStreams(storageTarget),
     teardownProjection: (args: {
+      scope: PersonScope;
       connectorId: string;
       connectorInstanceId: string;
       streams: string[];
@@ -213,6 +216,7 @@ function postgresPurge() {
     },
     enumerateStreams: (storageTarget: StorageTarget) => recordsModule.enumerateConnectionStreams(storageTarget),
     teardownProjection: (args: {
+      scope: PersonScope;
       connectorId: string;
       connectorInstanceId: string;
       streams: string[];
@@ -280,7 +284,7 @@ test("SQLite: write-admitted-first then delete leaves a clean terminal state (or
       connectorInstanceId,
       () => ingestRecord(storageTarget, recordEnvelope("rec_a"), { requireConnectionAdmission: true }),
       () =>
-        store.deleteConnection(connectorInstanceId, {
+        store.deleteConnection(scopeForOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID), connectorInstanceId, {
           now: NOW,
           ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
           purge: sqlitePurge(),
@@ -326,7 +330,7 @@ test("SQLite: delete-commits-first then a queued write is refused, never creatin
     let deleteOutcome: Awaited<ReturnType<typeof store.deleteConnection>> | undefined;
     let writeError: unknown;
     try {
-      deleteOutcome = await store.deleteConnection(connectorInstanceId, {
+      deleteOutcome = await store.deleteConnection(scopeForOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID), connectorInstanceId, {
         now: NOW,
         ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
         purge: sqlitePurge(),
@@ -375,7 +379,7 @@ test("SQLite negative control: generic ingest remains ungated unless a lifecycle
     const storageTarget = { connector_id: CONNECTOR_ID, connector_instance_id: connectorInstanceId };
     const store = createSqliteConnectorInstanceStore();
 
-    await store.deleteConnection(connectorInstanceId, {
+    await store.deleteConnection(scopeForOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID), connectorInstanceId, {
       now: NOW,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
       purge: sqlitePurge(),
@@ -460,7 +464,7 @@ test("Postgres: write-admitted-first then delete leaves a clean terminal state (
       connectorInstanceId,
       () => ingestRecord(storageTarget, recordEnvelope("rec_pg_a"), { requireConnectionAdmission: true }),
       () =>
-        store.deleteConnection(connectorInstanceId, {
+        store.deleteConnection(scopeForOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID), connectorInstanceId, {
           now: NOW,
           ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
           purge: postgresPurge(),
@@ -504,7 +508,7 @@ test("Postgres: delete-commits-first then a queued write is refused, never creat
     let deleteOutcome: Awaited<ReturnType<typeof store.deleteConnection>> | undefined;
     let writeError: unknown;
     try {
-      deleteOutcome = await store.deleteConnection(connectorInstanceId, {
+      deleteOutcome = await store.deleteConnection(scopeForOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID), connectorInstanceId, {
         now: NOW,
         ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
         purge: postgresPurge(),

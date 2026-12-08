@@ -36,6 +36,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import * as postgresRecordsModule from "../server/postgres-records.ts";
 import { deleteAllRecords, ingestRecord, queryRecords } from "../server/records.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import { applyCompaction, type CompactionPolicy, planCompaction } from "../scripts/compact-record-history.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -108,7 +109,7 @@ function makeBackend(instanceId: string, kind: "sqlite" | "postgres", teardown: 
         stream: STREAM,
       }) as unknown as Promise<void>,
     reset: async (stream = STREAM) => {
-      await deleteAllRecords(target, stream);
+      await deleteAllRecords(defaultOwnerScope, target, stream);
     },
     restoreTo: async (version) => {
       const args = [instanceId, STREAM, version];
@@ -173,8 +174,8 @@ async function postgresBackend(instanceId: string): Promise<Backend> {
     [instanceId, OWNER_SUBJECT_ID, CONNECTOR_KEY, NOW]
   );
   return makeBackend(instanceId, "postgres", async () => {
-    await deleteAllRecords(storageTarget(instanceId), STREAM);
-    await deleteAllRecords(storageTarget(instanceId), OTHER_STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTarget(instanceId), STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTarget(instanceId), OTHER_STREAM);
     await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = $1", [instanceId]);
     await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [CONNECTOR_KEY]);
     await closePostgresStorage();

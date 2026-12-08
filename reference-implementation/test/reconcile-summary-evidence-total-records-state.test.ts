@@ -40,6 +40,7 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 interface JsonRecord {
@@ -113,7 +114,7 @@ async function seedProvenZeroStream(connectorId: string, instanceId: string): Pr
     key: "msg_seed",
     stream: "messages",
   });
-  await deleteRecord(storageTarget(connectorId, instanceId), "messages", "msg_seed");
+  await deleteRecord(defaultOwnerScope, storageTarget(connectorId, instanceId), "messages", "msg_seed");
 }
 
 async function listBypassCache() {

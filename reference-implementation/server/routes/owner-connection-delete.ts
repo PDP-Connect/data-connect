@@ -67,6 +67,7 @@
 //       reference-owner-agent-control-surface/spec.md
 //       reference-connector-instances/spec.md
 
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { BrowserProfilePurger, BrowserProfilePurgeResult } from "../browser-profile-purge.ts";
 import {
   auditActorKind,
@@ -135,6 +136,7 @@ export interface MountOwnerConnectionDeleteContext {
   // ownership BEFORE any mutation, refuses an active run, purges
   // data + state, deletes the row, returns the non-secret deletion summary.
   deleteConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     options: { ownerSubjectId: string; now?: string | undefined }
   ) => Promise<DeleteSummary>;
@@ -314,7 +316,7 @@ function buildDeleteHandler(
       }
 
       const now = ctx.now ? ctx.now() : undefined;
-      const summary = await ctx.deleteConnection(connectionId as string, { now, ownerSubjectId });
+      const summary = await ctx.deleteConnection(personScopeFromOwnerToken(req), connectionId as string, { now, ownerSubjectId });
       connectionId = summary.connection_id;
       connectorKey = ctx.canonicalConnectorKey(summary.connector_id) ?? summary.connector_id;
       ctx.invalidateConnectorSummariesCache?.();

@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getConnectorManifest, listRegisteredConnectorIds } from "./auth.ts";
+import { systemScope } from "./person-scope.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
 import { getSemanticBackend, semanticIndexBackfillForManifest } from "./search-semantic.ts";
 
 type LexicalBackfillManifest = NonNullable<Parameters<typeof lexicalIndexBackfillForManifest>[0]>["manifest"];
-type SemanticBackfillManifest = NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[0]>["manifest"];
+type SemanticBackfillManifest = NonNullable<Parameters<typeof semanticIndexBackfillForManifest>[1]>["manifest"];
 type RetrievalManifest = NonNullable<LexicalBackfillManifest> & NonNullable<SemanticBackfillManifest>;
 
 interface RetrievalLogger {
@@ -91,7 +92,8 @@ export async function runRetrievalStartupBackfill({
       });
       const semanticBackend = getSemanticBackend();
       if (semanticBackend?.available()) {
-        await semanticIndexBackfillForManifest({
+        // The startup pass walks every connection on the install, whoever owns it.
+        await semanticIndexBackfillForManifest(systemScope("rebuild the search index for every connection at startup"), {
           log: (message?: unknown) => logBackfillProgress(logger, message),
           manifest,
           signal,

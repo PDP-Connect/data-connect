@@ -68,6 +68,7 @@ import {
   makeConnectorInstanceSourceBindingKey,
 } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const FIXTURE_PATH = fileURLToPath(
   new URL("./fixtures/connector-instance-two-process-race-fixture.mjs", import.meta.url)
@@ -209,7 +210,7 @@ test("two genuine OS processes racing deleteConnection and upsert for the SAME i
 
         // Parent process A: delete the connection, as close in wall-clock
         // terms to the child's own go-signal as possible.
-        const deletePromise = store.deleteConnection(original.connectorInstanceId, {
+        const deletePromise = store.deleteConnection(scopeForOwner(ownerSubjectId), original.connectorInstanceId, {
           now: LATER,
           ownerSubjectId,
           purge: {

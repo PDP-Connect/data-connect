@@ -51,6 +51,7 @@ import {
 import { LocalDeviceClient } from "../../packages/collector-runtime/src/local-device-client.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "../../packages/collector-runtime/src/local-device-outbox.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const RUN_CHECKPOINT_RESTORE_DRILL = process.env.PDPP_RUN_CHECKPOINT_RESTORE_DRILL === "1";
@@ -3034,11 +3035,11 @@ async function runWriterCollisionOracle(driver: Driver): Promise<void> {
       name: "direct-upsert",
     },
     {
-      apply: async (target) => await deleteRecord(target, "messages", "collision"),
+      apply: async (target) => await deleteRecord(defaultOwnerScope, target, "messages", "collision"),
       name: "direct-delete",
     },
     {
-      apply: async (target) => await deleteAllRecords(target, "messages"),
+      apply: async (target) => await deleteAllRecords(defaultOwnerScope, target, "messages"),
       name: "stream-delete",
     },
   ];
@@ -3238,7 +3239,7 @@ async function runVersionCasOracle(driver: Driver): Promise<void> {
         try {
           const seedPromise = ingestRecord(target(device), directRecord(key, "seed"));
           await within(seedStalledAtSeam.promise, "the seed's lane publish stalled at its version seam");
-          await deleteRecord(target(device), "messages", key);
+          await deleteRecord(defaultOwnerScope, target(device), "messages", key);
           releaseSeed.resolve();
           await within(seedPromise, "the seed's ingestRecord call completes");
           await within(waitForDeferredIndexWorkToDrain(), "the stale seed publish attempt drains");
@@ -3283,7 +3284,7 @@ async function runVersionCasOracle(driver: Driver): Promise<void> {
             { data: { content: "batch-content", id: key }, key, op: "upsert", stream: "messages" },
           ]);
           await within(batchStalledAtSeam.promise, "the batch's lane publish stalled at its version seam");
-          await deleteRecord(target(device), "messages", key);
+          await deleteRecord(defaultOwnerScope, target(device), "messages", key);
           releaseBatch.resolve();
           await within(batchPromise, "the batch call completes");
           await within(waitForDeferredIndexWorkToDrain(), "the batch's stale publish attempt drains");
@@ -3440,7 +3441,7 @@ async function runVersionCasOracle(driver: Driver): Promise<void> {
             return result;
           });
           await within(devicePausedAfterDurablePhase.promise, "device upsert-batch paused after its durable commit");
-          await deleteRecord(target(device), "messages", key);
+          await deleteRecord(defaultOwnerScope, target(device), "messages", key);
           await within(waitForDeferredIndexWorkToDrain(), "the direct delete's own publish drains");
           releaseDevice.resolve();
           await within(devicePromise, "the device batch resumes and completes");

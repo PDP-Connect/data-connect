@@ -58,6 +58,7 @@ import {
   detectCurrentProjectionDrift as detectCurrentProjectionDriftUntyped,
   PROJECTION_MISMATCH_KINDS,
 } from "./helpers/current-projection-invariant.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 /**
  * `server/db.js` and `server/records.js` are untyped JS (allowJs,
@@ -93,12 +94,14 @@ const ingestRecord = ingestRecordUntyped as unknown as (
 ) => Promise<IngestOutcome>;
 
 const deleteRecord = deleteRecordUntyped as unknown as (
+  scope: unknown,
   storageTarget: string,
   stream: string,
   recordId: string
 ) => Promise<unknown>;
 
 const deleteAllRecords = deleteAllRecordsUntyped as unknown as (
+  scope: unknown,
   storageTarget: string,
   stream: string
 ) => Promise<unknown>;
@@ -311,7 +314,7 @@ test("ingest upsert/re-ingest/delete/re-add churn never drifts the current proje
     assertNoCurrentProjectionDrift();
 
     // Direct delete path (deleteRecord) — same atomic unit.
-    await deleteRecord(CONNECTOR_ID, STREAM, "c");
+    await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "c");
     assertNoCurrentProjectionDrift();
   } finally {
     teardown();
@@ -487,7 +490,7 @@ test("deleteAllRecords (per-stream) leaves no drift on success", async () => {
   try {
     await upsert("a", { v: 1 });
     await upsert("b", { v: 1 });
-    await deleteAllRecords(CONNECTOR_ID, STREAM);
+    await deleteAllRecords(defaultOwnerScope, CONNECTOR_ID, STREAM);
     // Both tables emptied for the scope → nothing to be inconsistent about.
     assertNoCurrentProjectionDrift();
     assert.equal(detectCurrentProjectionDrift().length, 0);
