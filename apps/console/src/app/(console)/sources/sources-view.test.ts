@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -119,10 +120,15 @@ test("sources rows link to their own page and use the shared keyboard menu", asy
     readFile(new URL("./sources-view.tsx", import.meta.url), "utf8"),
     readFile(new URL("./sources-view-model.ts", import.meta.url), "utf8"),
   ]);
-  assert.match(
-    src,
-    /<Row href=\{instance\.detailHref\}/
-  );
+  const { instances } = seededViews("healthy");
+  const visible = instances.filter((instance) => !(instance.archived || instance.revoked || instance.setupFailed || instance.setupUnfinished));
+  assert.ok(visible.length > 0);
+  const { document } = new JSDOM(renderSourcesView(visible)).window;
+  const rows = [...document.querySelectorAll("a.rr-g-row.rr-s-count-row")];
+  for (const instance of visible) {
+    assert.ok(rows.some((row) => row.getAttribute("href") === instance.detailHref),
+      `shared row must open ${instance.detailHref}`);
+  }
   assert.match(src, /import \{ Menu \} from "@base-ui\/react\/menu"/);
   assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.displayName\}`\}/);
   // DIRECTION.md, “Data sources /sources”: the menu model supplies its visible destination label.
@@ -500,4 +506,16 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   const requiredButton = tryAgainButton(renderSourcesView([required], false, true));
   assert.match(requiredButton, /data-tone="filled"/);
   assert.doesNotMatch(requiredButton, /disabled/);
+});
+
+
+test("one record count follows the status inside the row's responsive detail group", () => {
+  const { instances } = seededViews("healthy");
+  const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
+  assert.ok(source);
+  const html = renderSourcesView([{ ...source, recordsLabel: "7,431", totalRecords: 7431 }]);
+  assert.equal((html.match(/7,431 records/g) ?? []).length, 1);
+  assert.match(html, /rr-g-row__details[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-g-row__time[^>]*>7,431 records<\/span>/);
+  assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
+  assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /data-time-flow/);
 });
