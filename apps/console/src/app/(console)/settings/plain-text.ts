@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { DEFAULT_LANGUAGE, personDateTime, personDay, personTime, type PersonZone } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, personDate, personDateTime, personTime, type PersonZone } from "../history/day-cut.ts";
 // Display boundary for Remote access text. Library and server values (labels,
 // reasons, disclosure keys, timestamps) reach the screen through `plain`, so an
 // underscore-joined code, a dotted capability flag, an ISO timestamp or the old
@@ -34,14 +34,16 @@ export function withoutVendorName(text: string): string {
 
 // "1:00 PM" today; "Nov 19, 1:00 PM" on another day. Never ISO.
 export function formatLocalTime(value: string | number | Date, options: LocalTimeOptions): string {
-  const ms = new Date(value).getTime();
-  if (Number.isNaN(ms)) {
+  const at = value instanceof Date ? value.getTime() : value;
+  const now = options.now ?? Date.now();
+  const day = personDate(at, options.zone, options.language, now);
+  if (day === TIME_NOT_AVAILABLE) {
     return TIME_NOT_AVAILABLE;
   }
-  const now = options.now ?? Date.now();
-  return personDay(ms, options.zone) === personDay(now, options.zone)
-    ? personTime(ms, options.zone, options.language)
-    : personDateTime(ms, options.zone, options.language, now);
+  // The same written day as today reads as the clock alone; any other day reads as a date and clock.
+  return day === personDate(now, options.zone, options.language, now)
+    ? personTime(at, options.zone, options.language) || day
+    : personDateTime(at, options.zone, options.language, now);
 }
 
 // A disclosure value is shown as written, except an ISO timestamp, which is a

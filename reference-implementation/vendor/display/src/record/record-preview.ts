@@ -31,7 +31,7 @@
  * `field_capabilities` consumer, this heuristic extraction is the seam that a
  * declared-schema dispatch would replace.
  */
-import { personTime } from "../time/date-words.ts";
+import { personTime, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 import { parseTimestampValue } from "../time/timestamp.ts";
 import {
   type DeclaredFieldRoles,
@@ -229,12 +229,12 @@ function genericValue(v: unknown): string | undefined {
  */
 function extractEventTimeFromField(data: RecordData, field: string): string | undefined {
   const v = data[field];
-  const ms = typeof v === "string" || typeof v === "number" ? Date.parse(String(v)) : Number.NaN;
-  if (Number.isNaN(ms)) {
+  if (typeof v !== "string") {
     return;
   }
-  // Locale-pinned UTC, so SSR and client agree and tests can pin it.
-  return personTime(ms, "UTC", "en-US");
+  // Locale-pinned UTC, so SSR and client agree and tests can pin it. A day with no clock has no time to show.
+  const written = personTime(v, "UTC", "en-US");
+  return written === "" || written === TIME_NOT_AVAILABLE ? undefined : written;
 }
 
 function buildMoneyPreview(
