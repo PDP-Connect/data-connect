@@ -6,7 +6,7 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
-import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -146,7 +146,10 @@ export function mountOwnerConnectorInstall(
     const bounded = req.query?.bounded === "1";
     let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
     try {
-      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
+      const viewForRequest = req.query?.kept === "1"
+        ? options.service.displayCatalogView ?? options.service.catalogView
+        : options.service.catalogView;
+      read = viewForRequest?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
         options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
       const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
       if (view === "loading") {
@@ -217,13 +220,25 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
+      // The release the person saw, checked again under the lifecycle lock. Every page that shows a version sends it.
+      // Only the repair of a package that is not installed shows none, and gets the current release.
+      const expectDigest = req.body?.digest;
+      if (expectDigest !== undefined && (typeof expectDigest !== "string" || !DIGEST.test(expectDigest))) {
+        options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
+        return;
+      }
+      const restriction = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
       const updated = await options.service.update(
         connectorId,
-        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
+        expectDigest === undefined ? restriction : { ...restriction, expectDigest }
       );
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
+      if (error instanceof ConnectorUpdateReleaseChangedError) {
+        options.pdppError(res, 409, error.code, error.message, "digest");
+        return;
+      }
       if (isRegistryUnreachable(error)) {
         options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
         return;

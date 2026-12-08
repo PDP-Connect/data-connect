@@ -23,6 +23,8 @@ export interface PackageRow {
   readonly updateBlock: string | null;
   /** The reported version of an available update, including one blocked here. */
   readonly updateTo: string | null;
+  /** The release `updateTo` names. Every update from this row, alone or in a batch, asks for exactly it. Null when no update can start. */
+  readonly updateDigest: string | null;
   readonly upToDate: boolean;
   readonly version: string | null;
 }
@@ -67,13 +69,14 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     rows.push({
       canUninstall: uninstallBlock === null,
       uninstallBlock,
-      canUpdate: model.action?.kind === "update",
+      canUpdate: model.action?.kind === "update" && Boolean(model.action.digest),
       updateBlock,
       connectorId: model.connectorId,
       connectorKey: entry.connectorKey,
       displayName: entry.displayName,
       icon: entry.icon,
       updateTo: model.activationState === "update_available" ? model.targetVersion : null,
+      updateDigest: model.action?.kind === "update" ? model.action.digest : null,
       upToDate: catalogIsFresh && model.targetVersion !== null && model.activationState === "active",
       version: model.installedVersion,
     });
@@ -127,6 +130,11 @@ export const updateFailureDetails = {
     note: "This update can't safely replace its current setup. Nothing changed: your data and syncs are as they were.",
     retry: false,
     checks: true,
+  },
+  release_changed: {
+    note: "A different version became the newest while this page was open. Nothing changed.",
+    retry: false,
+    checks: false,
   },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;
