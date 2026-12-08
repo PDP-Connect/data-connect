@@ -153,6 +153,18 @@ async function listChangedFiles({ repo, pullRequest, token }) {
   return files
 }
 
+// GitHub creates every run for one event at the same moment as the gate's own.
+// Runs created well before it belong to an earlier event for the same commit (a
+// pull request reopened at that commit, or another one sharing it), and must not
+// decide this gate: an old failure listed before its new run would fail it. A
+// re-run keeps its run's creation time, so re-runs of this event still count.
+export const SAME_EVENT_WINDOW_MS = 5 * 60_000
+
+export function sameEventRuns(runs, self) {
+  const start = Date.parse(self.created_at) - SAME_EVENT_WINDOW_MS
+  return runs.filter((run) => run.created_at === undefined || Date.parse(run.created_at) >= start)
+}
+
 // The runs list can lag behind a run that just started, so the gate's own run
 // may be missing from the first lists. Wait for it instead of failing.
 export async function findOwnRun(listOnce, runId, { attempts = 10, intervalMs = 30_000, wait = sleep, log = console.log } = {}) {
@@ -188,7 +200,7 @@ async function main() {
   let passedOnce = false
   for (;;) {
     const { runs, self } = await findOwnRun(() => listRuns({ repo, headSha, event, token }), runId, { intervalMs })
-    const verdict = mergeGateVerdict(runs, self.workflow_id, expected)
+    const verdict = mergeGateVerdict(sameEventRuns(runs, self), self.workflow_id, expected)
     const report = JSON.stringify(verdict)
     if (report !== lastReport) {
       console.log(`${new Date().toISOString()} ${verdict.state}; waiting on: ${verdict.pending.join(", ") || "nothing"}`)

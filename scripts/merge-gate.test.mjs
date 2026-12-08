@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { expectedWorkflows, findOwnRun, mergeGateVerdict, workflowStarts } from "./merge-gate.mjs"
+import { expectedWorkflows, findOwnRun, mergeGateVerdict, sameEventRuns, workflowStarts } from "./merge-gate.mjs"
 import { buildMergeGateTriggers, formatMergeGateTriggers } from "./write-merge-gate-triggers.mjs"
 
 const SELF = 1
@@ -160,5 +160,25 @@ describe("merge-gate-triggers.json", () => {
     )
     expect(patterns.length).toBeGreaterThan(0)
     expect(patterns.filter((pattern) => /\*\*[^/]|^!|[?+[\]]/.test(pattern))).toEqual([])
+  })
+})
+
+describe("sameEventRuns", () => {
+  const self = { id: 1, workflow_id: SELF, created_at: "2026-12-08T12:00:00Z" }
+
+  it("ignores a failed run from an earlier event for the same commit", () => {
+    const old = { ...run(2, "client-tests", "completed", "failure"), created_at: "2026-12-08T10:00:00Z" }
+    const runs = [self, old]
+    expect(mergeGateVerdict(runs, SELF).state).toBe("fail")
+    expect(mergeGateVerdict(sameEventRuns(runs, self), SELF, ["client-tests"])).toEqual({
+      state: "pending",
+      pending: ["client-tests (not started)"],
+      failed: [],
+    })
+  })
+
+  it("keeps runs this event created, including re-runs", () => {
+    const sibling = { ...run(2, "client-tests", "completed", "failure", 1, 2), created_at: "2026-12-08T12:00:01Z" }
+    expect(sameEventRuns([self, sibling], self)).toEqual([self, sibling])
   })
 })
