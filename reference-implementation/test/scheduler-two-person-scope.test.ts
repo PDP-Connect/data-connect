@@ -394,12 +394,22 @@ eachBackend("a scheduled sync naming person B for person A's connection is refus
   // The store already hides A's schedule from B's scope, which alone would keep this sync from starting. Here the
   // schedule read goes through as A, so connection admission is the only check left between B's scope and A's
   // connection.
+  // Every store call the scheduler makes, so the test can wait for its background writes instead of sleeping.
+  const storeCalls: Promise<unknown>[] = [];
   const schedulerStore = new Proxy(realStore, {
     get(target, key, receiver) {
       if (key === "getSchedule") {
         return (_scope: PersonScope, connectorInstanceId: string) => target.getSchedule(A, connectorInstanceId);
       }
-      return Reflect.get(target, key, receiver);
+      const value = Reflect.get(target, key, receiver);
+      if (typeof value !== "function") {
+        return value;
+      }
+      return (...args: unknown[]) => {
+        const result = value.apply(target, args);
+        storeCalls.push(Promise.resolve(result));
+        return result;
+      };
     },
   });
   const refused: string[] = [];
@@ -446,8 +456,15 @@ eachBackend("a scheduled sync naming person B for person A's connection is refus
         "the scheduled sync has not ended yet"
       );
     }, "the scheduled sync did not end");
-    // Let the scheduler's background writes for that sync settle before reading what it left.
-    await delay(200);
+    // Let the scheduler's background writes for that sync settle before reading what it left: wait until no store
+    // call is outstanding and none starts in the next turn of the event loop.
+    let settled = -1;
+    while (settled !== storeCalls.length) {
+      settled = storeCalls.length;
+      // biome-ignore lint/performance/noAwaitInLoops: each pass waits for the calls the previous pass's calls started.
+      await Promise.allSettled(storeCalls);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     ended = started.getHistory().filter((record) => record.connectorInstanceId === CIN_A);
   } finally {
     scheduler?.stop();
