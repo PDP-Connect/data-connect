@@ -76,6 +76,6 @@ test("every Sam record, run through the console's row code, has a readable title
   const items: Record<string, string> = {}
   for (const r of SAM_SOURCES.find(source => source.connector === "amazon")!.streams.find(s => s.stream === "order_items")!.records) items[r.data.order_id as string] ??= r.data.name as string
   const orders = Object.entries(titles).filter(([key]) => key.startsWith("amazon/orders/"))
-  assert.equal(orders.length, 8)
+  assert.equal(orders.length, SAM_SOURCES.find(source => source.connector === "amazon")!.streams.find(s => s.stream === "orders")!.records.length)
   for (const [key, title] of orders) assert.equal(title, items[key.slice("amazon/orders/".length)], `${key} is titled "${title}", not by its first item`)
 })

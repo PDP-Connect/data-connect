@@ -17,12 +17,17 @@ import {
   AMAZON_ORDER_CENTS,
   AMAZON_ORDER_ID,
   checkQuotedAnswer,
+  SAM_CHOICE,
   SAM_FROM,
+  SAM_MOMENTS,
   SAM_SOURCES,
   SAM_TO,
   SAM_TRUTH,
   SAM_TWINS,
+  SAM_WEEK,
+  type SamMoment,
   type SamRecord,
+  type SamSliceMoment,
   sitePerson,
 } from "./scenes/site-person.ts"
 
@@ -57,6 +62,9 @@ const DATE_FIELD: Record<string, string> = {
 }
 /** Streams whose records carry no date of their own (profiles, friend lists, playlists). */
 const UNDATED = new Set(["amazon/profile", "venmo/friends", "venmo/profile"])
+
+/** The June chat about two Portland apartments is dated before the scene's window on purpose (a moment). */
+const JUNE_CHAT = /^c0a80101-5a4e-4b1d-8f10-aa0000000004(?::|$)/
 
 const byId = new Map<string, Located>()
 for (const record of all) {
@@ -112,6 +120,7 @@ test("every record falls inside the scene's dates", () => {
     if (UNDATED.has(id)) continue
     const field = DATE_FIELD[id] ?? assert.fail(`${id} has no entry in DATE_FIELD or UNDATED`)
     const day = String(record.data[field] ?? assert.fail(`${record.key} has no ${field}`)).slice(0, 10)
+    if (record.connector === "chatgpt" && JUNE_CHAT.test(String(record.data.id))) continue
     assert.ok(day >= SAM_FROM && day <= SAM_TO, `${record.key} (${id}) is dated ${day}, outside ${SAM_FROM}..${SAM_TO}`)
   }
 })
@@ -179,4 +188,153 @@ test("checkQuotedAnswer accepts a right answer and flags a wrong one", () => {
   assert.equal(wrongResult.totalAppears, false)
   assert.deepEqual(wrongResult.unexplained, ["$2,900.00", "$412.89"])
   assert.deepEqual(wrongResult.unexplainedBeyondRows, ["$2,900.00"])
+})
+
+// ---------------------------------------------------------------- The five moments
+
+const usd = (cents: number): string => `$${(cents / 100).toFixed(2)}`
+const monthDay = (day: string): string => new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleString("en-US", { day: "numeric", month: "short", timeZone: "UTC" })
+const moments = SAM_MOMENTS.filter((moment): moment is SamMoment => "message" in moment)
+const moment = (key: string): SamMoment => moments.find(candidate => candidate.key === key) ?? assert.fail(`No moment ${key}`)
+const recordsOf = (found: SamMoment): Located[] => found.recordIds.map(named)
+const FIGURES = /\$\d[\d,]*\.\d\d/g
+/** Every dollar figure in a message, in cents. */
+const figuresIn = (text: string): number[] => (text.match(FIGURES) ?? []).map(figure => Math.round(Number(figure.slice(1).replaceAll(",", "")) * 100))
+const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0)
+const stream = (connector: string, name: string): Located[] => all.filter(record => record.connector === connector && record.stream === name)
+
+test("the move's truth is unchanged: total $2,793.61 and its six parts, rides $95.77 from four trips", () => {
+  assert.equal(SAM_TRUTH.totalCents, 279361)
+  assert.deepEqual(SAM_TRUTH.parts.map(part => [part.name, part.cents]), [
+    ["movers", 47500], ["truck", 18943], ["apartment deposit", 135000], ["boxes and household items", 56341], ["paying friends back", 12000], ["rides", 9577],
+  ])
+  const rides = SAM_TRUTH.parts.find(part => part.name === "rides")!
+  assert.equal(rides.ids.length, 4)
+  assert.equal(sum(rides.ids.map(id => moneyOf(named(id))!)), 9577)
+})
+
+test("the moments are five, in order, with the agreed titles, each started by Sam or by a weekly check", () => {
+  assert.deepEqual(SAM_MOMENTS.map(candidate => candidate.key), ["what-it-was", "who-owes", "weekly-note", "switch-assistants", "slice"])
+  assert.deepEqual(SAM_MOMENTS.map(candidate => candidate.title), [
+    "See what each charge really was", "Know who still owes you", "One weekly note across everything", "Switch assistants without starting over", "Share only the slice you mean to",
+  ])
+  assert.deepEqual(moments.map(candidate => candidate.startedBy), ["asked", "asked", "weekly-check", "asked"])
+  for (const candidate of moments) {
+    assert.ok(candidate.message.split(/\s+/).length <= 16, `${candidate.key} is ${candidate.message.split(/\s+/).length} words`)
+    assert.ok(candidate.recordIds.length > 0 && new Set(candidate.recordIds).size === candidate.recordIds.length, `${candidate.key} record ids`)
+    for (const id of candidate.recordIds) named(id)
+  }
+})
+
+test("every source a moment names is a source that has records in the scene", () => {
+  const displayNames = new Set(SAM_SOURCES.map(source => source.displayName))
+  for (const candidate of moments) for (const source of candidate.sources) assert.ok(displayNames.has(source), `${candidate.key} names ${source}`)
+  // A moment names every service its records come from, and no other.
+  const connectorNames: Record<string, string> = Object.fromEntries(SAM_SOURCES.map(source => [source.connector, source.displayName]))
+  for (const candidate of moments) {
+    assert.deepEqual([...new Set(recordsOf(candidate).map(record => connectorNames[record.connector]))].sort(), [...candidate.sources].sort(), `${candidate.key} sources`)
+  }
+})
+
+test("moment 1: each charge is a card row from AMZN and the Amazon order behind it names the things said", () => {
+  const found = moment("what-it-was")
+  const sentences = [...found.message.matchAll(/(\$\d[\d,]*\.\d\d)(?: from (AMZN Mktp))? on ([A-Z][a-z]{2} \d{1,2}) was ([^.]+)\./g)]
+  assert.equal(sentences.length, 1, "one charge")
+  const used = new Set<string>()
+  for (const [, figure, shop, day, said] of sentences) {
+    const cents = Math.round(Number(figure!.slice(1)) * 100)
+    const row = recordsOf(found).find(record => record.connector === "chase" && Math.abs(record.data.amount as number) === cents && monthDay(String(record.data.date)) === day)
+    assert.ok(row, `no card row for ${figure} on ${day}`)
+    assert.match(String(row.data.name), /^AMZN Mktp/)
+    if (shop) assert.equal(shop, "AMZN Mktp")
+    const order = recordsOf(found).find(record => record.connector === "amazon" && record.stream === "orders" && record.data.order_total_cents === cents)
+    assert.ok(order, `no Amazon order for ${figure}`)
+    used.add(order.key)
+    const gap = (Date.parse(String(row.data.date)) - Date.parse(String(order.data.order_date))) / 86_400_000
+    assert.ok(gap >= 0 && gap <= 2, `card row is ${gap} days after the order`)
+    const items = stream("amazon", "order_items").filter(item => item.data.order_id === order.key)
+    const names = items.map(item => String(item.data.name).toLowerCase()).join(" | ")
+    const things = said!.split(/, | and /).map(thing => thing.replace(/^a /, ""))
+    assert.equal(things.length, items.length, `${said} names ${things.length} things, the order has ${items.length}`)
+    for (const thing of things) for (const part of thing.split(" ")) assert.ok(names.includes(part), `"${part}" (${said}) is not in the order's items: ${names}`)
+  }
+  assert.equal(used.size, 1)
+  assert.deepEqual(figuresIn(found.message), [41289])
+  assert.equal(found.recordIds.length, 2)
+  assert.equal(found.message.split(/\s+/).length <= 16, true)
+})
+
+test("moment 2: two friends paid Sam's concert ticket charge, one has not, and the amount is the pending charge", () => {
+  const found = moment("who-owes")
+  const charges = recordsOf(found)
+  for (const charge of charges) {
+    assert.equal(charge.connector + "/" + charge.stream, "venmo/transactions")
+    assert.equal(charge.data.payment_type, "charge")
+    assert.equal(charge.data.is_owner_actor, true)
+    assert.match(String(charge.data.title), /: concert tickets/)
+    assert.equal(charge.data.title, `${charge.data.counterparty_name}: ${charge.data.note}`)
+  }
+  const paid = charges.filter(charge => charge.data.status === "settled").map(charge => String((charge.data.target as { display_name: string }).display_name.split(" ")[0]))
+  const owing = charges.filter(charge => charge.data.status === "pending")
+  assert.equal(owing.length, 1)
+  assert.equal(paid.length, 2)
+  const owingFirst = String((owing[0]!.data.target as { display_name: string }).display_name.split(" ")[0])
+  assert.equal(found.message, `${owingFirst} still owes you ${usd(owing[0]!.data.amount_cents as number)} for the concert tickets.`)
+  assert.deepEqual(paid.sort(), ["Jordan", "Priya"])
+  assert.deepEqual(figuresIn(found.message), [owing[0]!.data.amount_cents])
+  assert.equal(owing[0]!.data.date_completed, null)
+})
+
+test("moment 3: the week's orders, rides and unpaid charge are every record in that week, and the figures are their sums", () => {
+  const found = moment("weekly-note")
+  const { from, to } = SAM_WEEK
+  assert.ok(from > "2026-11-08", "the week starts after the move")
+  assert.equal(new Date(`${from}T12:00:00Z`).getUTCDay(), 1, "starts on a Monday")
+  assert.equal(new Date(`${to}T12:00:00Z`).getUTCDay(), 0, "ends on a Sunday")
+  assert.ok(to <= SAM_TO)
+  const orders = stream("amazon", "orders").filter(record => String(record.data.order_date) >= from && String(record.data.order_date) <= to)
+  const trips = stream("uber", "trips").filter(record => String(record.data.requested_at).slice(0, 10) >= from && String(record.data.requested_at).slice(0, 10) <= to)
+  const owing = stream("venmo", "transactions").filter(record => record.data.payment_type === "charge" && record.data.status === "pending")
+  assert.equal(orders.length, 3)
+  assert.equal(trips.length, 2)
+  assert.equal(owing.length, 1)
+  assert.deepEqual([...found.recordIds].sort(), [...orders, ...trips, ...owing].map(record => record.key).sort())
+  const orderSum = sum(orders.map(record => record.data.order_total_cents as number))
+  const rideSum = sum(trips.map(record => record.data.fare_total_cents as number))
+  assert.deepEqual(figuresIn(found.message), [orderSum, rideSum, owing[0]!.data.amount_cents])
+  assert.equal(found.message, `This week: three Amazon orders (${usd(orderSum)}) and two rides (${usd(rideSum)}). ${String((owing[0]!.data.target as { display_name: string }).display_name.split(" ")[0])} still owes ${usd(owing[0]!.data.amount_cents as number)}.`)
+  // Every order and ride in the week has its card row, so the digest could have been read from the card too.
+  for (const twin of SAM_TWINS.filter(candidate => found.recordIds.includes(candidate.counted))) named(twin.mirror)
+  // None of the week's records is a moving cost.
+  const counted = new Set(SAM_TRUTH.parts.flatMap(part => part.ids))
+  for (const id of found.recordIds) assert.equal(counted.has(id), false, `${id} is a moving cost`)
+})
+
+test("moment 4: the June chat compares two Portland apartments and ends with Riverbend for the reason said, matching the deposit", () => {
+  const found = moment("switch-assistants")
+  const [conversationId, finalId, depositId] = found.recordIds as [string, string, string]
+  const conversation = named(conversationId)
+  assert.equal(conversation.connector + "/" + conversation.stream, "chatgpt/conversations")
+  assert.match(String(conversation.data.create_time), /^2026-06-/)
+  assert.match(String(conversation.data.title), /two Portland apartments/)
+  const turns = stream("chatgpt", "messages").filter(record => record.data.conversation_id === conversationId)
+  const lastUser = turns.filter(record => record.data.role === "user").at(-1)!
+  assert.equal(lastUser.key, finalId)
+  assert.equal(turns.at(-1)!.data.children_ids instanceof Array && (turns.at(-1)!.data.children_ids as unknown[]).length, 0)
+  assert.match(String(lastUser.data.content), new RegExp(`^${SAM_CHOICE.place} it is, for the ${SAM_CHOICE.reason}`))
+  assert.equal(found.message, `In June you and ChatGPT picked ${SAM_CHOICE.place}, for the ${SAM_CHOICE.reason}.`)
+  const deposit = named(depositId)
+  assert.ok(String(deposit.data.name).toLowerCase().includes(SAM_CHOICE.place.toLowerCase()), "the deposit is paid to the chosen apartment")
+  assert.equal(figuresIn(found.message).length, 0)
+})
+
+test("moment 5 is an approval, not a message: Claude, Amazon, since Jan 1, no figures", () => {
+  const slice = SAM_MOMENTS.find((candidate): candidate is SamSliceMoment => candidate.key === "slice")!
+  assert.deepEqual(slice, { app: "Claude", key: "slice", since: "2026-01-01", sources: ["amazon"], title: "Share only the slice you mean to" })
+  assert.equal("message" in slice, false)
+  assert.doesNotMatch(JSON.stringify(slice), /\$/, "no dollar figure")
+  const connectors = new Set(SAM_SOURCES.map(source => source.connector))
+  for (const source of slice.sources) assert.ok(connectors.has(source), `${source} is not a source`)
+  assert.ok(stream("amazon", "orders").some(record => String(record.data.order_date) >= slice.since), "Amazon has orders since the date")
+  assert.ok(stream("chase", "transactions").length > 0, "other sources hold records the slice leaves out")
 })
