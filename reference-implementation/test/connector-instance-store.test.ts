@@ -814,7 +814,7 @@ async function runConformance({
     updatedAt: NOW,
   });
   assert.ok(codexOriginal, "upsert must return the written row");
-  await driver.call("deleteConnection", codexOriginal.connectorInstanceId, {
+  await driver.call("deleteConnection", scopeForOwner("owner_6"), codexOriginal.connectorInstanceId, {
     now: LATER,
     ownerSubjectId: "owner_6",
     purge: stubPurge(),

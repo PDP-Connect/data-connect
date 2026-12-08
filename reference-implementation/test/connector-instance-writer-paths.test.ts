@@ -37,6 +37,7 @@ const deleteConnectionRecordRowsPostgres =
   deleteConnectionRecordRowsPostgresUntyped as DeleteConnectionRecordRowsPostgresFn;
 
 type TeardownConnectionSearchProjectionFn = (args: {
+  scope: PersonScope;
   connectorId: string;
   connectorInstanceId: string;
   streams: string[];
@@ -54,6 +55,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import type { PersonScope } from "../server/person-scope.ts";
 import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
