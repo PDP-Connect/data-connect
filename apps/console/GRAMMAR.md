@@ -78,7 +78,7 @@ phone is an icon with a 44px press area and no border.
 
 ## Rules
 
-Use the shared home when a screen needs one of these words, values, or controls. The source rule keeps new copies from appearing elsewhere. A row with status `pending` names a rule or home that lands in a separate change; the other statuses are checked by `src/app/scan-rules/written-rules.invariants.test.ts`.
+Use the shared home when a screen needs one of these words, values, or controls. The source rule keeps new copies from appearing elsewhere. A row with status `pending` names a rule or home that lands in a separate change; a pending row may give the home as `to be chosen`; every other row names one existing repo path. The other statuses are checked by `src/app/scan-rules/written-rules.invariants.test.ts`.
 
 | Rule ID | What it forbids | One home | Scan rule | Status |
 | --- | --- | --- | --- | --- |
@@ -90,7 +90,7 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `records-kept` | Writing a separate promise that records are kept. | `reference-implementation/vendor/display/src/identity/standing-words.ts` | `apps/console/src/app/scan-rules/records-kept.rule.ts` | pending |
 | `status-sets` | Keeping a separate set of sync states or their meanings. | `reference-implementation/vendor/display/src/source/run-status.ts` | `apps/console/src/app/scan-rules/status-sets.rule.ts` | pending |
 | `pill-code` | Choosing a status-pill code outside the rendered verdict. | `reference-implementation/runtime/rendered-verdict.ts` | `apps/console/src/app/scan-rules/pill-code.rule.ts` | pending |
-| `dup-sentences` | Repeating the same standing sentence in different surfaces. | one words file per sentence | `apps/console/src/app/scan-rules/dup-sentences.rule.ts` | pending |
+| `dup-sentences` | Repeating the same standing sentence in different surfaces. Each sentence gets one words file. | to be chosen | `apps/console/src/app/scan-rules/dup-sentences.rule.ts` | pending |
 | `notice` | Building a one-off notice instead of using the shared notice. | `apps/console/src/app/(console)/components/notice.tsx` | `apps/console/src/app/scan-rules/notice.rule.ts` | pending |
 | `status-badge` | Building a one-off status badge instead of using the shared badge. | `reference-implementation/vendor/brand-react/src/status-badge.tsx` | `apps/console/src/app/scan-rules/status-badge.rule.ts` | pending |
 | `dialog` | Building a one-off dialog instead of using the shared dialog. | `reference-implementation/vendor/brand-react/src/dialog.tsx` | `apps/console/src/app/scan-rules/dialog.rule.ts` | pending |
@@ -99,8 +99,8 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/semantic.css` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
 | `vendor-tokens` | Writing app styling values that belong in the brand design-variable files. | `apps/console/src/styles/ink-carbon.css` | `apps/console/src/app/scan-rules/vendor-tokens.rule.ts` | pending |
 | `connector-names` | Branching on a connector name in app or display code. | `reference-implementation/server/connector-knowledge.ts` | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
-| `not-copied` | Writing a separate message for a copy that did not happen. | not yet chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |
-| `singular-sender` | Choosing how to label a sender separately on different screens. | not yet chosen | `apps/console/src/app/scan-rules/singular-sender.rule.ts` | pending |
+| `not-copied` | Writing a separate message for a copy that did not happen. | to be chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |
+| `singular-sender` | Choosing how to label a sender separately on different screens. | to be chosen | `apps/console/src/app/scan-rules/singular-sender.rule.ts` | pending |
 
 ## Wording rulings (2026-12-08)
 

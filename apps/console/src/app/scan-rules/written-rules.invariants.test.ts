@@ -73,8 +73,62 @@ function repoPath(path: string): string {
   return absolute;
 }
 
+// Real headings under "## The grammar": lines inside fenced code blocks and
+// sections outside "The grammar" never count.
+function grammarSections(markdown: string): Set<string> {
+  const sections = new Set<string>();
+  let fence: string | undefined;
+  let inGrammar = false;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const opening = /^ {0,3}(\x60{3,}|~{3,})/u.exec(line)?.[1];
+    if (fence !== undefined) {
+      if (opening !== undefined && opening[0] === fence[0] && opening.length >= fence.length) {
+        fence = undefined;
+      }
+      continue;
+    }
+    if (opening !== undefined) {
+      fence = opening;
+      continue;
+    }
+    const title = /^##\s+(.*?)\s*$/u.exec(line)?.[1];
+    if (title !== undefined) {
+      inGrammar = title === "The grammar";
+      continue;
+    }
+    const number = inGrammar ? /^###\s+(?:§\s*)?(\d+)(?=[.)\s]|$)/u.exec(line)?.[1] : undefined;
+    if (number !== undefined) {
+      sections.add(number);
+    }
+  }
+  return sections;
+}
+
+test("source: grammarSections ignores fenced and out-of-section headings", () => {
+  const sample = [
+    "## Intro",
+    "### 7. Not in the grammar",
+    "## The grammar",
+    "### 1. Real",
+    "```md",
+    "### 42. Example",
+    "```",
+    "### § 2 Also real",
+    "~~~~",
+    "### 43. Tilde fence",
+    "~~~~",
+    "## Rules",
+    "### 9. After the grammar",
+  ].join("\n");
+  assert.deepEqual([...grammarSections(sample)].sort(), ["1", "2"]);
+});
+
+// Coverage: files under apps, reference-implementation and docs with a text
+// extension. Skipped on purpose: dot entries, generated or vendored output
+// directories, config files, and names that look like secrets (for example
+// token-contrast.test.ts). A citation in a skipped file is not checked.
 test("source: numbered GRAMMAR.md citations resolve to headings", () => {
-  const sections = new Set([...GRAMMAR.matchAll(/^#{1,6}\s+(?:§\s*)?(\d+)(?=[.)\s]|$)/gmu)].map((match) => match[1]));
+  const sections = grammarSections(GRAMMAR);
   const missing = new Set<string>();
   for (const directory of ["apps", "reference-implementation", "docs"]) {
     for (const path of sourcePaths(directory)) {
@@ -109,6 +163,7 @@ test("source: each non-pending grammar rule points to an existing scan rule and 
     if (status === "pending") {
       continue;
     }
+    assert.ok(!/\s/u.test(home), "A non-pending row needs exactly one repo path as its home: " + id);
     assert.equal(scan, RULE_DIR + "/" + id + ".rule.ts", "Wrong scan rule path: " + id);
     const rule = repoPath(scan);
     assert.ok(existsSync(rule) && statSync(rule).isFile(), "Missing rule file: " + id);
