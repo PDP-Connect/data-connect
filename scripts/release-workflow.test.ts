@@ -858,6 +858,7 @@ describe("release workflow", () => {
     const stepNames = [
       "Name the installed dependency cache",
       "Restore installed dependencies",
+      "Remove a partial restore",
       "Verify restored dependencies",
       "Finish restored frontend dependencies",
       "Restore dependency download caches",
@@ -902,8 +903,17 @@ describe("release workflow", () => {
       "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
-    // A restore error falls back to a full install instead of failing the job.
+    // A restore error falls back to a full install instead of failing the job,
+    // and whatever it left is removed before any install can reuse it.
     expect(restore).toContain("continue-on-error: true")
+    const partial = steps["Remove a partial restore"]
+    expect(partial).toContain(
+      "if: steps.installed-dependencies.outcome != 'skipped' && steps.installed-dependencies.outputs.cache-hit != 'true'"
+    )
+    expect(partial).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs --discard"
+    )
+    expect(partial).not.toContain("continue-on-error")
     // The onnxruntime install switch changes which binaries npm ci fetches.
     expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(

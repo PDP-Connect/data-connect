@@ -289,6 +289,9 @@ export function printCachePaths({
 if (isMainModule(import.meta.url, process.argv[1])) {
   if (process.argv.includes("--print-cache-paths")) {
     printCachePaths()
+  } else if (process.argv.includes("--discard")) {
+    discardInstalledTrees(dirname(dirname(fileURLToPath(import.meta.url))))
+    console.log("Removed anything a failed restore left in the cached paths.")
   } else if (process.argv.includes("--write-installed-files")) {
     const root = dirname(dirname(fileURLToPath(import.meta.url)))
     const files = writeInstalledFiles(root)

@@ -287,6 +287,14 @@ jobs:
           path: ${{ steps.installed-inputs.outputs.paths }}
           key: installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
 
+      # A restore that errored part-way can leave files behind without a hit.
+      # Remove them, so no install step (ensure-pdpp-runtime.js trusts its
+      # stamp) reuses a partial tree.
+      - name: Remove a partial restore
+        if: steps.installed-dependencies.outcome != 'skipped' && steps.installed-dependencies.outputs.cache-hit != 'true'
+        shell: bash
+        run: node scripts/verify-installed-dependencies.mjs --discard
+
       - name: Verify restored dependencies
         id: installed-dependencies-verify
         if: steps.installed-dependencies.outputs.cache-hit == 'true'
