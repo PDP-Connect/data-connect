@@ -297,14 +297,20 @@ describe("ensure console stack", () => {
       const first = stageConsoleStack({ env, profile: "release", projectRoot: root, spawn })
       const firstManifest = readFileSync(first.manifestPath, "utf8")
       between(root, first)
-      const second = stageConsoleStack({
-        env: secondEnv,
-        profile: "release",
-        projectRoot: root,
-        reuseCurrent: true,
-        spawn,
-      })
-      return { builds, first, firstManifest, root, second }
+      let second
+      let secondError
+      try {
+        second = stageConsoleStack({
+          env: secondEnv,
+          profile: "release",
+          projectRoot: root,
+          reuseCurrent: true,
+          spawn,
+        })
+      } catch (error) {
+        secondError = error
+      }
+      return { builds, first, firstManifest, root, second, secondError }
     }
 
     it("records the input hash and skips the build when nothing changed", () => {
@@ -344,22 +350,22 @@ describe("ensure console stack", () => {
       }
     })
 
-    it("builds again when any source the build reads has changed", () => {
+    it("refuses, without building, when any source the build reads has changed", () => {
       for (const changed of [
         "apps/console/public/favicon.svg",
         "reference-implementation/server/index.ts",
         "packages/collector-runtime/src/index.ts",
         "package-lock.json",
       ]) {
-        const { builds, root, second } = stageTwice({
+        const { builds, root, secondError } = stageTwice({
           between: (fixtureRoot) => {
             mkdirSync(dirname(join(fixtureRoot, changed)), { recursive: true })
             writeFileSync(join(fixtureRoot, changed), `changed ${changed}`)
           },
         })
         try {
-          expect(builds, changed).toHaveLength(2)
-          expect(second.reused, changed).toBe(false)
+          expect(builds, changed).toHaveLength(1)
+          expect(secondError?.message, changed).toMatch(/no longer matches/)
         } finally {
           rmSync(root, { force: true, recursive: true })
         }
@@ -388,14 +394,14 @@ describe("ensure console stack", () => {
       }
     })
 
-    it("builds again when a build-time environment value differs", () => {
-      const { builds, root, second } = stageTwice({
+    it("refuses, without building, when a build-time environment value differs", () => {
+      const { builds, root, secondError } = stageTwice({
         env: { CI: "1", NEXT_PUBLIC_FLAG: "a" },
         secondEnv: { CI: "1", NEXT_PUBLIC_FLAG: "b" },
       })
       try {
-        expect(builds).toHaveLength(2)
-        expect(second.reused).toBe(false)
+        expect(builds).toHaveLength(1)
+        expect(secondError?.message).toMatch(/no longer matches/)
       } finally {
         rmSync(root, { force: true, recursive: true })
       }
@@ -413,22 +419,19 @@ describe("ensure console stack", () => {
       }
     })
 
-    it("builds again when a staged file was edited, added or removed after staging", () => {
+    it("refuses, without building, when a staged file was edited, added or removed after staging", () => {
       for (const damage of [
         (stage) => writeFileSync(join(stage, "apps/console/server.js"), "tampered"),
         (stage) => writeFileSync(join(stage, "extra.txt"), "unlisted"),
         (stage) => rmSync(join(stage, "launch.mjs")),
         (stage) => rmSync(join(stage, "manifest.json")),
       ]) {
-        const { builds, root, second } = stageTwice({
+        const { builds, root, secondError } = stageTwice({
           between: (_root, first) => damage(first.stageDirectory),
         })
         try {
-          expect(builds).toHaveLength(2)
-          expect(second.reused).toBe(false)
-          expect(
-            readFileSync(join(second.stageDirectory, "apps/console/server.js"), "utf8")
-          ).toBe("generated server")
+          expect(builds).toHaveLength(1)
+          expect(secondError?.message).toMatch(/no longer matches/)
         } finally {
           rmSync(root, { force: true, recursive: true })
         }
@@ -466,7 +469,7 @@ describe("ensure console stack", () => {
           "src-tauri/target/release/reference-stack/console/apps/console/node_modules/@pdpp/polyfill-connectors/manifests"
         )
         // Emptying the catalog also breaks the manifest's hashes, so reuse is
-        // declined and the rebuild's own assertion is what holds the line.
+        // declined, and reuse never falls back to a fresh stage.
         rmSync(join(stageManifests, "ynab.json"))
         rmSync(join(root, "node_modules/@pdpp/polyfill-connectors/manifests/ynab.json"))
         expect(() =>
@@ -477,7 +480,7 @@ describe("ensure console stack", () => {
             reuseCurrent: true,
             spawn: () => ({ status: 0 }),
           })
-        ).toThrow(/manifests directory is empty/)
+        ).toThrow(/no longer matches/)
       } finally {
         rmSync(root, { force: true, recursive: true })
       }

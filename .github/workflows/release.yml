@@ -410,9 +410,10 @@ jobs:
           # Console from source and re-hashing the reference stack that
           # "Verify staged reference implementation" has just checked. With
           # this set, each script reuses its staged root only when the
-          # inputs it recorded still match the tree and (for the Console)
-          # every staged file still matches its manifest; otherwise it
-          # rebuilds. The root that was smoke-tested is the root that ships.
+          # inputs it recorded still match the tree and every staged file
+          # still matches its manifest; otherwise it fails rather than build
+          # a root no earlier step checked. The root that was smoke-tested
+          # and verified is the root that ships.
           PDPP_REUSE_STAGED_STACKS: "1"
         with:
           # Pull requests pack the Windows installer with zlib instead of the

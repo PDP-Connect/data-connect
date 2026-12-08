@@ -604,6 +604,12 @@ export function stageConsoleStack({
         stageDirectory: targetDirectory,
       }
     }
+    // The caller (the release workflow) smoke-tested and verified this stage
+    // earlier in the same job. Building a new one here would ship a Console
+    // that no check has seen, so stop instead.
+    fail(
+      `staged console at ${targetDirectory} no longer matches the generation checked earlier in this job; refusing to rebuild it. Unset ${REUSE_STAGED_STACKS_ENV} to rebuild.`
+    )
   }
   if (build) {
     runConsoleBuild({ projectRoot: root, spawn, env })

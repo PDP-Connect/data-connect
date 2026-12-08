@@ -665,7 +665,7 @@ describe("reference stack staging contract", () => {
     expect(result).toEqual({ manifest, reused: true, root })
   })
 
-  it("skips the repeat integrity check only for a caller that verified the root, and only on matching inputs", () => {
+  it("still verifies a reused root, and refuses to restage when the caller requires the current one", () => {
     const root = fixtureRoot()
     writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
     writeLaunchScript(root)
@@ -690,25 +690,19 @@ describe("reference stack staging contract", () => {
         ...options,
       })
 
-    // A staged file that no longer matches the manifest still fails by default.
+    expect(stage({ requireCurrent: true }).reused).toBe(true)
+
+    // A staged file that no longer matches the manifest fails either way.
     writeFileSync(join(root, "launch.mjs"), "// edited after staging\n")
     expect(() => stage({})).toThrow(/failed integrity verification/)
-    // The workflow verified the root in its own step, so it may skip the repeat.
-    expect(stage({ trustVerifiedStage: true }).reused).toBe(true)
+    expect(() => stage({ requireCurrent: true })).toThrow(
+      /failed integrity verification/
+    )
 
-    // Trusting a verified root never lets changed inputs reuse it: the stage is
-    // rebuilt instead, which this fixture cannot do (no provisioned workspace).
+    // Changed inputs: the release workflow's caller gets an error, never a
+    // fresh stage that no earlier check has seen.
     writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3,"x":1}\n')
-    const previousCi = process.env.CI
-    delete process.env.CI
-    try {
-      expect(() => stage({ trustVerifiedStage: true })).toThrow(
-        /workspace dependencies are not provisioned/
-      )
-    } finally {
-      if (previousCi === undefined) delete process.env.CI
-      else process.env.CI = previousCi
-    }
+    expect(() => stage({ requireCurrent: true })).toThrow(/no longer matches/)
   })
 
   it.skipIf(process.platform !== "linux")(

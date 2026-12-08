@@ -334,7 +334,12 @@ export async function smokeConsoleStack({
   // ships, byte for byte as staged and as its manifest records it.
   const runDirectory = mkdtempSync(join(tmpdir(), "pdpp-console-smoke-"))
   const launcher = join(runDirectory, "launch.mjs")
-  cpSync(stageDirectory, runDirectory, { recursive: true })
+  try {
+    cpSync(stageDirectory, runDirectory, { recursive: true })
+  } catch (error) {
+    rmSync(runDirectory, { force: true, maxRetries: 5, recursive: true, retryDelay: 200 })
+    throw error
+  }
 
   const referenceStub = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/json" })

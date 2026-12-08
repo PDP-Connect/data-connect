@@ -897,7 +897,7 @@ export function stageReferenceStack({
   nodeBinary = defaultNodeBinary(projectRoot),
   target,
   profile,
-  trustVerifiedStage = false,
+  requireCurrent = false,
 } = {}) {
   const resolvedProjectRoot = resolve(projectRoot)
   const resolvedTarget = manifestTarget(target)
@@ -934,17 +934,12 @@ export function stageReferenceStack({
     ) {
       // Matching inputs do not prove output integrity. Do not automatically
       // replace corrupt output: a live process may still be reading it.
-      // A caller that has just verified this same root (the release workflow
-      // runs verify-reference-stack.mjs right before the Tauri build) may skip
-      // the repeat; the input match above is still required.
-      if (!trustVerifiedStage) {
-        try {
-          verifyReferenceStackRoot(resolvedOutputRoot, nodeBinary)
-        } catch (error) {
-          fail(
-            `staged root at ${resolvedOutputRoot} matches the expected build but failed integrity verification (${error instanceof Error ? error.message : error}). Stop the app using this directory, move it aside, then rerun to restage.`
-          )
-        }
+      try {
+        verifyReferenceStackRoot(resolvedOutputRoot, nodeBinary)
+      } catch (error) {
+        fail(
+          `staged root at ${resolvedOutputRoot} matches the expected build but failed integrity verification (${error instanceof Error ? error.message : error}). Stop the app using this directory, move it aside, then rerun to restage.`
+        )
       }
       console.log(
         `[ensure-reference-stack] staged root is current: ${resolvedOutputRoot}`
@@ -955,6 +950,15 @@ export function stageReferenceStack({
         root: resolvedOutputRoot,
       }
     }
+  }
+
+  // The caller (the release workflow) verified this root earlier in the same
+  // job. Staging a new one here would ship a reference stack that no check
+  // has seen, so stop instead.
+  if (requireCurrent) {
+    fail(
+      `staged root at ${resolvedOutputRoot} no longer matches the build verified earlier in this job; refusing to restage it. Unset PDPP_REUSE_STAGED_STACKS to restage.`
+    )
   }
 
   ensureHostDependencies(resolvedProjectRoot, nodeBinary)
@@ -1049,7 +1053,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   try {
     const result = stageReferenceStack({
       ...parseArgs(process.argv.slice(2)),
-      trustVerifiedStage: reuseStagedStacksRequested(),
+      requireCurrent: reuseStagedStacksRequested(),
     })
     console.log(
       result.reused
