@@ -268,12 +268,14 @@ export interface MountRefConnectorsContext {
     connectorInstanceId: string;
     ownerSubjectId: string;
   }) => Promise<boolean>;
-  prepareManualImportRun?: (input: {
-    connectionId: string;
-    ownerSubjectId: string;
-    setId?: string | undefined;
-  }) => Promise<{ runId: string; start: boolean } | null>;
-  undoManualImportRun?: (connectionId: string, runId: string) => Promise<void>;
+  prepareManualImportRun?: (
+    scope: PersonScope,
+    input: {
+      connectionId: string;
+      setId?: string | undefined;
+    }
+  ) => Promise<{ runId: string; start: boolean } | null>;
+  undoManualImportRun?: (scope: PersonScope, connectionId: string, runId: string) => Promise<void>;
   runNow: (
     connectorId: string,
     options: {
@@ -997,9 +999,8 @@ async function executeRunNow(
   }
   const importRun =
     audit.usePendingImportSet && audit.ownerSubjectId && ctx.prepareManualImportRun
-      ? await ctx.prepareManualImportRun({
+      ? await ctx.prepareManualImportRun(ownPersonScope(req), {
           connectionId: namespace.connectorInstanceId,
-          ownerSubjectId: audit.ownerSubjectId,
           setId: audit.importSetId,
         })
       : null;
@@ -1023,7 +1024,7 @@ async function executeRunNow(
       ...(importRun ? { runId: importRun.runId, manualImport: true } : {}),
     });
   } catch (err) {
-    if (importRun) await ctx.undoManualImportRun?.(namespace.connectorInstanceId, importRun.runId);
+    if (importRun) await ctx.undoManualImportRun?.(ownPersonScope(req), namespace.connectorInstanceId, importRun.runId);
     throw err;
   }
   ctx.invalidateConnectorSummariesCache?.();
