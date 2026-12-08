@@ -89,7 +89,7 @@ const LEASE_B_HOLDS_SURFACE = {
 function setup(
   t: TestContext,
   pendingBrowserSurfaceLaunches: Map<string, RunNowOptions>,
-  waiterRequestedAt = "2026-05-12T12:10:02.000Z"
+  waiterExpiresAt = "2026-05-12T12:40:02.000Z"
 ) {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-promotion-detach-"));
@@ -112,12 +112,12 @@ function setup(
       LEASE_B_HOLDS_SURFACE,
       {
         connector_id: "managed",
-        expires_at: "2026-05-12T12:40:02.000Z",
+        expires_at: waiterExpiresAt,
         fencing_token: 0,
         lease_id: "lease_a",
         priority_class: "interactive",
         profile_key: "managed-profile",
-        requested_at: waiterRequestedAt,
+        requested_at: "2026-05-12T12:10:02.000Z",
         run_id: "run_a",
         status: "waiting_for_browser_surface",
         wait_reason: "capacity_full",
@@ -231,7 +231,7 @@ test("B's request frees the surface: A's waiter still in memory keeps A's own sc
 
 test("B's Run Now expires A's restored wait without reading every claim inside B's request", async (t) => {
   // A's wait was restored after a restart and has run out; its launch options are not in memory.
-  const { claimReads, leaseManager, manager, warnings } = setup(t, new Map(), "2026-05-12T12:00:00.000Z");
+  const { claimReads, leaseManager, manager, warnings } = setup(t, new Map(), "2026-05-12T12:10:03.000Z");
 
   const result = await runAsRequest(() =>
     manager.acquireManagedBrowserSurfaceForRun({

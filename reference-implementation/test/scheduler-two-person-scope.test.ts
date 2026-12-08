@@ -225,6 +225,9 @@ function connectionOf(value: unknown): string | null {
   return null;
 }
 
+/** Person calls that name the connector before the connection: the connection is their third argument. */
+const CONNECTION_AFTER_CONNECTOR = new Set(["hasLegacySchedulerEventMarker"]);
+
 /** The real store, recording whose scope each person call carried and which connection it named. */
 function recordingStore(store: SchedulerStore, calls: ScopedCall[]): SchedulerStore {
   return new Proxy(store, {
@@ -234,9 +237,10 @@ function recordingStore(store: SchedulerStore, calls: ScopedCall[]): SchedulerSt
         return value;
       }
       return (...args: unknown[]) => {
-        const [first, second] = args;
+        const [first, second, third] = args;
         if (isPersonScope(first)) {
-          calls.push({ connection: connectionOf(second), method: String(key), person: first.personId });
+          const named = CONNECTION_AFTER_CONNECTOR.has(String(key)) ? third : second;
+          calls.push({ connection: connectionOf(named), method: String(key), person: first.personId });
         }
         return value.apply(target, args);
       };
