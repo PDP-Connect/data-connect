@@ -2560,10 +2560,11 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
 
 /** True while a stream is dirty or a connection is dirty, unmeasured, or has moved since it was measured. */
 async function hasPendingWork(owner: string | null, db: RefreshSql): Promise<boolean> {
-  const ownedBy = `(CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`;
   const [stream] = await db.all(
     `SELECT 1 AS found FROM retained_size_stream
-      WHERE (dirty <> 0 OR (CAST(? AS TEXT) IS NOT NULL AND bounds_dirty <> 0)) AND ${ownedBy} LIMIT 1`,
+      WHERE (dirty <> 0 OR (CAST(? AS TEXT) IS NOT NULL AND bounds_dirty <> 0))
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+      LIMIT 1`,
     [owner, owner, owner]
   );
   if (stream) {
@@ -2571,7 +2572,9 @@ async function hasPendingWork(owner: string | null, db: RefreshSql): Promise<boo
   }
   const [connection] = await db.all(
     `SELECT 1 AS found FROM retained_size_connection
-      WHERE (dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation))) AND ${ownedBy} LIMIT 1`,
+      WHERE (dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+      LIMIT 1`,
     [owner, owner]
   );
   return connection !== undefined;
