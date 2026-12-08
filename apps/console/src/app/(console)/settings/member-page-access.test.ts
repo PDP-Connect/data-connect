@@ -21,6 +21,7 @@ mock.module("next/headers", {
 });
 
 const pages = [
+  ["/settings/people", () => import("./people/page.tsx")],
   ["/settings/remote-access", () => import("./remote-access/page.tsx")],
   ["/server-checks", () => import("../server-checks/page.tsx")],
   ["/server-checks/technical", () => import("../server-checks/technical/page.tsx")],
@@ -73,17 +74,40 @@ test("each server management page opens for the admin and answers Page not found
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
 
+  const openPage = async (load: typeof pages[number][1]) => {
+    const { default: Page } = await load();
+    const props = { searchParams: Promise.resolve({}) };
+    // People has no search inputs and uses its own roster's not-found response.
+    return (Page as (input: typeof props) => Promise<React.JSX.Element>)(props);
+  };
+  const signInRequired = (error: { digest?: string }) =>
+    Boolean(error.digest?.startsWith("NEXT_REDIRECT;") && error.digest.includes("/owner/login"));
+
   for (const [path, load] of pages) {
     await t.test(path, async () => {
-      const { default: Page } = await load();
-      const open = () => Page({ searchParams: Promise.resolve({}) });
+      const open = () => openPage(load);
       cookie = member;
       await assert.rejects(open, { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
       cookie = "";
-      await assert.rejects(open, (error: { digest?: string }) =>
-        Boolean(error.digest?.startsWith("NEXT_REDIRECT;") && error.digest.includes("/owner/login")));
+      await assert.rejects(open, signInRequired);
       cookie = admin;
       assert.ok(React.isValidElement(await open()));
     });
+  }
+
+  const roster = await fetch(new URL("/owner/people?view=management", world.asUrl), {
+    headers: { Accept: "application/json", Cookie: admin },
+  });
+  assert.equal(roster.status, 200);
+  const { people } = await roster.json() as { people: { id: string; signInName: string }[] };
+  const person = people.find(({ signInName }) => signInName === "bea");
+  assert.ok(person);
+  for (const action of ["pause", "remove"]) {
+    const changed = await post(`/owner/people/${person.id}/access`, { action }, admin);
+    assert.equal(changed.status, 204);
+    cookie = member;
+    for (const [path, load] of pages) {
+      await assert.rejects(() => openPage(load), signInRequired, `${action}: ${path}`);
+    }
   }
 });

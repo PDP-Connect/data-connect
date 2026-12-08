@@ -4503,7 +4503,7 @@
 			"readAuthority": "function"
 		},
 		"console page /settings/people": {
-			"class": "person",
+			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
