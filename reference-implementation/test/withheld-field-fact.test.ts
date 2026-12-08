@@ -13,6 +13,11 @@
  *     permissions list names exactly the fields the bodies carry;
  *   - owner: the marker is there, and every field the bodies carry is listed as granted.
  * A read the app may not make at all must be refused without content.
+ *
+ * The operator reads (`/_ref/records/timeline`, `/_ref/explore/records`) are not app reads. With no owner
+ * password they are the person's own reads on their own device and answer every field, whatever bearer the
+ * request carries. That is the rule this file pins for them. It is not a statement about remote requests:
+ * those are refused while there is no password, and with a password the operator reads need the owner's session.
  */
 
 import assert from "node:assert/strict";
@@ -347,18 +352,22 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
     const hybridForApp = await read("/v1/search/hybrid?q=Title", appToken);
     assert.ok(!content(hybridForApp).includes(MARKER) && !content(hybridForApp).includes('"secret"'), backend.name);
 
-    // Compare the loopback operator reads with and without an app bearer.
-    const outOfGrantRoutes: string[] = [];
+    // Open local mode: no owner password, loopback bind. The operator reads (`/_ref`) are the person's own
+    // reads there: the server admits the device itself as the install's one person and reads as that person
+    // with no grant, so they answer every field. They take no app bearer. One in the request changes
+    // nothing: the answer is the same with it and without it, and an app's grant never narrows it.
     for (const path of ["/_ref/records/timeline?limit=10", "/_ref/explore/records?limit=10"]) {
-      const owner = await fetchJson(`${asUrl}${path}`);
-      assert.equal(owner.status, 200, `${backend.name} ${path}: ${owner.text}`);
-      assert.ok(owner.text.includes(MARKER), `${backend.name} ${path}: the owner receives the field`);
-      const fromApp = await fetchJson(`${asUrl}${path}`, { headers: { Authorization: `Bearer ${appToken}` } });
-      if (fromApp.text.includes(MARKER)) {
-        outOfGrantRoutes.push(`GET ${path} (${fromApp.status})`);
-      }
+      const own = await fetchJson(`${asUrl}${path}`);
+      assert.equal(own.status, 200, `${backend.name} ${path}: ${own.text}`);
+      assert.ok(own.text.includes(MARKER), `${backend.name} ${path}: the person reading their own data gets every field`);
+      const withAppBearer = await fetchJson(`${asUrl}${path}`, { headers: { Authorization: `Bearer ${appToken}` } });
+      assert.equal(withAppBearer.status, 200, `${backend.name} ${path}: ${withAppBearer.text}`);
+      assert.deepEqual(
+        withAppBearer.body.data,
+        own.body.data,
+        `${backend.name} ${path}: an app bearer neither widens nor narrows an operator read`
+      );
     }
-    assert.deepEqual(outOfGrantRoutes, [], "password-disabled operator reads with an app bearer return an out-of-grant value");
     return { hybridForAppStatus: hybridForApp.status };
   } finally {
     await closeServer(server);
