@@ -106,6 +106,29 @@ export async function isPersonDisabled(subjectId: string): Promise<boolean> {
 }
 
 /**
+ * THE RULE for who the password page can let in, kept in one place so the
+ * sign-in path and the check made before the provider is turned off cannot
+ * drift apart. With one person, the page finds them whatever was typed. From
+ * two people on, it finds only the person whose sign-in name was typed, so a
+ * person with no sign-in name cannot be found at all.
+ */
+export function signInNameRequiredFor(peopleCount: number): boolean {
+	return peopleCount > 1;
+}
+
+export function foundAtPasswordSignIn(person: { readonly signInName: string | null }, peopleCount: number): boolean {
+	return !signInNameRequiredFor(peopleCount) || person.signInName !== null;
+}
+
+/** Can this person sign in with a password of their own right now? Not for the install owner's environment password. */
+export function canSignInWithPassword(
+	person: { readonly hasVerifier: boolean; readonly signInName: string | null },
+	peopleCount: number,
+): boolean {
+	return person.hasVerifier && foundAtPasswordSignIn(person, peopleCount);
+}
+
+/**
  * Whether the install has more than one person row (removed and paused people count: their data stays).
  * Work that has to name a person falls back to the install owner only while this is false.
  */

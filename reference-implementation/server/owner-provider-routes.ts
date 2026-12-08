@@ -11,6 +11,7 @@ import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
 import {
 	beginOidcTest,
+	disableOidc,
 	enableOidc,
 	findOidcPersonSubject,
 	hasActiveOidcLink,
@@ -373,6 +374,31 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
 		if (result !== "enabled") return error(res, 409, result);
+		res.status(204).end();
+	});
+
+	// Turn the provider off. Passwords stay the way in; the store refuses while anyone has only the provider.
+	app.post(`${BASE}/disable`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		// Turning the service off changes how everyone signs in, so a stolen admin session is not enough: the admin
+		// types their password again, as for linking. (An admin with no password is refused by the store anyway.)
+		const session = await deps.readSession(req);
+		if (!session) return error(res, 401, "provider_admin_required");
+		const admin = await deps.people.findBySubject(session.sub);
+		if (!admin || !isLiveAdmin(admin)) return error(res, 403, "provider_admin_required");
+		const password = await deps.verifyCurrentPassword(req, admin, field(req.body, "currentPassword"));
+		if (password.status === "rate_limited") {
+			res.setHeader("Retry-After", String(password.retryAfterSeconds));
+			return error(res, 429, "provider_password_rate_limited");
+		}
+		if (password.status !== "ok") return error(res, 401, "provider_link_password_required");
+		const result = await disableOidc(deps.people, {
+			revision: field(req.body, "revision"), admin, sessionHash: session.idHash,
+			passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+		});
+		if (result === "admin_required") return error(res, 403, "provider_admin_required");
+		if (result !== "disabled") return error(res, 409, result);
 		res.status(204).end();
 	});
 

@@ -66,6 +66,12 @@ async function withSettings(
   }
 }
 
+function password(container: HTMLElement) {
+  const input = container.querySelector<HTMLInputElement>("#provider-off-password");
+  assert.ok(input, "Expected the password field");
+  return input;
+}
+
 function button(container: HTMLElement, label: string) {
   const element = Array.from(container.querySelectorAll("button")).find((candidate) => candidate.textContent === label);
   assert.ok(element, `Expected the ${label} button`);
@@ -297,6 +303,180 @@ test("turns on a verified draft and reloads the invite-only status", async () =>
       await act(async () => button(container, "Turn on Pocket ID").click());
       assert.equal(enabled, true);
       assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", inviteOnly);
+    }
+  );
+});
+
+test("an enabled service keeps its settings behind a named button, with no Check button", async () => {
+  await withSettings(
+    (path, init) => {
+      assert.equal(path, configPath);
+      assert.equal(init.method ?? "GET", "GET");
+      return Response.json({ active, callback, csrfToken: "fixture", draft: null });
+    },
+    async (container) => {
+      assert.match(container.textContent ?? "", /Pocket ID is on\./);
+      assert.match(container.textContent ?? "", inviteOnly);
+      const change = button(container, "Change Pocket ID settings");
+      assert.equal(change.getAttribute("aria-expanded"), "false");
+      const settings = container.querySelector("#provider-issuer")?.closest("[hidden]");
+      assert.ok(settings, "the settings are in the page but hidden");
+      await act(async () => change.click());
+      assert.equal(change.getAttribute("aria-expanded"), "true");
+      assert.equal(settings.hasAttribute("hidden"), false);
+      const labels = Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent);
+      assert.ok(!labels.includes("Check"));
+      assert.doesNotMatch(container.textContent ?? "", /Reload/);
+    }
+  );
+});
+
+test("an unconfirmed turn-on offers only Check, which reads the saved settings again", async () => {
+  const draft = { ...active, revision: "draft", tested: true };
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        reads += 1;
+        return Response.json(
+          reads === 1
+            ? { active: null, callback, csrfToken: "csrf", draft }
+            : { active: draft, callback, csrfToken: "csrf", draft: null }
+        );
+      }
+      assert.equal(path, "/owner/provider/enable");
+      throw new TypeError("network down");
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      assert.match(container.textContent ?? "", /Couldn’t confirm the change\. It may have been saved\./);
+      assert.equal(container.querySelector("form"), null);
+      assert.deepEqual(
+        Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent),
+        ["Check"]
+      );
+      assert.doesNotMatch(container.textContent ?? "", /Reload/);
+      await act(async () => button(container, "Check").click());
+      assert.equal(reads, 2);
+      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.doesNotMatch(container.textContent ?? "", /Reload|It may have been saved/);
+    }
+  );
+});
+
+test("turning the provider off names anyone left with no way in and keeps the button off", async () => {
+  let posted = false;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: ["Jo Rivera"] });
+      }
+      posted = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", dependentPerson);
+      assert.match(container.textContent ?? "", /each of these people needs to add a password or be removed/);
+      assert.equal(container.querySelector("#provider-off-password"), null, "nothing to confirm while it cannot go ahead");
+      assert.equal(button(container, "Turn off Pocket ID").disabled, true);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(posted, false);
+    }
+  );
+});
+
+test("turns the provider off after the confirm, with the admin's password", async () => {
+  let off = false;
+  await withSettings(
+    (path, init) => {
+      if (path === configPath) {
+        return Response.json({
+          active: off ? null : active,
+          callback,
+          csrfToken: "csrf",
+          draft: null,
+          providerOnlyPeople: [],
+        });
+      }
+      assert.equal(path, "/owner/provider/disable");
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(String(init.body)), { revision: active.revision, currentPassword: "the admin password" });
+      off = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", /Turn off Pocket ID\? People who use it will sign in with their passwords\./);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(off, false, "an empty password sends nothing");
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(off, true);
+      assert.equal(container.querySelector('[aria-label="Who gets in"]'), null, "the page shows it as off");
+    }
+  );
+});
+
+test("cancelling the confirm sends nothing and keeps the provider on", async () => {
+  let posted = false;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] });
+      }
+      posted = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      await act(async () => button(container, "Cancel").click());
+      assert.equal(posted, false);
+      assert.equal(container.querySelector("#provider-off-password"), null);
+      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "still on");
+    }
+  );
+});
+
+test("a person who joined while the page was open still blocks turning it off", async () => {
+  let loads = 0;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        loads += 1;
+        return Response.json({
+          active,
+          callback,
+          csrfToken: "csrf",
+          draft: null,
+          providerOnlyPeople: loads === 1 ? [] : ["Jo Rivera"],
+        });
+      }
+      return Response.json({ error: { code: "provider_only_people" } }, { status: 409 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", dependentPerson);
+      assert.match(container.textContent ?? "", /Each of them needs to add a password or be removed first/);
+      assert.equal(button(container, "Turn off Pocket ID").disabled, true);
+    }
+  );
+});
+
+test("a wrong password leaves the provider on and says so", async () => {
+  await withSettings(
+    (path) =>
+      path === configPath
+        ? Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] })
+        : Response.json({ error: { code: "provider_link_password_required" } }, { status: 401 }),
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "a guess";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", /That password didn’t match/);
+      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "still on");
     }
   );
 });
