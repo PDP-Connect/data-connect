@@ -82,12 +82,3 @@ test("a field with granted:true stays visible even if usable is false", async ()
   assert.ok(peek);
   assert.deepEqual(peek.fields.map((f) => [f.name, f.state]), [["subject", "visible"]]);
 });
-
-test("a metadata read that fails says the record could not be loaded, a missing field policy says it is not shown", async () => {
-  const failed = await buildPeek(PEEK, new Map(), dataSource(BODY, async () => {
-    throw new Error("timeout");
-  }), "http://rs");
-  assert.equal(failed?.error, "This could not be loaded. Reload this page to try again.");
-  const absent = await buildPeek(PEEK, new Map(), dataSource(BODY, async () => ({ cursor_field: null })), "http://rs");
-  assert.equal(absent?.error, "Field permissions could not be read, so this record is not shown.");
-});

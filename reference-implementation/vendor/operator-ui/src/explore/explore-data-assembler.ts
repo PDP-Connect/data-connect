@@ -3086,8 +3086,6 @@ export async function buildPeek(
     // `null` means the field policy could not be read; the body is then never sent.
     let fieldCapabilities: ExplorerFieldCapability[] | null = null;
     let peekStreamMetadata: { consent_time_field?: string | null; cursor_field?: string | null } | null = null;
-    // A read that failed may pass on a reload; permissions that are absent will not.
-    let metadataReadFailed = false;
     try {
       const metadata = await dataSource.getStreamMetadata(parsed.connectorId, parsed.stream, { connectorInstanceId });
       fieldCapabilities = hasFieldCapabilities(metadata) ? fieldCapabilitiesFromMetadata(metadata) : null;
@@ -3103,7 +3101,6 @@ export async function buildPeek(
       };
     } catch {
       fieldCapabilities = null;
-      metadataReadFailed = true;
     }
     // Drop withheld fields before deriving anything from the body or serializing it to the client.
     const data = omitWithheldFields(rawData, fieldCapabilities);
@@ -3115,9 +3112,8 @@ export async function buildPeek(
         connectionId: connection?.connection_id ?? null,
         connectorId: parsed.connectorId,
         emittedAt: record.emitted_at,
-        error: metadataReadFailed
-          ? "This could not be loaded. Reload this page to try again."
-          : "Field permissions could not be read, so this record is not shown.",
+        // Logged, not shown: the inspector shows its could-not-load words with "try again" for any peek error.
+        error: "field permissions could not be read",
         fields: [],
         readUrl,
         recordId: parsed.recordId,
