@@ -17,7 +17,6 @@ import { readPersonLanguage, readPersonOffset, readPersonZone } from "../../hist
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
-import { formatTotalRecordsLabel } from "../../lib/total-records-label.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
