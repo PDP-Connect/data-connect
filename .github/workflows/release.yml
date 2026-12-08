@@ -135,6 +135,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Pull requests skip the Intel macOS leg (artifact_key macos-x64): it is
+        # the slowest runner (about 40 minutes) and shares its code paths with
+        # the Apple silicon leg. The merge-candidate build after a merge into
+        # integration, and every release, still build it, so an Intel-only
+        # break is caught before main. GitHub adds an include entry whose
+        # artifact_key is not listed here as a new leg, so on pull requests the
+        # Intel entry below collapses to the Apple silicon key, which adds
+        # nothing.
+        artifact_key: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}
         include:
           - platform: macos-15
             os_family: macos
@@ -149,17 +158,7 @@ jobs:
             ps_binary_name: personal-server
           # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
           # this leg on its current x64 runner until the package provides x64.
-          - platform: macos-15-intel
-            os_family: macos
-            target: x86_64-apple-darwin
-            verify_reference_stacks: false
-            artifact_key: macos-x64
-            expected_arch: x86_64
-            node_platform: darwin
-            node_arch: x64
-            pkg_target: node22-macos-x64
-            binary_name: playwright-runner
-            ps_binary_name: personal-server
+          - ${{ github.event_name == 'pull_request' && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner","ps_binary_name":"personal-server"}') }}
           - platform: ubuntu-22.04
             os_family: linux
             target: x86_64-unknown-linux-gnu
@@ -407,7 +406,10 @@ jobs:
         env:
           ARCH: ${{ matrix.os_family == 'linux' && 'x86_64' || '' }}
         with:
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}
+          # Pull requests pack the Windows installer with zlib instead of the
+          # default LZMA: LZMA takes about 17 minutes on this bundle, zlib a
+          # fraction of that. Releases and the merge-candidate build keep LZMA.
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}
 
       - name: Finalize platform bundles
         shell: bash
