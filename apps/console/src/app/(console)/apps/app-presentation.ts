@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { personDate, type PersonZone } from "../history/day-cut.ts";
+import type { AppAccess } from "./app-access.ts";
 
 export interface AppPresentationInput {
   readonly hrefId: string;
@@ -67,15 +68,6 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
   });
 }
 
-/** Display grouping only. This never combines or grants access to the registrations it returns. */
-export function earlierAppRegistrations<T extends AppPresentationInput>(current: T, entries: readonly T[]): T[] {
-  if (!current.presentationIdentity) return [];
-  const same = entries.filter((entry) => entry.presentationIdentity === current.presentationIdentity);
-  const [group] = presentAppRegistrations(same);
-  if (group?.hrefId !== current.hrefId) return [];
-  return group.earlier.flatMap(({ hrefId }) => same.find((entry) => entry.hrefId === hrefId) ?? []);
-}
-
 export function earlierConnectionHref(hrefId: string, demo?: string): string {
   return `/apps/${encodeURIComponent(hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
 }
@@ -92,34 +84,6 @@ export function earlierRemovalClientId(registration: {
 /** The technical page of an earlier registration, so its failure link never opens the primary's page. */
 export function earlierConnectionTechnicalHref(hrefId: string, demo?: string): string {
   return `/apps/${encodeURIComponent(hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
-}
-
-/** The identity of an earlier row for its question, failure and retry: the registration, which no grant change alters. */
-export function earlierRegistrationKey(row: { readonly rowId: string }): string {
-  return `earlier:${row.rowId}`;
-}
-
-/**
- * The key a successful removal records. It names the active grants the person removed, so a new grant on the same
- * registration (another tab, a refreshed page) is a different key and its Remove button is not hidden.
- */
-export function earlierRowKey(row: { readonly rowId: string; readonly grantIds: readonly string[] }): string {
-  return `${earlierRegistrationKey(row)}:${[...row.grantIds].sort().join(",")}`;
-}
-
-/** The grants a removal of this earlier registration ends: its one active connection's, or none when it is not removable. */
-export function earlierRemovalGrantIds(registration: Parameters<typeof earlierRemovalClientId>[0] & {
-  readonly connections?: readonly { readonly clientId: string; readonly inForce: boolean; readonly grantIds?: readonly string[] }[];
-}): string[] {
-  return earlierRemovalClientId(registration) === null ? [] : [...(registration.connections?.[0]?.grantIds ?? [])];
-}
-
-/** A removed earlier row keeps its link to its own page; only its action goes. */
-export function earlierRowsAfterRemoval<T extends { readonly rowId: string; readonly grantIds: readonly string[] }>(
-  rows: readonly T[],
-  removedKeys: readonly string[],
-): (T & { readonly removed: boolean })[] {
-  return rows.map((row) => ({ ...row, removed: removedKeys.includes(earlierRowKey(row)) }));
 }
 
 /**
@@ -139,4 +103,43 @@ export function earlierConnectionWords(
     Date.parse(input.connectedAt ?? "") < Date.parse(input.primaryConnectedAt ?? "");
   const head = isEarlier ? `Connected earlier, on ${connected}` : connected ? `Connected on ${connected}` : "Connection";
   return `${head} · ${used ? `last used ${used}` : "never used"}`;
+}
+
+export interface RelatedConnection {
+  readonly clientId: string | null;
+  readonly earlier: boolean;
+  readonly href: string;
+  readonly technicalHref: string;
+  readonly words: string;
+  readonly activeGrantIds: readonly string[] | null;
+}
+
+/** Include the primary too so removal feedback can still find its target after the group is reordered. */
+export function projectRelatedConnections(
+  app: AppAccess,
+  apps: readonly AppAccess[],
+  { demo, zone, language, now }: { demo?: string; zone: PersonZone; language: string; now: number },
+): RelatedConnection[] {
+  if (!app.presentationIdentity) return [];
+  const related = new Map(apps.filter((item) => item.presentationIdentity === app.presentationIdentity)
+    .map((item) => [item.hrefId, item]));
+  const [group] = presentAppRegistrations([...related.values()]);
+  if (!group) return [];
+  const primarySinces = (app.connections ?? []).map((connection) => connection.since)
+    .filter((since): since is string => Number.isFinite(Date.parse(since ?? "")));
+  const primaryConnectedAt = primarySinces.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+  return [group, ...group.earlier].flatMap(({ hrefId }) => {
+    const registration = related.get(hrefId);
+    if (!registration) return [];
+    const connection = registration.connections?.length === 1 ? registration.connections[0] : undefined;
+    return [{
+      clientId: registration.clientIds.length === 1 ? registration.clientIds[0] ?? null : null,
+      earlier: group.hrefId === app.hrefId && hrefId !== app.hrefId,
+      href: earlierConnectionHref(hrefId, demo),
+      technicalHref: earlierConnectionTechnicalHref(hrefId, demo),
+      words: earlierConnectionWords({ connectedAt: connection?.since ?? null, lastRead: registration.lastRead, primaryConnectedAt },
+        zone, language, now),
+      activeGrantIds: earlierRemovalClientId(registration) !== null ? connection?.grantIds ?? [] : null,
+    }];
+  });
 }

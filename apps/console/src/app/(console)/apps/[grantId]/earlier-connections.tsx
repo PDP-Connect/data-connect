@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Row, RowGroup } from "../../components/row.tsx";
 
 export function EarlierConnections({ rows }: {
-  rows: readonly { readonly key: string; readonly words: string; readonly href: string; readonly action?: ReactNode; readonly details?: ReactNode }[];
+  rows: readonly { readonly key: string; readonly words: string; readonly href?: string; readonly action?: ReactNode; readonly details?: ReactNode }[];
 }) {
   if (!rows.length) return null;
   return <RowGroup label="Earlier connections">

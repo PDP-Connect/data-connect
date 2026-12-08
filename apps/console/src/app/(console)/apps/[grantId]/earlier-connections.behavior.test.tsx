@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { earlierConnectionHref, earlierConnectionTechnicalHref, earlierRowKey, earlierRowsAfterRemoval, earlierConnectionWords, earlierRemovalClientId } from "../app-presentation.ts";
+import { earlierConnectionHref, earlierConnectionTechnicalHref, earlierConnectionWords, earlierRemovalClientId } from "../app-presentation.ts";
 
 const connectedAt = "2026-11-12T12:00:00Z";
 const lastRead = "2026-12-05T12:00:00Z";
@@ -49,21 +49,7 @@ test("a connection not before the primary one is never called earlier", () => {
     "Connected on Dec 5 · never used");
 });
 
-test("a removed earlier row stays in the list with its link; only the selected row is marked removed", () => {
-  const rows = [{ rowId: "a", href: "/apps/a", grantIds: ["g1"] }, { rowId: "b", href: "/apps/b", grantIds: ["g2"] }];
-  const after = earlierRowsAfterRemoval(rows, [earlierRowKey(rows[0]!)]);
-  assert.deepEqual(after.map((row) => [row.rowId, row.href, row.removed]), [["a", "/apps/a", true], ["b", "/apps/b", false]]);
-});
-
 test("an earlier row's failure link opens its own technical page", () => {
   assert.equal(earlierConnectionTechnicalHref("old/one", "d"), "/apps/old%2Fone/technical?demo=d");
   assert.equal(earlierConnectionTechnicalHref("old"), "/apps/old/technical");
-});
-
-test("a removal key names the grants removed, so a later grant on the same row is not hidden", () => {
-  const first = [{ rowId: "a", grantIds: ["g1"] }];
-  const later = [{ rowId: "a", grantIds: ["g2"] }];
-  assert.notEqual(earlierRowKey(first[0]!), earlierRowKey(later[0]!));
-  assert.equal(earlierRowsAfterRemoval(first, [earlierRowKey(first[0]!)])[0]?.removed, true);
-  assert.equal(earlierRowsAfterRemoval(later, [earlierRowKey(first[0]!)])[0]?.removed, false);
 });

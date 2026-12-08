@@ -15,9 +15,9 @@ import { approvalEnd } from "@pdpp/display";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
-import { useAppRemoval } from "./use-app-removal.ts";
+import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
-import { earlierRegistrationKey, earlierRowKey, earlierRowsAfterRemoval } from "../app-presentation.ts";
+import type { RelatedConnection } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -30,13 +30,13 @@ export const LAST_SOURCE_REMOVED = "The data sources this app could read were re
 export function AppPage({
   app,
   demo,
-  earlier = [],
+  relatedConnections = [],
   recent,
   hasSeparateAccess = false,
 }: {
   app: AppAccess;
   demo?: string;
-  earlier?: readonly { readonly rowId: string; readonly words: string; readonly href: string; readonly technicalHref: string; readonly clientId: string | null; readonly grantIds: readonly string[] }[];
+  relatedConnections?: readonly RelatedConnection[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
@@ -64,34 +64,51 @@ export function AppPage({
   const ends = new Set(visibleRows.filter((row) => row.in_force).map((row) => row.expires_at ?? null));
   const [onlyEnd] = ends;
   const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { offsetMinutes: offset, timeZone: recent?.timeZone }) : "";
-  const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
-    removal.question === key ? (
-      <div aria-label={title} className="rr-g-stack" role="alertdialog">
-        <p>{title}</p>
-        <p className="rr-g-second">{sentence}</p>
-        <div className="rr-g-buttons">
-          <Button tone="danger" disabled={removal.busy} onClick={submit}>
-            {label}
-          </Button>
-          <Button tone="outlined" onClick={() => removal.setQuestion(null)}>
-            Cancel
-          </Button>
-        </div>
+  const confirmation = (title: string, sentence: string, submit: (() => void) | undefined, label: string, cancel: () => void) => (
+    <div aria-label={title} className="rr-g-stack" role="alertdialog">
+      <p>{title}</p>
+      <p className="rr-g-second">{sentence}</p>
+      <div className="rr-g-buttons">
+        <Button tone="danger" disabled={removal.busy || !submit} onClick={submit}>
+          {label}
+        </Button>
+        <Button tone="outlined" onClick={cancel}>
+          Cancel
+        </Button>
       </div>
-    ) : null;
-  const failure = (source: string, retry: () => void, technicalHref = `/apps/${encodeURIComponent(app.hrefId)}/technical`) =>
-    removal.error?.source === source ? (
-      <div className="rr-g-stack" role="alert">
-        <StateMark tone="attention">Access could not be removed.</StateMark>
+    </div>
+  );
+  const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
+    removal.question === key ? confirmation(title, sentence, submit, label, () => removal.setQuestion(null)) : null;
+  const removalFailure = (action?: { retry: () => void; technicalHref: string }) => (
+    <div className="rr-g-stack" role="alert">
+      <StateMark tone="attention">Access could not be removed.</StateMark>
+      {action ? (
         <div className="rr-g-buttons">
-          <Button tone="outlined" disabled={removal.busy} onClick={retry}>
+          <Button tone="outlined" disabled={removal.busy} onClick={action.retry}>
             Try again
           </Button>
-          <Link className="underline" href={technicalHref}>
+          <Link className="underline" href={action.technicalHref}>
             What went wrong
           </Link>
         </div>
-      </div>
+      ) : null}
+    </div>
+  );
+  const failure = (source: string, retry: () => void) =>
+    removal.error?.source === source ? removalFailure({ retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
+  const earlierDetails = (entry: EarlierRemoval | undefined, action?: { retry: () => void; technicalHref: string }) =>
+    entry && entry.status !== "succeeded" ? (
+      <>
+        {entry.confirmationOpen ? confirmation(
+          "Remove this earlier connection?",
+          action ? "It will no longer be able to read your data. It keeps anything it already read." : "No longer has access.",
+          action?.retry,
+          "Remove connection",
+          removal.cancelEarlier,
+        ) : null}
+        {entry.status === "failed" ? removalFailure(action) : null}
+      </>
     ) : null;
   const state =
     app.state === "waiting" ? (
@@ -272,23 +289,34 @@ export function AppPage({
           </Row>
         </RowGroup>
       ) : null}
-      <EarlierConnections rows={earlierRowsAfterRemoval(earlier, removal.removed).flatMap((row) => {
-        // Question, failure and retry follow the registration; only a finished removal is keyed by the grants it ended.
-        const key = earlierRegistrationKey(row);
-        const clientId = row.clientId;
-        if (row.removed || !clientId) return [{ key, words: row.words, href: row.href }];
-        const remove = () => void removal.remove(key, undefined, [clientId], earlierRowKey(row));
-        return [{
-          key,
-          words: row.words,
-          href: row.href,
-          action: <Button aria-expanded={removal.question === key} disabled={removal.busy} onClick={() => removal.setQuestion(key)} tone="outlined">Remove connection</Button>,
-          details: <>
-            {question(key, "Remove this earlier connection?", "It will no longer be able to read your data. It keeps anything it already read.", remove, "Remove connection")}
-            {failure(key, remove, row.technicalHref)}
-          </>,
-        }];
-      })} />
+      <EarlierConnections rows={[
+        ...relatedConnections.flatMap((row) => {
+          const { clientId, activeGrantIds, href, words, technicalHref } = row;
+          const entry = clientId ? removal.earlierRemovals.get(clientId) : undefined;
+          const removed = entry?.status === "succeeded" &&
+            activeGrantIds?.every((id) => entry.grantIds.includes(id));
+          if (!row.earlier && !removed && (!entry || entry.status === "succeeded")) return [];
+          const retry = clientId && activeGrantIds && !removed
+            ? () => void removal.removeEarlier(clientId, words, activeGrantIds)
+            : undefined;
+          return [{
+            key: clientId ?? href,
+            words,
+            href,
+            action: row.earlier && retry && clientId ? (
+              <Button aria-expanded={entry?.status !== "succeeded" && entry?.confirmationOpen === true} disabled={removal.busy} onClick={() => removal.confirmEarlier(clientId, words)} tone="outlined">
+                Remove connection
+              </Button>
+            ) : undefined,
+            details: earlierDetails(entry, retry ? { retry, technicalHref } : undefined),
+          }];
+        }),
+        ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
+          entry.status !== "succeeded" && (entry.confirmationOpen || entry.status === "failed") &&
+          !relatedConnections.some((row) => row.clientId === clientId)
+            ? [{ key: clientId, words: entry.words, details: earlierDetails(entry) }]
+            : []),
+      ]} />
     </ThingPage>
   );
 }
