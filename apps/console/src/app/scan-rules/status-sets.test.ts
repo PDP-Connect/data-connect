@@ -57,6 +57,8 @@ test("source: the shared guards, single-value checks, and commented examples are
     'function outer(status) { if (status === "succeeded") return 1; return ((status) => status === "started")(1); }',
     'const LEASE_STATES = new Set(["active", "cancelled", "expired", "leased", "released", "unknown", "waiting"]);',
     'if (body.status !== "success" && body.status !== "cancelled") return 1;',
+    'return { deferred: true, failed: false, persisted: true, row: {} };',
+    'return { abandoned: true, cancelled: false };',
     'const reply = { color: "red", success: 1, cancelled: 2, size: 3 };',
     'return new Set(["failed", "error"]).has(value);',
     'return ["failed", "error"]["includes"](item.kind);',

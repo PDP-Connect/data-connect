@@ -288,7 +288,11 @@ export const rule: ScanRule = {
         const keys = new Set<string>();
         for (const property of node.properties) {
           const name = property.name;
-          if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && known.has(name.text)) {
+          // A table maps a status to a word or a record; flags like `{ deferred: true, failed: false }` do not.
+          const isTableEntry =
+            ts.isPropertyAssignment(property) &&
+            (ts.isStringLiteralLike(property.initializer) || ts.isObjectLiteralExpression(property.initializer));
+          if (isTableEntry && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && known.has(name.text)) {
             keys.add(name.text);
           }
         }
