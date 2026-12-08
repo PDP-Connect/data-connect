@@ -418,6 +418,8 @@ import {
   listOwnerVisibleConnectorInstances,
   listPendingApprovals,
   listRegisteredConnectorManifests,
+  type OwnerGapReader,
+  ownerGapReaderFor,
 } from "./ref-control.ts";
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
@@ -6371,6 +6373,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
     requireReadAuthority,
     canonicalConnectorKey,
     resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
@@ -6392,9 +6395,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+    getConnectorDetail: (id: string, options: { readonly ownerGaps?: OwnerGapReader; readonly ownerSubjectId: string }) =>
       getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
+    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
     getFleetHealthVerdict: async (ownerSubjectId: string) => {
       // Inventory and summaries consume one owner-visible snapshot of the
@@ -6433,7 +6436,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
         limit: number;
         profile?: ConnectorSummaryPageProfile;
         sourcesVisibility?: boolean;
-      }
+      },
+      ownerGaps?: OwnerGapReader
     ) => {
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
@@ -6448,6 +6452,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          ...(ownerGaps ? { ownerGaps } : {}),
         });
         return envelope;
       }
@@ -6490,6 +6495,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
+          ...(ownerGaps ? { ownerGaps } : {}),
         });
       }
       const { inventory, ...envelope } = summaryPage;
