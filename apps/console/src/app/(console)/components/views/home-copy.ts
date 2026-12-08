@@ -47,7 +47,7 @@ export function homeAppReadLine(app: string, sources: readonly string[], when: s
 	return `${app} read ${what} ${when}.`;
 }
 
-/** The most new records any count shows exactly; past it the count says "More than 1,000". */
+/** Explore displays an exact count up to this limit. */
 export const NEW_RECORDS_COUNT_CAP = 1000;
 
 /** The small "N new" badge: the exact number, or "1,000+" past the cap. */
@@ -55,11 +55,11 @@ export function newRecordsBadge(count: number): string {
 	return count > NEW_RECORDS_COUNT_CAP ? `${NEW_RECORDS_COUNT_CAP.toLocaleString("en-US")}+` : count.toLocaleString("en-US");
 }
 
-/** "127 new records today from 6 data sources." Past 1,000 it says "More than 1,000 new records…". Home reads one page of records, so a page that may be cut short is a floor: "At least 33 new records…". */
+/** Home reads one small page. When more rows may exist, only the record floor is known. */
 export function homeRecordsTodayLine(records: number, sources: number, partial: boolean): string {
-	const over = records > NEW_RECORDS_COUNT_CAP;
-	const count = over ? `${NEW_RECORDS_COUNT_CAP.toLocaleString("en-US")} new records` : `${records.toLocaleString("en-US")} new record${records === 1 ? "" : "s"}`;
-	return `${over ? "More than " : partial ? "At least " : ""}${count} today from ${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}.`;
+	const count = `${records.toLocaleString("en-US")} new record${records === 1 ? "" : "s"}`;
+	if (partial) return `At least ${count} today.`;
+	return `${count} today from ${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}.`;
 }
 
 export function homeLastSyncedLine(when: string): string {
