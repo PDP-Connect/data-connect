@@ -1,0 +1,16 @@
+# Files in syncs-history that still break "counts". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/history/day-cut.ts
+apps/console/src/app/(console)/history/history-apps.ts
+apps/console/src/app/(console)/history/practice.ts
+apps/console/src/app/(console)/schedules/schedule-cadence-words.ts
+apps/console/src/app/(console)/schedules/schedule-presentation.ts
+apps/console/src/app/(console)/syncs/[runId]/one-sync-model.ts
+apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+apps/console/src/app/(console)/syncs/[runId]/rejected-records-section.tsx
+apps/console/src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx
+apps/console/src/app/(console)/syncs/[runId]/technical-page.tsx
+apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
+apps/console/src/app/(console)/syncs/history-runs.tsx
+apps/console/src/app/(console)/syncs/source-filter-options.ts
+apps/console/src/app/(console)/syncs/syncs-model.ts
+apps/console/src/app/(console)/syncs/syncs-view.tsx

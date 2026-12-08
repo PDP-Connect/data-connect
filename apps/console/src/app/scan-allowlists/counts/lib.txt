@@ -1,0 +1,15 @@
+# Files in lib that still break "counts". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/collection-report.ts
+apps/console/src/app/(console)/lib/connection-evidence.ts
+apps/console/src/app/(console)/lib/connector-install-client.ts
+apps/console/src/app/(console)/lib/gap-reason-sentence.ts
+apps/console/src/app/(console)/lib/join-human.ts
+apps/console/src/app/(console)/lib/need-groups.ts
+apps/console/src/app/(console)/lib/record-count-label.ts
+apps/console/src/app/(console)/lib/ref-client.ts
+apps/console/src/app/(console)/lib/schedule-words.ts
+apps/console/src/app/(console)/lib/source-record-count.ts
+apps/console/src/app/(console)/lib/source-recovery-state.ts
+apps/console/src/app/(console)/lib/source-status-words.ts
+apps/console/src/app/(console)/lib/stream-evidence-state.ts
+apps/console/src/app/(console)/lib/version-churn-summary.ts

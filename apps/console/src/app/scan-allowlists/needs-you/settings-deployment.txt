@@ -1,0 +1,5 @@
+# Files in settings-deployment that still break "needs-you". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/settings/provider-setup.tsx
+apps/console/src/app/(console)/settings/remote-access-setting.tsx
+apps/console/src/app/(console)/settings/remote-access-summary.ts
+apps/console/src/app/(console)/settings/route-display.ts
