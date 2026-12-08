@@ -2529,6 +2529,59 @@ test("a queued non-admin update cannot replace a newer installed version", async
   }
 });
 
+test("a member's same-version install changes nothing and leaves the owner's update policy as it was", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    await service.install("github", NEWER_DIGEST);
+    const state = service.autoUpdateState;
+    assert.ok(state, "the service keeps update policy state");
+    const blocked = { at: "2026-12-01T00:00:00.000Z", reason: "admin_hold" };
+    await state.mutate("github", (current) => ({ ...current, blocked, previous: undefined }));
+    const member = { currentVersionOnly: true, keepActiveVersion: true };
+    for (const mode of ["pinned", "add"] as const) {
+      assert.equal((await service.install("github", NEWER_DIGEST, mode, member)).digest, NEWER_DIGEST);
+      assert.deepEqual((await state.connector("github")).blocked, blocked, `a member's ${mode} install of the same version keeps the hold`);
+    }
+    // Control: the admin's own install of the same version is the owner's decision and does lift the hold.
+    await service.install("github", NEWER_DIGEST, "pinned");
+    assert.equal((await state.connector("github")).blocked, undefined);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("an update stops inside the install lock when the person may no longer make it, even after a slow preparation", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    let admin = true;
+    let preparing = false;
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => {
+        // The demotion lands while the update prepares: the catalog read comes before the lock and the change.
+        if (preparing) admin = false;
+        return twoVersions;
+      },
+      installArtifact: (root, target) => {
+        writeVersionedFixture(root, target.version ?? "0.0.0");
+      },
+    });
+    await service.install("github", digest);
+    preparing = true;
+    await assert.rejects(
+      service.update("github", { mayChange: async () => admin }),
+      { code: "connector_change_not_allowed" }
+    );
+    assert.equal((await service.status())[0]?.digest, digest, "the package did not change");
+    assert.equal(existsSync(join(dataDir, "connectors", "github", NEWER_DIGEST)), false, "the newer version was not installed");
+    preparing = false;
+    admin = true;
+    assert.equal((await service.update("github", { mayChange: async () => admin })).digest, NEWER_DIGEST, "control: still allowed, it updates");
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("a person who is not an admin cannot install an older catalog version over the current one", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   try {

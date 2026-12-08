@@ -47,8 +47,10 @@ test("who may change the install for everyone: an admin, or the lone owner of an
   assert.equal(await personMayChangeInstall(), true, "an admin")
   answer = { status: 200, body: { isAdmin: false, sessions: [], bearers: [] } }
   assert.equal(await personMayChangeInstall(), false, "a member")
-  answer = { status: 404 }
+  answer = { status: 404, body: { error: { code: "owner_sessions_disabled", message: "Owner sessions are not enabled." } } }
   assert.equal(await personMayChangeInstall(), true, "the lone owner with sign-in off: the server treats them as the admin")
+  answer = { status: 404 }
+  assert.equal(await personMayChangeInstall(), false, "a 404 that does not say sign-in is off fails closed")
   answer = { status: 500 }
   assert.equal(await personMayChangeInstall(), false, "a read that fails answers no")
 })

@@ -27,6 +27,8 @@ export interface OwnerBearerView {
 
 export interface OwnerSessionInventory {
   enabled: boolean;
+  /** The server said, in so many words, that owner sign-in is off. A bare 404 (a proxy, a wrong URL) does not say it. */
+  signInOffConfirmed?: boolean;
   isAdmin: boolean;
   sessions: OwnerSessionView[];
   bearers: OwnerBearerView[];
@@ -44,7 +46,14 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
     })
   );
   if (response.status === 404) {
-    return { enabled: false, isAdmin: false, sessions: [], bearers: [] };
+    const body = (await response.json().catch(() => null)) as { error?: { code?: unknown } } | null;
+    return {
+      enabled: false,
+      isAdmin: false,
+      sessions: [],
+      bearers: [],
+      signInOffConfirmed: body?.error?.code === "owner_sessions_disabled",
+    };
   }
   if (response.status === 401) {
     await redirectToOwnerLogin("/settings");
@@ -67,13 +76,13 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
 
 /**
  * Whether this person may change the install for everyone, as updating a data source does: an admin, or the only
- * person of an install with sign-in off. A read that fails answers no, so a member never sees a control they
+ * person of an install that said sign-in is off. A read that fails, or a 404 that does not say so, answers no, so a member never sees a control they
  * cannot use.
  */
 export async function personMayChangeInstall(): Promise<boolean> {
   try {
     const inventory = await loadOwnerSessionInventory();
-    return inventory.isAdmin || !inventory.enabled;
+    return inventory.isAdmin || (!inventory.enabled && inventory.signInOffConfirmed === true);
   } catch (cause) {
     unstable_rethrow(cause);
     return false;

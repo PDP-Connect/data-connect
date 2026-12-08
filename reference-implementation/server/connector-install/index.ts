@@ -1045,6 +1045,20 @@ export interface ConnectorInstallOptions {
    * Replacing the package everyone uses is an update, which is for an admin; decided under the install lock.
    */
   readonly keepActiveVersion?: boolean;
+  /**
+   * Asked inside the install lock, just before the package changes (after the catalog and the lock are ready, which can
+   * take a long time). Answers whether the person who asked may still make this change. A no ends the install with
+   * `connector_change_not_allowed`, changing nothing.
+   */
+  readonly mayChange?: () => Promise<boolean>;
+}
+
+export class ConnectorChangeNotAllowedError extends Error {
+  readonly code = "connector_change_not_allowed";
+  constructor() {
+    super("The person who asked for this change may no longer make it.");
+    this.name = "ConnectorChangeNotAllowedError";
+  }
 }
 
 /** What `installEntry` takes: the caller's limits plus, for an unattended swap, the facts it was planned on. */
@@ -1847,11 +1861,30 @@ export function createConnectorInstallService(options: {
                 code: "connector_replace_needs_admin",
               });
             }
+            // A person who may only keep the active version, asking for exactly that version: nothing is installed again and
+            // the owner's update policy (held, blocked, verification, attempts) stays as the admin left it.
+            const memberSameVersion = Boolean(installOptions.keepActiveVersion && existing && existing.digest === entry.digest);
+            if (memberSameVersion) {
+              const inspected = await inspectActiveConnector(store, connectorId);
+              signal.throwIfAborted();
+              if (inspected.status === "active") {
+                await options.registerManifest(
+                  inspected.record.manifest,
+                  installedManifestProvenance(inspected.record),
+                  { skipIfAlreadyRegistered: true }
+                );
+                return { record: inspected.record, changed: false };
+              }
+            }
             signal.throwIfAborted();
             // A skipped digest is not installed again, by any path. A restore of a missing install is the one exception.
             if (!plan && !(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
               await refuseSkippedDigest(connectorId, entry.digest);
             }
+            if (installOptions.mayChange && !(await installOptions.mayChange())) {
+              throw new ConnectorChangeNotAllowedError();
+            }
+            signal.throwIfAborted();
             const intent = plan && "digest" in target ? await startUnattendedSwap(connectorId, existing, target, plan) : null;
             let record: ConnectorInstallRecord;
             try {
@@ -1863,7 +1896,7 @@ export function createConnectorInstallService(options: {
             }
             if (intent) {
               await finishUnattendedSwap(intent, record);
-            } else if (!plan) {
+            } else if (!plan && !memberSameVersion) {
               await recordManualInstall(existing, record);
             }
             return { record, changed: true };

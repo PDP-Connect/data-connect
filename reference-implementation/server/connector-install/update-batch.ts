@@ -47,6 +47,7 @@ function failureReason(error: unknown): ManualUpdateFailure {
   if (message === "Connector has no verified update target.") return "no_target";
   if (message.includes("Another connector installation is in progress") || message.includes("Another connector catalog refresh is in progress")) return "busy";
   const { code } = error as Error & { code?: string };
+  if (code === "connector_change_not_allowed") return "not_allowed";
   if (code === "connector_install_timeout") return "timeout";
   if (code === SOURCE_IDENTITY_REFUSED) return "source_identity";
   if (code === SOURCE_IDENTITY_COLLISION) return "source_collision";
@@ -124,6 +125,8 @@ export function createManualUpdateBatchRunner(
             await update(row.connector_id, {
               bulk: true,
               currentVersionOnly: true,
+              // Asked by the installer inside its lock, right before the package changes, after the slow catalog and lock waits.
+              mayChange: () => canContinue(batch.person),
               ...(row.digest ? { expectDigest: row.digest } : {}),
             });
             result = { ...row, status: "done" };

@@ -208,8 +208,11 @@ test("a member's Add never replaces the package everyone uses; first and same-ve
 	assert.equal(await active(), OLD_DIGEST, "the shared package stayed on the older version");
 	assert.equal((await post("A", "install")).status, 201);
 	assert.equal(await active(), CURRENT_DIGEST);
+	const blocked = { at: "2026-12-01T00:00:00.000Z", reason: "admin_hold" };
+	await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, blocked }));
 	assert.equal((await post("B", "install")).status, 201, "a member's same-version install is idempotent and open");
 	assert.equal(await active(), CURRENT_DIGEST);
+	assert.deepEqual((await real.autoUpdateState?.connector(CONNECTOR))?.blocked, blocked, "and it leaves the admin's hold on automatic updates alone");
 });
 
 test("an admin's update carries no version restriction, and a member's never reaches the service", async () => {

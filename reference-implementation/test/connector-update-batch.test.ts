@@ -191,6 +191,46 @@ test("an admin demoted after the batch starts, before a package changes, changes
   }
 });
 
+test("the batch hands the installer a check that runs just before the package changes, and its refusal ends the row", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-update-batch-effect-"));
+  closeDb();
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const store = createDbAutoUpdateStateStore().manualBatch;
+    assert.ok(store);
+    let admin = true;
+    const asked: boolean[] = [];
+    const runner = createManualUpdateBatchRunner(
+      store,
+      async (_id, options) => {
+        // The installer asks at its effect boundary; the person was demoted while it prepared.
+        admin = false;
+        asked.push(await (options?.mayChange?.() ?? Promise.resolve(true)));
+        throw Object.assign(new Error("The person who asked for this change may no longer make it."), { code: "connector_change_not_allowed" });
+      },
+      () => { assert.fail("nothing changed"); },
+      async () => admin,
+    );
+    await runner.start("person-a", [{ connector_id: "one" }]);
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      // biome-ignore lint/performance/noAwaitInLoops: Observe each durable result before testing completion.
+      const batch = await runner.read("person-a");
+      if (batch?.rows.every((row) => row.status === "failed")) {
+        assert.deepEqual(batch.rows.map((row) => row.reason), ["not_allowed"]);
+        break;
+      }
+      assert.ok(Date.now() < deadline, "the batch should end");
+      // biome-ignore lint/performance/noAwaitInLoops: Yield to the batch.
+      await delay(5);
+    }
+    assert.deepEqual(asked, [false], "the check the installer was given answers for the live admin state");
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("a second person neither sees nor joins another person's running Update all", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-update-batch-two-"));
   closeDb();
