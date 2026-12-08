@@ -31,12 +31,14 @@ const activeAdmin = "is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL";
  * a password but no sign-in name, in an install of several people, counts too:
  * the password page could not find them.
  */
+/** A provider registration: the issuer and the client the household signs in with. Links belong to one registration. */
+type ProviderRegistration = { readonly issuer: string; readonly client_id: string };
 type Query = <T extends QueryResultRow>(sql: string, params: readonly unknown[]) => Promise<T[]>;
 
 type ProviderDependentRow = { person_id: string; name: string; has_verifier: number | boolean; sign_in_name: string | null };
 const dependentProviderSql = `SELECT DISTINCT p.person_id, p.name, p.sign_in_name, (p.verifier_json IS NOT NULL) AS has_verifier
 			FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
-			WHERE i.issuer = ? AND p.removed_at IS NULL AND p.subject_id <> ?`;
+			WHERE i.issuer = ? AND i.client_id = ? AND p.removed_at IS NULL AND p.subject_id <> ?`;
 
 function providerOnly(linked: ProviderDependentRow[], peopleCount: number) {
 	return linked
@@ -44,25 +46,25 @@ function providerOnly(linked: ProviderDependentRow[], peopleCount: number) {
 		.sort((a, b) => a.name.localeCompare(b.name) || a.person_id.localeCompare(b.person_id));
 }
 
-function* peopleDependingOnProviderSteps(issuer: string, passwordBackedInstallOwner: string | null) {
-	const linked = yield* providerQuery<ProviderDependentRow>(dependentProviderSql, [issuer, passwordBackedInstallOwner ?? ""]);
+function* peopleDependingOnProviderSteps(registration: ProviderRegistration, passwordBackedInstallOwner: string | null) {
+	const linked = yield* providerQuery<ProviderDependentRow>(dependentProviderSql, [registration.issuer, registration.client_id, passwordBackedInstallOwner ?? ""]);
 	const [count] = yield* providerQuery<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []);
 	return providerOnly(linked, Number(count?.n ?? 0));
 }
 
-async function peopleDependingOnProvider(query: Query, issuer: string, passwordBackedInstallOwner: string | null) {
+async function peopleDependingOnProvider(query: Query, registration: ProviderRegistration, passwordBackedInstallOwner: string | null) {
 	const [linked, [count]] = await Promise.all([
 		query<ProviderDependentRow>(
 			dependentProviderSql,
-			[issuer, passwordBackedInstallOwner ?? ""],
+			[registration.issuer, registration.client_id, passwordBackedInstallOwner ?? ""],
 		),
 		query<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []),
 	]);
 	return providerOnly(linked, Number(count?.n ?? 0));
 }
 
-export async function listProviderOnlyNames(issuer: string, passwordBackedInstallOwner: string | null): Promise<string[]> {
-	return (await peopleDependingOnProvider((sql, params) => sqlAll(sql, params), issuer, passwordBackedInstallOwner)).map(({ name }) => name);
+export async function listProviderOnlyNames(registration: ProviderRegistration, passwordBackedInstallOwner: string | null): Promise<string[]> {
+	return (await peopleDependingOnProvider((sql, params) => sqlAll(sql, params), registration, passwordBackedInstallOwner)).map(({ name }) => name);
 }
 
 
@@ -122,7 +124,7 @@ export async function recordOidcTest(input: {
 export async function listActiveOidcSubjects(revision: string): Promise<string[]> {
 	const rows = await sqlAll<{ subject_id: string }>(
 		`SELECT DISTINCT p.subject_id FROM people_oidc_config c
-		JOIN people_oidc_identities i ON i.issuer = c.issuer
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
 		JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ?`,
 		[revision],
@@ -133,7 +135,7 @@ export async function listActiveOidcSubjects(revision: string): Promise<string[]
 export async function hasActiveOidcLink(revision: string, subjectId: string): Promise<boolean> {
 	const [link] = await sqlAll(
 		`SELECT 1 FROM people_oidc_config c
-		JOIN people_oidc_identities i ON i.issuer = c.issuer
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
 		JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ? AND p.subject_id = ?
 			AND ${activeAdmin} LIMIT 1`,
@@ -146,7 +148,7 @@ export async function hasActiveOidcLink(revision: string, subjectId: string): Pr
 export async function isPersonLinkedToActiveOidc(revision: string, person: PersonRecord): Promise<boolean> {
 	const [link] = await sqlAll(
 		`SELECT 1 FROM people_oidc_config c
-		JOIN people_oidc_identities i ON i.issuer = c.issuer
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
 		WHERE c.slot = 'active' AND c.revision = ? AND i.person_id = ? LIMIT 1`,
 		[revision, person.personId],
 	);
@@ -156,7 +158,7 @@ export async function isPersonLinkedToActiveOidc(revision: string, person: Perso
 export async function findOidcPersonSubject(identity: OidcIdentity, revision: string): Promise<string | null> {
 	const [person] = await sqlAll<{ subject_id: string }>(
 		`SELECT p.subject_id FROM people_oidc_config c
-		JOIN people_oidc_identities i ON i.issuer = c.issuer JOIN people p ON p.person_id = i.person_id
+		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ? AND i.issuer = ? AND i.oidc_subject = ?
 			AND p.removed_at IS NULL AND p.paused_at IS NULL`,
 		[revision, identity.issuer, identity.subject],
@@ -199,24 +201,28 @@ export async function enableOidc(people: PeopleStore, input: {
 			[draft.issuer, draft.tested_oidc_subject],
 		);
 		if (linked && linked.person_id !== input.personId) return "identity_taken" as const;
-		const [active] = yield* providerQuery<{ issuer: string; client_id: string }>(
+		const [active] = yield* providerQuery<ProviderRegistration>(
 			"SELECT issuer, client_id FROM people_oidc_config WHERE slot = 'active'", [],
 		);
 		// A new client registration can use a different OIDC pairwise subject sector, so what was linked under the old
-		// one names no one under the new one. Links are keyed by issuer and subject and carry no client, so they all
-		// go when the registration changes, after the check that nobody is left with only the provider. Each person
-		// then links again with their password; nothing is matched by email.
+		// one names no one under the new one. Each link carries the client it was made under, which survives turning
+		// the provider off, so every route to a new client is covered by one rule: after the check that nobody is left
+		// with only the provider, every link not made under the registration being turned on goes. Each person then
+		// links again with their password; nothing is matched by email.
 		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
-			if ((yield* peopleDependingOnProviderSteps(active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
-			yield* providerExec("DELETE FROM people_oidc_identities WHERE issuer = ?", [active.issuer]);
+			if ((yield* peopleDependingOnProviderSteps(active, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
 		}
+		yield* providerExec(
+			"DELETE FROM people_oidc_identities WHERE issuer <> ? OR client_id IS NULL OR client_id <> ?",
+			[draft.issuer, draft.client_id],
+		);
 		yield* providerExec(
 			"DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ? AND oidc_subject <> ?",
 			[draft.issuer, input.personId, draft.tested_oidc_subject],
 		);
 		yield* providerExec(
-			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
-			ON CONFLICT(issuer, oidc_subject) DO NOTHING`, [draft.issuer, draft.tested_oidc_subject, input.personId],
+			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)
+			ON CONFLICT(issuer, oidc_subject) DO NOTHING`, [draft.issuer, draft.tested_oidc_subject, input.personId, draft.client_id],
 		);
 		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active'", []);
 		yield* providerExec(
@@ -255,11 +261,11 @@ export async function disableOidc(people: PeopleStore, input: {
 		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
 			return "admin_required" as const;
 		}
-		const [active] = yield* providerQuery<{ issuer: string }>(
-			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
+		const [active] = yield* providerQuery<ProviderRegistration>(
+			"SELECT issuer, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
 		);
 		if (!active) return "stale" as const;
-		if ((yield* peopleDependingOnProviderSteps(active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
+		if ((yield* peopleDependingOnProviderSteps(active, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
 		yield* providerExec("DELETE FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision]);
 		return "disabled" as const;
 	});
@@ -425,9 +431,11 @@ export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof
 		);
 		if (own) return "already_linked" as const;
 		if (proofRunsOut(input.deadline, proof.sessionEndsAt)) return "expired" as const;
+		// The client comes from the active configuration the proof was just checked against, in the same fence.
 		yield* providerExec(
-			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
-			[input.identity.issuer, input.identity.subject, proof.personId],
+			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id)
+			SELECT ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?`,
+			[input.identity.issuer, input.identity.subject, proof.personId, input.revision, input.identity.issuer],
 		);
 		return "linked" as const;
 	});

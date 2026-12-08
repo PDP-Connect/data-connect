@@ -662,7 +662,8 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const providerCurrent = `SELECT 1 FROM people_oidc_config
 		WHERE slot = 'active' AND revision = ? AND issuer = ?
 		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
-	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
+	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id)
+		SELECT ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
 
 	try {
@@ -690,7 +691,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				if (!claimed) return undefined;
 				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
 				if (provider && !(await client.query(forPostgres(linkIdentity),
-					[provider.issuer, provider.subject, personId])).rowCount) throw new InviteProviderConflict("identity_taken");
+					[provider.issuer, provider.subject, personId, provider.revision, provider.issuer])).rowCount) throw new InviteProviderConflict("identity_taken");
 				return person;
 			})
 			: getDb().transaction(() => {
@@ -704,7 +705,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				).get<{ name: string }>(tokenHash);
 				if (!claimed) return undefined;
 				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
-				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId).changes) {
+				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId, provider.revision, provider.issuer).changes) {
 					throw new InviteProviderConflict("identity_taken");
 				}
 				return person;

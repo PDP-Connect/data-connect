@@ -1250,6 +1250,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_identities (
   issuer TEXT NOT NULL,
   oidc_subject TEXT NOT NULL,
   person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  -- The client registration the link was made under. A provider can give each client its own subject for a person, so a
+  -- link counts only while this is the active configuration's client.
+  client_id TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -2965,6 +2968,21 @@ function rekeyRecordRejectionReplayKeys(raw: SqliteDatabase): void {
       row.receipt_id
     );
   }
+}
+
+/**
+ * Links made before they carried a client id were made under the active client, if there is one: fill them in once, when
+ * the column is added. With no active client they stay null, which counts as stale and goes at the next enable.
+ */
+function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
+  raw.transaction(() => {
+    if (!addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT")) return;
+    raw.exec(
+      `UPDATE people_oidc_identities SET client_id = (
+         SELECT c.client_id FROM people_oidc_config c WHERE c.slot = 'active' AND c.issuer = people_oidc_identities.issuer
+       )`,
+    );
+  })();
 }
 
 function migrateRecordRejectionBytePayload(raw: SqliteDatabase): void {
@@ -7234,6 +7252,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   repairCollectionRunSequencesForeignKey(raw);
   reconcileRunOrderCounters(raw);
   migrateRecordRejectionBytePayload(raw);
+  migratePeopleOidcIdentityClient(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);

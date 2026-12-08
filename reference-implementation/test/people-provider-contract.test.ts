@@ -166,7 +166,7 @@ async function withProviderWorld(
 }
 
 /** One body on SQLite, or on the runner's PostgreSQL when it names one. */
-async function onConfiguredStorage(run: () => Promise<void>): Promise<void> {
+async function onConfiguredStorage(run: (reopen: () => Promise<void>) => Promise<void>): Promise<void> {
 	const directory = await mkdtemp(join(tmpdir(), "pdpp-provider-contract-"));
 	const previous = { required: process.env.PDPP_OWNER_AUTH_REQUIRED, dataDir: process.env.PDPP_DATA_DIR };
 	process.env.PDPP_OWNER_AUTH_REQUIRED = "1";
@@ -178,13 +178,19 @@ async function onConfiguredStorage(run: () => Promise<void>): Promise<void> {
 			await withTemporaryPostgresDatabase({ connectionString: configuredPostgresTestUrl, databaseName }, async (databaseUrl) => {
 				await initPostgresStorage({ backend: "postgres", databaseUrl });
 				try {
-					await run();
+					await run(async () => {
+						await closePostgresStorage();
+						await initPostgresStorage({ backend: "postgres", databaseUrl });
+					});
 				} finally {
 					await closePostgresStorage();
 				}
 			});
 		} else {
-			await run();
+			await run(async () => {
+				closeDb();
+				await initDb(join(directory, "pdpp.sqlite"));
+			});
 		}
 	} finally {
 		closeDb();
@@ -478,7 +484,7 @@ peopleTest("turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuse
 	};
 	// Maya joined through the provider and has no password; nobody else depends on it.
 	const maya = await people.createPerson({ isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_off", verifier: null });
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya", maya.personId, fixture.clientId]);
 	const config = async () => (await (await world.get("/owner/provider/config", admin)).json()) as {
 		active: { revision: string } | null; providerOnlyPeople: string[];
 	};
@@ -550,8 +556,8 @@ peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", (
 		isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_unlink", verifier: await createOwnerPasswordVerifier(password),
 	});
 	const maya = await people.createPerson({ isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_unlink", verifier: null });
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya-other", kit.personId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya", maya.personId, fixture.clientId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya-other", kit.personId, fixture.clientId]);
 	const state = async (cookie: string) => (await (await world.get("/owner/provider", cookie)).json()) as { linked?: boolean; hasPassword?: boolean };
 
 	// Maya has only the provider: it tells the page so, and the server refuses to take it away.
@@ -588,7 +594,7 @@ peopleTest("not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-
 		else getDb().prepare(text).run(...params);
 	};
 	const maya = await people.createPerson({ isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_switch", verifier: null });
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya", maya.personId, fixture.clientId]);
 
 	// Sam has an approval waiting: an app asked to read his data.
 	const challenges = createConsentChallengeStore();
@@ -991,8 +997,22 @@ peopleTest("turning-the-provider-off-rechecks-the-admin-and-their-session-inside
 	assert.equal(await stillOn(), false);
 })));
 
+/** The admin saves a configuration for the same provider with this client, tests it as Sam, and turns it on. */
+async function turnOnWithClient(world: World, clientId: string): Promise<void> {
+	const { admin, fixture } = world;
+	fixture.registerClient(clientId);
+	const saved = await world.post("/owner/provider/config", { issuer: fixture.issuer, clientId, label: "Household" }, admin);
+	assert.equal(saved.status, 201);
+	const { revision } = (await saved.json()) as { revision: string };
+	const test = await world.authorize(await world.post("/owner/provider/test", { revision, currentPassword: OWNER_PASSWORD }, admin), "sam");
+	const tested = await world.get(test.callback, `${admin}; ${test.browser}`);
+	assert.equal(tested.status, 200);
+	const testedRevision = ((await tested.json()) as { revision: string }).revision;
+	assert.equal((await world.post("/owner/provider/enable", { revision: testedRevision }, admin)).status, 204);
+}
+
 peopleTest("a-new-client-at-the-same-provider-makes-members-link-again-and-keeps-the-admin-in", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
-	const { admin, fixture, people } = world;
+	const { people } = world;
 	const password = "a password for Maya";
 	await people.createPerson({
 		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_new_client",
@@ -1007,16 +1027,7 @@ peopleTest("a-new-client-at-the-same-provider-makes-members-link-again-and-keeps
 
 	// The admin registers another client at the same provider. It gives each person a different subject, so what
 	// was linked under the first client names no one under the new one.
-	const newClient = "household-fixture-2";
-	fixture.registerClient(newClient);
-	const saved = await world.post("/owner/provider/config", { issuer: fixture.issuer, clientId: newClient, label: "Household" }, admin);
-	assert.equal(saved.status, 201);
-	const { revision } = (await saved.json()) as { revision: string };
-	const test = await world.authorize(await world.post("/owner/provider/test", { revision, currentPassword: OWNER_PASSWORD }, admin), "sam");
-	const tested = await world.get(test.callback, `${admin}; ${test.browser}`);
-	assert.equal(tested.status, 200);
-	const testedRevision = ((await tested.json()) as { revision: string }).revision;
-	assert.equal((await world.post("/owner/provider/enable", { revision: testedRevision }, admin)).status, 204);
+	await turnOnWithClient(world, "household-fixture-2");
 
 	// The admin who changed the client is not locked out: their own link was made by the test.
 	assert.equal((await world.providerSignIn("sam")).status, 303, "the admin still signs in with the new client");
@@ -1036,6 +1047,101 @@ peopleTest("a-new-client-at-the-same-provider-makes-members-link-again-and-keeps
 	assert.ok(await signInAs(world.origin, "maya", password));
 })));
 
+peopleTest("turning-the-provider-off-and-on-with-a-new-client-makes-members-link-again-but-the-same-client-keeps-links", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { admin, fixture, people } = world;
+	const password = "a password for Maya";
+	await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_off_on", verifier: await createOwnerPasswordVerifier(password),
+	});
+	const mayaSession = await signInAs(world.origin, "maya", password);
+	const linked = async () => ((await (await world.get("/owner/provider", mayaSession)).json()) as { linked?: boolean }).linked;
+	const link = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
+	assert.equal((await world.get(link.callback, `${mayaSession}; ${link.browser}`)).status, 200);
+	const turnOff = async () => {
+		const active = await readOidcConfig("active");
+		assert.ok(active);
+		assert.equal((await world.post("/owner/provider/disable", { revision: active.revision, currentPassword: OWNER_PASSWORD }, admin)).status, 204);
+		assert.equal(await readOidcConfig("active"), null);
+	};
+
+	// Off and on with the same registration gives her sign-in back without asking twice.
+	await turnOff();
+	await turnOnWithClient(world, fixture.clientId);
+	assert.equal(await linked(), true, "the same client keeps her link across off and on");
+	assert.equal((await world.providerSignIn("maya")).status, 303);
+
+	// Off and on with the same provider and a new client: her old link does not come back.
+	await turnOff();
+	await turnOnWithClient(world, "household-fixture-3");
+	assert.equal((await world.providerSignIn("sam")).status, 303, "the admin signs in with the new client");
+	assert.equal(await linked(), false, "a link made under the old client is not shown as linked");
+	const stranger = await world.providerSignIn("maya");
+	assert.notEqual(stranger.status, 303, "the new subject is nobody's until she links it");
+	assert.equal(cookieOf(stranger, SESSION_COOKIE), undefined);
+	const again = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
+	assert.equal((await world.get(again.callback, `${mayaSession}; ${again.browser}`)).status, 200);
+	assert.equal(await linked(), true);
+	assert.equal((await world.providerSignIn("maya")).status, 303);
+	assert.ok(await signInAs(world.origin, "maya", password), "the password works the whole time");
+})));
+
+peopleTest("links-made-before-they-carried-a-client-take-the-active-client-and-count-as-stale-without-one", () => onConfiguredStorage(async (reopen) => {
+	// The column is new: take it away, as an install from before it has it, and start the server again.
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const clientOf = async (subject: string) => {
+		const text = "SELECT client_id FROM people_oidc_identities WHERE oidc_subject = ?";
+		const rows = isPostgresStorageBackend()
+			? (await postgresQuery<{ client_id: string | null }>(text.replace("?", "$1"), [subject])).rows
+			: getDb().prepare(text).all<{ client_id: string | null }>(subject);
+		assert.equal(rows.length, 1, `${subject} has a link`);
+		return rows[0]?.client_id;
+	};
+	const people = createPeopleStore();
+	await people.adoptInstallOwner(ownerSubject);
+	const ada = await people.createPerson({ isAdmin: false, name: "Ada", signInName: "ada", subjectId: "person_ada_upgrade", verifier: null });
+	const bo = await people.createPerson({ isAdmin: false, name: "Bo", signInName: "bo", subjectId: "person_bo_upgrade", verifier: null });
+	const link = (issuer: string, subject: string, personId: string) =>
+		sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [issuer, subject, personId]);
+	const oldShape = async () => {
+		await sql("DROP TABLE people_oidc_identities");
+		await sql(`CREATE TABLE people_oidc_identities (
+			issuer TEXT NOT NULL, oidc_subject TEXT NOT NULL,
+			person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+			PRIMARY KEY (issuer, oidc_subject), UNIQUE (issuer, person_id))`);
+		await link("https://id.example.test", "ada-subject", ada.personId);
+		await link("https://other.example.test", "bo-subject", bo.personId);
+	};
+
+	// With a provider on, links at it take its client; links at some other provider have no client to take.
+	await sql(
+		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('active', 'upgrade-rev', 'https://id.example.test', 'client-now', 'Household')",
+	);
+	await oldShape();
+	await reopen();
+	assert.equal(await clientOf("ada-subject"), "client-now");
+	assert.equal(await clientOf("bo-subject"), null);
+	// Starting again changes nothing: a later client is never given to links made before it.
+	await sql("UPDATE people_oidc_config SET client_id = 'client-later' WHERE slot = 'active'");
+	await reopen();
+	assert.equal(await clientOf("ada-subject"), "client-now");
+
+	// With the provider off there is no client to take: every link has none, and counts as stale.
+	await sql("DROP TABLE people_oidc_config");
+	await sql(`CREATE TABLE people_oidc_config (
+		slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')), revision TEXT NOT NULL, issuer TEXT NOT NULL,
+		client_id TEXT NOT NULL, sealed_client_secret TEXT, label TEXT NOT NULL,
+		tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE, tested_oidc_subject TEXT,
+		tested_session_id_hash TEXT, tested_until BIGINT)`);
+	await oldShape();
+	await reopen();
+	assert.equal(await clientOf("ada-subject"), null);
+	assert.equal(await clientOf("bo-subject"), null);
+}));
+
 peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { admin, fixture, people } = world;
 	const sql = async (text: string, params: unknown[]) => {
@@ -1047,7 +1153,7 @@ peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfi
 	const kit = await people.createPerson({
 		isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_unlink_session", verifier: await createOwnerPasswordVerifier(password),
 	});
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", kit.personId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya", kit.personId, fixture.clientId]);
 	const session = await signInAs(world.origin, "kit", password);
 	const hash = sessionHash(session);
 	const active = await readOidcConfig("active");
@@ -1556,7 +1662,7 @@ peopleTest("turning-the-provider-off-counts-a-person-the-password-page-cannot-fi
 	const ana = await people.createPerson({
 		isAdmin: false, name: "Ana", signInName: null, subjectId: "person_ana_no_name", verifier: await createOwnerPasswordVerifier(FIRST_PASSWORD),
 	});
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", ana.personId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya", ana.personId, fixture.clientId]);
 	assert.ok((await people.count()) > 1);
 	const signIn = (signInName: string) => fetch(new URL("/owner/login", world.origin), {
 		method: "POST", body: JSON.stringify({ signInName, password: FIRST_PASSWORD }),

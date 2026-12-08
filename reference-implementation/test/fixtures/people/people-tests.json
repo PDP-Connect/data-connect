@@ -450,6 +450,18 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"turning-the-provider-off-and-on-with-a-new-client-makes-members-link-again-but-the-same-client-keeps-links": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Turning the sign-in service off and on again with the same client gives people their sign-in back; with a new client, links made under the old one do not come back, a member with a password links again, and the admin who turned it on still signs in.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"links-made-before-they-carried-a-client-take-the-active-client-and-count-as-stale-without-one": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "An install upgraded from before sign-in links recorded their client gives each existing link the client the household signs in with now, once; with the sign-in service off they have none and count as stale.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"unlinking-rechecks-the-live-session-inside-the-fence": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "Taking the sign-in service out of a person's own sign-in is refused when their session has ended, even when the sign-out lands after the route's checks and inside the write.",

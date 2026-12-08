@@ -1003,6 +1003,31 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
   }
 }
 
+/**
+ * Links made before they carried a client id were made under the active client, if there is one: fill them in once,
+ * with the column. With no active client they stay null, which counts as stale and goes at the next enable. The column
+ * and the fill commit together, so a crash between them leaves no column and the next boot does both.
+ */
+async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
+  const column = await client.query(`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'people_oidc_identities' AND column_name = 'client_id'
+  `);
+  if (column.rowCount !== 0) return;
+  await client.query("BEGIN");
+  try {
+    await client.query("ALTER TABLE people_oidc_identities ADD COLUMN client_id TEXT");
+    await client.query(
+      `UPDATE people_oidc_identities i SET client_id = c.client_id
+       FROM people_oidc_config c WHERE c.slot = 'active' AND c.issuer = i.issuer`,
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolClient): Promise<void> {
   const column = await client.query(`
     SELECT 1 FROM information_schema.columns
@@ -3060,6 +3085,7 @@ async function bootstrapPostgresSchemaOnce({
         issuer TEXT NOT NULL,
         oidc_subject TEXT NOT NULL,
         person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        client_id TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
@@ -4520,6 +4546,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresBrowserSurfaceLeaseLifecycleChecks(client);
     await migratePostgresBrowserSurfaceLeasePriority(client);
     await migratePostgresRecordRejectionBytePayload(client);
+    await migratePostgresPeopleOidcIdentityClient(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(client);
     await migratePostgresRetainedSizeStoredFigureColumns(client);

@@ -131,7 +131,7 @@ async function twoPeopleOneProvider() {
 		// the page can name Cy.
 		const cy = await people.createPerson({ isAdmin: false, name: "Cy", signInName: "cy", subjectId: "turn-off-cy", verifier: null });
 		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
-			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [ISSUER, "pocket-cy", cy.personId]),
+			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [ISSUER, "pocket-cy", cy.personId, "dataconnect"]),
 		);
 		const named = (await (await get("/owner/provider/config", ada)).json()) as { providerOnlyPeople: string[] };
 		assert.deepEqual(named.providerOnlyPeople, ["Cy"]);
@@ -154,7 +154,7 @@ async function twoPeopleOneProvider() {
 		});
 		assert.equal(dee.signInName, null);
 		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
-			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [ISSUER, "pocket-dee", dee.personId]),
+			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [ISSUER, "pocket-dee", dee.personId, "dataconnect"]),
 		);
 		const namedDee = (await (await get("/owner/provider/config", ada)).json()) as { providerOnlyPeople: string[] };
 		assert.deepEqual(namedDee.providerOnlyPeople, ["Dee"]);

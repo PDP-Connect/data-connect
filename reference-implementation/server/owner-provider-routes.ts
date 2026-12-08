@@ -434,7 +434,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const csrfToken = deps.ensureCsrfToken(req, res);
 		const [providerOnlyPeople, canConfirmWithProvider] = active
 			? await Promise.all([
-				listProviderOnlyNames(active.issuer, deps.passwordBackedInstallOwner()),
+				listProviderOnlyNames(active, deps.passwordBackedInstallOwner()),
 				hasActiveOidcLink(active.revision, session.sub),
 			])
 			: [[], false];

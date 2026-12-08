@@ -164,6 +164,8 @@ const GREEN_GUARD_BASELINE = [
 	"an-add-password-request-is-short-lived",
 	"each-provider-route-acts-only-on-the-person-signed-in",
 	"a-new-client-at-the-same-provider-makes-members-link-again-and-keeps-the-admin-in",
+	"turning-the-provider-off-and-on-with-a-new-client-makes-members-link-again-but-the-same-client-keeps-links",
+	"links-made-before-they-carried-a-client-take-the-active-client-and-count-as-stale-without-one",
 	"unlinking-rechecks-the-live-session-inside-the-fence",
 	"adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider",
 	"a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working",

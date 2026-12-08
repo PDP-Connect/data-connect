@@ -121,7 +121,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
 
 function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
   return `SELECT 1 FROM people_oidc_config c
-    JOIN people_oidc_identities i ON i.issuer = c.issuer
+    JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
     JOIN people p ON p.person_id = i.person_id
     WHERE c.slot = 'active' AND c.revision = ${revision} AND i.issuer = ${issuer}
       AND i.oidc_subject = ${oidcSubject} AND p.subject_id = ${personSubject}`;
