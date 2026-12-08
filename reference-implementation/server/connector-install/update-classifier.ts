@@ -120,7 +120,8 @@ function streamChangedBeyondAllowList(before: Json, after: Json): boolean {
 
 function withoutAuth(capabilities: unknown): unknown {
   if (!isRecord(capabilities)) return capabilities;
-  const { auth: _auth, ...rest } = capabilities;
+  const rest = { ...capabilities };
+  Reflect.deleteProperty(rest, "auth");
   return rest;
 }
 

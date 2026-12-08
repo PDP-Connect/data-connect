@@ -17,9 +17,10 @@
  * source as durable evidence; the per-digest unattended `attempts`; the `rollbacks` per digest; and the set of
  * `skipped` digests that are never offered or installed again.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConnectorInstallRecord } from "./index.ts";
+import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
 import type { UpdateHoldReason } from "./update-classifier.ts";
 
 export type AutoUpdatePhaseName =
@@ -225,12 +226,26 @@ interface FileShape {
 
 /** One JSON file in the data directory, for the file install store. Single process: read and write happen without an await between them. */
 export function createFileAutoUpdateStateStore(dataDir: string): AutoUpdateStateStore {
-  const path = join(dataDir, "connector-auto-update-state.json");
+  const filename = "connector-auto-update-state.json";
+  const path = join(dataDir, filename);
   const load = (): FileShape => {
-    if (!existsSync(path)) return { rows: {} };
     let value: unknown;
     try {
-      value = JSON.parse(readFileSync(path, "utf8"));
+      // This fixed, server-owned runtime file is data, not connector policy.
+      // Only a missing initial path is a default row; a changed or unreadable file fails closed.
+      let initial: Stats;
+      try {
+        initial = lstatSync(path);
+      } catch (cause) {
+        if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT") return { rows: {} };
+        throw cause;
+      }
+      if (!initial.isFile()) throw new AutoUpdateStateUnreadableError("file");
+      const file = checkConfinedFile(realpathSync(dataDir), filename, "Automatic update state");
+      if (file.stat.dev !== initial.dev || file.stat.ino !== initial.ino) {
+        throw new AutoUpdateStateUnreadableError("file");
+      }
+      value = JSON.parse(readConfinedFile(file, initial.size).toString("utf8"));
     } catch (cause) {
       throw new AutoUpdateStateUnreadableError("file", cause);
     }
@@ -252,7 +267,8 @@ export function createFileAutoUpdateStateStore(dataDir: string): AutoUpdateState
     put: (key, json, expectedVersion) => {
       const file = load();
       if ((file.rows[key]?.version ?? 0) !== expectedVersion) return Promise.resolve(false);
-      const { [key]: _old, ...rest } = file.rows;
+      const rest = { ...file.rows };
+      Reflect.deleteProperty(rest, key);
       save({ rows: json === null ? rest : { ...rest, [key]: { json, version: expectedVersion + 1 } } });
       return Promise.resolve(true);
     },

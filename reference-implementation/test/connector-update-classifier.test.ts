@@ -14,7 +14,36 @@ import test from "node:test";
 
 import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
 
-type Manifest = Record<string, any>;
+interface ManifestStream extends Record<string, unknown> {
+  description: string;
+  display: { detail: string; label: string };
+  name: string;
+  primary_key: string[];
+  schema: { properties: Record<string, unknown> };
+}
+
+interface Manifest extends Record<string, unknown> {
+  brand: { background_color: string };
+  capabilities?: Record<string, unknown>;
+  reason_display_messages: Record<string, string>;
+  runtime_requirements: { bindings: Record<string, { required: boolean }> };
+  setup: {
+    credential_capture: {
+      description: string;
+      fields: { label?: string; name: string; required: boolean; secret: boolean; type: string }[];
+      label: string;
+    };
+  };
+  source: { id: string };
+  streams: ManifestStream[];
+  version: string;
+}
+
+function streamAt(manifest: Manifest, index: number): ManifestStream {
+  const stream = manifest.streams[index];
+  assert.ok(stream, `released fixture needs stream ${index}`);
+  return stream;
+}
 
 function released(file: string): Manifest {
   return JSON.parse(readFileSync(new URL(`./fixtures/auto-update-manifest-pairs/${file}.json`, import.meta.url), "utf8"));
@@ -33,9 +62,9 @@ test("real pair: amazon 0.2.17 to 0.2.18 changes no sign-in, permission or strea
 test("a declaration-only edit of real amazon 0.2.18 (stream label and detail, reason text, brand, version) installs on its own", () => {
   const after = edited("amazon-0.2.18", (m) => {
     m.version = "0.2.19";
-    m.streams[0].display.label = "Your Amazon purchases";
-    m.streams[0].display.detail = "Edited detail text.";
-    m.streams[0].description = "Edited description.";
+    streamAt(m, 0).display.label = "Your Amazon purchases";
+    streamAt(m, 0).display.detail = "Edited detail text.";
+    streamAt(m, 0).description = "Edited description.";
     m.brand.background_color = "#000000";
     m.reason_display_messages.item_count_shortfall = "Edited reason text.";
   });
@@ -44,7 +73,7 @@ test("a declaration-only edit of real amazon 0.2.18 (stream label and detail, re
 
 test("a field added to a stream of real amazon 0.2.18 keeps every grant's access, so it installs on its own", () => {
   const after = edited("amazon-0.2.18", (m) => {
-    m.streams[0].schema.properties.gift_note = { type: ["string", "null"] };
+    streamAt(m, 0).schema.properties.gift_note = { type: ["string", "null"] };
   });
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
 });
@@ -53,7 +82,9 @@ test("a reworded sign-in form (labels and descriptions only) of real amazon 0.2.
   const after = edited("amazon-0.2.18", (m) => {
     m.setup.credential_capture.label = "Amazon login";
     m.setup.credential_capture.description = "New description.";
-    m.setup.credential_capture.fields[0].label = "Email or mobile";
+    const [field] = m.setup.credential_capture.fields;
+    assert.ok(field);
+    field.label = "Email or mobile";
   });
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
 });
@@ -107,7 +138,7 @@ test("real pair: chatgpt 0.2.37 to 0.2.35 removes a stream, so it is held and na
 
 test("a stream renamed in real amazon 0.2.18 (minimal edit) is a removal: held as 'stops copying' with the old kind", () => {
   const after = edited("amazon-0.2.18", (m) => {
-    m.streams[2].name = "account_profile";
+    streamAt(m, 2).name = "account_profile";
   });
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), {
     action: "hold",
@@ -126,14 +157,14 @@ test("removal outranks every other change: a removal together with a sign-in cha
 
 test("a field removed from a stream of real amazon 0.2.18 (minimal edit) is held: it cannot be told apart from a lost field", () => {
   const after = edited("amazon-0.2.18", (m) => {
-    delete m.streams[0].schema.properties[Object.keys(m.streams[0].schema.properties)[1] as string];
+    delete streamAt(m, 0).schema.properties[Object.keys(streamAt(m, 0).schema.properties)[1] as string];
   });
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "unknown" });
 });
 
 test("a changed primary key on real amazon 0.2.18 (minimal edit) is held", () => {
   const after = edited("amazon-0.2.18", (m) => {
-    m.streams[0].primary_key = [...m.streams[0].primary_key, "extra"];
+    streamAt(m, 0).primary_key = [...streamAt(m, 0).primary_key, "extra"];
   });
   assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "unknown");
 });
@@ -143,7 +174,7 @@ test("when it cannot tell, it holds: a changed source identity, a manifest with 
     m.source.id = "https://registry.pdpp.dev/sources/amazon-other";
   });
   const noStreams = edited("amazon-0.2.18", (m) => {
-    delete m.streams;
+    Reflect.deleteProperty(m, "streams");
   });
   for (const after of [moved, noStreams, null, "x", [], {}]) {
     assert.equal(classifyUpdate(released("amazon-0.2.18"), after).action, "hold");
@@ -167,14 +198,14 @@ test("precedence is explicit and one reason is given: removal, then sign-in, the
   assert.equal(
     reasonOf(edited("amazon-0.2.18", (m) => {
       m.runtime_requirements.bindings.filesystem = { required: true };
-      m.streams.push({ ...m.streams[2], name: "extra" });
+      m.streams.push({ ...streamAt(m, 2), name: "extra" });
     })),
     "permissions"
   );
   // A new stream with a change it cannot place: the new kind wins.
   assert.equal(
     reasonOf(edited("amazon-0.2.18", (m) => {
-      m.streams.push({ ...m.streams[2], name: "extra" });
+      m.streams.push({ ...streamAt(m, 2), name: "extra" });
       m.source.id = "https://registry.pdpp.dev/sources/other";
     })),
     "new_streams"
@@ -188,9 +219,9 @@ test("allow-list: a key the classifier does not know, added or changed, holds as
     (m: Manifest) => { m.mobile = { added: true }; },
     (m: Manifest) => { m.profiles = [{ name: "changed" }]; },
     (m: Manifest) => { m.capabilities = { ...m.capabilities, refresh_policy: { recommended_mode: "manual" } }; },
-    (m: Manifest) => { m.streams[0].some_new_stream_key = 1; },
-    (m: Manifest) => { m.streams[0].coverage_strategy = "changed"; },
-    (m: Manifest) => { m.streams[0].query = { search: { lexical_fields: ["x"] } }; },
+    (m: Manifest) => { streamAt(m, 0).some_new_stream_key = 1; },
+    (m: Manifest) => { streamAt(m, 0).coverage_strategy = "changed"; },
+    (m: Manifest) => { streamAt(m, 0).query = { search: { lexical_fields: ["x"] } }; },
   ]) {
     const verdict = classifyUpdate(before, edited("amazon-0.2.18", edit));
     assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });
@@ -205,8 +236,8 @@ test("allow-list: an existing schema property whose type changes holds; a proper
   const verdict = classifyUpdate(
     released("amazon-0.2.18"),
     edited("amazon-0.2.18", (m) => {
-      m.streams[0].schema.properties[property] = { type: "integer", changed: true };
-      m.streams[0].schema.properties.brand_new = { type: "string" };
+      streamAt(m, 0).schema.properties[property] = { type: "integer", changed: true };
+      streamAt(m, 0).schema.properties.brand_new = { type: "string" };
     })
   );
   assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });

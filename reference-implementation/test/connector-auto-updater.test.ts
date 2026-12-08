@@ -12,7 +12,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
-import type { SwapIntent } from "../server/connector-install/auto-update-state.ts";
+import type { ConnectorAutoUpdateState, HeldUpdate, SkippedDigest, SwapIntent } from "../server/connector-install/auto-update-state.ts";
 import {
   type ConnectorCatalogEntry,
   createConnectorInstallService,
@@ -20,7 +20,34 @@ import {
   UnattendedSwapRefusedError,
 } from "../server/connector-install/index.ts";
 
-type Manifest = Record<string, any>;
+interface Manifest extends Record<string, unknown> {
+  connector_id: string;
+  connector_key: string;
+  runtime_requirements: { bindings: Record<string, { required: boolean }> };
+  setup: { modality: string };
+  source: { id: string };
+  streams: {
+    display: { label: string };
+    name: string;
+    primary_key: string[];
+    schema: { properties: Record<string, unknown> };
+  }[];
+  version: string;
+}
+
+type ProjectedSkipped = SkippedDigest & Required<Pick<SkippedDigest, "cause">>;
+
+interface ProjectedConnector {
+  held: HeldUpdate | null;
+  install_failed: NonNullable<ConnectorAutoUpdateState["failedAttempt"]> | null;
+  skipped: ProjectedSkipped | null;
+  skipped_digests: ProjectedSkipped[];
+}
+
+interface AutoUpdateEnvelope {
+  data: { connectors: Record<string, ProjectedConnector>; enabled: boolean };
+  object: "connector_auto_update";
+}
 
 const ID = "github";
 const digestOf = (n: number) => `sha256:${String(n).repeat(64)}`;
@@ -295,7 +322,7 @@ test("rollback, then the older version's sync works: the digest is skipped for g
     await updater.runOnce();
     assert.equal((await state.connector(ID)).phase, undefined);
     assert.deepEqual((await state.connector(ID)).skipped, [{ at: updatedAt, cause: "stopped_sync", digest: digestOf(2), version: "2.0.0" }], "the older version synced fine: it stopped the sync");
-    assert.equal((await projectionOf(service)).skipped.cause, "stopped_sync");
+    assert.equal((await projectionOf(service)).skipped?.cause, "stopped_sync");
     for (let i = 0; i < 3; i += 1) await updater.runOnce();
     assert.equal(w.calls.update, 1, "the skipped release is not installed again");
     assert.equal((await service.status())[0]?.version, "1.0.0");
@@ -358,7 +385,7 @@ test("rollback, then the older version's sync fails too: no blame, one more unat
     sync(w, "failed");
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
     assert.deepEqual((await state.connector(ID)).skipped?.map((entry) => [entry.digest, entry.cause]), [[digestOf(2), "two_tries"]], "the older version failed between the two tries");
-    assert.equal((await projectionOf(service)).skipped.cause, "two_tries");
+    assert.equal((await projectionOf(service)).skipped?.cause, "two_tries");
     sync(w, "succeeded");
     for (let i = 0; i < 3; i += 1) await updater.runOnce();
     assert.equal(w.calls.update, 2, "never a third unattended install of one digest");
@@ -441,24 +468,26 @@ test("owner routes: the switch is read and set, and the history row never leaves
       requireToken: () => undefined,
       service,
     });
-    let sent: any;
-    const res: Res = { json: (body) => { sent = body; }, status() { return res; } };
+    const replies: AutoUpdateEnvelope[] = [];
+    const res: Res = { json: (body) => { replies.push(body as AutoUpdateEnvelope); }, status() { return res; } };
     await routes.get("GET /v1/owner/connector-install/auto-update")!({}, res);
+    const [sent] = replies;
+    assert.ok(sent);
     assert.equal(sent.object, "connector_auto_update");
     assert.equal(sent.data.enabled, true);
-    assert.deepEqual(sent.data.connectors[ID].held, {
+    assert.deepEqual(sent.data.connectors[ID]?.held, {
       at: (await state.connector(ID)).held?.at, digest: digestOf(2), kinds: ["Your repositories"], reason: "removed_streams", version: "2.0.0",
     });
     assert.equal(JSON.stringify(sent).includes(w.dataDir), false, "no install path leaves the server");
     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: false } }, res);
-    assert.equal(sent.data.enabled, false);
+    assert.equal(replies[1]?.data.enabled, false);
     assert.equal(await state.enabled(), false);
     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: "no" } }, res);
     assert.deepEqual(failures, [{ code: "invalid_request", status: 400 }]);
     assert.equal(await state.enabled(), false);
   }));
 
-async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<any> {
+async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<ProjectedConnector> {
   const { mountOwnerConnectorInstall } = await import("../server/routes/owner-connector-install.ts");
   let read: ((req: object, res: { json: (body: unknown) => void }) => Promise<void>) | undefined;
   mountOwnerConnectorInstall({
@@ -472,9 +501,11 @@ async function projectionOf(service: ReturnType<typeof createConnectorInstallSer
     requireToken: () => undefined,
     service,
   });
-  let sent: any;
-  await read!({}, { json: (body) => { sent = body; } });
-  return sent.data.connectors[ID];
+  const replies: AutoUpdateEnvelope[] = [];
+  await read!({}, { json: (body) => { replies.push(body as AutoUpdateEnvelope); } });
+  const projected = replies[0]?.data.connectors[ID];
+  assert.ok(projected);
+  return projected;
 }
 
 test("a failed automatic install is reported with its date and release, and cleared when that version or a newer one installs", () =>

@@ -27,7 +27,22 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 
-type Manifest = Record<string, any>;
+interface Manifest extends Record<string, unknown> {
+  connector_id: string;
+  connector_key: string;
+  streams: [GrantFixtureStream];
+  version: string;
+}
+
+interface GrantFixtureStream extends Record<string, unknown> {
+  display: { detail: string; label: string };
+  name: string;
+  schema: { properties: Record<string, { format?: string; type: string | string[] }>; required: string[]; type: string };
+}
+
+interface ReadPage {
+  data: { data: Record<string, unknown>; id: string }[];
+}
 
 function origin(server: unknown): string {
   const address = (server as { address: () => AddressInfo }).address();
@@ -38,7 +53,7 @@ test("a grant's reads still succeed after a declaration-only update installs on 
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-grant-"));
   const native = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/northstar-hr.json", import.meta.url), "utf8"));
   const runtime: Manifest = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8"));
-  const stream = {
+  const stream: GrantFixtureStream = {
     consent_time_field: "time",
     display: { detail: "Items.", label: "Your items" },
     name: "grant_items",
@@ -90,16 +105,16 @@ test("a grant's reads still succeed after a declaration-only update installs on 
     );
     const asUrl = origin(server.asServer);
     const rsUrl = origin(server.rsServer);
-    const request = async (url: string, token?: string, payload?: unknown) => {
+    const request = async <Body>(url: string, token?: string, payload?: unknown) => {
       const response = await fetch(url, {
         ...(payload ? { body: JSON.stringify(payload), method: "POST" } : {}),
         headers: { Accept: "application/json", "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
-      return { body: (await response.json()) as any, status: response.status };
+      return { body: (await response.json()) as Body, status: response.status };
     };
     const client = TEST_PRE_REGISTERED_PUBLIC_CLIENTS.at(-1);
     assert.ok(client);
-    const initiated = await request(`${asUrl}/oauth/par`, undefined, {
+    const initiated = await request<{ request_uri: string }>(`${asUrl}/oauth/par`, undefined, {
       authorization_details: [{
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -110,17 +125,17 @@ test("a grant's reads still succeed after a declaration-only update installs on 
       client_id: client.client_id,
     });
     assert.equal(initiated.status, 201, JSON.stringify(initiated.body));
-    const review = await request(`${asUrl}/consent/review`, undefined, { request_uri: initiated.body.request_uri, subject_id: "owner_local" });
-    const approved = await request(`${asUrl}/consent/approve`, undefined, {
+    const review = await request<{ approval_review_revision: string }>(`${asUrl}/consent/review`, undefined, { request_uri: initiated.body.request_uri, subject_id: "owner_local" });
+    const approved = await request<{ token: string }>(`${asUrl}/consent/approve`, undefined, {
       approval_review_revision: review.body.approval_review_revision,
       request_uri: initiated.body.request_uri,
     });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     const token: string = approved.body.token;
-    const read = () => request(`${rsUrl}/v1/streams/${stream.name}/records`, token);
+    const read = () => request<ReadPage>(`${rsUrl}/v1/streams/${stream.name}/records`, token);
     const before = await read();
     assert.equal(before.status, 200, JSON.stringify(before.body));
-    assert.deepEqual(before.body.data.map((r: any) => r.id), ["a"]);
+    assert.deepEqual(before.body.data.map((r) => r.id), ["a"]);
 
     // The install service registers through the production registration, as the server does.
     const manifests = new Map<string, Manifest>();
@@ -179,7 +194,7 @@ test("a grant's reads still succeed after a declaration-only update installs on 
     assert.equal((await service.status())[0]?.version, "1.1.0");
     const after = await read();
     assert.equal(after.status, 200, JSON.stringify(after.body));
-    assert.deepEqual(after.body.data.map((r: any) => ({ data: r.data, id: r.id })), before.body.data.map((r: any) => ({ data: r.data, id: r.id })));
+    assert.deepEqual(after.body.data.map((r) => ({ data: r.data, id: r.id })), before.body.data.map((r) => ({ data: r.data, id: r.id })));
 
     // The first sync after the update works, so the update is settled.
     syncs.push({ runId: "run_1", sourceId: instance, startedAt: new Date(Date.now() + 1000).toISOString(), status: "succeeded" });

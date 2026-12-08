@@ -20,13 +20,14 @@ import { createAutoUpdater, type SettledRun } from "../server/connector-install/
 import { AutoUpdateStateUnreadableError, createDbAutoUpdateStateStore } from "../server/connector-install/auto-update-state.ts";
 import {
   type ConnectorCatalogEntry,
+  type RegisterInstalledManifest,
   createConnectorInstallService,
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 
-type Manifest = Record<string, any>;
+type Manifest = Parameters<RegisterInstalledManifest>[0];
 
 const released = (file: string): Manifest =>
   JSON.parse(readFileSync(new URL(`./fixtures/auto-update-manifest-pairs/${file}.json`, import.meta.url), "utf8"));
