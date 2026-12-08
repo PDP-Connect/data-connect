@@ -23,6 +23,8 @@
  * `cannot_drive` with a reason code from `CANNOT_DRIVE_CODES`.
  */
 
+import { createHash, createHmac, randomBytes } from "node:crypto";
+
 import { issueOwnerToken, createCimdDocument, createHostedMcpGrantPackage, getPendingConsent } from "../../../server/auth.ts";
 import { emitSpineEvent } from "../../../lib/spine.ts";
 import {
@@ -62,6 +64,8 @@ import {
 	signInAs,
 } from "./world.ts";
 import { scopeFor } from "../scope-for.ts";
+import { basicIntrospectionAuthorization } from "../../../server/introspection-http.ts";
+import { TEST_RS_INTROSPECTION_CREDENTIALS } from "../introspection-test-credentials.ts";
 
 export type RouteClass = "person" | "admin" | "public";
 
@@ -198,6 +202,16 @@ export interface Observation {
 	readonly controlMissing?: true;
 	/** Legs (A's own control, the anonymous control, the unknown-id twin, A's rows and pages) that threw; the others' evidence stands. */
 	readonly unobservedLegs?: readonly UnobservedLeg[];
+	/**
+	 * For a route in `EXPECTED_EFFECT`: the record identities B's own data held before and after the request, and the
+	 * identity the route must have added. A list that is missing was not observed (a failed or timed-out read).
+	 */
+	readonly effect?: {
+		readonly after?: readonly string[];
+		readonly before?: readonly string[];
+		readonly expect: string;
+		readonly what: string;
+	};
 	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
 	readonly observed?: false;
 	readonly status: number | "error";
@@ -787,6 +801,64 @@ export function exactVerdict(
 }
 
 const REFUSAL = new Set([401, 403, 404]);
+/** Routes that answer on the server's own page, not by a redirect to the console, while no console is configured. */
+const NO_CONSOLE = /^AS GET \/oauth\/authorize$/;
+
+/**
+ * The webhook secret each person's source holds, as a source owner would configure it. They are fixed strings of this
+ * test world: the replay sets them for its own run only, and no real source or service uses them.
+ */
+const WEBHOOK_SECRET: Record<"A" | "B", string> = {
+	A: "people-world-webhook-secret-of-a",
+	B: "people-world-webhook-secret-of-b",
+};
+/** The record the webhook replay delivers to B's source, and where B reads it back. */
+const WEBHOOK_RECORD_KEY = "label from b's source";
+const WEBHOOK_STREAM = "labels";
+
+/**
+ * Routes whose 2xx is only a green when the request visibly did its work for B. `read` lists, from B's own data (B's own
+ * token, never the route under test), the identity of every record B holds in the stream the route writes to; it throws
+ * when the answer is not a complete, parsed list. The effect has landed when `expect` is absent from the list read before
+ * the request and present in the list read after; a read that failed leaves the route undriven.
+ */
+const EXPECTED_EFFECT: Record<
+	string,
+	{ expect: (world: PeopleWorld) => string; read: (world: PeopleWorld, signal: AbortSignal) => Promise<string[]>; what: string }
+> = {
+	"RS POST /_ref/source-webhooks/:sourceId": {
+		expect: (world) => `${WEBHOOK_STREAM}/${world.people.B.connectionId}/${WEBHOOK_RECORD_KEY}`,
+		read: async (world, signal) => {
+			const B = world.people.B;
+			const reply = await fetch(
+				`${world.rsUrl}/v1/streams/${WEBHOOK_STREAM}/records?connector_id=${encodeURIComponent(B.connectorId)}&connector_instance_id=${encodeURIComponent(B.connectionId)}`,
+				{ headers: { Authorization: `Bearer ${B.ownerToken}` }, signal },
+			);
+			if (!ok(reply.status)) throw new Error(`read answered ${reply.status}`);
+			const list = JSON.parse(await reply.text()) as { data?: unknown; has_more?: unknown; object?: unknown };
+			if (list.object !== "list" || !Array.isArray(list.data) || list.has_more !== false)
+				throw new Error("the answer is not one complete list");
+			return list.data.map((item) => {
+				const record = item as { connection_id?: unknown; id?: unknown; object?: unknown; stream?: unknown };
+				if (record.object !== "record" || typeof record.id !== "string" || typeof record.stream !== "string" || typeof record.connection_id !== "string")
+					throw new Error("an item is not a record");
+				return `${record.stream}/${record.connection_id}/${record.id}`;
+			});
+		},
+		what: "the record the webhook delivered reaching B's connection",
+	},
+};
+const webhookSourceOf = (person: Person) => `people-source-${person.id.toLowerCase()}`;
+const webhookSecretsOf = (world: PeopleWorld) =>
+	JSON.stringify(
+		(["A", "B"] as const).map((id) => ({
+			connector_id: world.people[id].connectorId,
+			connector_instance_id: world.people[id].connectionId,
+			owner_subject_id: world.people[id].subject,
+			secret: WEBHOOK_SECRET[id],
+			source_id: webhookSourceOf(world.people[id]),
+		})),
+	);
 const ok = (status: number | "error") =>
 	typeof status === "number" && status >= 200 && status < 300;
 
@@ -975,6 +1047,53 @@ function witnessValues(skipped: MarkReport["skipped"]): Map<string, string> {
 	return out;
 }
 
+/** The address a person's own registered client sends its approvals back to: one per person, so a code row names its person's client. */
+const callbackOf = (person: Person) => `http://127.0.0.1/callback/${person.id.toLowerCase()}`;
+
+/**
+ * One authorization request made and approved by `P`: the code the client holds, and the PKCE verifier only that client
+ * knows. The route a client redeems it at (`POST /oauth/token`) takes no sign-in, so the code and its verifier are the
+ * whole credential.
+ */
+async function mintAuthorizationCode(
+	asCaller: (path: string, init?: { body?: unknown; method?: string }) => Promise<ActorResponse>,
+	P: Person,
+	clientId: string,
+): Promise<{ code: string; verifier: string }> {
+	const verifier = randomBytes(32).toString("base64url");
+	const query = new URLSearchParams({
+		authorization_details: JSON.stringify([
+			{
+				access_mode: "continuous",
+				purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+				purpose_description: `code of ${P.id}`,
+				source: { id: gmailManifest().source.id, kind: "connector" },
+				streams: [{ instance_ids: [P.connectionId], name: "messages" }],
+				type: "https://pdpp.dev/data-access",
+			},
+		]),
+		client_id: clientId,
+		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+		code_challenge_method: "S256",
+		redirect_uri: callbackOf(P),
+		response_type: "code",
+		state: `state-${P.id}`,
+	});
+	const authorize = await asCaller(`/oauth/authorize?${query}`);
+	const requestUri = new URL(authorize.headers.get("location") ?? "http://x.invalid").searchParams.get("request_uri") ?? "";
+	const review = await asCaller("/consent/review", { body: { request_uri: requestUri }, method: "POST" });
+	const approve = await asCaller("/consent/approve", {
+		body: {
+			approval_review_revision: (review.body as { approval_review_revision?: string } | null)?.approval_review_revision,
+			confirm_reviewed_decision: "1",
+			request_uri: requestUri,
+		},
+		method: "POST",
+	});
+	const code = new URL(approve.headers.get("location") ?? "http://x.invalid").searchParams.get("code") ?? "no-auth-code";
+	return { code, verifier };
+}
+
 /**
  * The same objects for each person, so a list that shows both people's rows
  * names the other person's things, and every selector names a real object.
@@ -1077,7 +1196,7 @@ async function seedPerson(
 		body: {
 			client_name: `private client of ${Label}`,
 			grant_types: ["authorization_code"],
-			redirect_uris: ["http://127.0.0.1/callback"],
+			redirect_uris: [callbackOf(P)],
 			response_types: ["code"],
 			token_endpoint_auth_method: "none",
 		},
@@ -1177,8 +1296,26 @@ async function seedPerson(
 	ids.userCode =
 		(device.body as { user_code?: string } | null)?.user_code ?? "no-code";
 
+	// The artifacts a protocol route is entered with, made by this person for this person.
+	const enrollment = await asCaller("/_ref/device-exporters/enrollment-codes", {
+		body: { connector_instance_id: P.collector.connectorInstanceId },
+		method: "POST",
+	});
+	ids.enrollmentCode = (enrollment.body as { enrollment_code?: string } | null)?.enrollment_code ?? "no-enrollment-code";
+	const pairing = await asCaller("/owner/desktop-pairings", { body: {}, method: "POST" });
+	ids.pairingCode = (pairing.body as { code?: string } | null)?.code ?? "no-pairing-code";
+	// Only B's code is redeemed (by B, at the token route); A's would be a row nothing reads.
+	if (registeredClient && P.id === "B") {
+		const granted = await mintAuthorizationCode(asCaller, P, registeredClient);
+		ids.authCode = granted.code;
+		ids.authVerifier = granted.verifier;
+	}
+
 	// The values the seed itself fixes, kept beside the ids the schema scan finds (see `seedTargets`).
 	const needles = personNeedles(P, [
+		ids.enrollmentCode as string,
+		ids.pairingCode as string,
+		ids.authCode ?? "no-auth-code",
 		rsSubscriptionId,
 		sessionId,
 		bearerId,
@@ -1210,6 +1347,19 @@ async function seedTargets(
 ): Promise<Targets> {
 	const forA = await seedPerson(world, a, world.people.A);
 	const forB = await seedPerson(world, b, world.people.B);
+	// A client that belongs to neither person: both ask for access through it, and its own name is nobody's data.
+	const shared = await sendActorRequest(world.asUrl, "/oauth/register", {}, {
+		body: {
+			application_type: "native",
+			client_name: "client of neither person",
+			grant_types: ["authorization_code"],
+			redirect_uris: ["http://127.0.0.1/callback"],
+			response_types: ["code"],
+			token_endpoint_auth_method: "none",
+		},
+		method: "POST",
+	});
+	forA.ids.sharedClientId = (shared.body as { client_id?: string } | null)?.client_id ?? "no-shared-client";
 	const db = openPersonalDb(world.backend);
 	const schema = await readSchema(db);
 	const roles = await findColumnRoles(db, schema);
@@ -1288,6 +1438,7 @@ function build(
 			return template.includes("/bearers/") ? t.bearerId : t.sessionId;
 		if (name === "subscription_id" && listener === "RS")
 			return t.rsSubscriptionId;
+		if (name === "sourceId") return webhookSourceOf(world.people.B);
 		if (name === "clientId" && /\/oauth\/register|\/tokens/.test(template))
 			return t.ids.registeredClientId ?? t.ids.clientId ?? "x_unknown";
 		if (name === "id" && /grant-packages/.test(template))
@@ -1328,6 +1479,18 @@ function build(
 	if (template === "/device") query = `user_code=${t.ids.userCode}`;
 	if (template === "/consent")
 		query = `request_uri=${encodeURIComponent(A.pendingConsent.requestUri)}`;
+	// The hosted picker branch: a registered client and no sources named, so the person chooses.
+	if (template === "/oauth/authorize")
+		query = [
+			`client_id=${encodeURIComponent(t.ids.sharedClientId ?? "x_unknown")}`,
+			`redirect_uri=${encodeURIComponent("http://127.0.0.1/callback")}`,
+			"response_type=code",
+			"state=state-of-b",
+			`code_challenge=${"c".repeat(43)}`,
+			"code_challenge_method=S256",
+		].join("&");
+	if (template === "/oauth/authorize/mcp-package" && method === "GET")
+		query = `consent_challenge=${encodeURIComponent(t.ids.challenge as string)}`;
 	const credential: BuiltRequest["credential"] = COLLECTOR_CREDENTIAL_ROUTE.test(
 		template,
 	)
@@ -1420,6 +1583,44 @@ function build(
 	if (template === "/mcp" && method === "POST")
 		body = { id: 1, jsonrpc: "2.0", method: "tools/list" };
 	if (template === "/agent-connect") body = { request_uri: A.pendingConsent.requestUri };
+	// A protocol artifact is a bearer credential: the route takes no sign-in, and whose it is lies in its own record.
+	// The replay presents B's own, which must act for B alone and leave A's rows as they were.
+	if (template === "/oauth/token") {
+		headers["Content-Type"] = "application/x-www-form-urlencoded";
+		body = new URLSearchParams({
+			client_id: t.ofB.ids.registeredClientId ?? "x_unknown",
+			code: t.ofB.ids.authCode ?? "x_unknown",
+			code_verifier: t.ofB.ids.authVerifier ?? "x_unknown",
+			grant_type: "authorization_code",
+			redirect_uri: callbackOf(world.people.B),
+		}).toString();
+	}
+	if (template === "/introspect") {
+		headers.Authorization = basicIntrospectionAuthorization(TEST_RS_INTROSPECTION_CREDENTIALS);
+		body = { token: world.people.B.app.accessToken };
+	}
+	// A computer belongs to the person who made the code: B signs in and presents the code A made.
+	if (template === "/_ref/device-exporters/enroll")
+		body = { enrollment_code: t.ids.enrollmentCode ?? "x_unknown" };
+	if (template === "/owner/desktop-pairings/redeem") body = { code: t.ofB.ids.pairingCode ?? "x_unknown" };
+	if (template === "/_ref/source-webhooks/:sourceId") {
+		const record = {
+			data: { message_count: 0, name: WEBHOOK_RECORD_KEY },
+			emitted_at: "2026-04-03T00:00:00Z",
+			key: WEBHOOK_RECORD_KEY,
+		};
+		// A stream the people's seeded counts do not read, so the self-checks that count B's messages hold.
+		const text = JSON.stringify({ action: "ingest_records", records: [record], stream: WEBHOOK_STREAM });
+		const eventId = `evt_people_${randomBytes(6).toString("hex")}`;
+		const timestamp = String(Math.floor(Date.now() / 1000));
+		headers["Content-Type"] = "application/json";
+		headers["pdpp-webhook-event-id"] = eventId;
+		headers["pdpp-webhook-timestamp"] = timestamp;
+		headers["pdpp-webhook-signature"] = `sha256=${createHmac("sha256", WEBHOOK_SECRET.B).update(`${eventId}.${timestamp}.${text}`).digest("hex")}`;
+		body = text;
+	}
+	if (/^\/oauth\/authorize\/mcp-package(\/confirm|\/cancel)?$/.test(template) && method === "POST")
+		body = { consent_challenge: t.ids.challenge as string };
 	if (template === "/connectors") body = gmailManifest();
 	if (template === "/_ref/provider-app-config")
 		body = { identity_group: "google", values: { client_id: "b", client_secret: "b" } };
@@ -1482,10 +1683,12 @@ const A_SPECIFIC = new Set([
 	"connectorInstanceId",
 	"deviceId",
 	"documentId",
+	"enrollmentCode",
 	"grantId",
 	"id",
 	"key",
 	"packageId",
+	"pairingCode",
 	"personId",
 	"receiptId",
 	"requestUri",
@@ -1643,7 +1846,15 @@ export async function driveRoutes(
 		status: "error",
 		unobservedLegs: [leg],
 	});
+	// The hosted picker answers on the server's own page only while no console is configured; elsewhere it redirects to the console.
+	const consoleOrigin = process.env.PDPP_REFERENCE_ORIGIN;
+	// A source webhook is signed with the secret the source's owner holds: the world's two sources, set for this run only.
+	const webhookSecrets = process.env.PDPP_SOURCE_WEBHOOK_SECRETS;
+	process.env.PDPP_SOURCE_WEBHOOK_SECRETS = webhookSecretsOf(world);
+	try {
 	for (const key of ordered) {
+		if (NO_CONSOLE.test(key)) delete process.env.PDPP_REFERENCE_ORIGIN;
+		else if (consoleOrigin !== undefined) process.env.PDPP_REFERENCE_ORIGIN = consoleOrigin;
 		if (halted !== undefined) {
 			out.set(key, notJudged("stopped"));
 			continue;
@@ -1655,6 +1866,14 @@ export async function driveRoutes(
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
 		const rowsBefore = mutating ? await hashRows() : undefined;
+		const expectedEffect = EXPECTED_EFFECT[key];
+		// Both reads are bounded like every other request, and a read that fails or runs over is no observation.
+		const readEffect = async (): Promise<string[] | undefined> => {
+			if (!expectedEffect) return undefined;
+			const read = await guarded((signal) => expectedEffect.read(world, signal), guardMs);
+			return read.kind === "done" ? read.value : undefined;
+		};
+		const effectBefore = await readEffect();
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
 		const unobserved: UnobservedLeg[] = [];
@@ -1859,8 +2078,19 @@ export async function driveRoutes(
 				}
 			}
 		}
+		let effect: Observation["effect"];
+		if (expectedEffect && response !== undefined) {
+			const after = await readEffect();
+			effect = {
+				...(after === undefined ? {} : { after }),
+				...(effectBefore === undefined ? {} : { before: effectBefore }),
+				expect: expectedEffect.expect(world),
+				what: expectedEffect.what,
+			};
+		}
 		out.set(key, {
 			ownSawB,
+			...(effect === undefined ? {} : { effect }),
 			...(adminStatus === undefined ? {} : { adminStatus }),
 			anonLeaked,
 			...(anonStatus === undefined ? {} : { anonStatus }),
@@ -1884,6 +2114,12 @@ export async function driveRoutes(
 			status: response ? response.status : "error",
 			...(unobserved.length > 0 ? { unobservedLegs: unobserved } : {}),
 		});
+	}
+	} finally {
+		if (consoleOrigin === undefined) delete process.env.PDPP_REFERENCE_ORIGIN;
+		else process.env.PDPP_REFERENCE_ORIGIN = consoleOrigin;
+		if (webhookSecrets === undefined) delete process.env.PDPP_SOURCE_WEBHOOK_SECRETS;
+		else process.env.PDPP_SOURCE_WEBHOOK_SECRETS = webhookSecrets;
 	}
 	return out;
 }
@@ -2007,6 +2243,19 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			status: seen.status,
 		};
 	if (ok(seen.status)) {
+		if (seen.effect !== undefined) {
+			const { after, before, expect, what } = seen.effect;
+			if (before === undefined || after === undefined)
+				return {
+					detail: `not observed: B's data was not read ${before === undefined ? "before" : "after"} the request, so whether ${what} happened is unknown`,
+					kind: "undriven",
+				};
+			if (before.includes(expect) || !after.includes(expect))
+				return {
+					detail: `B's call answered ${seen.status}, but ${what} was not observed: an answer that did nothing proves nothing`,
+					kind: "undriven",
+				};
+		}
 		// A GET whose own control never saw A's data cannot show that B was kept from it:
 		// an empty or different answer is what a request that reads nothing gives too.
 		// Only the count routes, where the two people hold different amounts, prove it

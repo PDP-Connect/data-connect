@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import ts from "typescript";
 
-import { loadManifest } from "./helpers/people/access-manifest.ts";
+import { type Entry, loadManifest } from "./helpers/people/access-manifest.ts";
 import { CANNOT_DRIVE_CODES } from "./helpers/people/generic-replay.ts";
 import { requestsInTest, sendsAssertedRequest, testAssertsText } from "./helpers/people/request-cites.ts";
 import {
@@ -65,10 +65,10 @@ const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 131,
-	green_guard: 181,
+	cannot_drive: 120,
+	green_guard: 187,
 	not_applicable: 106,
-	refused: 187,
+	refused: 192,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
@@ -88,11 +88,10 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "needs_install_service": 4,
  "needs_installed_connector": 1,
  "needs_live_interaction": 10,
- "needs_mcp_session": 2,
+ "needs_mcp_session": 1,
  "needs_other_connector_kind": 2,
  "needs_unclaimed_install": 2,
- "protocol_credential": 10,
- "webhook_signature": 1
+ "protocol_credential": 1
 };
 
 /**
@@ -148,6 +147,75 @@ test("every route, console page and action, and job has a manifest entry, and no
 	);
 });
 
+/**
+ * A request-citation ratchet, not a proof; see the comment in the test below. It holds for a `cannot_drive`
+ * `protocol_credential` entry, and for any other entry that cites proof tests, so a route the replay now drives
+ * keeps the citation of the two-person test that shows another person's artifact cannot reach it.
+ */
+function citedProofsHold(key: string, entry: Entry & { keyedBy?: string; proof?: { asserts: string[]; file: string; name: string }[]; reason: string }): void {
+	// A request-citation ratchet, not a proof. A `protocol_credential` entry must say which key carries
+	// the person and cite a test. This check shows only that each route cites a test that exists, sends a
+	// request with this method and path and uses the answer in an assertion, and that each named `asserts`
+	// snippet sits inside an assert in that test. It cannot show whose data came back: a status check
+	// passes the first gate and an unrelated identity assertion passes the second.
+	// The proof of whose data came back is the cited two-person test, executed (for the sign-in-by-code
+	// routes: people-protocol-credentials.test.ts for the token, introspection and consent routes,
+	// people-name-rule.test.ts for the pairing code, people-risks.test.ts for the enrollment code,
+	// people-provider-auth-callback.test.ts for the provider callback).
+	// Rule: every protocol_credential proof file must contain a test that acts as person B against
+	// person A's resource, and that test must fail when the binding is broken. If a cited proof lacks
+	// that, fix the proof, not this check.
+	assert.ok(entry.keyedBy && entry.keyedBy.length > 30, `${key}: name the key that carries the person`);
+	assert.ok(entry.reason.includes(entry.keyedBy), `${key}: the reason must state the key`);
+	assert.ok(entry.proof?.length, `${key}: name the test that proves it`);
+	for (const proof of entry.proof ?? []) {
+		let text: string;
+		try {
+			text = readFileSync(new URL(`../${proof.file}`, import.meta.url), "utf8");
+		} catch {
+			assert.fail(`${key}: proof file ${proof.file} does not exist`);
+		}
+		assert.ok(requestsInTest(text, proof.name), `${proof.file} has no test titled "${proof.name}"`);
+		assert.ok(
+			sendsAssertedRequest(text, proof.name, key),
+			`${key}: the test "${proof.name}" in ${proof.file} never sends a request to the route and asserts on the answer`,
+		);
+		assert.ok(proof.asserts.length > 0, `${key}: name what the proof asserts`);
+		for (const snippet of proof.asserts) {
+			assert.ok(
+				testAssertsText(text, proof.name, snippet),
+				`${key}: no assert call in "${proof.name}" holds \`${snippet}\`, the binding the entry names`,
+			);
+		}
+		assert.ok(entry.reason.includes(proof.name), `${key}: the reason must name the proof "${proof.name}"`);
+	}
+}
+
+/**
+ * Routes the replay drives with a protocol artifact whose cross-person case only a cited test proves. The citation
+ * check above validates a citation that is present; this list says which must stay present, so dropping `proof`
+ * from one of them fails here, not silently.
+ */
+const MUST_KEEP_CITATION = [
+	"AS GET /oauth/authorize",
+	"AS GET /oauth/authorize/mcp-package",
+	"AS POST /oauth/authorize/mcp-package",
+	"AS POST /oauth/authorize/mcp-package/cancel",
+	"AS POST /oauth/authorize/mcp-package/confirm",
+	"AS POST /_ref/device-exporters/enroll",
+	"AS POST /introspect",
+	"AS POST /oauth/token",
+	"AS POST /owner/desktop-pairings/redeem",
+];
+
+test("a route that is replayed with a protocol artifact keeps the citation of its cross-person proof", () => {
+	for (const key of MUST_KEEP_CITATION) {
+		const entry = manifest.entries[key] as { proof?: unknown[]; result?: string } | undefined;
+		assert.ok(entry, `${key}: no manifest entry`);
+		assert.ok(entry.proof && entry.proof.length > 0, `${key}: its citation of the two-person proof was removed`);
+	}
+});
+
 test("every entry has a class, and states its result with the field that result requires", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		assert.ok(
@@ -201,44 +269,7 @@ test("every entry has a class, and states its result with the field that result 
 					entry.reason.startsWith(CANNOT_DRIVE_CODES[code]),
 					`${key}: the reason must start with the text of code ${code}`,
 				);
-				if (code === "protocol_credential") {
-					// A request-citation ratchet, not a proof. A `protocol_credential` entry must say which key carries
-					// the person and cite a test. This check shows only that each route cites a test that exists, sends a
-					// request with this method and path and uses the answer in an assertion, and that each named `asserts`
-					// snippet sits inside an assert in that test. It cannot show whose data came back: a status check
-					// passes the first gate and an unrelated identity assertion passes the second.
-					// The proof of whose data came back is the cited two-person test, executed (for the sign-in-by-code
-					// routes: people-protocol-credentials.test.ts for the token, introspection and consent routes,
-					// people-name-rule.test.ts for the pairing code, people-risks.test.ts for the enrollment code,
-					// people-provider-auth-callback.test.ts for the provider callback).
-					// Rule: every protocol_credential proof file must contain a test that acts as person B against
-					// person A's resource, and that test must fail when the binding is broken. If a cited proof lacks
-					// that, fix the proof, not this check.
-					assert.ok(entry.keyedBy && entry.keyedBy.length > 30, `${key}: name the key that carries the person`);
-					assert.ok(entry.reason.includes(entry.keyedBy), `${key}: the reason must state the key`);
-					assert.ok(entry.proof?.length, `${key}: name the test that proves it`);
-					for (const proof of entry.proof ?? []) {
-						let text: string;
-						try {
-							text = readFileSync(new URL(`../${proof.file}`, import.meta.url), "utf8");
-						} catch {
-							assert.fail(`${key}: proof file ${proof.file} does not exist`);
-						}
-						assert.ok(requestsInTest(text, proof.name), `${proof.file} has no test titled "${proof.name}"`);
-						assert.ok(
-							sendsAssertedRequest(text, proof.name, key),
-							`${key}: the test "${proof.name}" in ${proof.file} never sends a request to the route and asserts on the answer`,
-						);
-						assert.ok(proof.asserts.length > 0, `${key}: name what the proof asserts`);
-						for (const snippet of proof.asserts) {
-							assert.ok(
-								testAssertsText(text, proof.name, snippet),
-								`${key}: no assert call in "${proof.name}" holds \`${snippet}\`, the binding the entry names`,
-							);
-						}
-						assert.ok(entry.reason.includes(proof.name), `${key}: the reason must name the proof "${proof.name}"`);
-					}
-				}
+				if (code === "protocol_credential") citedProofsHold(key, entry);
 				break;
 			}
 			case "needs_decision":
@@ -257,6 +288,9 @@ test("every entry has a class, and states its result with the field that result 
 			default:
 				assert.fail(`${key}: unknown result`);
 		}
+		// A route moved out of `cannot_drive` keeps the citation it carried.
+		if (entry.result !== "cannot_drive" && (entry as { proof?: unknown }).proof !== undefined)
+			citedProofsHold(key, entry as Parameters<typeof citedProofsHold>[1]);
 		assert.ok(
 			["person", "admin", "public"].includes(entry.class),
 			`${key}: class must be person, admin or public`,
