@@ -185,8 +185,9 @@ test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, a
 test("a cancel DataConnect requested never reads 'You stopped this sync.', for the run's owner or anyone else", () => {
   for (const viewerIsRunOwner of [true, false]) {
     const some = page({ code: "system_cancelled", status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner });
-    assert.equal(some.words, `${WAS_STOPPED} Copied at least 1,200 records.`);
-    assert.equal(some.action?.label, "Sync again to copy the rest.");
+    // No count on the status pages (the design ruling of 2026-12-03): the stored figure is not this sync's own total.
+    assert.equal(some.words, WAS_STOPPED);
+    assert.equal(some.action?.label, "Sync again");
     const none = page({ code: "system_cancelled", status: "cancelled", trigger: "scheduled", accepted: 0 }, { viewerIsRunOwner });
     assert.equal(none.words, WAS_STOPPED);
     assert.equal(none.action?.label, "Sync again");
@@ -471,10 +472,10 @@ test("an owner session sees \"You stopped\" for an owner_cancelled run; a sessio
   const stopped = endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 7 });
   // `listConnectorSummaries` marks a row it read for the owner's session (lib/ref-client.ts, lib/viewer-owns-run.ts).
   const readByOwner = { ...stopped, viewer_is_run_owner: true } as RefConnectorSummary;
-  assert.equal(sourceAnswer(readByOwner, NOW).words, `${YOU_STOPPED} Copied at least 7 records.`);
-  assert.equal(sourceAnswer(stopped, NOW).words, `${WAS_STOPPED} Copied at least 7 records.`);
+  assert.equal(sourceAnswer(readByOwner, NOW).words, YOU_STOPPED);
+  assert.equal(sourceAnswer(stopped, NOW).words, WAS_STOPPED);
   // An explicit option still wins, as when an admin reads a member's source.
-  assert.equal(sourceAnswer(readByOwner, { ...NOW, viewerIsRunOwner: false }).words, `${WAS_STOPPED} Copied at least 7 records.`);
+  assert.equal(sourceAnswer(readByOwner, { ...NOW, viewerIsRunOwner: false }).words, WAS_STOPPED);
 });
 
 // A recognized typed reason decides alone. The text a connector wrote can name any code or sign-in state; it must neither
