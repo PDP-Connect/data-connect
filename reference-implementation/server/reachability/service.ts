@@ -148,9 +148,10 @@ export class ReachabilityService {
   private readonly drafts = new Map<string, SavedDraft>();
   private readonly reviews = new Map<string, Review>();
   private readonly routes = new Map<string, Route>();
-  // Routes (by exact handle) whose latest observation or proof check failed. The cached row
+  // Routes (by exact handle) whose watch was lost or whose proof check failed. The cached row
   // no longer vouches for its address, so `publishedOrigins` and the owner's view skip it until
-  // a fresh observation of the same handle arrives.
+  // a check started after the loss returns a fresh proof. A watch notification does not clear
+  // it: the watcher reports the library's cached row, not a new proof.
   private readonly proofLost = new Set<string>();
   // Per exact handle, bumped by every withdrawal. A check that started under an older
   // generation observed the route before the loss, so its answer cannot republish it.
@@ -791,21 +792,26 @@ export class ReachabilityService {
     }
     return origins;
   }
-  // A held route vouches for its address while it is owned, usable and its proof is current.
+  // A held route vouches for its address while it is owned and its proof is current.
   private vouchesForAddress(route: Route, now: number): boolean {
-    return route.ownership === "gozar-owned" && route.state === "usable" && this.proofCurrent(route, now);
+    return route.ownership === "gozar-owned" && this.proofCurrent(route, now);
   }
-  // The cached proof still stands: verified, not past its validity (the same rule `state()`
-  // applies to the lifecycle), and no failed observation or check since. Discovery and the
-  // owner's view both use this, so the owner never sees Verified for an address discovery hides.
-  private proofCurrent(route: Route, now: number): boolean {
+  // The row's own proof is fresh: usable, published, verified and not past its validity (the
+  // same rule `state()` applies to the lifecycle). Only a check result that passes this ends a loss.
+  private proofFresh(route: Route, now: number): boolean {
     const until = route.verification.validUntil;
     return (
+      route.state === "usable" &&
+      route.published !== null &&
       route.verification.status === "verified" &&
       until.known &&
-      Date.parse(until.value) > now &&
-      !this.proofLost.has(handleKey(route.handle))
+      Date.parse(until.value) > now
     );
+  }
+  // The proof is fresh and nothing has withdrawn it since. Discovery and the owner's view both
+  // use this, so the owner never sees Verified for an address discovery hides.
+  private proofCurrent(route: Route, now: number): boolean {
+    return this.proofFresh(route, now) && !this.proofLost.has(handleKey(route.handle));
   }
   // The route can no longer be shown to be at its address: stop trusting it now and fence off
   // any check still in flight that observed it earlier.
@@ -1305,7 +1311,6 @@ export class ReachabilityService {
           event.route.handle.generation === handle.generation
         ) {
           this.routes.set(handle.id, event.route);
-          this.proofLost.delete(handleKey(handle));
           if (event.route.cleanup.state === "confirmed") this.ownerOrigins.delete(handleKey(handle));
           if (event.type === "terminal") {
             this.unsettled.delete(handle.id);
@@ -1376,10 +1381,10 @@ export class ReachabilityService {
         return this.route(id, generation);
       }
       this.routes.set(id, current);
-      this.proofLost.delete(handleKey(current.handle));
-      // A fresh passing proof is the recovery that ends an observation outage.
-      if (current.verification.status === "verified" && current.published && this.reasons.get(id) === "route_observation_unavailable") {
-        this.reasons.delete(id);
+      // Only a fresh proof, observed after any loss, ends the loss and its explanation.
+      if (this.proofFresh(current, Date.now())) {
+        this.proofLost.delete(handleKey(current.handle));
+        if (this.reasons.get(id) === "route_observation_unavailable") this.reasons.delete(id);
       }
       this.unsettled.delete(id);
       this.transition({

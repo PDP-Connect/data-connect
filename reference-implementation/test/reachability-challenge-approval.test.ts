@@ -318,6 +318,8 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
     statusGate: null as Promise<void> | null,
     failWatch: (() => {}) as (error: Error) => void,
     endWatch: () => {},
+    // Delivers a regular state notification on the live watch, as the library does on a change.
+    notify: (_route: FakeRoute) => {},
   }
   const api = {
     routeStatus: async () => {
@@ -325,14 +327,20 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
       if (library.statusError) throw library.statusError
       return library.current
     },
-    // Never yields: the watch either fails (failWatch), ends cleanly (endWatch) or is aborted.
+    // Yields only what the test notifies; otherwise the watch fails (failWatch), ends cleanly
+    // (endWatch) or is aborted.
     watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
-      await new Promise<void>((resolve, reject) => {
-        library.failWatch = reject
-        library.endWatch = resolve
-        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
-      })
-      yield* []
+      let sequence = 0
+      while (true) {
+        const next = await new Promise<FakeRoute | null>((resolve, reject) => {
+          library.notify = resolve
+          library.failWatch = reject
+          library.endWatch = () => resolve(null)
+          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+        })
+        if (!next) return
+        yield { schemaVersion: 1, sequence: sequence++, type: "changed" as const, route: next }
+      }
     })(),
   }
   const service = new ReachabilityService(api as never, {
@@ -421,6 +429,34 @@ test("the owner's view stops showing Verified once the route's address is withdr
   await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
   assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable", "a failed check is no recovery")
   assert.equal(ownerLabel(), "Unpublished")
+})
+
+test("after a failed check, a watch notification of the cached verified row does not restore the address", async (t) => {
+  const { fresh, library, origin, ownerLabel, service } = await heldRouteService(t)
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
+  assert.deepEqual(service.publishedOrigins(), [])
+  library.notify(fresh)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(service.state().routes.find(route => route.handle.id === fresh.handle.id), fresh, "the watcher delivered the row")
+  assert.deepEqual(service.publishedOrigins(), [], "a notification is not a new proof")
+  assert.equal(ownerLabel(), "Unpublished")
+  library.statusError = null
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a passing check after the failure restores it")
+  assert.equal(ownerLabel(), "Verified")
+})
+
+test("a check that returns an expired proof after the watch was lost keeps the address withdrawn and the reason", async (t) => {
+  const { fresh, library, ownerLabel, service } = await heldRouteService(t)
+  library.endWatch()
+  await new Promise(resolve => setImmediate(resolve))
+  const expired = new Date(Date.now() - 1_000).toISOString()
+  library.current = { ...fresh, verification: { ...fresh.verification, validUntil: { known: true, value: expired } } }
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [])
+  assert.equal(ownerLabel(), "Unpublished")
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable", "an expired proof is no recovery")
 })
 
 test("a failed check withdraws the route's address", async (t) => {
