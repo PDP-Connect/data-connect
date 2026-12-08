@@ -211,6 +211,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import {
+  assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
@@ -243,7 +244,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -4435,7 +4436,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({
@@ -9058,6 +9059,7 @@ async function startServerOwned(
   const connectorEnvironmentPolicy = resolveConnectorEnvironmentPolicy(opts);
   setConnectorSummaryReconcileObservationSink(createConnectorSummaryReconcileObservationSink(logger));
   const nativeConfig = validateNativeConfiguration(opts);
+  assertConnectorInstanceWriteSettings();
   const storageBackend = (
     resolveStorageBackend as (...args: unknown[]) => {
       backend: string;
@@ -11210,6 +11212,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
@@ -11348,6 +11351,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);

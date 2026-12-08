@@ -75,7 +75,7 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_admin_required", "Sign in as an admin to test the sign-in service."],
   ["provider_existing_proof_required", "Confirm your current sign-in before testing the new settings."],
   ["provider_password_rate_limited", TOO_MANY_ATTEMPTS],
-  ["stale_provider_config", "The provider settings changed. Reload the page and test again."],
+  ["stale_provider_config", "The provider settings changed since this page opened. Open them again, then test."],
   ["provider_discovery_failed", "The provider’s address didn’t answer. Check the address and try again."],
   ["provider_busy", "The sign-in service is busy. Try again in a moment."],
   ["invalid_provider_attempt", "This test has expired. Start a new test sign-in."],
@@ -107,7 +107,7 @@ const saveProblems: ReadonlyMap<string, string> = new Map([
 
 const turnOffProblems: ReadonlyMap<string, string> = new Map([
   ["provider_only_people", dependentTurnOffRefusal],
-  ["stale", "The sign-in settings changed. Reload the page and try again."],
+  ["stale", "The sign-in settings changed. Open the settings again, then try again."],
   ["provider_link_password_required", "That password didn’t match. Try again."],
   ["provider_password_rate_limited", TOO_MANY_ATTEMPTS],
 ]);
