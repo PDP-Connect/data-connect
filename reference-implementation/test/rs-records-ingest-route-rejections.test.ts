@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type { MountRsMutationContext } from "../server/routes/rs-mutation.ts";
 import { mountRsRecordsIngest } from "../server/routes/rs-mutation.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 type RouteHandler = (req: unknown, res: unknown) => unknown | Promise<unknown>;
 type MountApp = Parameters<typeof mountRsRecordsIngest>[0];
@@ -186,9 +187,9 @@ test("hosted route persists invalid_record_identity receipt with raw non-empty i
       connectorId: "connector-1",
       connectorInstanceId: "connection-1",
       inputIndex: 1,
-      ownerSubjectId: "owner-token-subject",
       rawLine: Buffer.from('{"id":"bad"}'),
       runId: "run-1",
+      scope: personScopeFromCheckedSubject("owner-token-subject", "owner_token"),
       stream: "items",
     },
   ]);

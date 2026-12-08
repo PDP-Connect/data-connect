@@ -1135,7 +1135,7 @@ async function seedPerson(
 		connectorId: P.connectorId,
 		connectorInstanceId: P.connectionId,
 		inputIndex: 0,
-		ownerSubjectId: P.subject,
+		scope: personScopeFromCheckedSubject(P.subject, "owner_session"),
 		rawLine: `private rejected line of ${Label}`,
 		reasonCode: "invalid_record",
 		runId: P.runs.running,

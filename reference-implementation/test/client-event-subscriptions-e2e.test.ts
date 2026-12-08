@@ -34,6 +34,7 @@ import { getSubscriptionSummary } from "../server/stores/client-event-subscripti
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -669,7 +670,7 @@ test("trusted owner-agent event subscriptions deliver signed hints and are revok
     });
     assert.equal(deleted.disabledSubscriptionCount, 1);
     assert.equal((await introspect(ownerToken)).active, false);
-    const summary = await getSubscriptionSummary(subscription_id, TEST_OWNER);
+    const summary = await getSubscriptionSummary(personScopeFromCheckedSubject(TEST_OWNER, "owner_session"), subscription_id);
     assert.ok(summary);
     assert.equal(summary.status, "disabled_revoked");
     assert.equal(summary.disabled_reason, "client_deleted");

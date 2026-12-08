@@ -33,7 +33,7 @@ function makeInMemoryStore(): ClientEventSubscriptionStore & {
   const queue: QueuedEventForEnqueue[] = [];
   return {
     __dump: () => ({ queue: [...queue], subs: [...subs.values()] }),
-    deleteSubscription(id) {
+    deleteSubscription(_scope, id) {
       subs.delete(id);
     },
     dropQueuedForSubscription(id) {
@@ -59,14 +59,14 @@ function makeInMemoryStore(): ClientEventSubscriptionStore & {
     listSubscriptionsByGrant(grantId) {
       return [...subs.values()].filter((s) => s.grant_id === grantId);
     },
-    updateSecret(id, secretHash, secretText, updatedAt) {
+    updateSecret(_scope, id, secretHash, secretText, updatedAt) {
       const row = subs.get(id);
       if (!row) {
         return;
       }
       subs.set(id, { ...row, secret_hash: secretHash, secret_text: secretText, updated_at: updatedAt });
     },
-    updateStatus(id, status, updatedAt, disabledAt, disabledReason) {
+    updateStatus(_scope, id, status, updatedAt, disabledAt, disabledReason) {
       const row = subs.get(id);
       if (!row) {
         return;

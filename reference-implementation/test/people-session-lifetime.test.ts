@@ -19,6 +19,7 @@ import {
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const DAY = 24 * 60 * 60;
 const ROLLING = {
@@ -54,35 +55,35 @@ eachBackend(
 		};
 		assert.equal(await store.createSession(record), true);
 		const expiry = async () =>
-			(await store.listSessions("owner_local", signedIn))[0]?.exp;
+			(await store.listSessions(personScopeFromCheckedSubject("owner_local", "owner_session"), signedIn))[0]?.exp;
 
 		assert.equal(await expiry(), signedIn + 30 * DAY, "starts at 30 days");
-		await store.touchSession("roll-1", signedIn + 2 * DAY, ROLLING);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 2 * DAY, ROLLING);
 		assert.equal(
 			await expiry(),
 			signedIn + 32 * DAY,
 			"use on day 2 reaches day 32",
 		);
-		await store.touchSession("roll-1", signedIn + 2 * DAY + 10, ROLLING);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 2 * DAY + 10, ROLLING);
 		assert.equal(
 			await expiry(),
 			signedIn + 32 * DAY,
 			"use within 30 seconds changes nothing",
 		);
 		// A session that ended is never revived, so keep using it before it ends.
-		await store.touchSession("roll-1", signedIn + 31 * DAY, ROLLING);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 31 * DAY, ROLLING);
 		assert.equal(await expiry(), signedIn + 61 * DAY, "use on day 31 reaches day 61");
-		await store.touchSession("roll-1", signedIn + 55 * DAY, ROLLING);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 55 * DAY, ROLLING);
 		assert.equal(await expiry(), signedIn + 85 * DAY, "use on day 55 reaches day 85");
-		await store.touchSession("roll-1", signedIn + 80 * DAY, ROLLING);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 80 * DAY, ROLLING);
 		assert.equal(
 			await expiry(),
 			signedIn + 90 * DAY,
 			"use on day 80 stops at day 90",
 		);
-		await store.touchSession("roll-1", signedIn + 85 * DAY, ROLLING);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 85 * DAY, ROLLING);
 		assert.equal(await expiry(), signedIn + 90 * DAY, "the cap holds");
-		await store.touchSession("roll-1", signedIn + 86 * DAY + 100);
+		await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "roll-1", signedIn + 86 * DAY + 100);
 		assert.equal(
 			await expiry(),
 			signedIn + 90 * DAY,
@@ -108,7 +109,7 @@ eachBackend(
 			{ label: "x" },
 		);
 		assert.ok(header);
-		const before = (await store.listSessions("owner_local", 0))[0];
+		const before = (await store.listSessions(personScopeFromCheckedSubject("owner_local", "owner_session"), 0))[0];
 		assert.ok(before);
 		assert.equal(before.exp - before.iat, 3600);
 		assert.match(header, /Max-Age=3600(;|$)/u);
@@ -131,7 +132,7 @@ eachBackend(
 			{ label: "x" },
 		);
 		assert.ok(header);
-		const record = (await store.listSessions("owner_local", 0))[0];
+		const record = (await store.listSessions(personScopeFromCheckedSubject("owner_local", "owner_session"), 0))[0];
 		assert.ok(record);
 		assert.equal(record.exp - record.iat, 30 * DAY);
 		assert.match(header, new RegExp(`Max-Age=${90 * DAY}`, "u"));

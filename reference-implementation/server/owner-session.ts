@@ -10,6 +10,7 @@ export {
   OWNER_SESSION_DEFAULT_SUBJECT_ID,
   OWNER_SESSION_DEFAULT_TTL_SECONDS,
 } from "./owner-session-constants.ts";
+import { type PersonScope, type SystemScope, personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import {
   OWNER_SESSION_ABSOLUTE_MAX_SECONDS,
   OWNER_SESSION_COOKIE_NAME,
@@ -69,19 +70,25 @@ export interface OwnerSessionProviderProof {
 
 export interface OwnerSessionStore {
   createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string, providerProof?: OwnerSessionProviderProof) => MaybePromise<boolean | void>;
-  readSession: (idHash: string, nowSeconds: number) => MaybePromise<OwnerSessionRecord | null>;
-  revokeSession: (idHash: string, nowSeconds: number) => MaybePromise<void>;
-  touchSession: (idHash: string, nowSeconds: number, rolling?: OwnerSessionRollingWindow) => MaybePromise<void>;
-  listSessions: (subjectId: string, nowSeconds: number) => MaybePromise<readonly OwnerSessionRecord[]>;
-  revokeOtherSessions: (subjectId: string, keepIdHash: string, nowSeconds: number) => MaybePromise<void>;
-  revokeAllSessions: (subjectId: string, nowSeconds: number) => MaybePromise<void>;
-  revokeByPublicId: (subjectId: string, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
+  /** Finds the person a session belongs to, so no person exists yet: it takes the install-wide lookup scope. */
+  readSession: (system: SystemScope, idHash: string, nowSeconds: number) => MaybePromise<OwnerSessionRecord | null>;
+  revokeSession: (scope: PersonScope, idHash: string, nowSeconds: number) => MaybePromise<void>;
+  touchSession: (
+    scope: PersonScope,
+    idHash: string,
+    nowSeconds: number,
+    rolling?: OwnerSessionRollingWindow
+  ) => MaybePromise<void>;
+  listSessions: (scope: PersonScope, nowSeconds: number) => MaybePromise<readonly OwnerSessionRecord[]>;
+  revokeOtherSessions: (scope: PersonScope, keepIdHash: string, nowSeconds: number) => MaybePromise<void>;
+  revokeAllSessions: (scope: PersonScope, nowSeconds: number) => MaybePromise<void>;
+  revokeByPublicId: (scope: PersonScope, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
   listOwnerBearers: (
-    subjectId: string,
+    scope: PersonScope,
     nowSeconds: number,
     requireConsoleOwnerSessionBinding?: boolean
   ) => MaybePromise<readonly OwnerBearerSummary[]>;
-  revokeOwnerBearer: (subjectId: string, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
+  revokeOwnerBearer: (scope: PersonScope, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
 }
 
 export interface OwnerSessionIssueMetadata {
@@ -296,23 +303,23 @@ export function createMemoryOwnerSessionStore(): OwnerSessionStore {
       sessions.set(record.idHash, record);
       return undefined;
     },
-    readSession(idHash: string, nowSeconds: number): OwnerSessionRecord | null {
+    readSession(_system: SystemScope, idHash: string, nowSeconds: number): OwnerSessionRecord | null {
       const record = sessions.get(idHash) ?? null;
       if (!record || record.revokedAt !== null || record.exp <= nowSeconds) {
         return null;
       }
       return record;
     },
-    revokeSession(idHash: string, nowSeconds: number): void {
+    revokeSession(scope: PersonScope, idHash: string, nowSeconds: number): void {
       const record = sessions.get(idHash);
-      if (!record || record.revokedAt !== null) {
+      if (!record || record.sub !== scope.personId || record.revokedAt !== null) {
         return;
       }
       sessions.set(idHash, { ...record, revokedAt: nowSeconds });
     },
-    touchSession(idHash: string, nowSeconds: number, rolling?: OwnerSessionRollingWindow): void {
+    touchSession(scope: PersonScope, idHash: string, nowSeconds: number, rolling?: OwnerSessionRollingWindow): void {
       const record = sessions.get(idHash);
-      if (!record || record.revokedAt !== null || record.exp <= nowSeconds) {
+      if (!record || record.sub !== scope.personId || record.revokedAt !== null || record.exp <= nowSeconds) {
         return;
       }
       const exp = rolling
@@ -320,26 +327,26 @@ export function createMemoryOwnerSessionStore(): OwnerSessionStore {
         : record.exp;
       sessions.set(idHash, { ...record, exp, lastSeenAt: nowSeconds });
     },
-    listSessions(subjectId: string, nowSeconds: number): readonly OwnerSessionRecord[] {
-      return [...sessions.values()].filter((record) => record.sub === subjectId && record.revokedAt === null && record.exp > nowSeconds);
+    listSessions(scope: PersonScope, nowSeconds: number): readonly OwnerSessionRecord[] {
+      return [...sessions.values()].filter((record) => record.sub === scope.personId && record.revokedAt === null && record.exp > nowSeconds);
     },
-    revokeOtherSessions(subjectId: string, keepIdHash: string, nowSeconds: number): void {
+    revokeOtherSessions(scope: PersonScope, keepIdHash: string, nowSeconds: number): void {
       for (const [idHash, record] of sessions) {
-        if (record.sub === subjectId && idHash !== keepIdHash && record.revokedAt === null) {
+        if (record.sub === scope.personId && idHash !== keepIdHash && record.revokedAt === null) {
           sessions.set(idHash, { ...record, revokedAt: nowSeconds });
         }
       }
     },
-    revokeAllSessions(subjectId: string, nowSeconds: number): void {
+    revokeAllSessions(scope: PersonScope, nowSeconds: number): void {
       for (const [idHash, record] of sessions) {
-        if (record.sub === subjectId && record.revokedAt === null) {
+        if (record.sub === scope.personId && record.revokedAt === null) {
           sessions.set(idHash, { ...record, revokedAt: nowSeconds });
         }
       }
     },
-    revokeByPublicId(subjectId: string, publicId: string, nowSeconds: number): boolean {
+    revokeByPublicId(scope: PersonScope, publicId: string, nowSeconds: number): boolean {
       for (const [idHash, record] of sessions) {
-        if (record.sub === subjectId && record.publicId === publicId && record.revokedAt === null) {
+        if (record.sub === scope.personId && record.publicId === publicId && record.revokedAt === null) {
           sessions.set(idHash, { ...record, revokedAt: nowSeconds });
           return true;
         }
@@ -410,6 +417,13 @@ export function buildOwnerSessionClearCookie({
   return parts.join("; ");
 }
 
+/** Looking a session up is how the person is found, so no person exists to scope it to. */
+const SESSION_LOOKUP_SCOPE = systemScope("find the person a session cookie belongs to");
+
+function sessionPerson(sub: string): PersonScope {
+  return personScopeFromCheckedSubject(sub, "owner_session");
+}
+
 export function createOwnerSessionController({
   enabled: enabledOverride,
   password,
@@ -449,11 +463,11 @@ export function createOwnerSessionController({
       return null;
   }
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const record = await store.readSession(hashOwnerSessionId(raw), nowSeconds);
+    const record = await store.readSession(SESSION_LOOKUP_SCOPE, hashOwnerSessionId(raw), nowSeconds);
     if (!record) {
       return null;
     }
-    await store.touchSession(record.idHash, nowSeconds, rolling);
+    await store.touchSession(sessionPerson(record.sub), record.idHash, nowSeconds, rolling);
     return { ...record, lastSeenAt: nowSeconds };
   }
 
@@ -476,7 +490,7 @@ export function createOwnerSessionController({
     if (!enabled) {
       return null;
     }
-    return (await store.readSession(idHash, Math.floor(Date.now() / 1000)))?.sub ?? null;
+    return (await store.readSession(SESSION_LOOKUP_SCOPE, idHash, Math.floor(Date.now() / 1000)))?.sub ?? null;
   }
 
   async function issueSessionToken(
@@ -527,8 +541,8 @@ export function createOwnerSessionController({
     }
     const now = Math.floor(Date.now() / 1000);
     const idHash = hashOwnerSessionId(raw);
-    const record = await store.readSession(idHash, now);
-    await store.revokeSession(idHash, now);
+    const record = await store.readSession(SESSION_LOOKUP_SCOPE, idHash, now);
+    if (record) await store.revokeSession(sessionPerson(record.sub), idHash, now);
     return record !== null;
   }
 
@@ -541,7 +555,7 @@ export function createOwnerSessionController({
     const nowSeconds = Math.floor(Date.now() / 1000);
     const currentCookie = parseCookieHeader(header)[OWNER_SESSION_COOKIE_NAME];
     const currentIdHash = currentCookie ? hashOwnerSessionId(currentCookie) : null;
-    return (await store.listSessions(subjectId, nowSeconds)).map((record) => ({
+    return (await store.listSessions(sessionPerson(subjectId), nowSeconds)).map((record) => ({
       id: record.publicId,
       label: record.label ?? "Unknown device",
       createdAt: record.iat,
@@ -552,7 +566,7 @@ export function createOwnerSessionController({
   }
 
   async function revokeSessionByPublicId(subjectId: string, publicId: string): Promise<boolean> {
-    return await store.revokeByPublicId(subjectId, publicId, Math.floor(Date.now() / 1000));
+    return await store.revokeByPublicId(sessionPerson(subjectId), publicId, Math.floor(Date.now() / 1000));
   }
 
   async function revokeOtherSessions(header: string | null | undefined, subjectId: string): Promise<void> {
@@ -561,19 +575,19 @@ export function createOwnerSessionController({
     if (!raw) {
       return;
     }
-    await store.revokeOtherSessions(subjectId, hashOwnerSessionId(raw), Math.floor(Date.now() / 1000));
+    await store.revokeOtherSessions(sessionPerson(subjectId), hashOwnerSessionId(raw), Math.floor(Date.now() / 1000));
   }
 
   async function revokeAllSessions(subjectId: string): Promise<void> {
-    await store.revokeAllSessions(subjectId, Math.floor(Date.now() / 1000));
+    await store.revokeAllSessions(sessionPerson(subjectId), Math.floor(Date.now() / 1000));
   }
 
   async function listOwnerBearers(subjectId: string): Promise<readonly OwnerBearerSummary[]> {
-    return await store.listOwnerBearers(subjectId, Math.floor(Date.now() / 1000), enabled);
+    return await store.listOwnerBearers(sessionPerson(subjectId), Math.floor(Date.now() / 1000), enabled);
   }
 
   async function revokeOwnerBearer(subjectId: string, publicId: string): Promise<boolean> {
-    return await store.revokeOwnerBearer(subjectId, publicId, Math.floor(Date.now() / 1000));
+    return await store.revokeOwnerBearer(sessionPerson(subjectId), publicId, Math.floor(Date.now() / 1000));
   }
 
   function clearSessionCookieHeader(opts: OwnerSessionCookieOptions = {}): string {

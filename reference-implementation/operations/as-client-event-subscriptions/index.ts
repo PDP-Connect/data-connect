@@ -21,6 +21,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { type PersonScope, personScopeFromCheckedSubject } from "../../server/person-scope.ts";
 import {
   buildGrantRevokedEvent,
   buildTestEvent,
@@ -100,15 +101,22 @@ export interface QueuedEventForEnqueue {
  * so it works with both.
  */
 export interface ClientEventSubscriptionStore {
-  deleteSubscription: (id: string) => Promise<void> | void;
+  deleteSubscription: (scope: PersonScope, id: string) => Promise<void> | void;
   dropQueuedForSubscription: (id: string) => Promise<void> | void;
   enqueueEvent: (event: QueuedEventForEnqueue) => Promise<void> | void;
   getSubscriptionById: (id: string) => Promise<SubscriptionRow | null> | SubscriptionRow | null;
   insertSubscription: (row: SubscriptionRow) => Promise<void> | void;
   listSubscriptionsByClient: (clientId: string) => Promise<SubscriptionRow[]> | SubscriptionRow[];
   listSubscriptionsByGrant: (grantId: string) => Promise<SubscriptionRow[]> | SubscriptionRow[];
-  updateSecret: (id: string, secretHash: string, secretText: string, updatedAt: string) => Promise<void> | void;
+  updateSecret: (
+    scope: PersonScope,
+    id: string,
+    secretHash: string,
+    secretText: string,
+    updatedAt: string
+  ) => Promise<void> | void;
   updateStatus: (
+    scope: PersonScope,
     id: string,
     status: SubscriptionStatus,
     updatedAt: string,
@@ -344,6 +352,15 @@ function projectRow(row: SubscriptionRow): ProjectedSubscription {
   };
 }
 
+/**
+ * The person a subscription row belongs to, for the writes that follow a check on that row.
+ * Callers with an actor have already matched `row.subject_id` to the checked bearer (`ownsSubscription`).
+ * Grant-revoke and delivery-outcome callers act for the subscription's own person.
+ */
+function subscriptionOwner(row: SubscriptionRow): PersonScope {
+  return personScopeFromCheckedSubject(row.subject_id, "bearer");
+}
+
 function ownsSubscription(row: SubscriptionRow, actor: BearerActor): boolean {
   return (
     Boolean(actor.subjectId) &&
@@ -407,12 +424,12 @@ export async function executeUpdateSubscription(
   let newSecretValue: string | undefined;
   if (input.rotateSecret) {
     newSecretValue = newSecret();
-    await deps.store.updateSecret(row.subscription_id, hashSecret(newSecretValue), newSecretValue, now);
+    await deps.store.updateSecret(subscriptionOwner(row), row.subscription_id, hashSecret(newSecretValue), newSecretValue, now);
   }
   if (typeof input.enabled === "boolean") {
     if (input.enabled) {
       if (row.status === "disabled" || row.status === "disabled_failure") {
-        await deps.store.updateStatus(row.subscription_id, "active", now, null, null);
+        await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "active", now, null, null);
       } else if (row.status === "disabled_revoked") {
         throw new ClientEventSubscriptionError(
           "grant_revoked",
@@ -421,7 +438,7 @@ export async function executeUpdateSubscription(
         );
       }
     } else if (row.status === "active" || row.status === "pending_verification") {
-      await deps.store.updateStatus(row.subscription_id, "disabled", now, now, "client_disabled");
+      await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "disabled", now, now, "client_disabled");
     }
   }
   const updated = await deps.store.getSubscriptionById(row.subscription_id);
@@ -441,7 +458,7 @@ export async function executeDeleteSubscription(
 ): Promise<void> {
   const row = await loadOwnedSubscription(deps, actor, subscriptionId);
   const now = deps.nowIso();
-  await deps.store.updateStatus(row.subscription_id, "deleted", now, now, "deleted");
+  await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "deleted", now, now, "deleted");
   await deps.store.dropQueuedForSubscription(row.subscription_id);
 }
 
@@ -494,7 +511,7 @@ export async function executeApplyGrantRevoke(
     const wasActive = row.status === "active";
     // biome-ignore lint/performance/noAwaitInLoops: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
     await deps.store.dropQueuedForSubscription(row.subscription_id);
-    await deps.store.updateStatus(row.subscription_id, "disabled_revoked", now, now, "grant_revoked");
+    await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "disabled_revoked", now, now, "grant_revoked");
     if (wasActive) {
       const event = buildGrantRevokedEvent(row.subscription_id, now);
       const eventId = newEventId();
@@ -524,9 +541,9 @@ export async function executeVerificationOutcome(
   }
   const now = deps.nowIso();
   if (outcome === "verified" && row.status === "pending_verification") {
-    await deps.store.updateStatus(row.subscription_id, "active", now, null, null);
+    await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "active", now, null, null);
   } else if (outcome === "failed") {
-    await deps.store.updateStatus(row.subscription_id, "pending_verification", now, null, null);
+    await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "pending_verification", now, null, null);
   }
   return (await deps.store.getSubscriptionById(subscriptionId)) as SubscriptionRow;
 }
@@ -541,7 +558,7 @@ export async function executeRecordDeliveryFailure(
   }
   if (row.status === "active" || row.status === "pending_verification") {
     const now = deps.nowIso();
-    await deps.store.updateStatus(row.subscription_id, "disabled_failure", now, now, "delivery_failed");
+    await deps.store.updateStatus(subscriptionOwner(row), row.subscription_id, "disabled_failure", now, now, "delivery_failed");
     await deps.store.dropQueuedForSubscription(row.subscription_id);
   }
 }

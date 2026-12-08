@@ -38,6 +38,7 @@ import {
   executeListSubscriptions,
   executeUpdateSubscription,
 } from "../../operations/as-client-event-subscriptions/index.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import {
   type BlobsUploadDependencies,
   type BlobsUploadInput,
@@ -454,9 +455,9 @@ export interface MountRsMutationContext {
     connectorId: string;
     connectorInstanceId: string;
     inputIndex: number;
-    ownerSubjectId: string;
     rawLine: Buffer;
     runId?: string | null;
+    scope: PersonScope;
     stream: string;
   }) => Promise<RejectionReceipt> | RejectionReceipt;
   // Every other owner-connection mutation route (revoke, reactivate,
@@ -473,10 +474,10 @@ export interface MountRsMutationContext {
     auditTraceId: string | null;
     connectorId: string;
     connectorInstanceId: string;
-    ownerSubjectId: string;
     rawLine: Buffer;
     recordKey?: string | null;
     runId?: string | null;
+    scope: PersonScope;
     stream: string;
   }) => Promise<unknown> | unknown;
   readonly markAcquisitionBatchCommitted?: (
@@ -579,9 +580,9 @@ function insertHostedRejectionReceipt(
     connectorId: namespace.connectorId ?? input.connectorId,
     connectorInstanceId: namespace.connectorInstanceId,
     inputIndex: input.inputIndex,
-    ownerSubjectId,
     rawLine: input.rawLine,
     runId,
+    scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_token"),
     stream: input.stream,
   });
 }
@@ -1245,10 +1246,10 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
             auditTraceId: mutationContext.traceId,
             connectorId: input.connectorId,
             connectorInstanceId: input.connectorInstanceId,
-            ownerSubjectId,
             rawLine: input.rawLine,
             recordKey: input.recordKey ?? null,
             runId: input.runId ?? runId,
+            scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_token"),
             stream: input.stream,
           });
         },

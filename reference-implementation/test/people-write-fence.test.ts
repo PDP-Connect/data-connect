@@ -15,6 +15,7 @@ import {
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { createRecordRejectionStore } from "../server/stores/record-rejection-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 let world: PeopleWorld;
 before(async () => { world = await startPeopleWorld(); });
@@ -93,7 +94,7 @@ test("the rejection store cannot write for a removed person", async () => {
     connectorId: B.connectorId,
     connectorInstanceId: B.connectionId,
     inputIndex: 0,
-    ownerSubjectId: B.subject,
+    scope: personScopeFromCheckedSubject(B.subject, "owner_session"),
     rawLine: "invalid record after removal",
     reasonCode: "invalid_record_identity",
     stream: "messages",

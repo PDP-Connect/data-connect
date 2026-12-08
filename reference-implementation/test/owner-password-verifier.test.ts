@@ -25,6 +25,7 @@ import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const MIN_LENGTH_ERROR_PATTERN = /at least 15 characters/u;
@@ -58,7 +59,7 @@ async function verifyPasswordRotationFencesSessionIssuance(): Promise<void> {
   const replacementVerifier = await createOwnerPasswordVerifier("replacement owner password");
   assert.equal(await passwordStore.writeAndRevokeAccess(replacementVerifier, subjectId), true);
   assert.equal(await sessionStore.createSession(staleLoginSession, originalRevision), false);
-  assert.deepEqual(await sessionStore.listSessions(subjectId, now), []);
+  assert.deepEqual(await sessionStore.listSessions(personScopeFromCheckedSubject(subjectId, "owner_session"), now), []);
 
   // If login commits first, its session is visible to the same atomic rotation
   // and is revoked before the password change operation returns.
@@ -68,7 +69,7 @@ async function verifyPasswordRotationFencesSessionIssuance(): Promise<void> {
   assert.equal(await sessionStore.createSession(acceptedLoginSession, current.revision), true);
   const finalVerifier = await createOwnerPasswordVerifier("final owner password");
   assert.equal(await passwordStore.writeAndRevokeAccess(finalVerifier, subjectId, null, current.revision), true);
-  assert.deepEqual(await sessionStore.listSessions(subjectId, now), []);
+  assert.deepEqual(await sessionStore.listSessions(personScopeFromCheckedSubject(subjectId, "owner_session"), now), []);
 }
 
 test("owner password verifier enforces the minimum and verifies with scrypt", async () => {

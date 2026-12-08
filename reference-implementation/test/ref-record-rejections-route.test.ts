@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type { MountRefRecordRejectionsContext } from "../server/routes/ref-record-rejections.ts";
 import { mountRefRecordRejections } from "../server/routes/ref-record-rejections.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 type RouteHandler = (req: unknown, res: unknown) => unknown | Promise<unknown>;
 type MountApp = Parameters<typeof mountRefRecordRejections>[0];
@@ -161,8 +162,8 @@ test("list clamps page size, passes opaque cursor, and returns metadata only", a
       connectorInstanceId: "connection-1",
       cursor: "opaque-cursor",
       limit: 2,
-      ownerSubjectId: "owner-1",
       runId: null,
+      scope: personScopeFromCheckedSubject("owner-1", "owner_session"),
     },
   ]);
   assert.equal(response.statusCode, null);
@@ -228,8 +229,8 @@ test("detail returns exact bounded payload after connection ownership is proven"
   assert.deepEqual(detailCalls, [
     {
       connectorInstanceId: "connection-1",
-      ownerSubjectId: "owner-1",
       receiptId: "rr_1",
+      scope: personScopeFromCheckedSubject("owner-1", "owner_session"),
     },
   ]);
   assert.deepEqual(response.body, {

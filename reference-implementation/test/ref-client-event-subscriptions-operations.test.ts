@@ -38,6 +38,9 @@ import type {
   SubscriptionAttemptRow,
   SubscriptionSummaryRow,
 } from "../server/stores/client-event-subscription-store.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const DISABLE_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 /**
  * Test-only fake store. Implements `ClientEventSubscriptionStore` (the
@@ -86,7 +89,7 @@ function makeStore(): FakeStore {
         ...attempt,
       });
     },
-    deleteSubscription(id: string) {
+    deleteSubscription(_scope: unknown, id: string) {
       subs.delete(id);
     },
     dropQueuedForSubscription(id: string) {
@@ -171,6 +174,7 @@ function makeStore(): FakeStore {
       /* unused */
     },
     updateStatus(
+      _scope: unknown,
       id: string,
       status: SubscriptionStatus,
       updatedAt: string,
@@ -353,7 +357,7 @@ test("disable transitions active to disabled with default reason and drops queue
     payloadJson: "{}",
     subscriptionId: id,
   });
-  const out = await executeRefClientEventSubscriptionsDisable({ subscriptionId: id }, disableDeps(store));
+  const out = await executeRefClientEventSubscriptionsDisable({ scope: DISABLE_SCOPE, subscriptionId: id }, disableDeps(store));
   assert.equal(out.status, "disabled");
   assert.equal(out.disabledReason, "operator_disabled");
   assert.equal(out.wasAlreadyDisabled, false);
@@ -399,8 +403,8 @@ test("disable is idempotent on disabled_failure and disabled_revoked", async () 
     status: "disabled_revoked",
     subscription_id: "sub_r",
   });
-  const out1 = await executeRefClientEventSubscriptionsDisable({ subscriptionId: fid }, disableDeps(store));
-  const out2 = await executeRefClientEventSubscriptionsDisable({ subscriptionId: rid }, disableDeps(store));
+  const out1 = await executeRefClientEventSubscriptionsDisable({ scope: DISABLE_SCOPE, subscriptionId: fid }, disableDeps(store));
+  const out2 = await executeRefClientEventSubscriptionsDisable({ scope: DISABLE_SCOPE, subscriptionId: rid }, disableDeps(store));
   assert.equal(out1.wasAlreadyDisabled, true);
   assert.equal(out1.status, "disabled_failure");
   assert.equal(out2.wasAlreadyDisabled, true);
@@ -411,11 +415,11 @@ test("disable rejects deleted and missing subscriptions", async () => {
   const store = makeStore();
   seedSubscription(store, { status: "deleted", subscription_id: "sub_dead" });
   await assert.rejects(
-    () => executeRefClientEventSubscriptionsDisable({ subscriptionId: "sub_dead" }, disableDeps(store)),
+    () => executeRefClientEventSubscriptionsDisable({ scope: DISABLE_SCOPE, subscriptionId: "sub_dead" }, disableDeps(store)),
     RefClientEventSubscriptionsDisableNotFoundError
   );
   await assert.rejects(
-    () => executeRefClientEventSubscriptionsDisable({ subscriptionId: "sub_missing" }, disableDeps(store)),
+    () => executeRefClientEventSubscriptionsDisable({ scope: DISABLE_SCOPE, subscriptionId: "sub_missing" }, disableDeps(store)),
     RefClientEventSubscriptionsDisableNotFoundError
   );
 });
@@ -425,7 +429,7 @@ test("disable rejects oversize reason", async () => {
   const id = seedSubscription(store);
   await assert.rejects(
     () =>
-      executeRefClientEventSubscriptionsDisable({ reason: "x".repeat(300), subscriptionId: id }, disableDeps(store)),
+      executeRefClientEventSubscriptionsDisable({ reason: "x".repeat(300), scope: DISABLE_SCOPE, subscriptionId: id }, disableDeps(store)),
     RefClientEventSubscriptionsDisableInvalidRequestError
   );
 });
@@ -433,6 +437,6 @@ test("disable rejects oversize reason", async () => {
 test("disable from pending_verification also transitions to disabled", async () => {
   const store = makeStore();
   const id = seedSubscription(store, { status: "pending_verification" });
-  const out = await executeRefClientEventSubscriptionsDisable({ subscriptionId: id }, disableDeps(store));
+  const out = await executeRefClientEventSubscriptionsDisable({ scope: DISABLE_SCOPE, subscriptionId: id }, disableDeps(store));
   assert.equal(out.status, "disabled");
 });

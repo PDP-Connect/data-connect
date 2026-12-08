@@ -2670,10 +2670,13 @@ function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwned
       deleteRecordRejectionsPostgres: (client, id, ownerSubjectId) =>
         deletePostgresRecordRejectionsForConnectionWithClient(
           client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-          { connectorInstanceId: id, ownerSubjectId }
+          { connectorInstanceId: id, scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session") }
         ),
       deleteRecordRejectionsSqlite: (id, ownerSubjectId) =>
-        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, ownerSubjectId }),
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({
+          connectorInstanceId: id,
+          scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session"),
+        }),
       deleteRecordRowsPostgres: (client, id) =>
         deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
       deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
@@ -2847,10 +2850,11 @@ async function applyRecoveryOwnerSessionReset({
 
   const sessionStore = getOwnerSessionStore();
   const nowSeconds = Math.floor(Date.now() / 1000);
-  await sessionStore.revokeAllSessions(subjectId, nowSeconds);
-  const ownerBearers = await sessionStore.listOwnerBearers(subjectId, nowSeconds);
+  const resetPerson = personScopeFromCheckedSubject(subjectId, "owner_session");
+  await sessionStore.revokeAllSessions(resetPerson, nowSeconds);
+  const ownerBearers = await sessionStore.listOwnerBearers(resetPerson, nowSeconds);
   for (const bearer of ownerBearers) {
-    await sessionStore.revokeOwnerBearer(subjectId, bearer.id, nowSeconds);
+    await sessionStore.revokeOwnerBearer(resetPerson, bearer.id, nowSeconds);
   }
   try {
     renameSync(resetPath, `${resetPath}.applied`);
@@ -7755,10 +7759,10 @@ function buildRsApp(opts: ServerOpts = {}) {
       auditTraceId: string | null;
       connectorId: string;
       connectorInstanceId: string;
-      ownerSubjectId: string;
       rawLine: Buffer;
       recordKey?: string | null;
       runId?: string | null;
+      scope: PersonScope;
       stream: string;
     }) => await markAcceptedRecordRejectionsStale(input),
     markAcquisitionBatchCommitted: async (

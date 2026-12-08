@@ -19,8 +19,10 @@ import type { OwnerSessionRecord } from "../server/owner-session.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 
 const DAY = 24 * 60 * 60;
+const LOOKUP = systemScope("test: find the person a session belongs to");
 const SIGNED_IN = 1_800_000_000;
 const ROLLING = { absoluteMaxSeconds: 90 * DAY, idleSeconds: 30 * DAY };
 
@@ -55,7 +57,7 @@ function sessionFor(subject: string, idHash: string): OwnerSessionRecord {
 }
 
 async function expiryOf(subject: string, at: number): Promise<number | undefined> {
-	return (await getOwnerSessionStore().listSessions(subject, at))[0]?.exp;
+	return (await getOwnerSessionStore().listSessions(personScopeFromCheckedSubject(subject, "owner_session"), at))[0]?.exp;
 }
 
 eachBackend("using a session that already ended does not bring it back", async () => {
@@ -65,15 +67,15 @@ eachBackend("using a session that already ended does not bring it back", async (
 
 	// Past its end: a touch must not push the end out again.
 	const late = SIGNED_IN + 31 * DAY;
-	await store.touchSession("ended-1", late, ROLLING);
-	assert.equal(await store.readSession("ended-1", late), null, "still ended");
+	await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "ended-1", late, ROLLING);
+	assert.equal(await store.readSession(LOOKUP, "ended-1", late), null, "still ended");
 	assert.equal(await expiryOf("owner_local", SIGNED_IN), SIGNED_IN + 30 * DAY, "end unchanged");
 
 	// Signed out: a touch must not change a revoked session either.
 	assert.equal(await store.createSession(sessionFor("owner_local", "revoked-1")), true);
-	await store.revokeSession("revoked-1", SIGNED_IN + 10);
-	await store.touchSession("revoked-1", SIGNED_IN + 2 * DAY, ROLLING);
-	assert.equal(await store.readSession("revoked-1", SIGNED_IN + 2 * DAY), null);
+	await store.revokeSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "revoked-1", SIGNED_IN + 10);
+	await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "revoked-1", SIGNED_IN + 2 * DAY, ROLLING);
+	assert.equal(await store.readSession(LOOKUP, "revoked-1", SIGNED_IN + 2 * DAY), null);
 });
 
 eachBackend("a removed person's session is not lengthened by use", async () => {
@@ -83,7 +85,7 @@ eachBackend("a removed person's session is not lengthened by use", async () => {
 	assert.equal(await store.createSession(sessionFor("owner_local", "removed-touch")), true);
 	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [SIGNED_IN + 5, "owner_local"]);
 
-	await store.touchSession("removed-touch", SIGNED_IN + 2 * DAY, ROLLING);
+	await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "removed-touch", SIGNED_IN + 2 * DAY, ROLLING);
 	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["owner_local"]);
 	assert.equal(
 		await expiryOf("owner_local", SIGNED_IN),
@@ -164,7 +166,7 @@ eachBackend("a session is never minted for a subject that is not an active perso
 	assert.equal(await store.createSession(sessionFor("owner_local", "removed")), false, "removed person");
 	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["owner_local"]);
 	assert.equal(await store.createSession(sessionFor("owner_local", "active")), true, "active person");
-	assert.equal(await store.readSession("ghost", SIGNED_IN), null);
-	assert.equal(await store.readSession("removed", SIGNED_IN), null);
-	assert.ok(await store.readSession("active", SIGNED_IN));
+	assert.equal(await store.readSession(LOOKUP, "ghost", SIGNED_IN), null);
+	assert.equal(await store.readSession(LOOKUP, "removed", SIGNED_IN), null);
+	assert.ok(await store.readSession(LOOKUP, "active", SIGNED_IN));
 });

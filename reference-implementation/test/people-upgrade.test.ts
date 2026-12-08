@@ -45,6 +45,7 @@ import {
 	InstallOwnerMismatchError,
 } from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 async function adminOf(people: ReturnType<typeof createPeopleStore>) {
 	const admin = await people.findBySubject("owner_local");
@@ -349,7 +350,7 @@ eachBackend(
 				error.reason === "unknown_person",
 		);
 		assert.equal(
-			(await sessions.listSessions("owner_b", now)).length,
+			(await sessions.listSessions(personScopeFromCheckedSubject("owner_b", "owner_session"), now)).length,
 			1,
 			"the refusal ended nothing",
 		);
@@ -385,12 +386,12 @@ eachBackend(
 			true,
 		);
 		assert.deepEqual(
-			await sessions.listSessions("owner_local", now),
+			await sessions.listSessions(personScopeFromCheckedSubject("owner_local", "owner_session"), now),
 			[],
 			"the admin's sessions ended",
 		);
 		assert.equal(
-			(await sessions.listSessions("owner_b", now)).length,
+			(await sessions.listSessions(personScopeFromCheckedSubject("owner_b", "owner_session"), now)).length,
 			1,
 			"B's session did not",
 		);
