@@ -592,7 +592,11 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
   return parseJson<Metadata | null>(String(value), null);
 }
 
-/** Storage totals use the existing retained-size facts, grouped by connection owner. */
+/**
+ * Storage totals use the existing retained-size facts, grouped by connection owner.
+ * A connection marked dirty keeps its last computed measures, so the page shows the
+ * last computed total while a refresh is pending; null means no total was ever computed.
+ */
 export async function listPeopleRetainedBytes(): Promise<Map<string, number | null>> {
   const rows = await sqlAll<RetainedSizeRow & { subject_id: string }>(
     `SELECT c.owner_subject_id AS subject_id,
@@ -600,7 +604,7 @@ export async function listPeopleRetainedBytes(): Promise<Map<string, number | nu
             SUM(r.record_history_json_bytes) AS record_history_json_bytes,
             SUM(r.blob_bytes) AS blob_bytes,
             SUM(r.record_rejection_payload_bytes) AS record_rejection_payload_bytes,
-            MAX(COALESCE(r.dirty, 0)) AS dirty
+            MAX(r.computed_at) AS computed_at
        FROM connector_instances c
        JOIN retained_size_connection r ON r.connector_instance_id = c.connector_instance_id
        WHERE c.owner_subject_id IS NOT NULL
@@ -608,7 +612,7 @@ export async function listPeopleRetainedBytes(): Promise<Map<string, number | nu
   );
   return new Map(rows.map((row) => [
     row.subject_id,
-    Number(row.dirty) === 0 ? totalBytesFromMeasures(numericMeasures(row)) : null,
+    row.computed_at == null ? null : totalBytesFromMeasures(numericMeasures(row)),
   ]));
 }
 
