@@ -5,7 +5,7 @@
  * Every sentence of automatic connector updates, once. Each one the design lead worded is an exported constant or
  * a function of the source's name, a date or a kind; the components only render these.
  */
-import { midSentenceKind } from "./gap-reason-sentence.ts";
+import { midSentenceKind } from "./source-record-label.ts";
 import type { HeldUpdateView } from "./connector-auto-update-contract.ts";
 
 export const AUTO_UPDATE_SWITCH_LABEL = "Install updates on their own";
