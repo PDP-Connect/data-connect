@@ -33,3 +33,39 @@ test("source: comments, genuine live text, timeline rows, bevels and Notice usag
   ].join("\n");
   assert.deepEqual(rule.violations(source, file), []);
 });
+
+const lines = (source: string, name = file) => rule.violations(source, name).map((match) => match.split(":")[0]);
+
+test("source: the destructive edge is found with its classes reordered or split apart", () => {
+  assert.deepEqual(lines('<div className="rounded-md border-l-destructive/60 px-4 border-l-4" />'), ["line 1"]);
+  assert.deepEqual(lines('<div className="border-l-destructive/60 px-4 py-3 border-l-4" />'), ["line 1"]);
+  assert.deepEqual(lines('<div className={cn("px-4", tone && "border-l-4", "border-l-border")} />'), ["line 1"]);
+  assert.deepEqual(lines("<div className={`border-l-4 ${extra} border-l-destructive/40`} />"), ["line 1"]);
+});
+
+test("source: an edge under a responsive or state prefix is found; a colour under another prefix is not a pair", () => {
+  assert.deepEqual(lines('<div className="md:border-l-4 md:border-l-destructive/60" />'), ["line 1"]);
+  assert.deepEqual(lines('<div className="md:shadow-[inset_3px_0_0_0_var(--warning)]" />'), ["line 1"]);
+  assert.deepEqual(lines('<div className="border-l-4 md:border-l-border" />'), ["line 1"]);
+  assert.deepEqual(lines('<div className="md:border-l-4 lg:border-l-border" />'), []);
+});
+
+test("source: a string in a call, a variable or an array is read as classes", () => {
+  assert.deepEqual(lines('const base = cva("border-l-4 border-l-border");'), ["line 1"]);
+  assert.deepEqual(lines('const box = "rounded-md border-l-4 border-l-destructive/60 px-4";'), ["line 1"]);
+  assert.deepEqual(lines('const box = "shadow-[inset_3px_0_0_0_var(--warning)]";'), ["line 1"]);
+});
+
+test("source: a coloured event edge, plain prose and a lone width stay clean", () => {
+  assert.deepEqual(lines('<li className="border-l-blue-500/70 px-3 border-l-4" />'), []);
+  assert.deepEqual(lines('<p>Use border-l-4 border-l-border for a notice.</p>'), []);
+  assert.deepEqual(lines('const help = "To make a notice use border-l-4 border-l-border here";'), []);
+  assert.deepEqual(lines('<div className="border-l-4" />'), []);
+  assert.deepEqual(lines('<div className="border-l-border" />'), []);
+  assert.deepEqual(lines('<div title="x" className={cond ? "border-l-4 border-l-blue-500/70" : "px-2"} />'), []);
+});
+
+test("source: JSX inside a call is read on its own, not merged with its neighbours", () => {
+  const source = 'items.map((item) => <li className="border-l-4 border-l-blue-500/70"><b className="border-l-border" /></li>);';
+  assert.deepEqual(lines(source), []);
+});
