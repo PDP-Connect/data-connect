@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import type { ScanRule } from "../../lib/source-scan.ts";
-import { REPO_ROOT, scopeFiles, withoutComments } from "../../lib/source-scan.ts";
+import { REPO_ROOT, scopeFiles } from "../../lib/source-scan.ts";
 
 /**
  * A sentence the app shows must be written in one file. When the same sentence literal sits in two
@@ -14,8 +14,8 @@ import { REPO_ROOT, scopeFiles, withoutComments } from "../../lib/source-scan.ts
  *
  * A sentence literal is a string or template literal of 4+ words that starts with a capital and ends
  * in `.`, `?` or `!`. In a `.tsx` file the text between JSX tags counts the same way, so a sentence
- * typed straight into a screen is found too. Comments are not read. Files whose name contains `demo`, `practice`, `fixture`,
- * `story` or `scene` show sample copy on purpose, so they are left out of the index and the scan.
+ * typed straight into a screen is found too. Comments are not read. Files with a `demo`, `practice`, `fixture`,
+ * `story` or `scene` filename marker show sample copy on purpose, so they are left out of the index and the scan.
  */
 
 const SCOPE = [
@@ -23,77 +23,48 @@ const SCOPE = [
   "reference-implementation/vendor/operator-ui/src",
   "reference-implementation/vendor/display/src",
 ];
-const SAMPLE_FILE = /demo|practice|fixture|story|scene/iu;
+const SAMPLE_MARKER = /(?:^|[._-])(?:demo|practice|fixture|story|scene)(?:[._-]|$)/iu;
+function isSampleFile(file: string): boolean {
+  const basename = file.split("/").pop() ?? "";
+  return SAMPLE_MARKER.test(basename.replace(/([a-z\d])([A-Z])/gu, "$1-$2"));
+}
 const SENTENCE = /^[A-Z][^\n]*[.?!]$/u;
 const MIN_WORDS = 4;
 
 const C = "apps/console/src/app/(console)/";
 
-/** The string and template literals of already comment-free source, each with its 1-based line. */
-function literals(clean: string): Array<{ text: string; line: number }> {
+/** Read syntax rather than quote characters: regex literals and comments are not sentences. */
+function sentencesIn(source: string, file: string): Array<{ text: string; line: number }> {
+  const parsed = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  );
   const found: Array<{ text: string; line: number }> = [];
-  let line = 1;
-  for (let index = 0; index < clean.length; index += 1) {
-    const char = clean[index] as string;
-    if (char === "\n") {
-      line += 1;
-    }
-    if (char !== '"' && char !== "'" && char !== "`") {
-      continue;
-    }
-    const startLine = line;
-    let text = "";
-    let closed = false;
-    for (index += 1; index < clean.length; index += 1) {
-      const inner = clean[index] as string;
-      if (inner === "\\") {
-        text += clean[index + 1] ?? "";
-        index += 1;
-      } else if (inner === char) {
-        closed = true;
-        break;
-      } else if (inner === "\n" && char !== "`") {
-        break;
-      } else {
-        if (inner === "\n") {
-          line += 1;
-        }
-        text += inner;
-      }
-    }
-    if (closed) {
-      found.push({ line: startLine, text });
+
+  function add(raw: string, position: number): void {
+    const text = raw.replace(/\s+/gu, " ").trim();
+    if (SENTENCE.test(text) && text.split(" ").length >= MIN_WORDS) {
+      found.push({ text, line: parsed.getLineAndCharacterOfPosition(position).line + 1 });
     }
   }
-  return found;
-}
 
-/** The text between JSX tags of a `.tsx` file, each with the 1-based line where its words start. */
-function jsxTexts(source: string, file: string): Array<{ text: string; line: number }> {
-  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const found: Array<{ text: string; line: number }> = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isJsxText(node)) {
-      const lead = node.getFullText().length - node.getFullText().trimStart().length;
-      found.push({
-        line: parsed.getLineAndCharacterOfPosition(node.getFullStart() + lead).line + 1,
-        text: node.getText(),
-      });
+  function visit(node: ts.Node): void {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      add(node.text, node.getStart(parsed));
+    } else if (ts.isTemplateExpression(node)) {
+      // Preserve interpolation text so two equal authored templates still match.
+      add(node.getText(parsed).slice(1, -1), node.getStart(parsed));
+    } else if (ts.isJsxText(node)) {
+      const raw = node.getFullText(parsed);
+      add(raw, node.getFullStart() + raw.length - raw.trimStart().length);
     }
     ts.forEachChild(node, visit);
-  };
+  }
   visit(parsed);
   return found;
-}
-
-function sentencesIn(source: string, file: string): Array<{ text: string; line: number }> {
-  const all = literals(withoutComments(source));
-  if (file.endsWith(".tsx")) {
-    all.push(...jsxTexts(source, file));
-  }
-  return all
-    .map(({ text, line }) => ({ line, text: text.replace(/\s+/gu, " ").trim() }))
-    .filter(({ text }) => SENTENCE.test(text) && text.split(" ").length >= MIN_WORDS);
 }
 
 let index: Map<string, string[]> | null = null;
@@ -105,7 +76,7 @@ function sentenceIndex(): Map<string, string[]> {
   }
   const built = new Map<string, string[]>();
   for (const file of scopeFiles({ scope: SCOPE })) {
-    if (SAMPLE_FILE.test(file.split("/").pop() ?? "")) {
+    if (isSampleFile(file)) {
       continue;
     }
     for (const text of new Set(
@@ -122,7 +93,7 @@ export const rule: ScanRule = {
   rule: "dup-sentences",
   scope: SCOPE,
   violations: (source, file) => {
-    if (SAMPLE_FILE.test(file.split("/").pop() ?? "")) {
+    if (isSampleFile(file)) {
       return [];
     }
     const known = sentenceIndex();

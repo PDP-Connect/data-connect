@@ -95,3 +95,18 @@ test("JSX text that is not a sentence is clean: a short label, or words with no 
   assert.deepEqual(rule.violations("export const A = () => <p>Sign out.</p>;", NEW_FILE), []);
   assert.deepEqual(rule.violations("export const A = () => <p>Sign out the other devices</p>;", NEW_FILE), []);
 });
+
+test("production history filenames are not treated as story samples", () => {
+  const file = "apps/console/src/app/(console)/syncs/history-date-filter.tsx";
+  assert.equal(rule.violations(`const note = "${SIGN_OUT_ALL_DEVICES_CONFIRM}";`, file).length, 1);
+});
+
+test("a regex quote does not consume a duplicate sentence literal later on the same line", () => {
+  const source = `const pattern = /'/; const note = '${SIGN_OUT_ALL_DEVICES_CONFIRM}';`;
+  assert.equal(rule.violations(source, NEW_FILE).length, 1);
+});
+
+test("a sentence-shaped quoted regex pattern is not app copy", () => {
+  const source = `const pattern = /"${SIGN_OUT_ALL_DEVICES_CONFIRM}"/;`;
+  assert.deepEqual(rule.violations(source, NEW_FILE), []);
+});
