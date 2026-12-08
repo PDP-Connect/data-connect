@@ -54,7 +54,7 @@
 // one bounded probe there too.
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
-import { requireStorageScope, type SystemScope } from "../person-scope.ts";
+import { requireStorageScope, requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 const DEFAULT_BATCH_SIZE = 200;
@@ -100,7 +100,8 @@ function toFiniteId(value: unknown): number | null {
  * index by (run_id, event_type). Measured on 1M events over 50k runs:
  * 110 s without it, 0.4 s with it.
  */
-export function sqliteFillActorSql(_system: SystemScope): string {
+export function sqliteFillActorSql(system: SystemScope): string {
+  requireSystemScope(system);
   return `UPDATE run_history
      SET actor_type = found.actor_type
      FROM (
@@ -169,7 +170,8 @@ function sqliteRound(system: SystemScope, afterId: number, batchSize: number): R
   return { examined: Number(bounds.examined), filled: result.changes, lastId: hi };
 }
 
-async function postgresRound(_system: SystemScope, afterId: number, batchSize: number): Promise<RunHistoryActorBackfillRound> {
+async function postgresRound(system: SystemScope, afterId: number, batchSize: number): Promise<RunHistoryActorBackfillRound> {
+  requireSystemScope(system);
   const bounds = await postgresQuery<{ examined: string; hi: string | null; lo: string | null }>(
     `SELECT COUNT(*)::text AS examined, MIN(id)::text AS lo, MAX(id)::text AS hi
      FROM (

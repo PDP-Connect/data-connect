@@ -162,7 +162,8 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
   });
 }
 
-async function reloadPending(_system: SystemScope, repair: PendingRepair): Promise<PendingRepair | null> {
+async function reloadPending(system: SystemScope, repair: PendingRepair): Promise<PendingRepair | null> {
+  requireSystemScope(system);
   const params = [repair.connectorInstanceId, repair.stream];
   if (isPostgresStorageBackend()) {
     const row = (
@@ -183,7 +184,8 @@ async function reloadPending(_system: SystemScope, repair: PendingRepair): Promi
   return row ? toPending(row) : null;
 }
 
-async function completeRepair(_system: SystemScope, repair: PendingRepair): Promise<boolean> {
+async function completeRepair(system: SystemScope, repair: PendingRepair): Promise<boolean> {
+  requireSystemScope(system);
   const params = [repair.connectorInstanceId, repair.stream, repair.jobId];
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
@@ -201,7 +203,8 @@ async function completeRepair(_system: SystemScope, repair: PendingRepair): Prom
   );
 }
 
-async function recordFailure(_system: SystemScope, repair: PendingRepair, error: unknown): Promise<void> {
+async function recordFailure(system: SystemScope, repair: PendingRepair, error: unknown): Promise<void> {
+  requireSystemScope(system);
   const message = error instanceof Error ? error.message : String(error);
   const nextAttemptAt = new Date(Date.now() + backoffMs(repair.attempts)).toISOString();
   const params = [repair.connectorInstanceId, repair.stream, repair.jobId, message, nextAttemptAt];
