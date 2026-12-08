@@ -728,7 +728,7 @@ test("a no-twin change is green only with a stated reason, a read with its own c
 
 test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 5_000 }, async () => {
 	let landed = 0;
-	let notifyAccepted = (_finishWrite: () => void): void => assert.fail("acceptance promise was not initialized");
+	let notifyAccepted: (finishWrite: () => void) => void = () => assert.fail("acceptance promise was not initialized");
 	const accepted = new Promise<() => void>((resolve) => {
 		notifyAccepted = resolve;
 	});

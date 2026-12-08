@@ -72,7 +72,12 @@ test("known_red that throws a non-assertion error is rejected as a broken harnes
 });
 
 test("known_red without failsWith is rejected", () => {
-	const { failsWith: _unused, ...withoutReason } = red;
+	const withoutReason: PeopleTestEntry = {
+		file: red.file,
+		reason: red.reason,
+		slice: red.slice,
+		status: red.status,
+	};
 	assert.match(
 		judge("t", withoutReason, failed(assertionFailure("x"))) ?? "",
 		/needs failsWith/,
