@@ -1476,7 +1476,8 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
         .filter((row) => row.connector_id === connectorId)
         .map((row) => row.connector_instance_id)
         .sort(),
-      [instanceA, instanceB]
+      // Install-wide totals count every row, including the unregistered connection's.
+      [instanceA, instanceB, orphanInstance].sort()
     );
     const scope = personScopeFromOwnerSession({ ownerSession: { sub: ownerB } }, null);
     const rows = await listRecordVersionGroundTruthStreams(scope);
@@ -1518,30 +1519,48 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
     ];
     assert.deepEqual(await listPersonRecordVersionGroundTruthForKeys(scope, { keys }), rows);
     assert.deepEqual(await listPersonRecordVersionGroundTruthForKeys(scope, { keys: [keys[0] as StreamKey] }), []);
-    // The route's envelope, filtered by A's connection and unfiltered, built on the person's own readers.
+    // The route's envelope on the person's own readers. The projection stub is deliberately
+    // generous: it offers a candidate for A as well as B, filtered only by the request, so
+    // what keeps A out is the stats reader itself.
+    const candidate = (instance: string, stream: string) => ({
+      connector_id: connectorId,
+      connector_instance_id: instance,
+      dirty: 0,
+      record_count: 0,
+      record_history_count: 9,
+      stream,
+    });
+    let readerRows: Awaited<ReturnType<typeof listPersonRecordVersionGroundTruthForKeys>> = [];
     const readers = {
       getProjection: async () => ({ computed_at: null, dirty: false, metadata: null }),
-      listGroundTruthForKeys: (params?: { keys?: StreamKey[] }) => listPersonRecordVersionGroundTruthForKeys(scope, params),
+      listGroundTruthForKeys: async (params?: { keys?: StreamKey[] }) => {
+        readerRows = await listPersonRecordVersionGroundTruthForKeys(scope, params);
+        return readerRows;
+      },
       listGroundTruthStreams: (filters?: { connectorInstanceId?: string | undefined; stream?: string | undefined }) =>
         listRecordVersionGroundTruthStreams(scope, filters),
-      // One candidate (history, no current) so the bounded reader runs on the unfiltered path.
-      listStreams: async () => [
-        {
-          connector_id: connectorId,
-          connector_instance_id: instanceB,
-          dirty: 0,
-          record_count: 0,
-          record_history_count: 1,
-          stream: "only_b",
-        },
-      ],
+      listStreams: async (filters?: { connectorInstanceId?: string | undefined; stream?: string | undefined }) =>
+        [candidate(instanceA, "only_a"), candidate(instanceB, "only_b")].filter(
+          (row) =>
+            (!filters?.connectorInstanceId || row.connector_instance_id === filters.connectorInstanceId) &&
+            (!filters?.stream || row.stream === filters.stream)
+        ),
     };
-    const filteredByA = await buildRecordVersionStatsEnvelope({ connectorInstanceId: instanceA }, readers);
+    const filteredByA = await buildRecordVersionStatsEnvelope({ connectorInstanceId: instanceA }, {
+      ...readers,
+      // A request filtered to A's connection reaches the person's full-scan reader, which finds nothing.
+      listStreams: async () => [],
+    });
     assert.deepEqual(filteredByA.data, []);
     const unfiltered = await buildRecordVersionStatsEnvelope({}, readers);
-    assert.ok(!JSON.stringify(unfiltered).includes(instanceA), "B's version stats never name A's connection");
+    // The bounded reader ran for both candidates and returned only B's row, with its real history count.
+    assert.deepEqual(
+      readerRows.map((row) => [row.connector_instance_id, row.stream, row.record_history_count]),
+      [[instanceB, "only_b", 1]]
+    );
+    const onlyB = unfiltered.data.find((row: { stream: string }) => row.stream === "only_b");
+    assert.equal(onlyB?.record_history_count, 1, "the count comes from the stats reader, not the projection's 9");
     assert.ok(!JSON.stringify(unfiltered).includes("orphan_stream"), "an unregistered connection is counted for no one");
-    assert.equal(unfiltered.data.find((row: { stream: string }) => row.stream === "only_b")?.record_history_count, 1);
   } finally {
     if (pg) {
       const orphan = `cin_vstats_orphan_${id}`;
