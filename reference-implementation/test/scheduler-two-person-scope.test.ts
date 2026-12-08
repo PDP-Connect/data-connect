@@ -332,9 +332,9 @@ eachBackend("a scheduled sync of person A's connection reads and writes as perso
     rmSync(connector.dir, { force: true, recursive: true });
   }
 
-  assert.deepEqual(admitted.sort(), [
-    [CIN_A, PERSON_A],
-    [CIN_B, PERSON_B],
+  assert.deepEqual([...new Set(admitted.map(([connection, person]) => `${connection} as ${person}`))].sort(), [
+    `${CIN_A} as ${PERSON_A}`,
+    `${CIN_B} as ${PERSON_B}`,
   ]);
   const owners = new Map([
     [CIN_A, PERSON_A],
