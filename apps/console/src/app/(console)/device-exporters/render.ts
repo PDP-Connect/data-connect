@@ -18,32 +18,6 @@ export function classifyHeartbeatFreshness(lastHeartbeatAt: string | null | unde
     : "fresh";
 }
 
-export function formatRelativeTime(value: string | null | undefined, now = new Date()): string {
-  if (!value) {
-    return "never";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "unknown";
-  }
-
-  const deltaMs = now.getTime() - date.getTime();
-  const absMinutes = Math.max(0, Math.round(Math.abs(deltaMs) / MINUTE_MS));
-  const suffix = deltaMs >= 0 ? "ago" : "from now";
-  if (absMinutes < 1) {
-    return deltaMs >= 0 ? "just now" : "in under a minute";
-  }
-  if (absMinutes < 60) {
-    return `${absMinutes}m ${suffix}`;
-  }
-  const hours = Math.round(absMinutes / 60);
-  if (hours < 48) {
-    return `${hours}h ${suffix}`;
-  }
-  const days = Math.round(hours / 24);
-  return `${days}d ${suffix}`;
-}
-
 /**
  * A summed count that remembers whether it is complete.
  *

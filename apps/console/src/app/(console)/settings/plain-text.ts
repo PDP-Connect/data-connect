@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { DEFAULT_LANGUAGE, personDateTime, personDay, personTime, type PersonZone } from "../history/day-cut.ts";
 // Display boundary for Remote access text. Library and server values (labels,
 // reasons, disclosure keys, timestamps) reach the screen through `plain`, so an
@@ -35,7 +36,7 @@ export function withoutVendorName(text: string): string {
 export function formatLocalTime(value: string | number | Date, options: LocalTimeOptions): string {
   const ms = new Date(value).getTime();
   if (Number.isNaN(ms)) {
-    return "an unknown time";
+    return TIME_NOT_AVAILABLE;
   }
   const now = options.now ?? Date.now();
   return personDay(ms, options.zone) === personDay(now, options.zone)

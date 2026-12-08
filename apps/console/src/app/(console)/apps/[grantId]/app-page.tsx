@@ -12,6 +12,7 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
 import { approvalEnd } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
@@ -108,7 +109,7 @@ export function AppPage({
       <span>
         No longer has access.
         {justRemoved
-          ? " You removed it just now."
+          ? ` You removed it ${relativeTime(Date.now(), { now: Date.now(), language, zone })}.`
           : app.stoppedAt
             ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt)}.`
             : ""}

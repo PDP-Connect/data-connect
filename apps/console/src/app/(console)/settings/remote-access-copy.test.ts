@@ -237,7 +237,7 @@ test("plain() removes codes, flags, ISO times and the old name from library text
   assert.match(plain("seen 2026-11-18T13:05:42.477Z", options), /^seen 1:05.PM$/);
   assert.match(plain("seen 2026-11-19T13:05:00Z", options), /^seen Nov 19, 1:05.PM$/);
   assert.equal(plain("Open https://owner.example.invalid/x and localhost.run", options), "Open https://owner.example.invalid/x and localhost.run");
-  assert.equal(formatLocalTime("not a time", { language: "en-US", zone: 0 }), "an unknown time");
+  assert.equal(formatLocalTime("not a time", { language: "en-US", zone: 0 }), "Time not available");
 });
 
 test("plain() leaves URLs, host names, addresses, queries and commands alone", () => {

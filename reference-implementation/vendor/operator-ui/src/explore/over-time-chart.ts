@@ -34,7 +34,8 @@
  */
 
 import type { SetDescriptor } from "./set-descriptor.ts";
-import { startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-day.ts";
+import { personDateTime, personDateWithYear, personDayHeading } from "@pdpp/display/date-words";
+import { startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "./zone-day.ts";
 
 /**
  * The timezone the chart buckets in. UTC, to MATCH the live feed's day-grouping
@@ -479,30 +480,17 @@ export function chartCaption(_kind: SetDescriptor["kind"], granularity: BucketGr
   return `Records over time · ${GRANULARITY_LABEL[granularity]}`;
 }
 
-/** Human bucket label for a tooltip / aria-label (e.g. "Mon, May 3, 2026" or the hour), in the person's zone. */
-interface LabelFormats {
-  day: Intl.DateTimeFormat;
-  hour: Intl.DateTimeFormat;
-  month: Intl.DateTimeFormat;
-  monthNumber: Intl.DateTimeFormat;
-  year: Intl.DateTimeFormat;
-}
+/** Human bucket label for a tooltip / aria-label (e.g. "Monday, May 3, 2026" or the hour), in the person's zone. */
+// A month name alone ("May 2026") is not a date the one date writer has a style for, so it keeps its own formatter.
+const MONTH_FORMATS = new Map<string, Intl.DateTimeFormat>();
 
-const LABEL_FORMATS = new Map<string, LabelFormats>();
-
-function labelFormats(timeZone: string): LabelFormats {
-  let formats = LABEL_FORMATS.get(timeZone);
-  if (!formats) {
-    formats = {
-      day: new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone, weekday: "short", year: "numeric" }),
-      hour: new Intl.DateTimeFormat("en-US", { day: "numeric", hour: "numeric", month: "short", timeZone }),
-      month: new Intl.DateTimeFormat("en-US", { month: "long", timeZone, year: "numeric" }),
-      monthNumber: new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone }),
-      year: new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" }),
-    };
-    LABEL_FORMATS.set(timeZone, formats);
+function monthFormat(timeZone: string): Intl.DateTimeFormat {
+  let format = MONTH_FORMATS.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", { month: "long", timeZone, year: "numeric" });
+    MONTH_FORMATS.set(timeZone, format);
   }
-  return formats;
+  return format;
 }
 
 /** Human label for a bucket, by granularity. Used in tooltip + per-bar aria-label. */
@@ -511,24 +499,24 @@ export function bucketLabel(
   granularity: BucketGranularity,
   timeZone: string = BUCKET_TIME_ZONE
 ): string {
-  const at = new Date(bucket.startMs);
-  const formats = labelFormats(timeZone);
+  const day = zoneDayOfMs(bucket.startMs, timeZone);
   switch (granularity) {
     case "hour":
-      return formats.hour.format(at);
+      return personDateTime(bucket.startMs, timeZone, "en-US", bucket.startMs);
     case "month":
-      return formats.month.format(at);
+      return monthFormat(timeZone).format(new Date(bucket.startMs));
     case "week":
-      return `Week of ${formats.day.format(at)}`;
+      return `Week of ${personDateWithYear(day, "en-US", true)}`;
     case "quarter": {
       // "Q1 2019" — quarter derived from the month (1..12) of the bucket start in the person's zone.
-      const quarter = Math.floor((Number(formats.monthNumber.format(at)) - 1) / 3) + 1; // 1..4
-      return `Q${quarter} ${formats.year.format(at)}`;
+      const quarter = Math.floor((Number(day.slice(5, 7)) - 1) / 3) + 1; // 1..4
+      return `Q${quarter} ${day.slice(0, 4)}`;
     }
     case "year":
       // "2019" — never the old "January 2019" mislabel from the month format.
-      return formats.year.format(at);
+      return day.slice(0, 4);
     default:
-      return formats.day.format(at);
+      // No current year is passed, so the year always shows.
+      return personDayHeading(day, "en-US", "");
   }
 }

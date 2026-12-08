@@ -43,13 +43,13 @@ const utc = { language: "en-US", zone: "UTC", now: Date.parse("2026-11-18T12:00:
 test("the proof line says how long ago it was checked and never shows an expiry notice", () => {
   const line = proofLine(staleRoute, Date.parse("2026-11-18T07:08:43.857Z"));
   assert.equal(line, "Works from the internet · checked just now");
-  assert.equal(proofLine(staleRoute, Date.parse("2026-11-18T07:13:20Z")), "Works from the internet · checked 5 min ago");
+  assert.equal(proofLine(staleRoute, Date.parse("2026-11-18T07:13:20Z")), "Works from the internet · checked 5 minutes ago");
   assert.doesNotMatch(line, /expired|Check again|\d{4}-\d{2}-\d{2}T/);
   assert.equal(routeHeadline(staleRoute, "stale", false), "Needs your action");
 });
 
 test("an unverified route is not called working; test data is labelled; no check time is not invented", () => {
-  assert.match(proofLine(releasedRoute, Date.parse("2026-11-18T14:12:04Z")), /^Not confirmed yet · checked 7 hr ago/);
+  assert.match(proofLine(releasedRoute, Date.parse("2026-11-18T14:12:04Z")), /^Not confirmed yet · checked 7 hours ago/);
   assert.match(proofLine(staleRoute, Date.parse("2026-11-18T07:09:00Z"), { synthetic: true }), /^Test data: Works from the internet/);
   const unknownTime = { ...staleRoute, verification: { ...staleRoute.verification, observedAt: null } };
   assert.match(proofLine(unknownTime, 0), /check time unknown/);

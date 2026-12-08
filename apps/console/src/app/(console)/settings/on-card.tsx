@@ -183,7 +183,7 @@ export function OnCard({
     <section aria-label="On" className="grid">
       <p className="rr-g-text-body border-border/70 border-b py-3" role="status">
         <span className="text-primary">On</span>
-        <span className="text-muted-foreground"> · {way?.reach === "tailnet" ? "Works on your devices" : proofLine(route, now, { synthetic })}</span>
+        <span className="text-muted-foreground"> · {way?.reach === "tailnet" ? "Works on your devices" : proofLine(route, now, { synthetic, ...dates })}</span>
       </p>
       <div className="grid gap-3 py-3">
         {addressChanged ? (

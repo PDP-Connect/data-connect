@@ -385,8 +385,8 @@ test("each case says what it should: a fixed end, no end, under two days, and th
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
-    assert.equal(await say("24h"), "if you allow now, access ends 5 Dec, 12:30");
-    assert.equal(await say("90d"), "if you allow now, access ends 4 Mar 2027");
+    assert.equal(await say("24h"), "if you allow now, access ends Dec 5, 12:30");
+    assert.equal(await say("90d"), "if you allow now, access ends Mar 4, 2027");
     assert.equal(await say("never"), "until you remove it");
   } finally {
     await close(page);

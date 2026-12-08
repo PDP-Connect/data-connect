@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personDate, personDateTime, personTime, type PersonZone } from "./date-words.ts";
+import { relativeTime } from "./relative-time.ts";
+
 /** Framework-free parsing and formatting for human-readable timestamps. */
 export type TimestampValue = string | number | Date | null | undefined;
 export type TimestampPrecision = "datetime" | "date" | "time";
@@ -24,54 +27,6 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export const RELATIVE_CUTOFF = 7 * DAY;
-
-const localDateFmt = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-const localDateTimeFmt = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  month: "short",
-  year: "numeric",
-});
-
-const localTimeFmt = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-});
-
-const tooltipFmt = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  month: "short",
-  second: "2-digit",
-  timeZoneName: "short",
-  weekday: "short",
-  year: "numeric",
-});
-
-const relFmt = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-
-const utcDateFmt = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric",
-});
-
-const utcDateTimeFmt = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric",
-});
 
 const CALENDAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DATETIME_PREFIX_RE = /^\d{4}-\d{2}-\d{2}T/;
@@ -140,8 +95,16 @@ export function parseTimestampValue(
     : { date, dateTime: date.toISOString(), kind: "instant", raw: date.toISOString() };
 }
 
+const UTC_PERSON = { language: "en-US", zone: "UTC" } as const;
+
+/** The viewer's own language and zone, for text drawn after mount. Off the browser (the server, a test) it is the default language and UTC: the same text everywhere, never the machine's own. */
+function viewerPerson(): { language: string; zone: string } {
+  if (typeof window === "undefined") return UTC_PERSON;
+  return { language: navigator.language || "en-US", zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+
 export function formatCalendarDate(date: Date): string {
-  return utcDateFmt.format(date);
+  return personDate(date.toISOString().slice(0, 10), "UTC", "en-US", Date.now());
 }
 
 /**
@@ -149,30 +112,34 @@ export function formatCalendarDate(date: Date): string {
  * output is intentionally deferred until after mount by the React adapters.
  */
 export function formatInstantAbsolute(date: Date, precision: TimestampPrecision, mounted: boolean): string {
+  const ms = date.getTime();
+  const now = Date.now();
+  const { language, zone } = mounted ? viewerPerson() : UTC_PERSON;
   if (precision === "date") {
-    return mounted ? localDateFmt.format(date) : utcDateFmt.format(date);
+    return personDate(ms, zone, language, now);
   }
-  if (precision === "time") {
-    return mounted ? localTimeFmt.format(date) : utcDateTimeFmt.format(date);
+  if (precision === "time" && mounted) {
+    return personTime(ms, zone, language);
   }
-  return mounted ? localDateTimeFmt.format(date) : utcDateTimeFmt.format(date);
+  return personDateTime(ms, zone, language, now);
 }
 
-export function formatRelative(date: Date, now: number): string {
-  const diffMs = date.getTime() - now;
-  const absoluteDifference = Math.abs(diffMs);
-  if (absoluteDifference < 45_000) {
-    return "just now";
-  }
-  if (absoluteDifference < HOUR) {
-    return relFmt.format(Math.round(diffMs / MINUTE), "minute");
-  }
-  if (absoluteDifference < DAY) {
-    return relFmt.format(Math.round(diffMs / HOUR), "hour");
-  }
-  return relFmt.format(Math.round(diffMs / DAY), "day");
+/**
+ * The phrase only ("just now", "5 minutes ago", "yesterday"; a date from 7 days), in the viewer's language and zone unless given.
+ * A time still to come ("in 20 minutes") has no style in the date writer, which writes a date for it; callers that promise
+ * "will try again in 20 minutes" keep the old phrase here.
+ */
+export function formatRelative(date: Date, now: number, person: { language: string; zone: PersonZone } = viewerPerson()): string {
+  const ahead = date.getTime() - now;
+  if (ahead < 45_000) return relativeTime(date.getTime(), { now, ...person });
+  const formatter = new Intl.RelativeTimeFormat(person.language, { numeric: "auto" });
+  if (ahead < HOUR) return formatter.format(Math.round(ahead / MINUTE), "minute");
+  if (ahead < DAY) return formatter.format(Math.round(ahead / HOUR), "hour");
+  return formatter.format(Math.round(ahead / DAY), "day");
 }
 
 export function formatTimestampTitle(date: Date, mounted: boolean): string {
-  return mounted ? tooltipFmt.format(date) : date.toISOString();
+  if (!mounted) return date.toISOString();
+  const { language, zone } = viewerPerson();
+  return personDateTime(date.getTime(), zone, language, Date.now());
 }

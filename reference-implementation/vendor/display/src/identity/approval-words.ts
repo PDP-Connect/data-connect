@@ -3,6 +3,7 @@
 
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { personDateWithYear } from "../time/date-words.ts";
 
 export const approvalLabels = {
   identity: "Who is asking",
@@ -39,12 +40,6 @@ export interface ConnectionAccount {
   firstSeenAt?: string | null | undefined;
 }
 
-const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-
 function accountTime(value: string | null | undefined): number | null {
   const timestamp = value ? Date.parse(value) : NaN;
   return Number.isFinite(timestamp) ? timestamp : null;
@@ -76,7 +71,7 @@ function preferredAccountLabel(account: ConnectionAccount): string {
   }
 
   const date = accountTime(account.addedAt);
-  return date === null ? "" : `added ${addedDateFormat.format(date)}`;
+  return date === null ? "" : `added ${personDateWithYear(new Date(date).toISOString().slice(0, 10), "en-US", false)}`;
 }
 
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
@@ -192,16 +187,9 @@ export function approvalReturnTo(host: string | null | undefined, unreadable = f
   return host ? `Sends you back to ${host}` : "";
 }
 
-const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric",
-});
-
 function approvalDate(value: string): string {
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
+  return Number.isFinite(date.getTime()) ? personDateWithYear(date.toISOString().slice(0, 10), "en-US", true) : value;
 }
 
 const HOSTED_SINGLE_USE_HOURS = 24;
@@ -256,7 +244,7 @@ export interface ApprovalClock {
 
 /**
  * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
- * the app's page): "until 3 Mar 2027"; "until you remove it" for no end; "until 4 Dec, 14:05" under two days
+ * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 14:05" under two days
  * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
  * for no end; anything unreadable gives "".
  *
@@ -271,7 +259,7 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
   const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
   const showTime = soon || clock.includeTime === true;
-  const shown = new Intl.DateTimeFormat("en-GB", {
+  const shown = new Intl.DateTimeFormat("en-US", {
     day: "numeric",
     month: "short",
     ...(showTime ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : {}),
@@ -281,7 +269,7 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   return `until ${shown}`;
 }
 
-/** {@link approvalEnd} as a sentence: "Until 3 Mar 2027." */
+/** {@link approvalEnd} as a sentence: "Until Mar 3, 2027." */
 export function approvalEndSentence(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
   const phrase = approvalEnd(end, clock);
   return phrase ? `${phrase.replace(/^./u, letter => letter.toUpperCase())}.` : "";
@@ -311,8 +299,8 @@ export function approvalBarPinned(regionHeight: number, viewportHeight: number):
 }
 
 /**
- * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
- * `duration` is an approvalDuration or approvalEndSentence sentence ("Until 27 Feb 2027.").
+ * The Allow bar's one summary line: "2 data sources · until Feb 27, 2027".
+ * `duration` is an approvalDuration or approvalEndSentence sentence ("Until Feb 27, 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
   const sources = `${count} ${count === 1 ? approvalSummaryWords.source.one : approvalSummaryWords.source.other}`;

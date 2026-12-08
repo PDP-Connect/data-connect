@@ -71,7 +71,7 @@ test("one day function: a named zone, a fixed offset and the day text all agree"
 
 test("a key's made-on date is the person's day", () => {
   assert.equal(madeDate(SAVED, LOS_ANGELES, "en-US", NOW), "Made Dec 4");
-  assert.equal(madeDate("not a date", LOS_ANGELES, "en-US"), "Date not known");
+  assert.equal(madeDate("not a date", LOS_ANGELES, "en-US"), "Time not available");
 });
 
 test("a data source's newest record is 'today' on the person's day, not UTC's", () => {
