@@ -96,6 +96,8 @@ function previousSucceededPerSource(runs: readonly SettledRun[]): Record<string,
   return Object.fromEntries([...latest].map(([sourceId, run]) => [sourceId, run.status === "succeeded"]));
 }
 
+export const FIRST_SYNC_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export function createAutoUpdater(deps: AutoUpdaterDeps) {
   const now = () => (deps.now ?? (() => new Date()))().toISOString();
   const changed = (connectorId: string) => deps.onChanged?.(connectorId);
@@ -112,7 +114,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       await deps.state.mutate(connectorId, (fresh) => (fresh.phase?.digest === phase.digest ? { ...fresh, phase: undefined } : fresh));
       return { connectorId, outcome: "skipped", why: "install changed" };
     }
-    const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since));
+    // An unused connector source must not keep a phase open indefinitely. Use a fixed window
+    // from the durable swap timestamp, not from when this process started or first polled.
+    const deadline = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS;
+    const windowEnded = Date.parse(now()) >= deadline;
+    const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since, { before: new Date(deadline).toISOString() }));
     const evidence: Record<string, FirstRunEvidence> = { ...phase.evidence };
     let learned = false;
     for (const [sourceId, run] of seen) {
@@ -125,7 +131,8 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     const sources = new Set([...Object.keys(phase.previousSucceeded), ...Object.keys(evidence)]);
     const succeeded = Object.values(evidence).some((run) => run.status === "succeeded");
     const blamable = Object.entries(evidence).some(([sourceId, run]) => run.status === "failed" && phase.previousSucceeded[sourceId] === true);
-    const allSettled = Object.keys(evidence).length > 0 && [...sources].every((sourceId) => evidence[sourceId]);
+    const hasEvidence = Object.keys(evidence).length > 0;
+    const allSettled = hasEvidence && (windowEnded || [...sources].every((sourceId) => evidence[sourceId]));
     const settleWith = async (next: (fresh: ConnectorAutoUpdateState) => ConnectorAutoUpdateState) => {
       await deps.state.mutate(connectorId, (fresh) =>
         fresh.phase?.digest === phase.digest && fresh.phase.name === phase.name && fresh.phase.since === phase.since && !fresh.intent
@@ -137,6 +144,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     const keepEvidence = (fresh: ConnectorAutoUpdateState): ConnectorAutoUpdateState =>
       fresh.phase ? { ...fresh, phase: { ...fresh.phase, evidence } } : fresh;
 
+    if (windowEnded && !hasEvidence) {
+      // No sync supplies no blame, and does not prove the rollback version also fails.
+      await settleWith((fresh) => ({ ...fresh, phase: undefined }));
+      return { connectorId, outcome: "skipped", why: "first sync window expired" };
+    }
     if (phase.name === "verifying-rollback-sync") {
       if (succeeded) {
         await settleWith((fresh) => ({
@@ -228,8 +240,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     if (state.blocked) return { connectorId, outcome: "skipped", why: "blocked" };
     if (isSkippedDigest(state, candidate.digest)) return { connectorId, outcome: "skipped", why: "skipped version" };
-    if (state.held?.digest === candidate.digest) return { connectorId, outcome: "held" };
-    if (state.failedAttempt?.digest === candidate.digest) return { connectorId, outcome: "skipped", why: "failed before" };
+    if (state.held?.digest === candidate.digest && state.held.fromDigest === record.digest) return { connectorId, outcome: "held" };
+    if (state.failedAttempt?.digest === candidate.digest && state.failedAttempt.fromDigest === record.digest) {
+      return { connectorId, outcome: "skipped", why: "failed before" };
+    }
     const attempt = state.attempts?.[candidate.digest];
     if (attempt && (attempt.count >= 2 || (attempt.count >= 1 && attempt.awaitingOldSuccess))) {
       return { connectorId, outcome: "skipped", why: "attempt limit" };
@@ -245,7 +259,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     if (verdict.action === "hold") {
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
-        held: { at: now(), digest: candidate.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
+        held: { at: now(), digest: candidate.digest, fromDigest: record.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
       }));
       changed(connectorId);
       return { connectorId, outcome: "held" };
@@ -258,7 +272,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
         // What installed is not what was classified. Go back at once; the release is not tried again.
         await deps.state.mutate(connectorId, (fresh) => ({
           ...fresh,
-          failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null },
+          failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
         }));
         await deps.rollback(connectorId, installed.digest).catch(() => undefined);
         changed(connectorId);
@@ -275,7 +289,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       }
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
-        failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null },
+        failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
       }));
       changed(connectorId);
       return { connectorId, outcome: "skipped", why: "install did not run" };
@@ -298,7 +312,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
         return await work();
       } catch (error) {
         // State that cannot be read or written: nothing is changed for this connector (fail closed).
-        if (error instanceof AutoUpdateStateUnreadableError) return { connectorId: record.connectorId, outcome: "skipped", why: "state unreadable" } as const;
+        if (error instanceof AutoUpdateStateUnreadableError) {
+          console.warn(`[connector-auto-update] Skipping ${record.connectorId}: update state unreadable.`);
+          return { connectorId: record.connectorId, outcome: "skipped", why: "state unreadable" } as const;
+        }
         throw error;
       }
     };

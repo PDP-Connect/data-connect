@@ -21,7 +21,7 @@ import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSy
 import { join } from "node:path";
 import type { ConnectorInstallRecord } from "./index.ts";
 import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
-import type { UpdateHoldReason } from "./update-classifier.ts";
+import { HOLD_PRECEDENCE, type UpdateHoldReason } from "./update-classifier.ts";
 
 export type AutoUpdatePhaseName =
   /** An update installed on its own; waiting for the first sync of each source after it. */
@@ -32,6 +32,8 @@ export type AutoUpdatePhaseName =
 export interface HeldUpdate {
   readonly at: string;
   readonly digest: string;
+  /** Legacy rows without a base are reclassified on the next unattended round. */
+  readonly fromDigest?: string;
   readonly kinds: readonly string[];
   readonly reason: UpdateHoldReason;
   readonly version: string | null;
@@ -83,7 +85,7 @@ export interface ConnectorAutoUpdateState {
   /** Unattended installs per digest. At most two. The second waits until the version before it synced successfully again. */
   attempts?: Readonly<Record<string, { readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
   /** Updates whose automatic install failed (not one postponed by a held lock). Settings says so until that version or a newer one installs. */
-  failedAttempt?: { readonly at: string; readonly digest: string; readonly version: string | null } | undefined;
+  failedAttempt?: { readonly at: string; readonly digest: string; readonly fromDigest?: string; readonly version: string | null } | undefined;
   /** The update held for the owner: the one the classifier would not install on its own. */
   held?: HeldUpdate | undefined;
   intent?: SwapIntent | undefined;
@@ -154,21 +156,89 @@ const OWNER_KEY = "owner";
 const CONNECTOR_PREFIX = "connector:";
 const MAX_CONFLICT_RETRIES = 8;
 
-function parseState(key: string, json: string): ConnectorAutoUpdateState {
+type Validator = (value: unknown) => boolean;
+const object = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const text: Validator = (value) => typeof value === "string" && value.trim() !== "";
+const date: Validator = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+const digest: Validator = (value) => typeof value === "string" && /^sha256:[0-9a-f]{64}$/u.test(value);
+const bool: Validator = (value) => typeof value === "boolean";
+const count: Validator = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const versionString: Validator = (value) => value === null || text(value);
+const optional = (check: Validator): Validator => (value) => value === undefined || check(value);
+const oneOf = (...values: readonly unknown[]): Validator => (value) => values.includes(value);
+const eachValue = (check: Validator): Validator => (value) => object(value) && Object.values(value).every(check);
+const arrayOf = (check: Validator): Validator => (value) => Array.isArray(value) && value.every(check);
+const fields = (shape: Readonly<Record<string, Validator>>): Validator => (value) =>
+  object(value) && Object.entries(shape).every(([key, check]) => check(value[key]));
+
+const previousRecord = fields({
+  activatedAt: date, bindings: object, configDigest: text, connectorId: text, digest,
+  entrypointPath: text, entrypointSha256: text, manifest: object, manifestPath: text,
+  manifestSha256: text, provenancePath: text, provenanceSha256: text,
+  registry: oneOf("ghcr.io"), repository: text, root: text, sourceDeclarationSha256: optional(text),
+  tier: versionString, version: versionString,
+});
+const causeFields = { at: date, digest };
+const candidateFields = { ...causeFields, fromDigest: optional(digest), version: versionString };
+const connectorFields: Readonly<Record<string, Validator>> = {
+  attempts: optional(eachValue(fields({ awaitingOldSuccess: bool, count, olderFailed: optional(bool), since: optional(date) }))),
+  blocked: optional(fields({ at: date, reason: text })),
+  failedAttempt: optional(fields(candidateFields)),
+  held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
+  intent: optional(fields({
+    fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
+    replaced: optional(previousRecord), startedAt: date, toDigest: digest, toVersion: versionString,
+  })),
+  maybeCause: optional(fields(causeFields)),
+  phase: optional(fields({
+    digest, evidence: eachValue(fields({
+      runId: (value) => value === null || text(value), startedAt: date, status: oneOf("failed", "succeeded"),
+    })),
+    fromDigest: digest, name: oneOf("verifying-first-sync", "verifying-rollback-sync"),
+    previousSucceeded: eachValue(bool), since: date, updatedAt: date, version: versionString,
+  })),
+  previous: optional(previousRecord),
+  rollbacks: optional(eachValue(count)),
+  skipped: optional(arrayOf(fields({
+    ...causeFields, cause: optional(oneOf("stopped_sync", "two_tries")), version: versionString,
+  }))),
+  updatedAt: optional(date),
+  updatedVersion: optional(versionString),
+};
+
+function parseObject(key: string, json: string): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(json);
-    if (value && typeof value === "object" && !Array.isArray(value)) return value as ConnectorAutoUpdateState;
+    if (object(value)) return value;
   } catch (cause) {
     throw new AutoUpdateStateUnreadableError(key, cause);
   }
   throw new AutoUpdateStateUnreadableError(key);
 }
 
+function parseState(key: string, json: string): ConnectorAutoUpdateState {
+  const value = parseObject(key, json);
+  if (!Object.keys(value).every((field) => Object.hasOwn(connectorFields, field) && connectorFields[field]?.(value[field]))) {
+    throw new AutoUpdateStateUnreadableError(key);
+  }
+  return value as ConnectorAutoUpdateState;
+}
+
 function createStore(rows: RowBackend): AutoUpdateStateStore {
   const read = async (connectorId: string): Promise<VersionedAutoUpdateState> => {
     const key = `${CONNECTOR_PREFIX}${connectorId}`;
-    const row = await rows.get(key);
-    return row ? { state: parseState(key, row.json), version: row.version } : { state: {}, version: 0 };
+    try {
+      const row = await rows.get(key);
+      if (row === null) return { state: {}, version: 0 };
+      if (typeof row.json !== "string" || !Number.isSafeInteger(row.version) || row.version < 1) {
+        throw new AutoUpdateStateUnreadableError(key);
+      }
+      return { state: parseState(key, row.json), version: row.version };
+    } catch (cause) {
+      if (cause instanceof AutoUpdateStateUnreadableError) throw cause;
+      throw new AutoUpdateStateUnreadableError(key, cause);
+    }
   };
   const compareAndWrite: AutoUpdateStateStore["compareAndWrite"] = (connectorId, expectedVersion, state) =>
     rows.put(`${CONNECTOR_PREFIX}${connectorId}`, state === undefined ? null : JSON.stringify(state), expectedVersion);
@@ -193,9 +263,13 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
       try {
         const row = await rows.get(OWNER_KEY);
         if (!row) return true;
-        const value = parseState(OWNER_KEY, row.json) as { autoInstall?: unknown };
-        return value.autoInstall !== false;
+        const value = parseObject(OWNER_KEY, row.json);
+        if (typeof value.autoInstall !== "boolean" || row.version < 1 || !Number.isSafeInteger(row.version)) {
+          throw new AutoUpdateStateUnreadableError(OWNER_KEY);
+        }
+        return value.autoInstall;
       } catch {
+        console.warn("[connector-auto-update] Unattended installs are off: owner update state unreadable.");
         return false;
       }
     },
@@ -250,7 +324,7 @@ export function createFileAutoUpdateStateStore(dataDir: string): AutoUpdateState
       throw new AutoUpdateStateUnreadableError("file", cause);
     }
     const shape = value as Partial<FileShape> | null;
-    if (!shape || typeof shape !== "object" || !shape.rows || typeof shape.rows !== "object") {
+    if (!object(shape) || !object(shape.rows)) {
       throw new AutoUpdateStateUnreadableError("file");
     }
     return { rows: shape.rows };

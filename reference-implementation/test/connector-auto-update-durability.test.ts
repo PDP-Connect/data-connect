@@ -41,7 +41,7 @@ test("SQLite state: versioned writes, survives a restart, and an unreadable row 
     assert.equal(await store.enabled(), true, "no row: the default is on");
     assert.deepEqual(await store.read("github"), { state: {}, version: 0 });
     // Two writers read the same version: only the first write applies.
-    assert.equal(await store.compareAndWrite("github", 0, { skipped: [{ at: "t", digest: "sha256:a", version: "1" }] }), true);
+    assert.equal(await store.compareAndWrite("github", 0, { skipped: [{ at: "2026-12-01T00:00:00.000Z", digest: `sha256:${"a".repeat(64)}`, version: "1" }] }), true);
     assert.equal(await store.compareAndWrite("github", 0, { skipped: [] }), false);
     const { version } = await store.read("github");
     assert.equal(version, 1);
@@ -54,7 +54,7 @@ test("SQLite state: versioned writes, survives a restart, and an unreadable row 
     initDb(dbPath);
     const reopened = createDbAutoUpdateStateStore();
     assert.equal(await reopened.enabled(), false);
-    assert.equal((await reopened.connector("github")).skipped?.[0]?.digest, "sha256:a");
+    assert.equal((await reopened.connector("github")).skipped?.[0]?.digest, `sha256:${"a".repeat(64)}`);
     assert.equal((await reopened.read("github")).version, 2);
     assert.deepEqual(Object.keys(await reopened.all()), ["github"]);
     // An unreadable row: the switch reads as off, the connector's state is an error, and the list leaves it out.
@@ -175,6 +175,34 @@ test("run tables: settled runs per source from a time, minus refusals before lau
     ).run(now);
     assert.equal(await connectorHasActiveRun(CID), true);
     assert.equal(await connectorHasActiveRun("other"), false);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("post-swap installed-digest refusals count as failed first runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-install-refusal-"));
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const { settledRunsOfConnector } = await import("../server/connector-auto-update-runtime.ts");
+    const manifest = released("amazon-0.2.18");
+    await registerConnector(manifest);
+    const id = String(manifest.connector_key);
+    const now = "2026-12-01T00:00:00.000Z";
+    const db = getDb();
+    for (const [inst, reason] of [["cin_invalid", "connector_install_invalid"], ["cin_absent", "connector_not_installed"]] as const) {
+      db.prepare(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name,
+        source_kind, source_binding_key, created_at, updated_at) VALUES(?, 'owner', ?, 'Amazon', 'account', ?, ?, ?)`)
+        .run(inst, id, inst, now, now);
+      db.prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status,
+        started_at, terminal_reason) VALUES(?, ?, ?, '{}', 'failed', ?, ?)`).run(inst, inst, id, now, reason);
+    }
+    assert.deepEqual(await settledRunsOfConnector(id, null), []);
+    const post = await settledRunsOfConnector(id, now);
+    assert.deepEqual(post.map(({ sourceId, status }) => [sourceId, status]), [
+      ["cin_invalid", "failed"], ["cin_absent", "failed"],
+    ]);
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });

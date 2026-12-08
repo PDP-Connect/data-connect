@@ -50,8 +50,10 @@ export async function settledRunsOfConnector(
   // Filter non-evidence before ranking so an aborted launch cannot hide a first real sync.
   const reason = "LOWER(COALESCE(rh.failure_reason,'') || ' ' || COALESCE(rh.terminal_reason,'') || ' ' || COALESCE(rh.error,''))";
   const excluded = [
-    "connector_install_invalid", "connector_not_installed", "run_cancelled_before_launch",
-    "owner_cancelled", "implementation changed before launch",
+    // A provably post-swap missing/broken install is evidence against the active digest,
+    // even though its first sync could not launch. Do not use it as a pre-swap baseline.
+    ...(sinceIso === null ? ["connector_install_invalid", "connector_not_installed"] : []),
+    "run_cancelled_before_launch", "owner_cancelled", "implementation changed before launch",
   ].map((value) => `${pg ? "strpos" : "instr"}(${reason}, '${value}') = 0`).join(" AND ");
   // Node SQLite's statement API binds anonymous ? arguments positionally. Use each exactly once
   // and reuse the normalized bounds through names in SQL, not numbered SQLite placeholders.

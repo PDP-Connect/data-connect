@@ -1509,8 +1509,9 @@ export function createConnectorInstallService(options: {
         // An install of the failed version, or a newer one, succeeded.
         failedAttempt: undefined,
         intent: undefined,
+        maybeCause: undefined,
         phase: undefined,
-        ...(replaced ? { previous: replaced } : {}),
+        ...(replaced && replaced.digest !== installed.digest ? { previous: replaced } : {}),
         updatedAt: new Date().toISOString(),
         updatedVersion: installed.version,
       }));
@@ -1524,7 +1525,7 @@ export function createConnectorInstallService(options: {
     try {
       state = await autoUpdateState.connector(connectorId);
     } catch (error) {
-      if (error instanceof AutoUpdateStateUnreadableError) return;
+      if (error instanceof AutoUpdateStateUnreadableError) return; // Explicit owner recovery only.
       throw error;
     }
     if (isSkippedDigest(state, digest)) throw new SkippedReleaseError();
@@ -1543,7 +1544,12 @@ export function createConnectorInstallService(options: {
   ): Promise<SwapIntent> => {
     if (!existing || existing.digest !== plan.fromDigest) throw new UnattendedSwapRefusedError("stale");
     if (!(await autoUpdateState.enabled())) throw new UnattendedSwapRefusedError("switch_off");
-    const { state, version } = await autoUpdateState.read(connectorId);
+    const { state, version } = await autoUpdateState.read(connectorId).catch((error: unknown) => {
+      if (error instanceof AutoUpdateStateUnreadableError) {
+        console.warn(`[connector-install] Unattended update of ${connectorId} refused: update state unreadable.`);
+      }
+      throw error;
+    });
     if (state.blocked) throw new UnattendedSwapRefusedError("blocked");
     if (state.intent || state.phase) throw new UnattendedSwapRefusedError("pending");
     if (isSkippedDigest(state, entry.digest)) throw new UnattendedSwapRefusedError("skipped");
@@ -1803,7 +1809,7 @@ export function createConnectorInstallService(options: {
             }
             signal.throwIfAborted();
             // A skipped digest is not installed again, by any path. A restore of a missing install is the one exception.
-            if (!(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
+            if (!plan && !(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
               await refuseSkippedDigest(connectorId, entry.digest);
             }
             const intent = plan && "digest" in target ? await startUnattendedSwap(connectorId, existing, target, plan) : null;
@@ -1817,7 +1823,7 @@ export function createConnectorInstallService(options: {
             }
             if (intent) {
               await finishUnattendedSwap(intent, record);
-            } else if (existing && existing.digest !== record.digest) {
+            } else if (!plan) {
               await recordManualInstall(existing, record);
             }
             return { record, changed: true };
@@ -2098,7 +2104,7 @@ export function createConnectorInstallService(options: {
       if (updateOptions?.expectDigest === undefined && (await autoUpdateState.connector(connectorId)).held) {
         throw new ConnectorUpdateReleaseChangedError();
       }
-      await refuseSkippedDigest(connectorId, candidate.digest);
+      if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       return await installEntry(connectorId, candidate, false, undefined, updateOptions?.unattended);
     },

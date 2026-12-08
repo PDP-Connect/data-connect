@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
-import type { ConnectorAutoUpdateState, HeldUpdate, SkippedDigest, SwapIntent } from "../server/connector-install/auto-update-state.ts";
+import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, type SettledRun } from "../server/connector-install/auto-updater.ts";
+import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
 import { settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -107,11 +107,17 @@ function world(): World {
   };
 }
 
-function build(w: World, failRollback = false) {
+function build(w: World, failRollback = false, allowUninstall = false) {
   const store = createFileConnectorInstallStore(w.dataDir);
   const service = createConnectorInstallService({
     catalogLoader: async () => w.catalog,
     dataDir: w.dataDir,
+    // This isolated fixture uses a file activation store and has no external
+    // registration to remove. The service still runs its real uninstall path.
+    ...(allowUninstall ? {
+      assertUninstallAllowed: () => Promise.resolve(),
+      removeActivation: () => Promise.resolve(),
+    } : {}),
     hasActiveRun: () => Promise.resolve(w.running),
     installArtifact: (root, target) => {
       const manifest = w.installBytes.get(target.digest) ?? w.manifests.get(target.digest);
@@ -781,3 +787,78 @@ test("exact bytes: the manifest classified is the one of the digest installed, f
     assert.equal((await service.status())[0]?.digest, digestOf(1));
     assert.equal((await state.connector(ID)).failedAttempt?.digest, digestOf(2));
   }));
+
+test("dormant sources stop holding first-sync settlement open at the durable deadline", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await installedV1ThenPublish(w);
+    w.syncs.push(run(w, w.clock - 3_600_000, "failed", "not-yet-ready"));
+    await updater.runOnce();
+    const phase = (await state.connector(ID)).phase;
+    assert.ok(phase);
+    // A different previously failing source is still failing, so the update is not blamed.
+    w.syncs.push(run(w, Date.parse(phase.since) + 1, "failed", "not-yet-ready"));
+    w.clock = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS - 1;
+    assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
+    assert.ok((await state.connector(ID)).phase);
+    w.clock++;
+    assert.deepEqual(whys(await updater.runOnce()), ["first sync settled"]);
+    assert.equal((await state.connector(ID)).phase, undefined);
+    assert.equal(w.calls.rollback, 0);
+  }));
+
+test("manual first install and reinstall date the choice and clear stale verification and blame", () =>
+  withWorld(async (w) => {
+    w.manifests.set(digestOf(1), manifestV("1.0.0"));
+    w.catalog = [entryFor(1, "1.0.0")];
+    const { service, state } = build(w, false, true);
+    await service.install(ID, digestOf(1));
+    assert.ok((await state.connector(ID)).updatedAt, "the first manual install is dated");
+    const at = "2026-01-01T00:00:00.000Z";
+    await state.mutate(ID, (before) => ({ ...before, updatedAt: at,
+      blocked: { at, reason: "old interrupted update" }, maybeCause: { at, digest: digestOf(2) },
+      phase: { digest: digestOf(1), evidence: {}, fromDigest: digestOf(2), name: "verifying-first-sync",
+        previousSucceeded: {}, since: at, updatedAt: at, version: "1.0.0" },
+    }));
+    await service.uninstall(ID);
+    assert.deepEqual(await service.status(), [], "the real uninstall removed the active install");
+    await service.install(ID, digestOf(1));
+    const after = await state.connector(ID);
+    assert.ok(after.updatedAt && Date.parse(after.updatedAt) > Date.parse(at));
+    assert.equal(after.blocked, undefined);
+    assert.equal(after.phase, undefined);
+    assert.equal(after.maybeCause, undefined);
+  }));
+
+test("well-formed JSON with malformed nested update state refuses an unattended install", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w);
+    await state.setEnabled(true);
+    writeFileSync(join(w.dataDir, "connector-auto-update-state.json"), JSON.stringify({
+      rows: {
+        owner: { json: JSON.stringify({ autoInstall: true }), version: 1 },
+        ["connector:" + ID]: { json: JSON.stringify({ attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: "bad" } } }), version: 1 },
+      },
+    }));
+    await assert.rejects(state.connector(ID), AutoUpdateStateUnreadableError);
+    await assert.rejects(service.update(ID, { expectDigest: digestOf(2), unattended: {
+      fromDigest: digestOf(1), previousSucceeded: { main: true },
+    } }), AutoUpdateStateUnreadableError);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+  }));
+
+test("a held or failed candidate is reclassified when the installed digest is different", async () => {
+  for (const memo of ["held", "failedAttempt"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each memo is exercised against an isolated install/state file.
+    await withWorld(async (w) => {
+      const { state, updater } = await installedV1ThenPublish(w);
+      const at = new Date(w.clock).toISOString();
+      const entry = { at, digest: digestOf(2), fromDigest: digestOf(9), version: "2.0.0" };
+      await state.mutate(ID, (before) => ({
+        ...before,
+        ...(memo === "held" ? { held: { ...entry, kinds: [], reason: "unknown" as const } } : { failedAttempt: entry }),
+      }));
+      assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
+      assert.deepEqual(w.fetchedDigests, [digestOf(2)]);
+    });
+  }
+});
