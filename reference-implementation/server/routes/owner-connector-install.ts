@@ -292,12 +292,13 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      // A person who is not an admin may install only the current version; choosing another is a rollback for everyone.
+      // A person who is not an admin may add only the current version, and only where none is active or the active one
+      // is that same version: choosing another version, or replacing the active one, changes the package for everyone.
       const installed = await options.service.install(
         connectorId,
         digest,
         mode,
-        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
+        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true, keepActiveVersion: true }
       );
       implementationChanged();
       res.status(201).json({ data: projectStatus(installed), object: "connector_install" });

@@ -112,6 +112,13 @@ export function createManualUpdateBatchRunner(
           }
           // biome-ignore lint/performance/noAwaitInLoops: Persist the intent before asking the installer to act.
           if (!(await save(index, { ...row, status: "updating" }))) return;
+          // The status write above awaits, and a demotion can land in that gap. The person must still be allowed at
+          // the moment the package mutation begins; once it has begun, it is finished, never cut off half way.
+          // biome-ignore lint/performance/noAwaitInLoops: Authorize again right before the effect.
+          if (!(await canContinue(batch.person))) {
+            result = { ...row, status: "failed", reason: "not_allowed" };
+            break;
+          }
           try {
             // biome-ignore lint/performance/noAwaitInLoops: Wait for this installer call before considering the next row.
             await update(row.connector_id, {

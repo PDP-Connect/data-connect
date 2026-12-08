@@ -3011,17 +3011,15 @@ test("owner connector-install routes register both guards and reject missing ins
   for (const [route, handlers] of registrations) {
     if (route.startsWith("POST ")) {
       assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
-      // Install and update take only verified catalog artifacts: any signed-in person.
-      // Uninstall and developer-local sources stay with an admin.
+      // Install takes only verified catalog artifacts: any signed-in person.
+      // Update, update batches, uninstall and developer-local sources stay with an admin.
       const person =
         route === "POST /v1/owner/connector-install/install" ||
-        route === "POST /v1/owner/connector-install/install-for-add" ||
-        route === "POST /v1/owner/connector-install/update" ||
-        route === "POST /v1/owner/connector-install/update-batch";
+        route === "POST /v1/owner/connector-install/install-for-add";
       assert.equal(handlers[0], person ? personGuard : adminGuard, `${route} requires ${person ? "a signed-in person" : "an admin session"}`);
     } else if (route === "GET /v1/owner/connector-install/update-batch") {
       assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
-      assert.equal(handlers[0], personGuard, `${route} requires the initiating signed-in person`);
+      assert.equal(handlers[0], adminGuard, `${route} requires an admin session`);
     } else if (route === "GET /v1/owner/connector-install/local-sources") {
       // The listing names server folders and artifact paths: an admin's own session, not a token kind.
       assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);

@@ -1040,6 +1040,11 @@ async function installStagedEntry(options: {
  */
 export interface ConnectorInstallOptions {
   readonly currentVersionOnly?: boolean;
+  /**
+   * Refuses to replace an active package with a different version. A first install and a same-version install pass.
+   * Replacing the package everyone uses is an update, which is for an admin; decided under the install lock.
+   */
+  readonly keepActiveVersion?: boolean;
 }
 
 /** What `installEntry` takes: the caller's limits plus, for an unattended swap, the facts it was planned on. */
@@ -1835,6 +1840,11 @@ export function createConnectorInstallService(options: {
             if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
               throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
                 code: "connector_version_not_current",
+              });
+            }
+            if (installOptions.keepActiveVersion && existing && existing.digest !== entry.digest) {
+              throw Object.assign(new Error("Only an admin can replace the installed version of a data source."), {
+                code: "connector_replace_needs_admin",
               });
             }
             signal.throwIfAborted();

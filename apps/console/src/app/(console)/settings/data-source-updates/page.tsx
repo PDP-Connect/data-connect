@@ -13,7 +13,7 @@ import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.
 import { getConnectorUpdateBatch } from "../../lib/connector-install-client.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
-import { loadOwnerSessionInventory } from "../owner-sessions-data.ts";
+import { personMayChangeInstall } from "../owner-sessions-data.ts";
 import { settingsTrail } from "../settings-trail.ts"
 import { personDate, personLanguage } from "../../history/day-cut.ts";
 import { readPersonLanguage, readPersonZone } from "../../history/server-day.ts";
@@ -24,7 +24,7 @@ export const dynamic = "force-dynamic";
 
 export default async function DataSourcePackagesPage() {
   // Updates apply to the whole install, so only an admin has this page.
-  if (!(await loadOwnerSessionInventory()).isAdmin) notFound();
+  if (!(await personMayChangeInstall())) notFound();
   const batchRead = getConnectorUpdateBatch().catch((cause: unknown) => { unstable_rethrow(cause); return undefined; });
   let rows: ReturnType<typeof buildPackageRows> = [];
   let error: string | null = null;

@@ -147,6 +147,50 @@ test("an owner can leave during Update all and find all three SQLite-backed resu
   }
 });
 
+test("an admin demoted after the batch starts, before a package changes, changes no package", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-update-batch-demote-"));
+  closeDb();
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const store = createDbAutoUpdateStateStore().manualBatch;
+    assert.ok(store);
+    let admin = true;
+    // The demotion lands during the status write that precedes the first package change.
+    const demotingStore: typeof store = {
+      ...store,
+      compareAndWrite: async (version, batch) => {
+        const written = await store.compareAndWrite(version, batch);
+        if (batch.rows.some((row) => row.status === "updating")) admin = false;
+        return written;
+      },
+    };
+    const updated: string[] = [];
+    const runner = createManualUpdateBatchRunner(
+      demotingStore,
+      async (id) => { updated.push(id); return {} as ConnectorInstallRecord; },
+      () => { assert.fail("nothing changed, so nothing is announced"); },
+      async () => admin,
+    );
+    await runner.start("person-a", [{ connector_id: "one" }, { connector_id: "two" }]);
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      // biome-ignore lint/performance/noAwaitInLoops: Observe each durable result before testing completion.
+      const batch = await runner.read("person-a");
+      if (batch && batch.rows.every((row) => row.status === "failed")) {
+        assert.deepEqual(batch.rows.map((row) => row.reason), ["not_allowed", "not_allowed"]);
+        break;
+      }
+      assert.ok(Date.now() < deadline, "the batch should end");
+      // biome-ignore lint/performance/noAwaitInLoops: Yield to the batch.
+      await delay(5);
+    }
+    assert.deepEqual(updated, [], "no package changed after the demotion");
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("a second person neither sees nor joins another person's running Update all", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-update-batch-two-"));
   closeDb();

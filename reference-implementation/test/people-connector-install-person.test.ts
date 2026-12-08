@@ -187,13 +187,29 @@ test("a non-admin person cannot roll the shared connector back to an older catal
 	assert.equal(refused.status, 403, `B's rollback answered ${refused.status}: ${refused.text}`);
 	assert.match(refused.text, /connector_version_not_current/);
 	assert.equal(await active(), CURRENT_DIGEST, "the active version stayed on the current one");
-	assert.deepEqual(installOptions, [{ currentVersionOnly: true }], "the route told the service this caller is not an admin");
+	assert.deepEqual(installOptions, [{ currentVersionOnly: true, keepActiveVersion: true }], "the route told the service this caller is not an admin");
 
 	installOptions.length = 0;
 	const allowed = await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
 	assert.equal(allowed.status, 201, `A's rollback answered ${allowed.status}: ${allowed.text}`);
 	assert.equal(await active(), OLD_DIGEST, "an admin may choose the older version");
 	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
+});
+
+test("a member's Add never replaces the package everyone uses; first and same-version installs stay open", async () => {
+	const active = async () => (await real.status()).find((record) => record.connectorId === CONNECTOR)?.digest;
+	// A member's first install is open: the first test above ran it with nothing installed.
+	assert.equal((await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST })).status, 201, "control: an admin may choose another version");
+	assert.equal(await active(), OLD_DIGEST);
+	// The member asks for the current version while the shared package is an older one: that is an update.
+	const refused = await post("B", "install");
+	assert.equal(refused.status, 403, `B's replacing install answered ${refused.status}: ${refused.text}`);
+	assert.match(refused.text, /connector_replace_needs_admin/);
+	assert.equal(await active(), OLD_DIGEST, "the shared package stayed on the older version");
+	assert.equal((await post("A", "install")).status, 201);
+	assert.equal(await active(), CURRENT_DIGEST);
+	assert.equal((await post("B", "install")).status, 201, "a member's same-version install is idempotent and open");
+	assert.equal(await active(), CURRENT_DIGEST);
 });
 
 test("an admin's update carries no version restriction, and a member's never reaches the service", async () => {
