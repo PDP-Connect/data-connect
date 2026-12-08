@@ -23,6 +23,7 @@ import {
   ensureHostDependencies,
   installStagedDependencies,
   launchScript,
+  rebuiltPackagesKey,
   writeLaunchScript,
   manifestTarget,
   pruneForeignLibcPackages,
@@ -988,4 +989,83 @@ describe("bundled ngrok target dependencies", () => {
       expect(() => assertBundledNgrok(stage, { platform, arch, libc })).toThrow(/incomplete/)
     })
   }
+})
+
+
+describe("rebuilt native package cache", () => {
+  function stagedInstall(cacheRoot) {
+    const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
+    temporaryRoots.push(project)
+    mkdirSync(join(project, "reference-implementation"), { recursive: true })
+    writeFileSync(
+      join(project, "reference-implementation", "package.json"),
+      JSON.stringify({ dependencies: { "better-sqlite3": "12.0.0" } })
+    )
+    writeFileSync(join(project, "package.json"), JSON.stringify({}))
+    writeFileSync(join(project, "package-lock.json"), '{"lockfileVersion":3}\n')
+    const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
+    temporaryRoots.push(stage)
+    const recorderDir = mkdtempSync(join(tmpdir(), "reference-stack-npm-"))
+    temporaryRoots.push(recorderDir)
+    const invocationsPath = join(recorderDir, "invocations.json")
+    writeFileSync(invocationsPath, "[]")
+    const recorderPath = join(recorderDir, "npm-recorder.cjs")
+    // install lays the package down; rebuild writes its compiled binary.
+    writeFileSync(
+      recorderPath,
+      `const fs = require("node:fs")
+const path = require("node:path")
+const invocations = JSON.parse(fs.readFileSync(${JSON.stringify(invocationsPath)}, "utf8"))
+invocations.push(process.argv[2])
+fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations))
+const dir = path.join("node_modules", "better-sqlite3")
+if (process.argv[2] === "install") {
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "better-sqlite3", version: "12.0.0" }))
+}
+if (process.argv[2] === "rebuild") {
+  fs.mkdirSync(path.join(dir, "build", "Release"), { recursive: true })
+  fs.writeFileSync(path.join(dir, "build", "Release", "better_sqlite3.node"), "built")
+}
+`
+    )
+    const previous = { npm: process.env.npm_execpath, cache: process.env.PDPP_NATIVE_REBUILD_CACHE, node: process.env.PDPP_NODE_VERSION }
+    process.env.npm_execpath = recorderPath
+    process.env.PDPP_NATIVE_REBUILD_CACHE = cacheRoot
+    process.env.PDPP_NODE_VERSION = "24.22.1"
+    try {
+      installStagedDependencies(project, stage, process.execPath)
+    } finally {
+      for (const [key, name] of [["npm", "npm_execpath"], ["cache", "PDPP_NATIVE_REBUILD_CACHE"], ["node", "PDPP_NODE_VERSION"]]) {
+        if (previous[key] === undefined) delete process.env[name]
+        else process.env[name] = previous[key]
+      }
+    }
+    return { stage, invocations: JSON.parse(readFileSync(invocationsPath, "utf8")) }
+  }
+
+  it("rebuilds once, then copies the rebuilt packages for the same versions and Node", () => {
+    const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
+    temporaryRoots.push(cacheRoot)
+    const first = stagedInstall(cacheRoot)
+    expect(first.invocations).toEqual(["install", "rebuild"])
+    const second = stagedInstall(cacheRoot)
+    expect(second.invocations).toEqual(["install"])
+    expect(
+      readFileSync(join(second.stage, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node"), "utf8")
+    ).toBe("built")
+  })
+
+  it("keys the cache by installed versions and the Node version they target", () => {
+    const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
+    temporaryRoots.push(cacheRoot)
+    const { stage } = stagedInstall(cacheRoot)
+    const key = rebuiltPackagesKey(stage, "24.22.1")
+    expect(rebuiltPackagesKey(stage, "24.23.0")).not.toBe(key)
+    writeFileSync(
+      join(stage, "node_modules", "better-sqlite3", "package.json"),
+      JSON.stringify({ name: "better-sqlite3", version: "12.0.1" })
+    )
+    expect(rebuiltPackagesKey(stage, "24.22.1")).not.toBe(key)
+  })
 })

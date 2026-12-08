@@ -402,8 +402,25 @@ jobs:
         working-directory: personal-server
         run: node scripts/verify-artifact-relocatable.js
 
+      # Native packages the reference stack rebuilds from source for the bundled
+      # Node (over a minute on Windows). The directory keys each set by package
+      # versions, Node version and platform, so a restore from an older
+      # lockfile is used only where it still matches. Saved by integration
+      # pushes only, like the other caches.
+      - name: Restore rebuilt native packages
+        id: native-rebuild
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/native-rebuild
+          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: native-rebuild-v1-${{ matrix.artifact_key }}-
+
       - name: Stage reference-stack roots
         shell: bash
+        env:
+          PDPP_NATIVE_REBUILD_CACHE: ${{ runner.temp }}/native-rebuild
         run: |
           set -euo pipefail
           node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
@@ -415,6 +432,14 @@ jobs:
             --target "${{ matrix.target }}" \
             --profile release
           node scripts/ensure-console-stack.js --profile release
+
+      - name: Save rebuilt native packages
+        if: github.event_name == 'push' && steps.native-rebuild.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/native-rebuild
+          key: ${{ steps.native-rebuild.outputs.cache-primary-key }}
 
       - name: Smoke staged reference and Console stacks
         shell: bash
