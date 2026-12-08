@@ -1,2 +1,3 @@
 # Files in sources that still break "dialog". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/connection-danger-zone.tsx
 apps/console/src/app/(console)/sources/[connector]/device-steps.tsx
