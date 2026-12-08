@@ -610,10 +610,19 @@ pub(crate) fn pdpp_metadata() -> String {
     )
 }
 
+/// An origin nothing answers on. The port is bound and never listened on: a
+/// connection to it is refused, and no other test in this process can bind it
+/// and answer. Closing the socket instead would hand the port to the next test
+/// that binds port 0, which then answers this test's request. The sockets are
+/// kept until the test binary exits.
 pub(crate) fn closed_origin() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let origin = format!("http://{}", listener.local_addr().expect("addr"));
-    drop(listener);
+    static HELD: std::sync::Mutex<Vec<tokio::net::TcpSocket>> = std::sync::Mutex::new(Vec::new());
+    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+    socket
+        .bind("127.0.0.1:0".parse().expect("loopback address"))
+        .expect("bind");
+    let origin = format!("http://{}", socket.local_addr().expect("addr"));
+    HELD.lock().expect("held sockets").push(socket);
     origin
 }
 

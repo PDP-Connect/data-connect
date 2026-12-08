@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { exec, execOn, getMany, getOne, getOneOn, referenceQueries, writeTransaction } from "../../lib/db.ts";
@@ -587,6 +588,7 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   db: SqliteRecordRejectionTransactionHandle,
   input: InsertOrReplayRecordRejectionInput
 ): RecordRejectionReceipt {
+  assertSqliteConnectionOwnerMayWrite(db, input.connectorInstanceId);
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   assertSqliteWritable(db, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
@@ -885,6 +887,7 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   client: PoolClient,
   input: InsertOrReplayRecordRejectionInput
 ): Promise<RecordRejectionReceipt> {
+  await assertPostgresConnectionOwnerMayWrite(client, input.connectorInstanceId);
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   await assertPostgresWritable(client, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);

@@ -23,7 +23,7 @@ test("a wide money trail does not hide record text or overflow at 390px", async 
     preview: { kind: "money" as const, title: "Fixture payee", amount: "$123,456,789,012,345,678,901,234,567,890,123,456,789,012,345,678.00", amountHasCurrency: true },
   };
   const html = [true, false].map(hideMark => renderToStaticMarkup(
-    React.createElement(RecordRow, { entry, hideMark, now: Date.parse("2026-11-29T13:00:00Z"), zone: 0 }),
+    React.createElement(RecordRow, { language: "en-US", entry, hideMark, now: Date.parse("2026-11-29T13:00:00Z"), zone: 0 }),
   )).join("");
   const browser = await launchBrowser();
   try {

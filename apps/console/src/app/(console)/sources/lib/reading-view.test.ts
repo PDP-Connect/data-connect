@@ -29,6 +29,7 @@ test("a stream whose children declare an author and a body is read as a conversa
     bodyEncoding: "pdpp-safe-escape-v1",
     bodyField: "content",
     childStream: "messages",
+    eventTimeField: "create_time",
     foreignKey: "conversation_id",
     orderField: "create_time",
     orderFormat: "date-time",
@@ -138,11 +139,11 @@ const mixed = [
 test("a declared owner and service are named by class; steps between messages are one group; empty rows are gone", () => {
   const withOther = { ...pathEdge, actorValues: { ...pathEdge.actorValues, critic: "other" as const } };
   assert.deepEqual(readingEntries(mixed, withOther), [
-    { by: { who: "self" }, id: "c:2", kind: "message", text: "Which whey isolate is cheapest per gram?" },
+    { by: { who: "self" }, eventAt: "2026-12-04T10:00:00.000Z", id: "c:2", kind: "message", text: "Which whey isolate is cheapest per gram?" },
     { id: "c:4", kind: "steps", steps: [{ id: "c:4", text: "search(whey isolate)" }, { id: "c:5", text: "results: 14 pages" }] },
-    { by: { who: "service" }, id: "c:6", kind: "message", text: "Bulk powders are usually cheapest." },
-    { by: null, id: "c:8", kind: "message", text: "No author named on this one" },
-    { by: { name: "critic", who: "other" }, id: "c:9", kind: "message", text: "An author declared other is shown as written" },
+    { by: { who: "service" }, eventAt: "2026-12-04T10:00:04.000Z", id: "c:6", kind: "message", text: "Bulk powders are usually cheapest." },
+    { by: null, eventAt: "2026-12-04T10:00:06.000Z", id: "c:8", kind: "message", text: "No author named on this one" },
+    { by: { name: "critic", who: "other" }, eventAt: "2026-12-04T10:00:07.000Z", id: "c:9", kind: "message", text: "An author declared other is shown as written" },
   ]);
 });
 

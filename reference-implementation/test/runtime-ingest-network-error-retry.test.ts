@@ -36,9 +36,11 @@ import test, { after, before } from "node:test";
 import { getRunRecordOutcomes } from "../lib/spine.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 
-before(() => {
+before(async () => {
   initDb(":memory:");
+  await createPeopleStore().adoptInstallOwner("owner_local");
 });
 
 after(() => {
@@ -289,7 +291,7 @@ test("a retried ingest POST records one batch event and counts its rejections on
   const started = getDb()
     .prepare("SELECT connector_instance_id FROM spine_events WHERE run_id = ? AND event_type = 'run.started'")
     .get(runId) as { connector_instance_id: string };
-  const totals = await getRunRecordOutcomes({ connectionId: started.connector_instance_id, runId });
+  const totals = await getRunRecordOutcomes({ connectionId: started.connector_instance_id, runId }, "owner_local");
   assert.equal(totals.rejected_in_batches, 1, "the one rejected record is counted once");
 });
 

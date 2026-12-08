@@ -201,6 +201,7 @@ export interface ExploreTimelineRecord {
   readonly emitted_at: string;
   readonly object: "timeline_record";
   readonly parent_facts?: TimelineParentFacts;
+  readonly child_line?: string;
   readonly record_key: string;
   /**
    * The SEMANTIC time this record is ORDERED by — COALESCE(NULLIF(semantic_time,

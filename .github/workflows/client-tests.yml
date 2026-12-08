@@ -50,7 +50,8 @@ permissions:
 jobs:
   typecheck-client:
     name: typecheck client
-    runs-on: ubuntu-latest
+    # 24.04 like the reference lanes: their installed-tree cache holds native modules built there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -64,17 +65,20 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
-        uses: ./.github/actions/dependency-download-cache
-
+      # Restore the installed tree the reference lanes save on integration, and run
+      # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
+      # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
-        run: npm ci
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
 
-      - name: Save missing npm downloads and connector release archives
-        if: github.event_name == 'push'
-        uses: ./.github/actions/dependency-download-cache
-        with:
-          save: 'true'
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Check bundled connectors and generated files
         run: |
@@ -84,9 +88,67 @@ jobs:
       - name: Typecheck and build client
         run: npm run build
 
+  # The console Node suite is the longest part of this workflow, so it runs in
+  # two parts on separate runners (node --test-shard), beside test-client.
+  test-console:
+    name: test console part ${{ matrix.part }}
+    # 24.04 like the reference lanes: their installed-tree cache holds native modules built there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      # Restore the installed tree the reference lanes save on integration, and run
+      # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
+      # so build those packages after a hit, in the reference lanes' order.
+      - name: Install dependencies
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
+      # Some suite tests serve the built standalone console.
+      - name: Build console standalone server
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build --workspace=apps/console
+
+      # The hosted runner is a disposable VM, which is the isolation boundary here;
+      # test-sandbox runs the command directly.
+      - name: Test console Node suite
+        env:
+          TEST_SANDBOX_DISABLE: "1"
+          # The job owns a 4-vCPU runner; locally the bound stays at 2.
+          PDPP_NODE_TEST_CONCURRENCY: "4"
+          PDPP_NODE_TEST_SHARD: "${{ matrix.part }}/2"
+        run: npm test --workspace=apps/console
+
   test-client:
     name: test client and console
-    runs-on: ubuntu-latest
+    # 24.04 like the reference lanes: their installed-tree cache holds native modules built there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -103,17 +165,20 @@ jobs:
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 
-      - name: Restore npm downloads and connector release archives
-        uses: ./.github/actions/dependency-download-cache
-
+      # Restore the installed tree the reference lanes save on integration, and run
+      # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
+      # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
-        run: npm ci
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
 
-      - name: Save missing npm downloads and connector release archives
-        if: github.event_name == 'push'
-        uses: ./.github/actions/dependency-download-cache
-        with:
-          save: 'true'
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Test desktop release version rules
         run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
@@ -127,17 +192,13 @@ jobs:
       - name: Typecheck console
         run: npm run types:check --workspace=apps/console
 
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
       - name: Build console standalone server
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build --workspace=apps/console
-
-      # The hosted runner is a disposable VM, which is the isolation boundary here;
-      # test-sandbox runs the command directly.
-      - name: Test console Node suite
-        env:
-          TEST_SANDBOX_DISABLE: "1"
-        run: npm test --workspace=apps/console
 
       - name: Test copied standalone skill routes
         env:
@@ -155,6 +216,11 @@ jobs:
           if ! command -v bwrap >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          # Ubuntu 24.04's AppArmor denies unprivileged user namespaces, so bwrap cannot set up
+          # the sandbox's loopback there. Allow them, as the default runner image does.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           node --test e2e/owned-root-sandbox.test.mjs
 
@@ -254,10 +320,19 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Restore npm downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Save missing npm downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
 
       - name: Setup Node.js for release tooling
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

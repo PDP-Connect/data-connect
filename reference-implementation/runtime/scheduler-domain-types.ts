@@ -172,6 +172,7 @@ export interface RunCancellationRegistration {
   readonly cancel: () => void;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  readonly ownerSubjectId: string;
   readonly runId: string;
 }
 
@@ -277,7 +278,8 @@ export type GetForwardEvidenceDebtHandler = (
  */
 export type GetLastSuccessfulRunAtHandler = (
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string,
+  ownerSubjectId: string
 ) => Promise<number | null> | number | null;
 
 export type HasLegacySchedulerEventMarkerHandler = (

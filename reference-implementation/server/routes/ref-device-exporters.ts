@@ -552,6 +552,8 @@ export interface MountRefDeviceExportersContext {
   ) => RegisteredCollectionProfileRelease | null;
   getDefaultConnectorDetailGapStore: () => ConnectorDetailGapStore;
   getOwnerSubjectId: (req: unknown) => string;
+  /** The person signed in on this request, or null when it carries no sign-in (a device presenting only its code). */
+  readSignedInPerson: (req: unknown) => Promise<string | null>;
   getSemanticCapabilityIdentity: () => string;
   getSyncState: (storageTarget: StorageTarget, options: { grantId: null }) => Promise<SyncStateProjection>;
   handleError: (res: unknown, err: unknown) => void;
@@ -2166,6 +2168,14 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
         const now = new Date();
         if (!enrollment || (enrollment.status !== "pending" && enrollment.status !== "consumed")) {
           ctx.pdppError(res, 400, "invalid_request", "Enrollment code is invalid or already used", "enrollment_code");
+          return;
+        }
+        // A computer belongs to the person who made the code. A request that carries a different person's
+        // sign-in is refused before anything is consumed; a bare device exchange (no sign-in) is the code's
+        // own bearer and attaches to the code's person.
+        const signedIn = await ctx.readSignedInPerson(req);
+        if (signedIn !== null && signedIn !== enrollment.ownerSubjectId) {
+          ctx.pdppError(res, 403, "forbidden", "This enrollment code belongs to another person. Make a new one while signed in as yourself.", "enrollment_code");
           return;
         }
         // Expiry is enforced for BOTH first enrollment and idempotent retry: a

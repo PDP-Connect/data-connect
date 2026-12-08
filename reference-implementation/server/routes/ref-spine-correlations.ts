@@ -21,6 +21,7 @@ import {
   type RefSpineCorrelationPage,
 } from "../../operations/ref-spine-correlations-list/index.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -28,6 +29,7 @@ import type { MiddlewareHandler } from "./_route-contract.ts";
 // `server/routes/root-and-discovery.ts`.
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly query: Readonly<Record<string, unknown>>;
 }
 
@@ -50,9 +52,11 @@ export interface MountRefSpineCorrelationsContext {
   handleError: (res: unknown, err: unknown) => void;
   listSpineCorrelations: (
     kind: RefSpineCorrelationKind,
-    filters: RefSpineCorrelationFilters
+    filters: RefSpineCorrelationFilters,
+    subjectId: string
   ) => Promise<RefSpineCorrelationPage> | RefSpineCorrelationPage;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
 }
 
 // `parseListFilters` matches the inline closure that previously lived in
@@ -95,15 +99,14 @@ function mountKind(
   path: string,
   kind: RefSpineCorrelationKind
 ): void {
-  const deps = {
-    listSpineCorrelations: (k: RefSpineCorrelationKind, filters: RefSpineCorrelationFilters) =>
-      ctx.listSpineCorrelations(k, filters),
-  };
-  app.get(path, ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get(path, ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const envelope = await executeRefSpineCorrelationsList(
         { filters: parseListFilters(req.query, ctx.canonicalConnectorKey), kind },
-        { ...deps, isInternalConnectorId }
+        {
+          isInternalConnectorId,
+          listSpineCorrelations: (k, filters) => ctx.listSpineCorrelations(k, filters, ownDataOwner(req)),
+        }
       );
       res.json(envelope);
     } catch (err) {

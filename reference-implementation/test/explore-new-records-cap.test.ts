@@ -67,7 +67,7 @@ test("the new-records count stops early: one LIMIT past the cap, read through th
       await buildSqliteExploreTimelineDeps(person, browse).countNewSinceSnapshot({ snapshotSeq: 0 });
       const count = sql.filter((query) => /COUNT\(\*\) AS cnt/.test(query));
       assert.equal(count.length, 1);
-      assert.match(count[0], /FROM \(SELECT 1 FROM records[\s\S]*\bid > \?[\s\S]*LIMIT 1001\)\s*$/, "the count wraps a LIMITed read of the id range");
+      assert.match(count[0] ?? "", /FROM \(SELECT 1 FROM records[\s\S]*\bid > \?[\s\S]*LIMIT 1001\)\s*$/, "the count wraps a LIMITed read of the id range");
       const plan = getDb().prepare(`EXPLAIN QUERY PLAN SELECT 1 FROM records WHERE deleted = 0 AND id > ? LIMIT 1001`).all(0) as { detail: string }[];
       assert.ok(plan.some((row) => /SEARCH records USING INTEGER PRIMARY KEY \(rowid>\?\)/.test(row.detail)), JSON.stringify(plan));
     }
@@ -113,16 +113,17 @@ test("Postgres: the count is capped, and concurrent lookups of one connection sh
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 1001);
     // Two sibling streams of one connection read their declaration at once: one statement, not two.
     const fresh = buildPostgresExploreTimelineDeps(person, true);
+    assert.ok(fresh.fetchUpcoming, "the Postgres timeline reads upcoming records");
     (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
       if (typeof args[0] === "string") sent.push(args[0]);
       return (originalQuery as (...a: unknown[]) => unknown)(...args);
     };
-    const upcoming = (stream: string) => fresh.fetchUpcoming({
+    const upcoming = (stream: string) => fresh.fetchUpcoming?.({
       limit: 1, nowCeiling: stamp, snapshotSeq: 1_000_000,
       partitions: [{ connectorId: "owner-connection", connectorType: "source", stream }],
     } as never);
     await Promise.all([upcoming("plain"), upcoming("sibling")]);
-    assert.equal(sent.filter((query) => /FROM connectors/i.test(query) && !/records/i.test(query)).length, 1, "one declaration read for the connection");
+    assert.equal(sent.filter((query) => /JOIN connectors AS registered/i.test(query) && !/FROM records/i.test(query)).length, 1, "one declaration read for the connection");
   } finally {
     (pool as unknown as { query: unknown }).query = originalQuery;
     await postgresQuery("DELETE FROM records WHERE connector_id = 'source'");

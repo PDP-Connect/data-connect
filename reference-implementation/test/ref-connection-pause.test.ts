@@ -260,7 +260,7 @@ test("owner-session pauses an active connection (200) and emits an audit event",
 
     const traceId = pause.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.pause"
     );
     const succeeded = events.find((e) => e.status === "succeeded");
@@ -339,10 +339,7 @@ test("owner-session pause cannot cross owners", async () => {
 
     const pause = await postPause(asUrl, cookie, "cin_session_pause_other_owner");
 
-    // The store's namespace resolver reports a cross-owner target as
-    // `connector_instance_owner_mismatch` (403), not a 404 — the row exists,
-    // it just isn't this owner's. Either way, pause must not proceed.
-    assert.equal(pause.status, 403);
+    assert.equal(pause.status, 404);
     const row = await store.get("cin_session_pause_other_owner");
     assert.equal(row?.status, "active", "a cross-owner pause attempt must not mutate the foreign row");
   });
@@ -459,7 +456,7 @@ test("owner-session search-index controls target only an owned existing dirty sc
     assert.equal(parkedRow.next_attempt_at, "2099-01-01T00:00:00.000Z", "park preserves prior failure evidence");
 
     const foreign = await postSearchIndexControl(asUrl, foreignKey.connectorInstanceId, key.stream, "rearm", cookie);
-    assert.equal(foreign.status, 403, "cross-owner control must be rejected");
+    assert.equal(foreign.status, 404, "cross-owner control must be rejected like an unknown connection");
     const missing = await postSearchIndexControl(asUrl, key.connectorInstanceId, "missing stream/1", "rearm", cookie);
     assert.equal(missing.status, 404, "a missing scope must not be manufactured");
     markSearchIndexDirtySqlite({ ...key, stream: "clean stream/1" }, NOW);

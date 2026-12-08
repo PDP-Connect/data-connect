@@ -8,6 +8,10 @@ import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
 import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
 import { LiveProvider } from "./components/live-provider.tsx";
+import { PersonDateProvider } from "./history/person-date-context.tsx";
+import { readPersonDateSettings } from "./history/server-day.ts";
+import { OwnerAccountScopeBoundary } from "./components/shell-account.tsx";
+import { readDashboardOwnerAccount } from "./lib/owner-account-scope.ts";
 import { PasswordWindowScrim } from "./components/password-window-scrim.tsx";
 import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
 import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
@@ -29,16 +33,26 @@ export const metadata: Metadata = {
 // (https://nextjs.org/docs/app/guides/authentication) due to App Router's
 // partial-rendering model: layouts and child pages render concurrently,
 // so a layout `redirect()` can race against a child's data-fetch error.
-export default function DashboardLayout({ children }: { children: ReactNode }) {
+// The layout does read the account answer, though, and hands it to the browser as the
+// account gate's starting state, so a signed-in owner's page is drawn on the server.
+export default async function DashboardLayout({ children }: { children: ReactNode }) {
   if (!isDashboardEnabled()) {
     notFound();
   }
+  const [{ payload: ownerAccountAnswer, scope: accountScope }, dates] = await Promise.all([
+    readDashboardOwnerAccount(),
+    readPersonDateSettings(),
+  ]);
   return (
+    <PersonDateProvider settings={dates}>
     <DashboardPaletteProvider>
       <AskNavProvider enabled={isAskEnabled()}>
-        <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
-        <PasswordWindowScrim />
+        <OwnerAccountScopeBoundary answer={ownerAccountAnswer} scope={accountScope}>
+          <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+          <PasswordWindowScrim />
+        </OwnerAccountScopeBoundary>
       </AskNavProvider>
     </DashboardPaletteProvider>
+    </PersonDateProvider>
   );
 }

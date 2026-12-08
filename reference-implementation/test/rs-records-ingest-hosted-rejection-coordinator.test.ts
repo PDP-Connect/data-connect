@@ -6,12 +6,15 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { issueOwnerToken } from "../server/auth.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { mountRefRunCancel, type RunCancelResult } from "../server/routes/run-cancel.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { forgetInstallOwner } from "./helpers/people/new-install.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
@@ -96,31 +99,6 @@ async function loginOwnerSession(asUrl: string): Promise<string> {
   return sessionCookie;
 }
 
-async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string> {
-  const clientId = "pdpp_cli";
-  const { body: deviceBody } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
-    body: new URLSearchParams({ client_id: clientId }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  });
-  const device = deviceBody as { device_code: string; user_code: string };
-  await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  });
-  const { body: tokenBody } = await fetchJson(`${asUrl}/oauth/token`, {
-    body: new URLSearchParams({
-      client_id: clientId,
-      device_code: device.device_code,
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  });
-  return (tokenBody as { access_token: string }).access_token;
-}
-
 function manifest(connectorId: string) {
   return withFixtureSourceDeclaration(
     {
@@ -165,6 +143,9 @@ async function withHarness(
   opts: Parameters<typeof startServer>[0],
   fn: (harness: Harness) => Promise<void>
 ): Promise<void> {
+  if ((opts as { storageBackend?: string }).storageBackend === "postgres") {
+    await forgetInstallOwner(POSTGRES_URL as string);
+  }
   const server = (await startServer({
     asPort: 0,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -675,7 +656,7 @@ async function cancelRunThroughRouteHarness(args: {
   const routes = new Map<
     string,
     (
-      req: { ownerSession?: { sub: string }; params: Record<string, string> },
+      req: { ownerSession?: { sub: string }; params: Record<string, string>; readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>> },
       res: {
         json: (body: Record<string, unknown>) => unknown;
         status: (code: number) => unknown;
@@ -698,7 +679,8 @@ async function cancelRunThroughRouteHarness(args: {
     handleError: (_res, err) => {
       throw err;
     },
-    ownerSubjectId: "owner_route_harness",
+    canAccessRun: () => Promise.resolve(true),
+    requireReadAuthority: () => undefined,
     pdppError: (response, statusCode, code, message, param) => {
       (response as { status: (code: number) => { json: (body: Record<string, unknown>) => unknown } })
         .status(statusCode)
@@ -723,7 +705,7 @@ async function cancelRunThroughRouteHarness(args: {
     },
   };
   await handler(
-    { ownerSession: { sub: "owner_route_harness" }, params: { runId: encodeURIComponent(args.runId) } },
+    { ownerSession: { sub: "owner_route_harness" }, readAuthority: await mintReadAuthority("person_session", "owner_route_harness"), params: { runId: encodeURIComponent(args.runId) } },
     res
   );
   return { body, status };
@@ -744,7 +726,7 @@ test("SQLite hosted ingest rejection coordinator rolls back joined rejection, qu
     },
     async ({ asUrl, rsUrl }) => {
       await registerConnector(asUrl, connectorId);
-      const token = await issueOwnerToken(asUrl, ownerSubjectId);
+      const token = await issueOwnerToken(ownerSubjectId);
       const response = await ingestBadLine(rsUrl, token, connectorId);
       assert.equal(response.status, 503, JSON.stringify(response.body));
       assert.equal(hookCalls, 1);
@@ -762,7 +744,7 @@ test("SQLite hosted ingest quota exhaustion is non-2xx and records no receipt, q
   try {
     await withHarness({ dbPath }, async ({ asUrl, rsUrl }) => {
       await registerConnector(asUrl, connectorId);
-      const token = await issueOwnerToken(asUrl, ownerSubjectId);
+      const token = await issueOwnerToken(ownerSubjectId);
       const response = await ingestBadLine(rsUrl, token, connectorId);
       assert.equal(response.status, 503, JSON.stringify(response.body));
       assert.equal(JSON.stringify(response.body).includes("receipt_id"), false);
@@ -783,7 +765,7 @@ test("SQLite hosted ingest replays response-loss retry with the exact receipt ha
   const ownerSubjectId = `owner_sqlite_rejection_replay_${RUN_ID}`;
   await withHarness({ dbPath }, async ({ asUrl, rsUrl }) => {
     await registerConnector(asUrl, connectorId);
-    const token = await issueOwnerToken(asUrl, ownerSubjectId);
+    const token = await issueOwnerToken(ownerSubjectId);
     const first = await ingestBadLine(rsUrl, token, connectorId);
     const second = await ingestBadLine(rsUrl, token, connectorId);
     assert.equal(first.status, 200);
@@ -818,7 +800,7 @@ test("Postgres hosted ingest rejection coordinator rolls back joined rejection, 
     async ({ asUrl, rsUrl }) => {
       await registerConnector(asUrl, connectorId);
       await seedPostgresActiveConnection({ connectorId, connectorInstanceId, ownerSubjectId });
-      const token = await issueOwnerToken(asUrl, ownerSubjectId);
+      const token = await issueOwnerToken(ownerSubjectId);
       const response = await ingestBadLine(rsUrl, token, connectorId, connectorInstanceId);
       assert.equal(response.status, 503, JSON.stringify(response.body));
       assert.equal(hookCalls, 1);
@@ -846,7 +828,7 @@ test("Postgres hosted ingest quota exhaustion is non-2xx and records no receipt,
       async ({ asUrl, rsUrl }) => {
         await registerConnector(asUrl, connectorId);
         await seedPostgresActiveConnection({ connectorId, connectorInstanceId, ownerSubjectId });
-        const token = await issueOwnerToken(asUrl, ownerSubjectId);
+        const token = await issueOwnerToken(ownerSubjectId);
         const response = await ingestBadLine(rsUrl, token, connectorId, connectorInstanceId);
         assert.equal(response.status, 503, JSON.stringify(response.body));
         assert.equal(JSON.stringify(response.body).includes("receipt_id"), false);
@@ -878,7 +860,7 @@ test("Postgres hosted ingest replays response-loss retry with the exact receipt 
     async ({ asUrl, rsUrl }) => {
       await registerConnector(asUrl, connectorId);
       await seedPostgresActiveConnection({ connectorId, connectorInstanceId, ownerSubjectId });
-      const token = await issueOwnerToken(asUrl, ownerSubjectId);
+      const token = await issueOwnerToken(ownerSubjectId);
       const first = await ingestBadLine(rsUrl, token, connectorId, connectorInstanceId);
       const second = await ingestBadLine(rsUrl, token, connectorId, connectorInstanceId);
       assert.equal(first.status, 200);
@@ -916,7 +898,7 @@ async function runHostedRejectionRevokeRace(args: {
           ownerSubjectId: args.ownerSubjectId,
         });
       }
-      const token = await issueOwnerToken(asUrl, args.ownerSubjectId);
+      const token = await issueOwnerToken(args.ownerSubjectId);
       const first = await ingestRejectedLine({
         connectorId: args.connectorId,
         id: "baseline",
@@ -1003,7 +985,7 @@ async function runHostedRejectionDeleteRace(args: {
           ownerSubjectId: args.ownerSubjectId,
         });
       }
-      const token = await issueOwnerToken(asUrl, args.ownerSubjectId);
+      const token = await issueOwnerToken(args.ownerSubjectId);
       const first = await ingestRejectedLine({
         connectorId: args.connectorId,
         id: "baseline",
@@ -1117,7 +1099,7 @@ async function runHostedRejectionTerminalRunRace(args: {
           ownerSubjectId: args.ownerSubjectId,
         });
       }
-      const token = await issueOwnerToken(asUrl, args.ownerSubjectId);
+      const token = await issueOwnerToken(args.ownerSubjectId);
       const first = await ingestRejectedLine({
         connectorId: args.connectorId,
         id: "baseline",
@@ -1218,6 +1200,8 @@ async function runOwnerInspectionJourney(args: {
     {
       ...backendServerOpts(args),
       ownerAuthPassword: "",
+      // The install's owner is fixed by the first start; the second start below must name the same one.
+      ownerAuthSubjectId: args.ownerSubjectId,
     },
     async ({ asUrl, rsUrl }) => {
       await registerConnector(asUrl, args.connectorId);
@@ -1235,7 +1219,7 @@ async function runOwnerInspectionJourney(args: {
           ownerSubjectId: foreignOwnerSubjectId,
         });
       }
-      const token = await issueOwnerToken(asUrl, args.ownerSubjectId);
+      const token = await issueOwnerToken(args.ownerSubjectId);
       for (let index = 0; index < OWNER_INSPECTION_RECEIPT_COUNT; index += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: Sequential inserts make cursor order deterministic for this paging oracle.
         const response = await ingestRejectedLine({
@@ -1252,7 +1236,7 @@ async function runOwnerInspectionJourney(args: {
         assert.ok(receiptId, `owner-one receipt ${index} must be returned`);
         receiptIds.push(receiptId);
       }
-      const foreignToken = await issueOwnerToken(asUrl, foreignOwnerSubjectId);
+      const foreignToken = await issueOwnerToken(foreignOwnerSubjectId);
       const foreign = await ingestRejectedLine({
         connectorId: args.connectorId,
         id: "owner-two",
@@ -1369,6 +1353,26 @@ async function inspectAndDeleteOwnerRejections(args: {
           .prepare("SELECT COUNT(*) AS count FROM record_rejections WHERE connector_instance_id = ?")
           .get<{ count: number }>(args.connectionId)?.count;
         assert.equal(remaining, 0);
+      }
+    }
+  );
+
+  // This case reads the data as the other owner. A real install refuses to start under a different
+  // owner, so first hand the install to that owner the way a fresh install would have had it:
+  // forget who adopted it and drop the people, so the next start adopts the foreign subject.
+  await withHarness(
+    {
+      ...backendServerOpts(args),
+      ownerAuthPassword: OWNER_PASSWORD,
+      ownerAuthSubjectId: args.ownerSubjectId,
+    },
+    async () => {
+      if (args.backend === "postgres") {
+        await postgresQuery("UPDATE people_install_state SET adopted_subject_id = NULL");
+        await postgresQuery("DELETE FROM people");
+      } else {
+        getDb().prepare("UPDATE people_install_state SET adopted_subject_id = NULL").run();
+        getDb().prepare("DELETE FROM people").run();
       }
     }
   );
