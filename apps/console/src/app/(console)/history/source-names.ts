@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatConnectorKeyForDisplay, humanizeFieldLabel, streamDisplayLabel } from "@pdpp/display";
-import { connectionDisplayName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
-export interface HistorySource { interruptedRunId?: string; /** The source has a schedule that will run it again by itself. */ retryArmed?: boolean; /** The newest run of the source: only its row may promise a retry. */ lastRunId?: string | null; /** Which automatic try the newest run was, while it stopped because DataConnect could not save: with it the words tell a retry still coming from the last one failed. */ savingResumeTries?: number | null; /** How long a save may stall before a sync stops, in effect now: the stop's words name it. */ savingLimitMs?: number | null; /** The person reading is the owner of the runs listed. False for anyone else, such as an admin reading a member's history. Absent means not the owner: the words stay neutral until the page says it is. */ viewerIsRunOwner?: boolean; setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; storedTotal?: number | null; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; serviceName?:string; /** The source address the connector's manifest declares in the registry (`manifest.source.id`), such as "https://registry.pdpp.dev/sources/whatsapp". Reads recorded under that address belong to this source. */ declaredSourceId?: string; kinds?: { name:string; display?: {label?:string} }[] }
+import { type ConnectionNameRow } from "@pdpp/display";
+import { personDate } from "./day-cut.ts";
+import { connectionDisplayName, connectionPresentationNames, type SourcePresentationName } from "../lib/connection-display-name.ts";
+export interface HistorySource { interruptedRunId?: string; /** The source has a schedule that will run it again by itself. */ retryArmed?: boolean; /** The newest run of the source: only its row may promise a retry. */ lastRunId?: string | null; /** The person reading is the owner of the runs listed. False for anyone else, such as an admin reading a member's history. Absent means not the owner: the words stay neutral until the page says it is. */ viewerIsRunOwner?: boolean; setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; storedTotal?: number | null; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; presentation?: SourcePresentationName; serviceName?:string; /** The source address the connector's manifest declares in the registry (`manifest.source.id`), such as "https://registry.pdpp.dev/sources/whatsapp". Reads recorded under that address belong to this source. */ declaredSourceId?: string; kinds?: { name:string; display?: {label?:string} }[] }
 export function historySourceDetailHref(source?: HistorySource): string | undefined {
   return source && !source.setupFailed ? `/data-sources/${encodeURIComponent(source.id)}` : undefined;
 }
@@ -29,6 +31,7 @@ function namesSource(source: HistorySource, id: string | null | undefined): bool
 
 export function sourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
   const known = sources.find(source => source.id === id);
+  if (known?.presentation) return known.presentation.line;
   if (known?.name) { return connectionDisplayName(known.name, known.serviceName ?? known.name, known.connector); }
   const sameService = sources.find(source => namesSource(source, connector ?? id));
   const service = sameService?.connector ?? connector;
@@ -49,12 +52,13 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
 export const readSourceName = sourceName;
 
 /** The sources Home has already read, in the shape the shared source names take. */
-export function historySourcesOf(rows: readonly { connection_id: string; connector_id: string; connector_display_name?: string | null; display_name: string | null }[]): HistorySource[] {
-  const disambiguators = sourceAccountLabels(rows);
+export function historySourcesOf(rows: readonly ConnectionNameRow[]): HistorySource[] {
+  const names = connectionPresentationNames(rows, at => personDate(at, 0, "en-US"));
   return rows.map(row => ({
     id: row.connection_id,
     connector: row.connector_id,
-    name: sourceConnectionDisplayName(row, disambiguators.get(row.connection_id)),
+    name: names.get(row.connection_id)?.line ?? "Data source",
+    ...(names.get(row.connection_id) ? { presentation: names.get(row.connection_id)! } : {}),
     ...(row.connector_display_name ? { serviceName: row.connector_display_name } : {}),
   }));
 }
