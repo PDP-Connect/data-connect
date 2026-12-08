@@ -10,7 +10,7 @@ import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/time
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { relativeTime } from "@pdpp/display/relative-time";
+import { startedAgo } from "../../history/day-cut.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
 import Link from "next/link";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
@@ -257,7 +257,7 @@ export default async function RunDetailPage({
   const page = (
       <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {startedAt ? <>Started {relativeTime(startedAt, { language, now: Date.now(), zone })}.</> : `${TIME_NOT_AVAILABLE}.`}
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {startedAt ? <>Started {startedAgo(startedAt, undefined, zone, language)}.</> : `${TIME_NOT_AVAILABLE}.`}
           </>
         }>
       <CurrentAssistanceSection

@@ -1336,7 +1336,7 @@ test("formatSourceHeartbeat never presents a stale status verbatim", () => {
   assert.equal(chip.value, "stale", "beyond the lease the presented health is stale");
   assert.doesNotMatch(chip.label, /starting/, "the dead process's last 'starting' must not be the label");
   assert.match(chip.title, /last said “Starting”/, "but it is retained as dated evidence");
-  assert.match(chip.title, /more than 30 minutes ago/, "and the declared lease is named");
+  assert.match(chip.title, /more than 30 minutes old/, "and the declared lease is named");
 });
 
 test("formatSourceHeartbeat passes a within-lease status through", () => {

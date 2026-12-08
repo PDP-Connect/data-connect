@@ -33,10 +33,6 @@ import { EmptyRows, Row, RowGroup } from "../(console)/components/row.tsx";
 import { StateMark } from "../(console)/components/state-mark.tsx";
 import { Button } from "../(console)/components/button.tsx";
 
-/** The specimens read as of one fixed moment, so the page is the same on every visit. */
-const SPECIMEN_NOW = Date.parse("2026-11-28T12:00:00Z");
-const specimenAgo = (at: string) => relativeTime(at, { language: "en-US", now: SPECIMEN_NOW, zone: 0 });
-
 export const metadata: Metadata = {
   robots: { follow: false, index: false },
   title: "Ink Carbon — Design showcase",
@@ -568,3 +564,7 @@ export default function InkCarbonShowcase() {
     </div>
   );
 }
+
+/** The specimens read as of one fixed moment, so the page is the same on every visit. */
+const SPECIMEN_NOW = Date.parse("2026-11-28T12:00:00Z");
+const specimenAgo = (at: string) => relativeTime(at, { language: "en-US", now: SPECIMEN_NOW, zone: 0 });
