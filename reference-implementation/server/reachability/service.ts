@@ -805,15 +805,19 @@ export class ReachabilityService {
   private accepts(route: Route, now: number): boolean {
     return routePresentation(route, this.proofSubject(route), now).label === "Verified";
   }
-  // What a current proof of this route must name.
+  // What a current proof of this route must name. A host that observes its live listener
+  // (currentTarget) is judged only against that observation: none yet, a read that failed or
+  // one that returned nothing names no target, so no proof matches. The static query target is
+  // used only by a host with no live observer.
   private proofSubject(route: Route) {
-    return route.origin
+    const target = this.host.currentTarget ? this.servedTarget : this.host.query.target;
+    return route.origin && target
       ? {
           bootId: this.host.identity.bootId,
           handleGeneration: route.handle.generation,
           instanceId: this.host.identity.instanceId,
           origin: route.origin,
-          target: this.servedTarget ?? this.host.query.target,
+          target,
         }
       : null;
   }
@@ -1039,7 +1043,8 @@ export class ReachabilityService {
   }
   // The target this process serves now, as the host reports it. The desktop host builds its query with an
   // empty target and moves it only on a settings apply, so a proof taken against the real target never equals
-  // query.target. A host with no currentTarget, or a read that failed, falls back to query.target (fail closed).
+  // query.target. Null until observed, and after a read that failed or returned nothing: `proofSubject` then
+  // names no target for a host with a live observer. Only a host with no currentTarget uses query.target.
   private servedTarget: string | null = null;
   private async observeServedTarget(): Promise<void> {
     try {
@@ -1250,23 +1255,24 @@ export class ReachabilityService {
               usage,
               wait: "verified",
             });
-      this.routes.set(route.handle.id, route);
-      // Observe the listener this process serves now, before deciding whether the start still
-      // stands: the epoch check below then also covers a host change during this read, and the
-      // start's proof is judged against this observation, not the target its review named.
+      // Observe the listener this process serves now, before the allocation is installed. Until
+      // it is installed no Off save or shutdown can see it, so this start stays its only close
+      // owner; the epoch check right after installing (no await between) then also covers a
+      // host change during this read, and the start's proof is judged against this observation.
       await this.observeServedTarget();
+      this.routes.set(route.handle.id, route);
       // Policy: a start superseded while in flight (shutdown, a stop, a recovery) owns the route it
       // just created and closes it, whatever its kind, because the owner is told this Turn on
       // failed. A durable route is kept only when the start completes under its own epoch.
       if (epoch !== this.epoch) {
         // A close that does not confirm, or that throws, leaves the route owed. The failure
         // carries it, so the start's journal record keeps the exact handle for the next restart.
-        // A confirmed close owes nothing, and the journal's merge never lets this record replace
-        // confirmed evidence.
-        let owed: Route | undefined;
+        // A confirmed close owes nothing: the failure carries the exact closed view, so the
+        // journal settles the start with its cleanup confirmed instead of possibly live.
+        let outcome: Route;
         try {
           const closed = await this.stop(route.handle.id, route.handle.generation, true);
-          if (closed.cleanup.state !== "confirmed") owed = owedRoute(route, [closed]);
+          outcome = closed.cleanup.state === "confirmed" && sameHandle(closed.handle, route.handle) ? closed : owedRoute(route, [closed]);
         } catch (closeError) {
           // The close outcome is unknown. Wrap the cause; never mutate it.
           throw new ReachabilityError(
@@ -1275,7 +1281,7 @@ export class ReachabilityService {
             closeError
           );
         }
-        throw new ReachabilityError("operation_superseded", owed);
+        throw new ReachabilityError("operation_superseded", outcome);
       }
       this.transition({ handle: route.handle, type: "allocated" });
       // A start that waited for verification is a proof the service asked for.

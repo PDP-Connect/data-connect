@@ -527,11 +527,16 @@ test("a background refresh and an owner recheck that overlap end with the later 
   assert.equal(service.presentation(answer).label, "Unpublished", "the recheck's own answer is the failure")
 })
 
-// The desktop host's shape: its query names no target, and the listener it really serves is read
-// with currentTarget. A first Turn on whose start returns a passing proof of that listener is
-// live at once, before any check, because the start is the proof.
-test("a desktop's first Turn on is offered by discovery and shown Verified at once, with no check yet", async (t) => {
+// One Turn on of an attached route through a stub provider whose answer the test releases, with the
+// desktop host's shape: the listener it serves is read live with currentTarget. `targetRead` is what
+// that read does once the provider has answered (until then it reports `listener`). The start runs
+// through the real operation journal, so each test can read how the start was recorded.
+async function stubbedStart(t: import("node:test").TestContext, input: {
+  queryTarget?: string
+  targetRead?: () => Promise<string>
+} = {}) {
   const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
+  const { ReachabilityOperations } = await import("../server/reachability/operations.ts")
   const listener = "127.0.0.1:18765"
   const scenario = fakeRouteScenarios({ target: listener }).find(route =>
     route.handle.kind === "attached" && route.verification.status === "verified" && route.cleanup.state === "none")!
@@ -541,9 +546,23 @@ test("a desktop's first Turn on is offered by discovery and shown Verified at on
     expiresAt: { known: true, value: until },
     verification: { ...scenario.verification, validUntil: { known: true, value: until } },
   }
+  let answered = false
+  let answer: (route: FakeRoute) => void = () => {}
+  let exposed = () => {}
+  const exposeCalled = new Promise<void>(resolve => { exposed = resolve })
+  const closes: unknown[] = []
   let statusReads = 0
+  const settingsApplied: string[] = []
   const service = new ReachabilityService({
-    expose: async () => started,
+    expose: () => new Promise<FakeRoute>(resolve => {
+      answer = (route) => { answered = true; resolve(route) }
+      exposed()
+    }),
+    closeRoute: async (call: { handle: unknown }) => {
+      closes.push(call.handle)
+      return { ...started, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
+    },
+    listProviders: async () => ({ providers: [] }),
     routeStatus: async () => (statusReads++, started),
     watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
       await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
@@ -551,12 +570,19 @@ test("a desktop's first Turn on is offered by discovery and shown Verified at on
     })(),
   } as never, {
     acknowledgeDisconnect: async () => undefined,
-    currentTarget: async () => listener,
+    currentTarget: async () => (answered && input.targetRead ? input.targetRead() : listener),
+    hostSettings: {
+      read: async () => ({ revision: "settings-1" }),
+      apply: async (settings: { mode: string }) => {
+        settingsApplied.push(settings.mode)
+        return { confinement: { known: true, value: true }, target: { known: true, value: "127.0.0.1:18766" } }
+      },
+    },
     identity: { bootId: "fixture-boot", instanceId: "fixture-instance" },
-    query: { home: "/fixture", target: "" },
+    query: { home: "/fixture", target: input.queryTarget ?? "" },
   } as never)
   t.after(() => service.closeObservers())
-  // A review shown for the real listener, as review() builds it from currentTarget.
+  // A review shown for the live listener, as review() builds it from currentTarget.
   const inner = service as unknown as { reviews: Map<string, unknown>; lifecycle: unknown }
   inner.reviews.set("rev-1", {
     candidate: {
@@ -574,85 +600,85 @@ test("a desktop's first Turn on is offered by discovery and shown Verified at on
     query: { target: listener, usage: { kind: "attached" } },
   })
   inner.lifecycle = { ...initialLifecycle(), approvalIdentity: "rev-1", phase: "review" }
-  const route = await service.apply("op-1", "rev-1", { acknowledgeDisconnect: true, consentFactsDigest: "consent-v1:abc", kind: "route" })
-  assert.equal(statusReads, 0, "no check has run")
-  assert.deepEqual(service.publishedOrigins(), [new URL(started.published!).origin], "discovery names the address the start proved")
-  assert.equal(service.presentation(route).label, "Verified", "Settings agrees without waiting for a re-check")
+  const root = mkdtempSync(join(tmpdir(), "reachability-stubbed-start-"))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const journal = new ReachabilityOperations(root, true)
+  const { operationId } = await journal.start("start", null, (id) =>
+    service.apply(id, "rev-1", { acknowledgeDisconnect: true, consentFactsDigest: "consent-v1:abc", kind: "route" }))
+  // The start's journal record once the start has settled either way.
+  const recorded = async () => (await journal.idle(), journal.read(operationId))
+  const notVerified = () => service.state().routes.every(route => service.presentation(route).label !== "Verified")
+  return { answer: () => answer(started), closes, exposeCalled, notVerified, origin: new URL(started.published!).origin, recorded, service, settingsApplied, statusReads: () => statusReads }
+}
+
+// The desktop host's query names no target. A first Turn on whose start returns a passing proof of
+// the live listener is live at once, before any check, because the start is the proof.
+test("a desktop's first Turn on is offered by discovery and shown Verified at once, with no check yet", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  start.answer()
+  const record = await start.recorded()
+  assert.equal(record.stage, "settled")
+  assert.equal(record.failureCode, null)
+  assert.equal(start.statusReads(), 0, "no check has run")
+  assert.deepEqual(start.service.publishedOrigins(), [start.origin], "discovery names the address the start proved")
+  assert.equal(start.notVerified(), false, "Settings agrees without waiting for a re-check")
 })
 
 // Saving a new port in one tab while Turn on waits on its provider in another: the provider then
-// answers with a passing proof of the old listener. Neither discovery nor Settings may count it.
-test("a port saved while a Turn on waits on its provider supersedes that start; its old-listener proof is never counted", async (t) => {
-  const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
-  const before = "127.0.0.1:18765"
-  const after = "127.0.0.1:18766"
-  let listener = before
-  const scenario = fakeRouteScenarios({ target: before }).find(route =>
-    route.handle.kind === "attached" && route.verification.status === "verified" && route.cleanup.state === "none")!
-  const until = new Date(Date.now() + 60 * 60_000).toISOString()
-  const started: FakeRoute = {
-    ...scenario,
-    expiresAt: { known: true, value: until },
-    verification: { ...scenario.verification, validUntil: { known: true, value: until } },
-  }
-  let answer: (route: FakeRoute) => void = () => {}
-  let exposed = () => {}
-  const exposeCalled = new Promise<void>(resolve => { exposed = resolve })
-  const closes: unknown[] = []
-  const service = new ReachabilityService({
-    expose: () => new Promise<FakeRoute>(resolve => { answer = resolve; exposed() }),
-    closeRoute: async (input: { handle: unknown }) => {
-      closes.push(input.handle)
-      return { ...started, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
-    },
-    listProviders: async () => ({ providers: [] }),
-    routeStatus: async () => started,
-    watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
-      await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
-      yield* []
-    })(),
-  } as never, {
-    acknowledgeDisconnect: async () => undefined,
-    currentTarget: async () => listener,
-    hostSettings: {
-      read: async () => ({ revision: "settings-1" }),
-      apply: async () => {
-        listener = after
-        return { confinement: { known: true, value: true }, target: { known: true, value: after } }
-      },
-    },
-    identity: { bootId: "fixture-boot", instanceId: "fixture-instance" },
-    query: { home: "/fixture", target: "" },
-  } as never)
-  t.after(() => service.closeObservers())
-  const inner = service as unknown as { reviews: Map<string, unknown>; lifecycle: unknown }
-  inner.reviews.set("rev-1", {
-    candidate: {
-      candidateToken: "tok",
-      configuration: { revision: "r1", values: {} },
-      consent: { consentFactsDigest: "consent-v1:abc", disclosures: {}, facts: [], scope: { kind: "route" } },
-      consentFactsDigest: "consent-v1:abc",
-      disclosure: { revision: "1" },
-      expiresAt: "2999-01-01T00:00:00.000Z",
-      ownership: "gozar-owned",
-      providerId: "tailscale-funnel",
-    },
-    draftId: "d1",
-    id: "rev-1",
-    query: { target: before, usage: { kind: "attached" } },
-  })
-  inner.lifecycle = { ...initialLifecycle(), approvalIdentity: "rev-1", phase: "review" }
-  const turningOn = service.apply("op-1", "rev-1", { acknowledgeDisconnect: true, consentFactsDigest: "consent-v1:abc", kind: "route" })
-  const outcome = turningOn.then(() => null, (error: { code?: string }) => error)
-  await exposeCalled
-  await service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
-  answer(started)
-  const failure = await outcome
-  assert.equal(failure?.code, "operation_superseded", "the start that was waiting reports it did not turn on")
-  assert.equal(closes.length, 1, "its route is closed")
-  assert.deepEqual(service.publishedOrigins(), [], "discovery never names the old listener's address")
-  for (const route of service.state().routes) assert.notEqual(service.presentation(route).label, "Verified", "Settings never shows it working")
+// answers with a passing proof of the old listener.
+test("a port saved while a Turn on waits on its provider supersedes that start, which closes its route and reads as not turned on", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  start.answer()
+  const record = await start.recorded()
+  assert.equal(start.closes.length, 1, "the start closes its own route, once")
+  assert.equal(record.stage, "settled", "a supersession whose close confirmed is settled, not possibly live")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.equal(record.failureCode, "operation_superseded")
+  assert.deepEqual(start.service.publishedOrigins(), [], "discovery never names the old listener's address")
+  assert.ok(start.notVerified(), "Settings never shows it working")
 })
+
+// Remote access turned Off while the start, its provider already answered, reads the live listener.
+test("an Off saved while a finished start reads its listener: the start alone closes its route, once", async (t) => {
+  let readDone = () => {}
+  const reading = new Promise<void>(resolve => { readDone = resolve })
+  let readStarted = () => {}
+  const readCalled = new Promise<void>(resolve => { readStarted = resolve })
+  const start = await stubbedStart(t, { targetRead: async () => { readStarted(); await reading; return "127.0.0.1:18765" } })
+  await start.exposeCalled
+  start.answer()
+  await readCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "off", port: null }, true)
+  assert.deepEqual(start.settingsApplied, ["off"])
+  assert.equal(start.closes.length, 0, "Off has nothing installed to close while the start still owns its allocation")
+  readDone()
+  const record = await start.recorded()
+  assert.equal(start.closes.length, 1, "one close, by the start")
+  assert.equal(record.stage, "settled")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.deepEqual(start.service.publishedOrigins(), [])
+  assert.ok(start.notVerified())
+})
+
+// After an earlier settings save the host's query names the old listener. If the live read then
+// fails or returns nothing, the start's proof is judged against no target, not that cached one.
+for (const [what, targetRead] of [
+  ["fails", async () => { throw new Error("listener gone") }],
+  ["returns nothing", async () => null as unknown as string],
+] as const) {
+  test(`when the live listener read ${what} after the provider answers, the start's proof is not counted`, async (t) => {
+    const start = await stubbedStart(t, { queryTarget: "127.0.0.1:18765", targetRead })
+    await start.exposeCalled
+    start.answer()
+    const record = await start.recorded()
+    assert.equal(record.stage, "settled", "the route started; only its proof is not counted")
+    assert.deepEqual(start.service.publishedOrigins(), [])
+    assert.ok(start.notVerified())
+  })
+}
 
 test("a check that returns an expired proof after the watch was lost keeps the address withdrawn and the reason", async (t) => {
   const { fresh, library, ownerLabel, service } = await heldRouteService(t)

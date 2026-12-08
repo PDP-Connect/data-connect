@@ -323,6 +323,7 @@ export class ReachabilityOperations {
           "unsupported",
           "provider_unavailable",
           "operation_conflict",
+          "operation_superseded",
         ]);
         const supplied = error && typeof error === "object" && "code" in error ? error.code : null;
         const failureCode = typeof supplied === "string" && known.has(supplied) ? supplied : "reachability_unavailable";
