@@ -147,6 +147,38 @@ describe("verifyInstalledTrees", () => {
     })
   })
 
+  it("rejects a node-gyp addon restored without its compiled binary", () => {
+    const root = createFixture()
+    const addon = join(root, "node_modules", "left-pad")
+    writeFileSync(join(addon, "binding.gyp"), "{}")
+    mkdirSync(join(addon, "node_modules", "dep", "build"), { recursive: true })
+    writeFileSync(join(addon, "node_modules", "dep", "build", "dep.node"), "")
+    expect(verifyInstalledTrees(root, options)).toMatchObject({
+      valid: false,
+      reason:
+        "root: node_modules/left-pad is a native addon without its compiled binary",
+    })
+    mkdirSync(join(addon, "build", "Release"), { recursive: true })
+    writeFileSync(join(addon, "build", "Release", "left_pad.node"), "")
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: true,
+      reason: "",
+    })
+  })
+
+  it("treats a gypfile package like one with binding.gyp", () => {
+    const root = createFixture()
+    writeJson(join(root, "node_modules", "left-pad", "package.json"), {
+      name: "left-pad",
+      version: "1.3.0",
+      gypfile: true,
+    })
+    expect(verifyInstalledTrees(root, options)).toMatchObject({
+      valid: false,
+      reason: expect.stringContaining("without its compiled binary"),
+    })
+  })
+
   it("runs the native addon check only for SQLite addons", () => {
     const root = createFixture()
     const checked = []

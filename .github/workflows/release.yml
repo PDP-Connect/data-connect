@@ -294,10 +294,25 @@ jobs:
         shell: bash
         run: node scripts/verify-installed-dependencies.mjs
 
+      # A restored tree skips `npm ci`, so do what `npm ci` does besides
+      # unpacking: build the workspace packages and run the root postinstall
+      # (connector check and platform registry). It runs before anything else
+      # uses the tree. If it fails, `ready` stays unset and every `npm ci`
+      # below runs, as on a miss, which replaces the restored tree.
+      - name: Finish restored frontend dependencies
+        id: installed-dependencies-ready
+        if: steps.installed-dependencies-verify.outputs.valid == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          npm run prepare --workspaces --if-present
+          npm run postinstall
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Restore dependency download caches
         uses: ./.github/actions/dependency-download-cache
         with:
-          npm-downloads: ${{ steps.installed-dependencies-verify.outputs.valid != 'true' }}
+          npm-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -346,26 +361,16 @@ jobs:
           echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Install frontend dependencies
-        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        if: steps.installed-dependencies-ready.outputs.ready != 'true'
         run: npm ci
 
-      # A restored tree skips `npm ci`, so do what `npm ci` does besides
-      # unpacking: build the workspace packages and run the root postinstall
-      # (connector check and platform registry).
-      - name: Finish restored frontend dependencies
-        if: steps.installed-dependencies-verify.outputs.valid == 'true'
-        shell: bash
-        run: |
-          npm run prepare --workspaces --if-present
-          npm run postinstall
-
       - name: Install playwright-runner dependencies
-        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: playwright-runner
         run: npm ci
 
       - name: Install personal-server dependencies
-        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: personal-server
         run: npm ci
 
@@ -441,7 +446,7 @@ jobs:
           # On Linux they stay: the reference test lanes share that cache key.
           # A run that restored the tree installed nothing, so it has no
           # downloads to save.
-          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-verify.outputs.valid != 'true' }}
+          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Verify staged reference implementation
         shell: bash

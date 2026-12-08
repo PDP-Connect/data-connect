@@ -6,7 +6,8 @@
 // the lockfiles, the Node version and the platform; this check covers what the
 // key cannot see: a tree that restored incompletely, workspace links that came
 // back as copies, a stale tree whose installed versions differ from the
-// lockfile, and a native addon that does not load.
+// lockfile, a native addon whose compiled binary is missing, and a SQLite
+// addon that does not load.
 //
 // Fail open: any doubt prints `valid=false`, deletes the restored trees, and
 // the workflow runs the full install. The script exits 0 either way.
@@ -14,6 +15,7 @@ import { spawnSync } from "node:child_process"
 import {
   appendFileSync,
   existsSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -71,6 +73,24 @@ function smokeNativeAddon(dir) {
   return `native addon does not load: ${dir}: ${detail}`
 }
 
+// node-gyp addons compile their binary at install time, so a restore that lost
+// it leaves a manifest that passes the version check but cannot load. Searches
+// the package's own files, not its nested node_modules.
+export function hasCompiledBinary(dir, depth = 0) {
+  if (depth > 4) return false
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith(".node")) return true
+    if (
+      entry.isDirectory() &&
+      entry.name !== "node_modules" &&
+      hasCompiledBinary(join(dir, entry.name), depth + 1)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 // Returns why one restored tree cannot be reused, or null when it can.
 export function treeProblem(root, tree, { smoke = smokeNativeAddon } = {}) {
   const treeRoot = join(root, tree)
@@ -121,8 +141,14 @@ export function treeProblem(root, tree, { smoke = smokeNativeAddon } = {}) {
     if (expected !== undefined && installed.version !== expected) {
       return `${label}: ${path} is ${installed.version}, the lockfile has ${expected}`
     }
+    const packageDir = join(treeRoot, path)
+    const nodeGyp =
+      installed.gypfile === true || existsSync(join(packageDir, "binding.gyp"))
+    if (nodeGyp && !hasCompiledBinary(packageDir)) {
+      return `${label}: ${path} is a native addon without its compiled binary`
+    }
     if (/^better-sqlite3(-multiple-ciphers)?$/.test(installed.name ?? "")) {
-      addons.push(join(treeRoot, path))
+      addons.push(packageDir)
     }
   }
   for (const dir of addons) {
