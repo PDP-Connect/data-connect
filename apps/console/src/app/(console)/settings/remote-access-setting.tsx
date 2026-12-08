@@ -1697,7 +1697,7 @@ export function RemoteAccessSetting({
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
           if (headline === "On" && route.cleanup.state !== "confirmed") {
             const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
-            const onWay = routeProvider && onRow
+            const onWay = routeProvider && onRow?.title
               ? {
                   title: plain(onRow.title),
                   provider: serviceName(wayWords(routeProvider)),
