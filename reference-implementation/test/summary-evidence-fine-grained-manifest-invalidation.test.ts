@@ -37,6 +37,8 @@ import test from "node:test";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-08-21T00:00:00.000Z";
@@ -144,7 +146,7 @@ function terminalFacts(): JsonRecord {
 test("a manifest edit outside the streams section does not blank terminal facts", () =>
   withTempDb(async () => {
     seed(manifest({ recommendedMode: "automatic", streams: [STREAM] }));
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     stampFoldedTerminalFacts();
 
     // The exact live trigger: edit `refresh_policy.recommended_mode` only.
@@ -152,7 +154,7 @@ test("a manifest edit outside the streams section does not blank terminal facts"
     persistManifestAndAdvanceGeneration(manifest({ recommendedMode: "manual", streams: [STREAM] }));
     const generationBefore = Number(terminalFacts().manifest_generation);
 
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const after = terminalFacts();
     assert.ok(
@@ -174,7 +176,7 @@ test("a manifest edit outside the streams section does not blank terminal facts"
 test("an unreadable declaration falls back to the coarse generation verdict", () =>
   withTempDb(async () => {
     seed(manifest({ recommendedMode: "automatic", streams: [STREAM] }));
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     stampFoldedTerminalFacts();
 
     // A legacy row (written before fingerprints existed) or a manifest the
@@ -188,7 +190,7 @@ test("an unreadable declaration falls back to the coarse generation verdict", ()
       .run(INSTANCE_ID);
     persistManifestAndAdvanceGeneration(manifest({ recommendedMode: "manual", streams: [STREAM] }));
 
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const after = terminalFacts();
     assert.equal(
@@ -202,14 +204,14 @@ test("an unreadable declaration falls back to the coarse generation verdict", ()
 test("a manifest edit that changes the declared streams still blanks terminal facts", () =>
   withTempDb(async () => {
     seed(manifest({ recommendedMode: "automatic", streams: [STREAM] }));
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     stampFoldedTerminalFacts();
 
     // A real declaration change: the fold keys facts by stream name, so facts
     // folded under the old declaration are no longer attributable.
     persistManifestAndAdvanceGeneration(manifest({ recommendedMode: "automatic", streams: [STREAM, "reactions"] }));
 
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const after = terminalFacts();
     assert.equal(
@@ -224,7 +226,7 @@ test("a manifest edit that changes the declared streams still blanks terminal fa
 test("the health boundary stays fail-closed, so the fix belongs upstream of it", () =>
   withTempDb(async () => {
     seed(manifest({ recommendedMode: "automatic", streams: [STREAM] }));
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // The shape all 16 blocked rows held on the live instance: the run-scoped
     // terminal fact is absent, while the record evidence beside it is current
@@ -281,7 +283,7 @@ test("the health boundary stays fail-closed, so the fix belongs upstream of it",
 test("a remove-and-readd that returns to an identical declaration still invalidates", () =>
   withTempDb(async () => {
     seed(manifest({ recommendedMode: "automatic", streams: [STREAM] }));
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     stampFoldedTerminalFacts();
 
     // ABA: drop the stream and add it back before any reconcile observes the
@@ -293,7 +295,7 @@ test("a remove-and-readd that returns to an identical declaration still invalida
     persistManifestAndAdvanceGeneration(manifest({ recommendedMode: "automatic", streams: ["other"] }));
     persistManifestAndAdvanceGeneration(manifest({ recommendedMode: "automatic", streams: [STREAM] }));
 
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const after = terminalFacts();
     assert.equal(

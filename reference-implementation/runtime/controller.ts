@@ -44,7 +44,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -3973,8 +3973,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
     try {
       const schedule = await getScheduleRecord(connectorInstanceId);
       const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
-      await reconcileDirtyConnectorSummaryEvidence([connectorInstanceId]);
-      const evidence = await getConnectorSummaryEvidence(connectorInstanceId);
+      const repairScope = systemScope("repair summary evidence before the controller checks for forward evidence debt");
+      await reconcileDirtyConnectorSummaryEvidence(repairScope, [connectorInstanceId]);
+      const evidence = await getConnectorSummaryEvidence(repairScope, connectorInstanceId);
       return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

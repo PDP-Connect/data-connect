@@ -15,6 +15,7 @@ import {
   listConnectorSourcesSummaryPage,
   listConnectorSummaryPage,
 } from "../server/ref-control.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const AT = "2026-08-08T00:00:00.000Z";
@@ -58,7 +59,7 @@ test("Sources reads seeded live counts immediately but preserves the unseeded re
       ingestRecord(target(id), { data: { id: key }, emitted_at: AT, key, stream: "messages" });
     await save(SEEDED, "first");
     await save(UNSEEDED, "first");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const options = { includeRunSummaries: false as const, limit: 10, ownerSubjectId: OWNER };
     const full = async (id: string) => {

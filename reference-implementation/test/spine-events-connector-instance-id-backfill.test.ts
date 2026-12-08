@@ -43,6 +43,8 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 // `getConnectorSummaryEvidence`'s return is genuinely `| null` (an absent
 // connector instance) — every call in this file expects a real row to have
@@ -176,8 +178,8 @@ test(
     // exist from this boot forward.
     initDb(dbPath);
     seedSqliteConnection("cin_backfill_target", MANIFEST.connector_id, MANIFEST);
-    await rebuildConnectorSummaryEvidence();
-    const before = await getConnectorSummaryEvidence("cin_backfill_target");
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_target");
     assert.equal(before.stream_facts_event_seq, 0, "starts genuinely checkpointed-empty, not unobserved");
 
     // Insert a migration-shaped terminal event: data_json carries the
@@ -216,12 +218,12 @@ test(
     // durable generation has never advanced past 0, so the real SCOPED path
     // consumes the unstamped event as current-generation evidence — the
     // pre-provenance era and generation 0 are the same declaration epoch.
-    const scoped = await foldConnectorSummaryStreamFacts(["cin_backfill_target"]);
+    const scoped = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_target"]);
     assert.equal(scoped.participants, 1);
     assert.equal(scoped.folded, 1, "a never-advanced connection consumes its unstamped terminal history as current");
     assert.equal(scoped.refused, 0);
 
-    const evidence = await getConnectorSummaryEvidence("cin_backfill_target");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_target");
     assert.equal(
       evidence.stream_facts_event_seq,
       targetEventSeq,
@@ -240,7 +242,7 @@ test(
   withTempDbPath(async (dbPath) => {
     initDb(dbPath);
     seedSqliteConnection("cin_backfill_transition", MANIFEST.connector_id, MANIFEST);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // Pre-transition: an unstamped (pre-provenance) terminal event at
     // generation 0 — consumed as current, per the fix above. Reboot first so
@@ -252,9 +254,9 @@ test(
     ]);
     closeDb();
     initDb(dbPath);
-    const preTransition = await foldConnectorSummaryStreamFacts(["cin_backfill_transition"]);
+    const preTransition = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_transition"]);
     assert.equal(preTransition.folded, 1);
-    const beforeTransition = await getConnectorSummaryEvidence("cin_backfill_transition");
+    const beforeTransition = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition");
     assert.equal(beforeTransition.terminal_facts?.state, "current");
 
     // A genuine manifest transition: change the DECLARATION and advance the
@@ -283,7 +285,7 @@ test(
     getDb()
       .prepare("UPDATE connector_summary_evidence SET dirty = 1, state = 'stale' WHERE connector_instance_id = ?")
       .run("cin_backfill_transition");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // A converged fold pass with ZERO new terminal events since the
     // transition boundary (the ordinary case immediately after
@@ -293,7 +295,7 @@ test(
     // `generationCurrentByInstance` from each participant's own incoming
     // `terminal_facts_state`, so "no qualifying event this round" inherits
     // the row's already-non-current verdict instead of defaulting to true.
-    const rightAfterTransition = await getConnectorSummaryEvidence("cin_backfill_transition");
+    const rightAfterTransition = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition");
     assert.equal(
       rightAfterTransition.terminal_facts?.state,
       "stale",
@@ -310,14 +312,14 @@ test(
     getDb().exec(
       "UPDATE spine_events SET manifest_generation = 0 WHERE connector_instance_id = 'cin_backfill_transition' AND manifest_generation IS NULL"
     );
-    const afterTransition = await foldConnectorSummaryStreamFacts(["cin_backfill_transition"]);
+    const afterTransition = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_transition"]);
     assert.equal(
       afterTransition.folded,
       0,
       "post-transition, the generation-0-stamped history is not consumed as new proof"
     );
 
-    const evidence = await getConnectorSummaryEvidence("cin_backfill_transition");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition");
     assert.equal(evidence.terminal_facts?.state, "stale");
     assert.equal(evidence.terminal_facts?.reason_code, "terminal_facts_historical");
 
@@ -345,13 +347,13 @@ test(
           connector_instance_id: "cin_backfill_transition",
         })
       );
-    const postTransitionFold = await foldConnectorSummaryStreamFacts(["cin_backfill_transition"]);
+    const postTransitionFold = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_transition"]);
     assert.equal(
       postTransitionFold.folded,
       1,
       "a post-transition, correctly-stamped terminal event is consumed as current"
     );
-    const finalEvidence = await getConnectorSummaryEvidence("cin_backfill_transition");
+    const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition");
     assert.equal(finalEvidence.terminal_facts?.state, "current");
 
     closeDb();
@@ -364,7 +366,7 @@ test(
     initDb(dbPath);
     seedSqliteConnection("cin_backfill_target", MANIFEST.connector_id, MANIFEST);
     seedSqliteConnection("cin_backfill_unrelated", UNRELATED_MANIFEST.connector_id, UNRELATED_MANIFEST);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const targetSeq = seedSqliteTerminalEventOldShape("cin_backfill_target", [
       { record_count: 3, resolved: true, stream: "messages" },
@@ -401,7 +403,7 @@ test(
     // consumed as current (never-advanced, generation 0) — proving no
     // blanket resurrection: attribution is still the load-bearing gate, only
     // the generation-match predicate changed.
-    const scoped = await foldConnectorSummaryStreamFacts(["cin_backfill_target"]);
+    const scoped = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_target"]);
     assert.equal(
       scoped.participants,
       1,
@@ -410,13 +412,13 @@ test(
     assert.equal(scoped.folded, 1, "the source-attributed legacy event is consumed as current-generation evidence");
     assert.equal(scoped.refused, 0);
 
-    const targetEvidence = await getConnectorSummaryEvidence("cin_backfill_target");
+    const targetEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_target");
     assert.ok(
       targetEvidence.stream_latest_facts,
       "the attributed pre-provenance fact is now the current stored fact map"
     );
     assert.equal(targetEvidence.terminal_facts?.state, "current");
-    const unrelatedEvidence = await getConnectorSummaryEvidence("cin_backfill_unrelated");
+    const unrelatedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_unrelated");
     assert.equal(
       unrelatedEvidence.stream_facts_event_seq,
       0,
@@ -438,7 +440,7 @@ test(
          VALUES (?, 'cin_backfill_route', 'messages', 'r1', '{}', ?, ?, 1, 0)`
       )
       .run(MANIFEST.connector_id, NOW, NOW);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const routeEventSeq = seedSqliteTerminalEventOldShape("cin_backfill_route", [
       { record_count: 1, resolved: true, stream: "messages" },
     ]);
@@ -463,9 +465,9 @@ test(
 
     // The startup sweep (which pages connections into the same scoped
     // barrier) independently converges to the same current verdict.
-    const sweep = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: 25 });
+    const sweep = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: 25 });
     assert.equal(sweep.incomplete, false);
-    const evidence = await getConnectorSummaryEvidence("cin_backfill_route");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_route");
     assert.equal(evidence.stream_facts_event_seq, routeEventSeq);
     assert.equal(evidence.terminal_facts?.state, "current");
 
@@ -559,8 +561,8 @@ test("real PostgreSQL: migration backfills identity and a never-advanced connect
   try {
     await cleanupPostgres();
     await seedPostgresConnection("cin_backfill_target_pg", MANIFEST.connector_id, MANIFEST);
-    await rebuildConnectorSummaryEvidence();
-    const before = await getConnectorSummaryEvidence("cin_backfill_target_pg");
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_target_pg");
     beforeCheckpoint = Number(before.stream_facts_event_seq);
 
     const eventId = await seedPostgresTerminalEventOldShape("cin_backfill_target_pg", [
@@ -594,12 +596,12 @@ test("real PostgreSQL: migration backfills identity and a never-advanced connect
     // fix-pre-provenance-terminal-generation-semantics: never-advanced
     // (generation 0) connection consumes its unstamped terminal event as
     // current.
-    const scoped = await foldConnectorSummaryStreamFacts(["cin_backfill_target_pg"]);
+    const scoped = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_target_pg"]);
     assert.equal(scoped.participants, 1);
     assert.equal(scoped.folded, 1);
     assert.equal(scoped.refused, 0);
 
-    const evidence = await getConnectorSummaryEvidence("cin_backfill_target_pg");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_target_pg");
     assert.ok(
       Number(evidence.stream_facts_event_seq) > beforeCheckpoint,
       "the pre-provenance event advances the checkpoint"
@@ -620,7 +622,7 @@ test("real PostgreSQL: a genuine generation transition permanently refuses prior
   try {
     await cleanupPostgres();
     await seedPostgresConnection("cin_backfill_transition_pg", MANIFEST.connector_id, MANIFEST);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await seedPostgresTerminalEventOldShape("cin_backfill_transition_pg", [
       { record_count: 5, resolved: true, stream: "messages" },
     ]);
@@ -633,9 +635,9 @@ test("real PostgreSQL: a genuine generation transition permanently refuses prior
   // connector_instance_id column from data_json.
   await initPostgresStorage({ backend: "postgres", databaseUrl: postgresUrl() });
   try {
-    const preTransition = await foldConnectorSummaryStreamFacts(["cin_backfill_transition_pg"]);
+    const preTransition = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_transition_pg"]);
     assert.equal(preTransition.folded, 1, "never-advanced connection consumes the pre-provenance event as current");
-    const beforeTransition = await getConnectorSummaryEvidence("cin_backfill_transition_pg");
+    const beforeTransition = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition_pg");
     assert.equal(beforeTransition.terminal_facts?.state, "current");
 
     // A genuine manifest transition: change the DECLARATION and advance the
@@ -657,7 +659,7 @@ test("real PostgreSQL: a genuine generation transition permanently refuses prior
       "UPDATE connector_summary_evidence SET dirty = 1, state = 'stale' WHERE connector_instance_id = $1",
       ["cin_backfill_transition_pg"]
     );
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // A converged fold pass with ZERO new terminal events since the
     // transition boundary MUST preserve the transition's historical write,
@@ -665,7 +667,7 @@ test("real PostgreSQL: a genuine generation transition permanently refuses prior
     // `generationCurrentByInstance` from each participant's own incoming
     // `terminal_facts_state`, so "no qualifying event this round" inherits
     // the row's already-non-current verdict instead of defaulting to true.
-    const rightAfterTransition = await getConnectorSummaryEvidence("cin_backfill_transition_pg");
+    const rightAfterTransition = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition_pg");
     assert.equal(
       rightAfterTransition.terminal_facts?.state,
       "stale",
@@ -683,14 +685,14 @@ test("real PostgreSQL: a genuine generation transition permanently refuses prior
       ["cin_backfill_transition_pg"]
     );
 
-    const afterTransition = await foldConnectorSummaryStreamFacts(["cin_backfill_transition_pg"]);
+    const afterTransition = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_transition_pg"]);
     assert.equal(
       afterTransition.folded,
       0,
       "post-transition, the generation-0-stamped history is not consumed as new proof"
     );
 
-    const evidence = await getConnectorSummaryEvidence("cin_backfill_transition_pg");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_transition_pg");
     assert.equal(evidence.terminal_facts?.state, "stale");
     assert.equal(evidence.terminal_facts?.reason_code, "terminal_facts_historical");
   } finally {
@@ -718,8 +720,8 @@ test("real PostgreSQL: the backfill does not cross connections and leaves genuin
     await cleanupPostgres();
     await seedPostgresConnection("cin_backfill_target_pg", MANIFEST.connector_id, MANIFEST);
     await seedPostgresConnection("cin_backfill_unrelated_pg", UNRELATED_MANIFEST.connector_id, UNRELATED_MANIFEST);
-    await rebuildConnectorSummaryEvidence();
-    unrelatedBaseline = Number((await getConnectorSummaryEvidence("cin_backfill_unrelated_pg")).stream_facts_event_seq);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    unrelatedBaseline = Number((await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_unrelated_pg")).stream_facts_event_seq);
 
     targetEventId = await seedPostgresTerminalEventOldShape("cin_backfill_target_pg", [
       { record_count: 3, resolved: true, stream: "messages" },
@@ -754,12 +756,12 @@ test("real PostgreSQL: the backfill does not cross connections and leaves genuin
     // `connector_instance_id = ANY(...)` read (invisible, not merely
     // refused). The attributed event IS consumed as current
     // (never-advanced, generation 0).
-    const scoped = await foldConnectorSummaryStreamFacts(["cin_backfill_target_pg"]);
+    const scoped = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_backfill_target_pg"]);
     assert.equal(scoped.participants, 1);
     assert.equal(scoped.folded, 1);
     assert.equal(scoped.refused, 0);
 
-    const unrelatedEvidence = await getConnectorSummaryEvidence("cin_backfill_unrelated_pg");
+    const unrelatedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_backfill_unrelated_pg");
     assert.equal(
       Number(unrelatedEvidence.stream_facts_event_seq),
       unrelatedBaseline,

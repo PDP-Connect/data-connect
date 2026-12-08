@@ -40,6 +40,8 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -132,7 +134,7 @@ test("a repair-candidate upsert failure with a checkpoint that already moved for
       stream: STREAM,
     });
     await deleteRecord(storageTarget(), STREAM, "msg_seed");
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
     const beforeSummary = summaryFor(await listBypassCache());
     const beforeStream = beforeSummary.stream_records.find((entry) => entry.stream === STREAM);
@@ -165,7 +167,7 @@ test("a repair-candidate upsert failure with a checkpoint that already moved for
     );
     let summary: ConnectorSummary | undefined;
     try {
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1, "the repair pass detects and counts the failure");
 
       const rawRow = getDb()

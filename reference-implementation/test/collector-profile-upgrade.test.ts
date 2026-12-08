@@ -43,6 +43,8 @@ import { putSyncState } from "../server/records.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { fetchJson, type TestServer } from "./helpers/legacy-upgrade.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONNECTOR_ID = "claude-code";
@@ -121,7 +123,7 @@ function emitted(stream: string, key: string, data: Record<string, unknown>) {
 }
 
 async function projectedConnectionIds(): Promise<string[]> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   return (await listConnectorSummaries()).map((summary) => summary.connector_instance_id);
 }
 

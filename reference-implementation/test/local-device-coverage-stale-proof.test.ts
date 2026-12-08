@@ -98,6 +98,8 @@ const SERVER_RELEASE = { artifactDigest: ARTIFACT_DIGEST, manifest: PROFILE };
 // Written with no template interpolation so it can sit inside this file.
 const FIXTURE_CONNECTOR_SOURCE = `
 import { writeFileSync } from "node:fs";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const [mode, observePath, tag] = process.argv.slice(2);
 let input = "";
@@ -392,7 +394,7 @@ async function ownerConnectionRow(journey: Journey): Promise<OwnerConnectionRow>
   // The owner routes read a summary read model that the server refreshes from
   // dirty evidence in the background. Refresh it here, as the projection oracle
   // does, so the read reflects the run just made.
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const list = await requestJson(`${journey.asUrl}/_ref/connectors?limit=100`, { headers: { Cookie: journey.cookie } });
   assert.equal(list.status, 200, JSON.stringify(list.body));
   const rows = (list.body?.data ?? []) as Record<string, unknown>[];
@@ -610,7 +612,7 @@ async function boundaryProjection(): Promise<{
   reported: Record<string, boolean>;
   reportedCollected: boolean;
 }> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the boundary connection is projected");
   return {

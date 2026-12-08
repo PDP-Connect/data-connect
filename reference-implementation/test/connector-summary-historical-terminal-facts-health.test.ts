@@ -37,6 +37,8 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -124,9 +126,9 @@ test("a fresh manual-import source with zero run.* events converges terminal_fac
       key: "loc_1",
       stream: STREAM,
     });
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
-    await foldConnectorSummaryStreamFacts([INSTANCE_ID]);
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
 
     const row = getDb()
       .prepare(
@@ -152,7 +154,7 @@ test("terminal_facts_historical (a legacy generation-mismatched fact) still forc
       key: "loc_1",
       stream: STREAM,
     });
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
 
     // Model the fold's real verdict for a row whose only attributable

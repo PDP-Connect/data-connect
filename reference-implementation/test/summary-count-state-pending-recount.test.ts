@@ -26,6 +26,8 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-12-05T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/pending-recount";
@@ -95,7 +97,7 @@ test("a count behind a pending recount reads stale on the list and detail surfac
     seed();
     const target = { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID };
     await ingestRecord(target, { data: { id: "m1" }, emitted_at: NOW, key: "m1", stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const current = await summary();
     assert.equal(current.total_records, 1);
@@ -121,7 +123,7 @@ test("a count behind a pending recount reads stale on the list and detail surfac
     assert.equal(detail.total_records_state, "stale", "the detail surface agrees with the list");
 
     // The recount publishes: the words go away.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const recounted = await summary();
     assert.equal(recounted.total_records_state, "known");
   }));
@@ -131,7 +133,7 @@ test("a row with no source revision reads stale: it cannot prove its figure is c
     seed();
     const target = { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID };
     await ingestRecord(target, { data: { id: "m1" }, emitted_at: NOW, key: "m1", stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal((await summary()).total_records_state, "known");
 
     // The row is clean (`dirty = 0`, fresh) but carries no source revision to compare against the source.

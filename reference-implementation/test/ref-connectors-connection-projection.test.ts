@@ -26,6 +26,8 @@ import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/c
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-records";
 const STATIC_SECRET_CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-static-secret";
@@ -618,7 +620,7 @@ test(
     // run's terminal collection_facts into `terminal_facts`. Simulate the
     // full sweep barrier having already run before this read, same as
     // production between sweeps.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const summaries = await listConnectorSummaries();
     const work = summaries.find(
@@ -671,7 +673,7 @@ test(
     // (repair + terminal-facts fold both), so required-stream coverage
     // evidence is authoritative — matches production between sweeps, not an
     // inline-reconcile-on-read that no longer exists.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const summaries = await listConnectorSummaries();
     const work = summaries.find(
@@ -733,7 +735,7 @@ test(
     // (repair + terminal-facts fold both), so required-stream coverage
     // evidence is authoritative — matches production between sweeps, not an
     // inline-reconcile-on-read that no longer exists.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const summaries = await listConnectorSummaries();
     const summary = summaries.find(
@@ -1113,7 +1115,7 @@ test(
     // `stream_count` reads from the reconciled evidence row (streams with
     // real records) instead of falling back to the manifest's declared
     // stream count.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const summaries = await listConnectorSummaries();
     const rows = summaries.filter((row) => row.connector_id === CONNECTOR_ID);
@@ -1190,7 +1192,7 @@ test(
     // `stream_count` reads from the reconciled evidence row (streams with
     // real records) instead of falling back to the manifest's declared
     // stream count.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const summaries = await listConnectorSummaries();
     const work = summaries.find(
@@ -1527,7 +1529,7 @@ test(
     // runs inline on a read — only the maintenance sweep (startup + periodic)
     // reconciles `connector_summary_evidence`. Simulate the sweep having
     // already run before this read, exactly as it would have in production.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const scoped = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
 
@@ -1581,7 +1583,7 @@ test(
     // Terminal-gate revision (2026-07-29): simulate the maintenance sweep
     // having already reconciled this connection's canonical snapshot before
     // this read (the barrier no longer runs inline during GET).
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const scoped = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
 
@@ -1628,7 +1630,7 @@ test(
     // before this read, so `known_zero` is exact truth here.
     seedObservedStream({ connectorInstanceId: WORK_INSTANCE_ID, stream: "files" });
     seedObservedStream({ connectorInstanceId: WORK_INSTANCE_ID, stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const scoped = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
 
