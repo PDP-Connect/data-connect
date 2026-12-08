@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
 const slot = z.object({
@@ -28,14 +28,16 @@ const errorSchema = z.object({ error: z.object({ code: z.string(), configured_or
 type Config = z.infer<typeof configSchema>;
 type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
 export type ProviderProblemMessage = { message: string; configuredOrigin: string | null };
-type Load = { config: Config } | { problem: ProviderProblemMessage } | null;
+/** `unconfirmed`: a change may have been saved, so what is offered is "Check", which reads the saved state again. */
+type Load = { config: Config } | { problem: ProviderProblemMessage; unconfirmed: boolean } | null;
 const base = "/owner/provider";
+const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved.";
 
 const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_admin_required", "Sign in as an admin to test the sign-in service."],
   ["provider_existing_proof_required", "Confirm your current sign-in before testing the new settings."],
   ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],
-  ["stale_provider_config", "The provider settings changed. Reload the page and test again."],
+  ["stale_provider_config", "The provider settings changed. Check them before testing again."],
   ["provider_discovery_failed", "The provider’s address didn’t answer. Check the address and try again."],
   ["provider_busy", "The sign-in service is busy. Try again in a moment."],
   ["invalid_provider_attempt", "This test has expired. Start a new test sign-in."],
@@ -148,6 +150,9 @@ async function readConfig(signal?: AbortSignal): Promise<Config> {
   return config.data;
 }
 
+/** A write was sent and may have been saved, but its result could not be read. */
+class UnconfirmedWrite extends Error {}
+
 async function saveDraft(fields: Fields, clientSecret: string): Promise<string> {
   const saved = await request("/config", {
     issuer: fields.issuer.trim(),
@@ -160,7 +165,7 @@ async function saveDraft(fields: Fields, clientSecret: string): Promise<string> 
   }
   const result = revisionSchema.safeParse(await saved.json().catch(() => null));
   if (!result.success) {
-    throw new Error("Couldn’t confirm the saved draft. Reload the page before trying again.");
+    throw new UnconfirmedWrite(unconfirmedMessage);
   }
   return result.data.revision;
 }
@@ -187,8 +192,12 @@ export function useProviderSettings(testResult?: string) {
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
+  // Set while a change may have been saved; kept on screen until a read of the settings succeeds, so a failed
+  // read never replaces "it may have been saved" with a plain read error.
+  const unconfirmed = useRef(false);
 
   function setLoaded(nextConfig: Config) {
+    unconfirmed.current = false;
     setLoad({ config: nextConfig });
     setFields(savedFields(nextConfig));
     setSecretPresent(false);
@@ -196,7 +205,17 @@ export function useProviderSettings(testResult?: string) {
   }
 
   function loadFailed(error: unknown) {
-    setLoad({ problem: toProblemMessage(error, "Couldn’t load the sign-in settings. Try again.") });
+    setLoad(
+      unconfirmed.current
+        ? { problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true }
+        : { problem: toProblemMessage(error, "Couldn’t load the sign-in settings. Try again."), unconfirmed: false }
+    );
+  }
+
+  /** The change may or may not have gone through: only reading the settings again can say. */
+  function uncertain() {
+    unconfirmed.current = true;
+    setLoad({ problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true });
   }
 
   useEffect(() => {
@@ -266,6 +285,10 @@ export function useProviderSettings(testResult?: string) {
       }
       setProof(true);
     } catch (error) {
+      if (error instanceof UnconfirmedWrite) {
+        uncertain();
+        return;
+      }
       setFeedback(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
     } finally {
       setBusy(false);
@@ -290,7 +313,8 @@ export function useProviderSettings(testResult?: string) {
       }
       await retry();
     } catch {
-      setFeedback("Couldn’t confirm the change. Reload the page before trying again.");
+      // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.
+      uncertain();
     } finally {
       setBusy(false);
     }

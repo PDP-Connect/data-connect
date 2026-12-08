@@ -300,3 +300,58 @@ test("turns on a verified draft and reloads the invite-only status", async () =>
     }
   );
 });
+
+test("an enabled service shows its settings in a closed, named fold with no Check button", async () => {
+  await withSettings(
+    (path, init) => {
+      assert.equal(path, configPath);
+      assert.equal(init.method ?? "GET", "GET");
+      return Response.json({ active, callback, csrfToken: "fixture", draft: null });
+    },
+    async (container) => {
+      assert.match(container.textContent ?? "", /Pocket ID is on\./);
+      assert.match(container.textContent ?? "", inviteOnly);
+      const fold = container.querySelector("details");
+      assert.ok(fold);
+      assert.equal(fold.open, false);
+      assert.equal(fold.querySelector("summary")?.textContent, "Change Pocket ID settings");
+      assert.ok(fold.querySelector("#provider-issuer"));
+      const labels = Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent);
+      assert.ok(!labels.includes("Check"));
+      assert.doesNotMatch(container.textContent ?? "", /Reload/);
+    }
+  );
+});
+
+test("an unconfirmed turn-on offers only Check, which reads the saved settings again", async () => {
+  const draft = { ...active, revision: "draft", tested: true };
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        reads += 1;
+        return Response.json(
+          reads === 1
+            ? { active: null, callback, csrfToken: "csrf", draft }
+            : { active: draft, callback, csrfToken: "csrf", draft: null }
+        );
+      }
+      assert.equal(path, "/owner/provider/enable");
+      throw new TypeError("network down");
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      assert.match(container.textContent ?? "", /Couldn’t confirm the change\. It may have been saved\./);
+      assert.equal(container.querySelector("form"), null);
+      assert.deepEqual(
+        Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent),
+        ["Check"]
+      );
+      assert.doesNotMatch(container.textContent ?? "", /Reload/);
+      await act(async () => button(container, "Check").click());
+      assert.equal(reads, 2);
+      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.doesNotMatch(container.textContent ?? "", /Reload|It may have been saved/);
+    }
+  );
+});

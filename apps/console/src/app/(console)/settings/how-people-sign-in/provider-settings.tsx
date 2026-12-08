@@ -36,7 +36,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
       <div className="rr-g-stack">
         <ProviderProblem value={load.problem} />
         <Button onClick={settings.retry} tone="outlined">
-          Try again
+          {load.unconfirmed ? "Check" : "Try again"}
         </Button>
       </div>
     );
@@ -55,24 +55,8 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
   }
 
   const providerLabel = fields.label.trim() || "your sign-in service";
-  // Confirming a test is a screen of its own: it replaces the settings while it is open.
-  return settings.proof && draft ? (
-    <TestSignIn
-      cancel={settings.cancelProof}
-      csrfToken={csrfToken}
-      hasPassword={hasPassword}
-      providerProofLabel={providerProofLabel}
-      revision={draft.revision}
-    />
-  ) : (
-    <div className="rr-g-stack">
-      {active ? (
-        <section aria-label="Who gets in" className="rr-g-prose">
-          <p>{active.label} is on.</p>
-          <p>Only people you invite can join. Passwords remain available.</p>
-        </section>
-      ) : null}
-
+  const setup = (
+    <>
       <Field label={`Return address · copy this into ${providerLabel}`}>
         <CopyField label="Return address" value={callback} />
       </Field>
@@ -159,6 +143,31 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
         {feedback ? <ProviderProblem value={feedback} /> : null}
         {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
       </form>
+    </>
+  );
+  // Confirming a test is a screen of its own: it replaces the settings while it is open.
+  return settings.proof && draft ? (
+    <TestSignIn
+      cancel={settings.cancelProof}
+      csrfToken={csrfToken}
+      hasPassword={hasPassword}
+      providerProofLabel={providerProofLabel}
+      revision={draft.revision}
+    />
+  ) : (
+    <div className="rr-g-stack">
+      {active ? (
+        <section aria-label="Who gets in" className="rr-g-prose">
+          <p>{active.label} is on.</p>
+          <p>Only people you invite can join. Passwords remain available.</p>
+        </section>
+      ) : null}
+      {active ? (
+        <details>
+          <summary>Change {active.label} settings</summary>
+          <div className="rr-g-stack">{setup}</div>
+        </details>
+      ) : setup}
     </div>
   );
 }
