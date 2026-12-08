@@ -73,13 +73,29 @@ export async function openDetails(card: Locator) {
   return details
 }
 
-/** Gives every input the recommended way asks for, one Allow card at a time. */
+/** The list of ways the page offers. It is on screen before any way is picked. */
+export function waysList(surface: Locator): Locator {
+  return surface.getByRole("group", { name: "Choose a way", exact: true })
+}
+
+/**
+ * Gives every input the picked way asks for. A step that is not an address shows an Allow card, one at a
+ * time. An address the person runs has one form whose one button, "Check and turn on", also turns it on,
+ * so for that kind this only fills the field and the caller finishes with that button.
+ */
 export async function giveInputs(
   surface: Locator,
   plan: { inputs: { label: string; secret: boolean; kind: string }[] },
   canary: string
 ) {
   for (const input of plan.inputs) {
+    if (input.kind === "https-origin") {
+      await surface
+        .getByRole("region", { name: "Your own address", exact: true })
+        .getByLabel("Your HTTPS address", { exact: true })
+        .fill("https://fixture.invalid")
+      continue
+    }
     const card = surface.getByRole("region", {
       name: "Allow this step",
       exact: true,
@@ -91,35 +107,25 @@ export async function giveInputs(
           ? canary
           : input.kind === "domain"
             ? "fixture.invalid"
-            : input.kind === "https-origin"
-              ? "https://fixture.invalid"
-              : "fixture.invalid:8443"
+            : "fixture.invalid:8443"
       )
     await card.getByRole("button", { name: "Allow", exact: true }).click()
   }
 }
 
-/** Picks the way the plan names: the recommended one when it is that way, else one under Other ways. */
+/** Picks the way the plan names: one of the three offered up front, else one under More ways. */
 export async function chooseWay(surface: Locator, providerId: string) {
   const way = surface.locator(`input[name="way"][value="${providerId}"]`)
-  await expect(
-    surface.getByRole("region", { name: "Recommended way", exact: true })
-  ).toBeVisible()
+  await expect(waysList(surface)).toBeVisible()
   if ((await way.count()) === 0) {
-    await surface
-      .getByRole("button", { name: "Other ways", exact: true })
-      .click()
-    for (const summary of await surface
-      .locator("fieldset details:not([open]) > summary")
-      .all())
-      await summary.click()
+    await waysList(surface).locator("summary", { hasText: "More ways" }).click()
   }
   await way.check()
 }
 
 /**
- * Signs in (unless told not to), opens Settings and walks the recommended way
- * to its Turn on card. Nothing is turned on.
+ * Signs in (unless told not to), opens Settings and walks the way the plan names
+ * to its Turn on card. Nothing is turned on, except for an address the person runs.
  */
 export async function prepareReachability(
   page: Page,
@@ -130,11 +136,11 @@ export async function prepareReachability(
   if (login) await signIn(page)
   await page.goto("/settings")
   const surface = remoteAccess(page)
-  await expect(
-    surface.getByRole("region", { name: "Recommended way", exact: true })
-  ).toBeVisible()
+  await expect(waysList(surface)).toBeVisible()
   await chooseWay(surface, plan.providerId)
   await giveInputs(surface, plan, canary)
-  await expect(turnOnButton(surface)).toBeEnabled()
+  // An address the person runs turns on in the same press as its check, so there is no Turn on card to wait for.
+  if (!plan.inputs.some((input: { kind: string }) => input.kind === "https-origin"))
+    await expect(turnOnButton(surface)).toBeEnabled()
   return surface
 }

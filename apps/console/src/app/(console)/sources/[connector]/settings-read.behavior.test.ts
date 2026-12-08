@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {} }), usePathname: () => "/sources" } });
+mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {} }), usePathname: () => "/data-sources" } });
 mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 let unavailable = "revisions";
 const fixture = buildRecoveryDemoModel(19);
@@ -31,7 +31,7 @@ test("an isolated settings or origin outage keeps source status, records and res
     const model = await loadConnectorPageModel(fixture.connectionId);
     assert.equal(model.configurationUnavailable, failedRead !== "origin");
     if (failedRead === "origin") assert.equal(model.providerOrigin, null);
-    const html = renderToStaticMarkup(React.createElement(ConnectorPageView, { model, now: "2026-11-24T12:00:00Z", updateDemo: null }));
+    const html = renderToStaticMarkup(React.createElement(ConnectorPageView, { language: "en-US", model, now: "2026-11-24T12:00:00Z", updateDemo: null }));
     assert.match(html, /Up to date/);
     assert.match(html, /What is here/);
     assert.match(html, /Copy everything again/);

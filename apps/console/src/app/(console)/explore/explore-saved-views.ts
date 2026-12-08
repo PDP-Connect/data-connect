@@ -31,15 +31,39 @@ export interface SavedView {
   name: string;
 }
 
-/** localStorage key. Versioned so a future schema change can migrate cleanly. */
+/** Ownerless v1 storage. The live UI cannot safely attribute this to a person. */
 export const SAVED_VIEWS_STORAGE_KEY = "pdpp.explore.savedViews.v1";
+export const SAVED_VIEW_SCOPE_PARAM = "saved_view_scope";
+
+/** On confirmed sign-out, discard ownerless legacy state without adopting it or touching any person’s v2 views. */
+export function clearLegacySavedViewsAfterSignOut(status: number, storage: Pick<Storage, "removeItem">): void {
+  if (status === 204) storage.removeItem(SAVED_VIEWS_STORAGE_KEY);
+}
+
+export function savedViewPreferencesScope(preferencesScope: string, open: boolean): string {
+  return `${open ? "open" : "person"}:${preferencesScope}`;
+}
+
+export function savedViewsStorageKey(preferencesScope: string): string {
+  return `pdpp.explore.savedViews.v2.${preferencesScope}`;
+}
+
+/** Only remembered selections from this browser carry the person binding. */
+export function rememberedSavedViewHref(href: string, preferencesScope?: string | null): string {
+  const queryStart = href.indexOf("?");
+  if (!preferencesScope || queryStart < 0) return href;
+  const path = href.slice(0, queryStart);
+  const params = new URLSearchParams(href.slice(queryStart + 1));
+  params.set(SAVED_VIEW_SCOPE_PARAM, preferencesScope);
+  return `${path}?${params.toString()}`;
+}
 
 /**
  * Params that do NOT define a view's IDENTITY — they are session/pagination state,
  * not what the owner saved. Two URLs that differ only in these point at the SAME
  * view, so active-tab matching and "already saved?" both ignore them.
  */
-const VOLATILE_PARAMS = new Set(["peek", "cursor", "cursors", "ucursors", "anchor"]);
+const VOLATILE_PARAMS = new Set(["peek", "cursor", "cursors", "ucursors", "anchor", SAVED_VIEW_SCOPE_PARAM]);
 
 /**
  * Canonical identity of a view href: its non-volatile search params, sorted, so

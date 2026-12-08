@@ -3,9 +3,9 @@
 
 /**
  * Shared list-with-peek view used by:
- *   - /grants and /sandbox/grants
+ *   - /apps and /sandbox/grants
  *   - /syncs and /sandbox/runs
- *   - /audit and /sandbox/traces
+ *   - /activity and /sandbox/traces
  *
  * The page passes:
  *   - the list response from the data source

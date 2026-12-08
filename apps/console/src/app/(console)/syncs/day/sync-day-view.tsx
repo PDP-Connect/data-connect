@@ -13,6 +13,7 @@ import { historyKindName, historySourceDetailHref, type HistorySource } from "..
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { resolveSyncCause, retryPendingForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
+import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
@@ -39,26 +40,29 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
       row.missing?.length ? syncMissingSentence(row,sources) : null,
       row.trigger === "manual" ? startedByHandWords(source?.viewerIsRunOwner) : null,
     ].filter((line): line is string => Boolean(line));
+    const label = runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps"
+      ? "Finished with gaps"
+      : stop?.label?.(retryByItself) ?? labels[row.outcome];
     return <Row
-      href={row.id ? historyHref(`/syncs/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}
+      href={row.id ? historyHref(`/sync-history/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}
       key={row.history_id}
       label="sync"
-      name={`${stop?.label?.(retryByItself) ?? labels[row.outcome]}${syncEntryResult(row)}`}
+      name={`${label}${syncEntryResult(row)}`}
       second={cause ? <StateMark tone={stop && !stop.failure ? "none" : "attention"}>{cause}</StateMark> : undefined}
       time={clockLabel(row.at,offset)}
     >
       {more.length || source?.currentAnswer?.action ? <div className="rr-g-stack">
         {more.map(line=><p className="rr-g-second" key={line}>{line}</p>)}
-        {source?.currentAnswer?.action ? <div><Link className={buttonClass({ tone: "filled" })} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{source.currentAnswer.action.label}</Link></div> : null}
+        {source?.currentAnswer?.action ? <div><Link className={buttonClass({ tone: "filled" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>{source.currentAnswer.action.label}</Link></div> : null}
       </div> : null}
     </Row>;
   })}</>;
 }
 
-export function SyncDayView({name,day,offset,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
+export function SyncDayView({name,day,offset,language,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;language:string;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
   const sourceHref = historySourceDetailHref(sources.find((source) => source.id === rows[0]?.connection_id));
-  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset)}`} trail={navTrail("/syncs", {href:sourceHref ?? "/sources",label:name})}>
-    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
+  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset,language)}`} trail={navTrail("/sync-history", {href:sourceHref ?? "/data-sources",label:name})}>
+    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} language={language} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${name}`} /></RowGroup> : null}
   </ThingPage>;
 }

@@ -494,7 +494,7 @@ Advanced / low-level:
           --code <code>             device id + device token; prints raw JSON.
           [--device-label <label>]  Scriptable primitive setup is built on — use
                                      setup for the guided path.
-  retry-dead-letters              Requeue retryable non-terminal dead-letter rows.
+  retry-dead-letters              Mark failed uploads to be sent again (retryable ones only).
           [--queue <path>]
           [--connection-id <id>]
           [--source-instance-id <id>]
@@ -515,12 +515,12 @@ Advanced / low-level:
           [--older-than-days <n>]  Delete sent rows older than N days (default: 30).
           [--keep-count <n>]       Keep at most N most-recent sent rows per connection.
           [--apply]                Dry-run by default; --apply mutates after a DB backup.
-                                   Never touches pending, leased, retrying, or dead-letter rows.
+                                   Never touches waiting, started, trying-again or failed uploads.
   compact                         Rebuild the outbox SQLite file to return freed pages to disk.
           [--queue <path>]         prune-sent deletes rows but the file never shrinks on its own
           [--connection-id <id>]   (auto_vacuum=NONE); compact runs VACUUM to reclaim the freelist.
           [--apply]                Dry-run by default; --apply rebuilds after a DB backup.
-          [--force]                Apply is refused while unsent (ready/leased/dead-letter) rows
+          [--force]                Apply is refused while unsent (waiting/started/failed) uploads
                                    exist; --force compacts anyway (VACUUM is lossless either way).
 
 Public connectors: ${BUNDLED_CONNECTOR_IDS.join(", ")}. Connector ids are case-insensitive
@@ -1607,7 +1607,7 @@ function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSumm
     );
   }
   if (drained) {
-    return "Outbox fully drained — no ready, retrying, leased, or dead-letter work remains.";
+    return "No saved work is waiting to be sent or needs recovery.";
   }
   const parts: string[] = [];
   const claimableReady = Math.max(0, summary.ready - summary.retrying);
@@ -1621,7 +1621,7 @@ function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSumm
     parts.push(`${summary.leased} leased (in flight)`);
   }
   if (summary.deadLetter > 0) {
-    parts.push(`${summary.deadLetter} dead-letter (run \`recover --source-instance-id <id> --apply\`)`);
+    parts.push(`${summary.deadLetter} failed (run \`recover --source-instance-id <id> --apply\`)`);
   }
   const scanNote = result.scanBudgetExceeded
     ? " The connector was stopped by the per-run enqueue budget, so more source work likely remains; re-run to continue."
@@ -2101,11 +2101,14 @@ export function buildLocalOutboxDoctor(
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
     const topClass = errorSummary?.top_classes?.[0];
     const causeHint = topClass ? ` Most common cause: ${topClass.error_class} (${topClass.count} row(s)).` : "";
+    const failedItems = status.outbox.counts.dead_letter;
+    const recoveryNeeded = failedItems === 1 ? "1 saved item needs recovery." : `${failedItems} saved items need recovery.`;
     remediation.push(
-      `${status.outbox.counts.dead_letter} dead-letter row(s) need recovery.${causeHint} ` +
+      `${recoveryNeeded}${causeHint} ` +
         "Preview with `pdpp-local-collector recover --source-instance-id <id>`, then apply with " +
-        "`pdpp-local-collector recover --source-instance-id <id> --apply`. The apply step backs up the DB, " +
-        "prepares failed uploads for retry when present, and drains queued work until clear or bounded."
+        "`pdpp-local-collector recover --source-instance-id <id> --apply`. Applying recovery backs up the saved state " +
+        "and prepares uploads that can be sent again. It runs until the saved work is clear, progress stops, " +
+        "or it reaches the recovery limit."
     );
   }
   if (checks.expired_leases === "warn") {
@@ -2120,7 +2123,7 @@ export function buildLocalOutboxDoctor(
       staleScope
         ? "The latest acknowledged terminal verdict belongs to an older collection boundary. Re-run against the active scope before treating this lane's collection report as current."
         : status.terminal_coverage.verdict === "unadmitted"
-          ? "The latest run has not reached the server: its queued, retrying or dead-lettered work is still open, or a failure gap is not yet recovered, so the last acknowledged verdict does not stand for it. Let the next complete run drain the queue and recover the gap, or resolve dead-letter rows with `pdpp-local-collector recover`."
+          ? "The latest run has not reached the server: its waiting, trying-again or failed uploads are still open, or a failure gap is not yet recovered, so the last acknowledged verdict does not stand for it. Let the next complete run drain the queue and recover the gap, or resolve failed uploads with `pdpp-local-collector recover`."
           : status.terminal_coverage.verdict === "not_current"
             ? "The latest acknowledged terminal verdict was produced for a connector release other than the one this device selects, or for none. Re-run the collector on the selected release before treating this lane's collection report as current."
             : "The latest acknowledged terminal verdict is incomplete; inspect the connector run diagnostics and re-run after resolving the missing store coverage."
@@ -2249,7 +2252,7 @@ export function readLocalOutboxDeadLetterErrorSummary(
 }
 
 const RETRY_DEAD_LETTERS_NO_MATCH_NOTE =
-  "No retryable non-terminal dead-letter rows matched. Terminal-run-commit rows are " +
+  "No failed uploads that can be sent again were found. Terminal-run-commit rows are " +
   "rebuild-only: recover runs a completed pass and retains the old evidence until " +
   "the replacement is accepted. If the dashboard shows this connection as " +
   "blocked/stalled, use `pdpp-local-collector recover --source-instance-id <id> --apply` " +
@@ -2260,11 +2263,11 @@ function retryDeadLettersMatchNote(matched: number, dryRun: boolean): string {
     return RETRY_DEAD_LETTERS_NO_MATCH_NOTE;
   }
   const requeued = dryRun
-    ? `${matched} dead-letter row(s) would be requeued (dry run). `
-    : `${matched} dead-letter row(s) matched and were requeued to pending. `;
+    ? `${matched} failed upload(s) would be marked to send again (preview). `
+    : `${matched} failed upload(s) were marked to send again. `;
   return (
     `${requeued}Use \`pdpp-local-collector recover --source-instance-id <id> --apply\` for the dashboard recovery path. ` +
-    "This low-level command only moves rows to pending; it does not ingest."
+    "This low-level command only marks them to be sent again; it does not send them."
   );
 }
 
@@ -3491,12 +3494,12 @@ function pruneSentNote(
     return (
       `${result.matched} sent row(s) would be pruned (dry run). ` +
       "Re-run with --apply to delete (backs up the DB first). " +
-      "This only removes sent rows — pending, leased, retrying, and dead-letter rows are never touched."
+      "This only removes sent rows — waiting, started, trying-again and failed uploads are never touched."
     );
   }
   return (
     `${result.pruned} sent row(s) pruned. ` +
-    "Pending, leased, retrying, and dead-letter rows were not touched. " +
+    "Waiting, started, trying-again and failed uploads were not touched. " +
     "Run `pdpp-local-collector status` to confirm the new outbox size."
   );
 }
@@ -3608,7 +3611,7 @@ export function compactOutbox(options: CliOptions): CompactOutput {
         db: { exists: true, path: dbPath },
         dry_run: false,
         note:
-          `Refusing to compact: ${nonSucceeded} non-succeeded (ready/leased/dead-letter) row(s) are still in the outbox. ` +
+          `Refusing to compact: ${nonSucceeded} unsent (waiting/started/failed) upload(s) are still saved here. ` +
           "Drain the lane first (`pdpp-local-collector recover --source-instance-id <id> --apply` for stalled work), " +
           "or pass --force to compact anyway. VACUUM is lossless — unsent rows are copied, never dropped — but compacting a " +
           "live lane is refused by default so the reclaim runs on a quiet outbox.",

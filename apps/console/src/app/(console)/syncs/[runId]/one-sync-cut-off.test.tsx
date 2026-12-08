@@ -23,22 +23,22 @@ async function cutOffModel(overrides: Record<string, unknown> = {}) {
 
 test("a cut-off sync's page says the cut-off sentence once", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model: await cutOffModel(), offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: await cutOffModel(), offset: 0, practice: true }));
   assert.equal(times(textOf(html), CUT_OFF_BY_CLOSE), 1, textOf(html));
 });
 
 test("a cut-off sync's page still shows a different current line", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const model = await cutOffModel({ currentSource: { currentState: "Now: Sync again to copy the rest. See Northwind for the next step.", currentAnswer: { action: null } } });
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   assert.match(textOf(html), /Sync again to copy the rest/);
 });
 
 test("the count line is hidden when there is no true count to say", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const none = renderToStaticMarkup(React.createElement(OneSyncView, { model: await cutOffModel({ total: 0, kinds: null }), offset: 0, practice: true }));
+  const none = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: await cutOffModel({ total: 0, kinds: null }), offset: 0, practice: true }));
   assert.doesNotMatch(textOf(none), /Nothing to copy|Copied/);
-  const some = renderToStaticMarkup(React.createElement(OneSyncView, { model: await cutOffModel({ total: 7000, kinds: null }), offset: 0, practice: true }));
+  const some = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: await cutOffModel({ total: 7000, kinds: null }), offset: 0, practice: true }));
   assert.match(textOf(some), /Copied at least 7,000 records\./);
 });
 

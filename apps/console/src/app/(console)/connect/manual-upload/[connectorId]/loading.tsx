@@ -13,7 +13,7 @@ export default function ManualUploadLoading() {
         <TaskPage
           mark={<span aria-hidden="true" className="block animate-pulse rounded bg-muted" />}
           title="Add a data source"
-          trail={navTrail("/sources", { href: "/sources/add", label: "Add a data source" })}
+          trail={navTrail("/data-sources", { href: "/data-sources/add", label: "Add a data source" })}
         />
       </LoadingRegion>
     </RecordroomShellWithPalette>

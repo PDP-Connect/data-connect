@@ -9,6 +9,7 @@ import { listSpineEventsPage } from "../lib/spine.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { makeTemporaryDbPath, makeTemporaryDir } from "./helpers/temp-dir.ts";
 
 // Collection Profile 3.3.9: "A runtime MUST emit the record before the
@@ -80,13 +81,14 @@ test("a run's authority record is durable before the connector's first act and s
 }, async () => {
   const dbPath = makeTemporaryDbPath("pdpp-effective-authority-db-");
   initDb(dbPath);
+  await createPeopleStore().adoptInstallOwner("owner_local");
   try {
     const runId = "run_effective_authority_recorded";
     const { markerPath, options } = launchFixture(dbPath, runId);
     await runConnector(options).catch(() => undefined);
 
     assert.equal(readFileSync(markerPath, "utf8"), "1", "the record was already durable when the connector first ran");
-    const { events } = listSpineEventsPage("run", runId, { limit: 20 });
+    const { events } = listSpineEventsPage("run", runId, { limit: 20, subjectId: "owner_local" });
     const recorded = events.find((event) => event.event_type === "run.effective_authority");
     assert.ok(recorded, "a run.effective_authority event exists");
     const { effective_authority: record } = recorded.data as { effective_authority: { recorded_at: string } };

@@ -8,13 +8,8 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-
-import {
-  type CollectorOutboxPolicy,
-  DEFAULT_COLLECTOR_OUTBOX_POLICY,
-  type DrainBlobUploadFn,
-  drainCollectorOutbox,
-} from "./collector-runner.ts";
+import type { CollectorOutboxPolicy, DrainBlobUploadFn } from "./collector-runner.ts";
+import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "./collector-runner.ts";
 import { captureBlobArtifact } from "./local-device-blob-capture.ts";
 import { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
@@ -135,7 +130,7 @@ describe("blob_upload drain", () => {
     assert.equal(result.deadLettered, 1);
     const legacy = h.outbox.get("legacy-row");
     assert.equal(legacy?.status, "dead_letter");
-    assert.match(legacy?.last_error ?? "", /RFC 6901 JSON pointer/);
+    assert.match(legacy?.last_error ?? "", /RFC 6901 JSON pointer/u);
     assert.ok(h.spool.has(captured.sha256));
   });
 

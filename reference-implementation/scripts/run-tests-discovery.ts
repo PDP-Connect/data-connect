@@ -24,7 +24,22 @@ export const COLOCATED_TEST_DIRS = [
   { dir: join("server", "streaming"), extensions: NODE_TEST_EXTENSIONS },
   { dir: "scripts", extensions: NODE_TEST_EXTENSIONS },
   { dir: join("scripts", "test-accounting"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "hermetic"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "lib"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "quality-ratchet"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "stream-health-audit"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: "server", extensions: NODE_TEST_EXTENSIONS },
 ];
+
+/**
+ * Files that only run inside a private, loopback-only network namespace: they start a fixture that
+ * refuses any other network (e2e/harness-safety.mjs). The shards do not run on such a network, so
+ * discovery leaves these out and the shards, their planner and the shard verifier all agree on the
+ * same list. CI runs them once, as a non-root user inside `unshare --net`
+ * (the "Test the files that need a private network" step in reference-implementation.yml), with
+ * `run-tests.ts --private-network-files`; `npm run test:private-network` runs the same files.
+ */
+export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = ["test/people-provider-sign-in.test.ts"];
 
 /** Independent directory-walk discovery used only for standalone (no-authority) runs. */
 export async function discoverTestFiles(repoRoot: string, testDir: string): Promise<string[]> {
@@ -51,7 +66,7 @@ export async function discoverTestFiles(repoRoot: string, testDir: string): Prom
     }
   }
 
-  return [...topLevelTests, ...colocatedTests].sort();
+  return [...topLevelTests, ...colocatedTests].filter((file) => !PRIVATE_NETWORK_TEST_FILES.includes(file)).sort();
 }
 
 // The test-accounting authority (test-accounting.manifest.json's `include`

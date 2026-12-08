@@ -37,6 +37,12 @@ test("every button's press area is at least 44px on a coarse pointer, without dr
   assert.match(grammar, /\.pdpp-btn\.min-h-11,\s*\[data-slot="button"\]\.min-h-11 \{\s*min-height: var\(--button-regular\);/);
 });
 
+test("the row menu trigger is 44px in a narrow window whatever its pointer reports", () => {
+  const narrow = sourcesCss.split("@media (max-width: 560px)").slice(1).join("\n");
+  assert.match(narrow, /\.rr-s-menu-trigger[^{}]*\{[^}]*width:\s*var\(--scale-44\)/);
+  assert.match(narrow, /\.rr-s-menu-trigger[^{}]*\{[^}]*height:\s*var\(--scale-44\)/);
+});
+
 // Round 11 (F27): an outlined button has one size, in the brand sheet and in operator-ui.
 // GRAMMAR.md 5 replaces it with two sizes for every button: regular 36px and large 44px.
 test("every button draws one of the two sizes whatever size it asks for", () => {

@@ -1,0 +1,119 @@
+name: Install reference dependencies
+description: Restore npm downloads and installed dependencies for the reference test lanes.
+inputs:
+  save:
+    description: Save on a cache miss during a push or warm workflow dispatch.
+    default: 'false'
+  warm-only:
+    description: Use a lookup-only probe and skip setup on an installed-tree hit.
+    default: 'false'
+outputs:
+  cache-hit:
+    description: Whether the complete installed tree was restored.
+    value: ${{ steps.installed.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Determine cache inputs
+      id: runtime
+      shell: bash
+      run: |
+        npm_cache=$(npm config get cache)
+        node_version=$(node -p process.versions.node)
+        arch=$(node -p process.arch)
+        echo "npm-cache=${npm_cache}" >> "$GITHUB_OUTPUT"
+        echo "node-version=${node_version}" >> "$GITHUB_OUTPUT"
+        echo "arch=${arch}" >> "$GITHUB_OUTPUT"
+        connector_paths=$(node --input-type=commonjs <<'NODE'
+        const { readFileSync } = require("node:fs");
+        const lock = JSON.parse(readFileSync("connectors/lock.json", "utf8"));
+        const paths = new Set();
+        for (const entry of lock.connectors) {
+          if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.connectorId)) {
+            throw new Error(`Invalid connector id in connectors/lock.json: ${entry.connectorId}`);
+          }
+          if (entry.artifactKind === "pdpp-collection-profile") {
+            paths.add(`connectors/collection-profiles/${entry.connectorId}`);
+            continue;
+          }
+          const company = entry.sourceFiles?.metadata?.split("/")[0];
+          if (!company || !/^[a-z0-9][a-z0-9-]*$/.test(company)) {
+            throw new Error(`Missing connector source directory for ${entry.connectorId}`);
+          }
+          paths.add(`connectors/${company}`);
+        }
+        process.stdout.write([...paths].sort().join("\n"));
+        NODE
+        )
+        {
+          echo 'installed-paths<<PATHS'
+          echo 'node_modules'
+          echo '.connector-release-cache'
+          echo 'reference-implementation/node_modules'
+          echo 'packages/local-collector/node_modules'
+          echo 'apps/console/node_modules'
+          echo '~/.cache/ms-playwright'
+          echo "$connector_paths"
+          echo 'PATHS'
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore installed node_modules
+      id: installed
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.installed-paths }}
+        # All callers use Ubuntu 24.04 for the native packages and Patchright.
+        key: node-modules-v6-${{ runner.os }}-ubuntu24.04-node${{ steps.runtime.outputs.node-version }}-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
+        lookup-only: ${{ inputs.warm-only }}
+
+    - name: Restore npm downloads
+      id: npm
+      if: steps.installed.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.npm-cache }}
+        # Match setup-node's npm key so existing download caches remain usable.
+        key: node-cache-${{ runner.os }}-${{ steps.runtime.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+
+    - name: Install dependencies
+      if: steps.installed.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        # The CPU binding ships in the tarball. Skip the unused CUDA download.
+        ONNXRUNTIME_NODE_INSTALL: skip
+      run: npm ci
+
+    # A restored tree must match the connector lock exactly. Postinstall would
+    # quietly reinstall a mismatched connector; on a cache hit a mismatch means
+    # the cache is wrong, so fail the job instead.
+    - name: Verify restored connectors against the lock
+      if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
+      shell: bash
+      run: node scripts/resolve-connectors.js --check --check-for-install
+
+    # Regenerate the platform registry for this checkout.
+    # Workspace packages are built once in the caller's explicit build step.
+    - name: Run install lifecycle scripts on a restored tree
+      if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
+      shell: bash
+      run: npm run postinstall
+
+    - name: Install Patchright Chromium before saving
+      id: prepare-save
+      if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))
+      shell: bash
+      run: npx --no-install patchright install chromium
+
+    - name: Save installed node_modules
+      if: steps.prepare-save.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.installed-paths }}
+        key: ${{ steps.installed.outputs.cache-primary-key }}
+
+    - name: Save npm downloads
+      if: steps.prepare-save.outcome == 'success' && steps.npm.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.npm-cache }}
+        key: ${{ steps.npm.outputs.cache-primary-key }}

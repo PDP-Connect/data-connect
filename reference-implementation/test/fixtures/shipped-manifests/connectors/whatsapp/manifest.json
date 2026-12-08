@@ -9,7 +9,7 @@
 	},
 	"connector_key": "whatsapp",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/whatsapp",
-	"version": "0.2.27",
+	"version": "0.2.35",
 	"display_name": "WhatsApp (chat export)",
 	"brand": {
 		"icon": "icon.svg",
@@ -115,8 +115,7 @@
 					},
 					"first_message_date": {
 						"type": ["string", "null"],
-						"format": "date-time",
-						"x_pdpp_role": "event-time"
+						"format": "date-time"
 					},
 					"last_message_date": {
 						"type": ["string", "null"],

@@ -17,7 +17,7 @@ const finding = (overrides: Record<string, string> = {}) => ({
   element: "Updates banner",
   kind: "contradicts-facts",
   layer: "truth",
-  page: "/sources",
+  page: "/data-sources",
   quote: "Updates are ready for 11 data sources.",
   title: "11 updates, 9 in the catalogue",
   world: "household",

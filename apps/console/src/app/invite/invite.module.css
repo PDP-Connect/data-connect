@@ -1,0 +1,19 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+.page {
+  display: grid;
+  gap: var(--group-gap);
+  max-width: var(--page-width-task);
+  padding: var(--group-gap) var(--page-margin);
+  margin-inline: auto;
+}
+
+.brand {
+  display: flex;
+  gap: var(--gap-stack);
+  align-items: center;
+  font-weight: var(--weight-title);
+}

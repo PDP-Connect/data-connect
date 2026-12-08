@@ -24,7 +24,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { connectionAccountLabels } from "@pdpp/display";
-import { clientPublishedLinks } from "./consent-screen-model.ts";
+import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 
 const COMPONENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const APP_DIR = fileURLToPath(new URL("../../app/", import.meta.url));
@@ -447,4 +447,22 @@ test("field narrowing is folded into the approval artifact digest", () => {
 test("source disclosures use a separate button with explicit aria wiring", () => {
   assert.doesNotMatch(CLIENT_SOURCE, /defaultOpen/, "details has no defaultOpen attribute; React warns and forwards it to the DOM");
   assert.match(CLIENT_SOURCE, /aria-expanded=\{expanded\} aria-controls=/, "each account exposes its disclosure state and controlled panel");
+});
+
+test("the plain-words pass keeps an app's own name, even when it holds a word it rewrites", () => {
+  const name = "Walk test client (synthetic)";
+  const sentence = `${name} did not say how long it keeps the data it receives. This server requires that it delete the data within 90 days.`;
+  assert.equal(
+    plainCopyKeepingName(sentence, name),
+    sentence,
+    "the name stays whole",
+  );
+  assert.equal(plainCopy("Walk test client did not say"), "Walk test app did not say", "without the name guard the word is rewritten");
+  assert.equal(plainCopyKeepingName("The client may keep it.", name), "The app may keep it.", "other uses of the words are still rewritten");
+});
+
+test("with nothing ticked the hint beside Allow is a link to the source list", () => {
+  assert.match(CLIENT_SOURCE, /nothingChosen && model\.sources\.length && !review \? <a [^>]*href=\{`#\$\{SOURCE_LIST_ID\}`\} onClick=\{jumpToSources\}>\{summary\}<\/a> : summary/);
+  assert.match(CLIENT_SOURCE, /className=\{styles\.recordsSection\} id=\{SOURCE_LIST_ID\}/, "the list carries the id the link points to");
+  assert.match(CLIENT_SOURCE, /const SOURCE_LIST_ID = "consent-sources"/);
 });

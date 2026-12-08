@@ -43,8 +43,8 @@ export interface HostBlobMessage {
   type: "BLOB";
 }
 
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const SPOOL_BASENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
+const SPOOL_BASENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 /** Order strings by UTF-16 code unit, the order a bare sort() uses. */
 function compareCodeUnits(a: string, b: string): number {

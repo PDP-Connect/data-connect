@@ -46,11 +46,11 @@
     ]
   },
   "actions": {
-    "actions.ts": "c824c4712948d57e57836b6f7017bce78bf6700678e6dda7cb9a0a5f95a3e4d6",
-    "confirmation-actions.ts": "840eeec53abe8f88f4c0097159f8b4fa11e5862c714c16d237aedff1119a10c6",
-    "config-actions.ts": "de9b5f92f072f8509b92aa3538b0a41412a6b4064953e143391c564375c5c1ef",
-    "install-connector-action.ts": "4cbb6c81a6cd20719fe303e9abc760bb5ce27960c2ecd699d097adc8e7626316",
-    "../actions.ts": "a225dc2bf0a782b98269cd1a3802417bc33c5d9b5fd59c0ecf8f217b827b7af7",
-    "../add/connector-install-actions.ts": "ba4cd72e7606ed4212e977b59cb065198f2123cce3f4bbbb08a4397508d8b07f"
+    "actions.ts": "4f9c68f5e288ea7b3daf977f8ae7970c929b423b80588df1c895e72600fbabcb",
+    "confirmation-actions.ts": "dd711c6737b01c08d9ea329b0deb194ae38c4d6d66b068fc0e886df2e74bcc08",
+    "config-actions.ts": "f93843b2793571714bbbc04eac3b4ad645e8f224c16fa343ce5fbecf754ed2ff",
+    "install-connector-action.ts": "023bdb501a07572426bd39c595a5b542f0f94e4ef6144f956c1ffaf2af055894",
+    "../actions.ts": "d6f426fcf91a36cfc0aad196b1e8c00c3ed6829a923b144af670dec0d6f0660c",
+    "../add/connector-install-actions.ts": "6121b61b6be90da92951d41ec25a4fd81efb678d4b12ccb0386d9476d53e4c80"
   }
 }

@@ -5,11 +5,14 @@ import type { Page } from "playwright"
 import { approvalCopies, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import type { ScenePage } from "./scene-types.ts"
 
+/** The tallest the pinned decision region may be (summary line, both buttons and what sits under them), in px. */
+export const PINNED_REGION_MAX = 132
+
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const appMarker = "\0"
   const keepTemplate = approvalCopies(appMarker)
   const appPosition = keepTemplate.indexOf(appMarker)
-  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix }) => {
+  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix, pinnedMax }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const read = (element: Element) => element.textContent?.trim() ?? ""
     const sources = [...document.querySelectorAll(
@@ -35,7 +38,9 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     const before = (first: Element, second: Element) =>
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
       && first.getBoundingClientRect().bottom <= second.getBoundingClientRect().top + 1
-    const pinned = (element: Element) => ["fixed", "sticky"].includes(getComputedStyle(element).position)
+    // Pinned by position, or by the page grammar's decision bar: a row under the page's own scroller.
+    const pinned = (element: Element) =>
+      ["fixed", "sticky"].includes(getComputedStyle(element).position) || element.matches(".rr-g-page__submit[data-sticky]")
     const pinnedAncestor = (element: Element) => {
       for (let parent: Element | null = element; parent; parent = parent.parentElement) {
         if (pinned(parent)) return parent
@@ -59,14 +64,39 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     }
     const checkOverlap = (element: Element) => {
       if (overlays.some(overlay => overlap(element, overlay))) {
-        problems.push(`A fixed or sticky element covers "${read(element)}"`)
+        problems.push(`A fixed or sticky element is above "${read(element)}" at the sampled center point`)
       }
     }
 
     if (!before(duration, keep)) problems.push("Put the keep sentence after the duration")
-    if (expected.mode === "picker") {
+    if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
-      if (!pinnedAncestor(allow) || !pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
+      // The pin is measured where it really is: the nearest ancestor Allow and Don't allow share that is fixed,
+      // sticky or the grammar's decision bar. A pin of any kind gets the same size and contents checks.
+      const pin = pinnedAncestor(allow)
+      if (!pin || pin !== pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
+      else {
+        const box = pin.getBoundingClientRect()
+        const inside = (element: Element) => {
+          const inner = element.getBoundingClientRect()
+          return inner.left >= box.left - 1 && inner.right <= box.right + 1 && inner.top >= box.top - 1 && inner.bottom <= box.bottom + 1
+        }
+        const summary = [...pin.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
+        if (!summary || !read(summary)) problems.push("Put the duration summary inside the pinned bar")
+        else if (!inside(summary)) problems.push(`The summary "${read(summary)}" is outside the pinned bar`)
+        if (!inside(allow) || !inside(deny)) problems.push("Allow and Don't allow are outside the pinned bar")
+        if (box.top < 0 || box.bottom > innerHeight + 1) problems.push("The pinned bar is not inside the window")
+        // Measure to the bottom of the viewport, less only the device's explicit safe-area inset.
+        const scroller = pin.matches(".rr-g-page__submit[data-sticky]") ? document.querySelector(".rr-g-page__scroll") : null
+        const top = Math.min(box.top, scroller ? scroller.getBoundingClientRect().bottom : Infinity)
+        const insetProbe = document.createElement("div")
+        insetProbe.style.cssText = "position:fixed;visibility:hidden;padding-bottom:env(safe-area-inset-bottom)"
+        document.body.append(insetProbe)
+        const deviceInset = Number.parseFloat(getComputedStyle(insetProbe).paddingBottom) || 0
+        insetProbe.remove()
+        const height = Math.round(innerHeight - top - deviceInset)
+        if (height > pinnedMax) problems.push(`Keep the pinned region to ${pinnedMax}px; it is ${height}px`)
+      }
       for (const fact of [duration, keep]) {
         const bounds = fact.getBoundingClientRect()
         if (bounds.top < 0 || bounds.bottom > innerHeight) problems.push(`Show "${read(fact)}" on the first screen`)
@@ -86,6 +116,7 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     return problems
   }, {
     expected,
+    pinnedMax: PINNED_REGION_MAX,
     keepPrefix: keepTemplate.slice(0, appPosition),
     keepSuffix: keepTemplate.slice(appPosition + appMarker.length),
     labels: approvalLabels,

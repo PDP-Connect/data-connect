@@ -446,7 +446,7 @@ test("structural divergence guard: console and CLI share exactly ONE definition 
       },
       { isLocalDeviceBacked: true }
     );
-    const outboxChip = consoleChips.find((c) => c.dimension === "Outbox");
+    const outboxChip = consoleChips.find((c) => c.dimension === "Saved uploads");
     assert.ok(outboxChip, `console produced no outbox chip for ${outbox}`);
 
     const cliRow = projectSourceRow(
