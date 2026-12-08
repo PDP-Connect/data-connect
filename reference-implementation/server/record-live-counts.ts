@@ -74,6 +74,44 @@ function seededCounts(rows: ReadonlyArray<{ stream: string | null; live_count: n
   );
 }
 
+type BatchLiveCountRow = {
+  connector_instance_id: string;
+  stream: string | null;
+  live_count: number | string | null;
+};
+
+function indexSeededCounts(
+  ids: readonly string[],
+  rows: readonly BatchLiveCountRow[]
+): Map<string, StreamLiveCount[] | null> {
+  const counts = new Map<string, StreamLiveCount[] | null>(ids.map((id) => [id, null]));
+  for (const row of rows) {
+    const streams = counts.get(row.connector_instance_id) ?? [];
+    counts.set(row.connector_instance_id, streams);
+    if (row.stream !== null) {
+      streams.push({ liveCount: Number(row.live_count), stream: row.stream });
+    }
+  }
+  return counts;
+}
+
+/** One statement for an already authorized, bounded connection page. A seed with no nonzero rows returns []. */
+export function readSqliteRecordLiveCountsBatch(
+  _scope: SystemScope,
+  raw: RecordLiveCountsSqlite,
+  ids: readonly string[]
+): Map<string, StreamLiveCount[] | null> {
+  if (ids.length === 0) return new Map();
+  const rows = raw.prepare(
+    `SELECT s.connector_instance_id, c.stream, c.live_count
+      FROM record_live_count_seeds s
+      LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.live_count <> 0
+      WHERE s.connector_instance_id IN (SELECT value FROM json_each(?)) AND s.seeded_at IS NOT NULL
+      ORDER BY s.connector_instance_id, c.stream`
+  ).all(JSON.stringify(ids)) as BatchLiveCountRow[];
+  return indexSeededCounts(ids, rows);
+}
+
 const TRIGGER_NAMES_SQLITE = [
   "pdpp_record_live_counts_insert",
   "pdpp_record_live_counts_update",
@@ -452,6 +490,31 @@ export async function readPostgresRecordLiveCounts(
     [connectorInstanceId]
   );
   return seededCounts(result.rows);
+}
+
+/** Seed status, maintained counts and the seed offset share a PostgreSQL statement snapshot. */
+export async function readPostgresRecordLiveCountsBatch(
+  _scope: SystemScope,
+  client: RecordLiveCountsPostgres,
+  ids: readonly string[]
+): Promise<Map<string, StreamLiveCount[] | null>> {
+  if (ids.length === 0) return new Map();
+  const { rows } = await client.query<BatchLiveCountRow>(
+    `SELECT s.connector_instance_id, t.stream, t.live_count FROM record_live_count_seeds s
+      LEFT JOIN (
+        SELECT u.connector_instance_id, u.stream, SUM(u.n) AS live_count FROM (
+          SELECT connector_instance_id, stream, live_count AS n FROM record_live_counts
+           WHERE connector_instance_id = ANY($1::text[])
+          UNION ALL
+          SELECT connector_instance_id, stream, delta FROM record_live_count_offsets
+           WHERE connector_instance_id = ANY($1::text[])
+        ) u GROUP BY u.connector_instance_id, u.stream HAVING SUM(u.n) <> 0
+      ) t ON t.connector_instance_id = s.connector_instance_id
+      WHERE s.connector_instance_id = ANY($1::text[]) AND s.seeded_at IS NOT NULL
+      ORDER BY s.connector_instance_id, t.stream`,
+    [ids]
+  );
+  return indexSeededCounts(ids, rows);
 }
 
 /** The canonical grouped count, for comparison with the maintained counts. */

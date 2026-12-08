@@ -354,6 +354,7 @@
     "server/index.ts#startServerOwned": 1,
     "server/postgres-storage.ts#bootstrapPostgresSchemaOnce": 1,
     "server/record-live-count-seeding.ts#runRecordLiveCountSeedRound": 1,
+    "server/ref-control.ts#readSummaryPageLiveCounts": 1,
     "server/routes/rs-read.ts#buildClientSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildOwnerSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildRecordsListDeps.queryRecords": 1,
