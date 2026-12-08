@@ -129,6 +129,13 @@ eachBackend("person B cannot find or change person A's manual import sets", asyn
     [retryable]
   );
   assert.equal((await setState(retryable)).released, 1);
+  // A's set is now released and not yet cleaned: the very rows the lookup returns. B still gets none of them.
+  assert.deepEqual(
+    await releaseRetryableImportSets(B, { ...identity, hash: "set-two" }, later),
+    [],
+    "B is handed none of A's released, uncleaned sets"
+  );
+  assert.equal((await setState(retryable)).cleaned, 0, "the lookup changed nothing");
 });
 
 eachBackend("person B's sync history lists none of person A's runs", async () => {
@@ -308,4 +315,36 @@ eachBackend("person B's sync history day pages list none of person A's runs or d
   assert.deepEqual(await page(A), { first_day: "2026-11-22", before_day: "2026-11-25", rows: ["2026-11-25 cin_a"] });
   assert.deepEqual((await page(A, "2026-11-25")).rows, ["2026-11-24 cin_a"]);
   assert.deepEqual((await page(A, "2026-11-24")).rows, ["2026-11-22 cin_a"]);
+});
+
+eachBackend("person B's own claim is stored as B's, and repeating it changes neither person's set", async () => {
+  await addConnection("cin_a", "person_a");
+  await addConnection("cin_b", "person_b");
+  const identityA = { connectorId: CONNECTOR, hash: "set-a", targetConnectionId: "cin_a" };
+  const identityB = { connectorId: CONNECTOR, hash: "set-b", targetConnectionId: "cin_b" };
+  const idA = await claimManualImportSet(A, identityA);
+  assert.ok(idA);
+  const idB = await claimManualImportSet(B, identityB);
+  assert.ok(idB, "B's claim on B's own connection succeeds");
+
+  assert.equal((await findManualImportSet(B, identityB))?.set_id, idB, "B finds B's set through B's scope");
+  assert.equal((await setRow(idB)).owner_subject_id, "person_b", "the stored owner is B, not A");
+  assert.equal(await findManualImportSet(A, identityB), null, "A's scope does not find B's set");
+  assert.equal(await findManualImportSet(B, identityA), null, "B's scope does not find A's set");
+
+  const beforeA = await setRow(idA);
+  const beforeB = await setRow(idB);
+  assert.equal(await claimManualImportSet(B, identityB), null, "repeating B's claim takes nothing");
+  assert.deepEqual(await setRow(idA), beforeA, "A's set is unchanged");
+  assert.deepEqual(await setRow(idB), beforeB, "B's set is unchanged");
+  const stored = await rows<{ set_id: string; owner_subject_id: string }>(
+    "SELECT set_id, owner_subject_id FROM manual_import_sets WHERE set_hash IN ('set-a', 'set-b') ORDER BY set_hash"
+  );
+  assert.deepEqual(
+    stored.map((row) => [row.set_id, row.owner_subject_id]),
+    [
+      [idA, "person_a"],
+      [idB, "person_b"],
+    ]
+  );
 });
