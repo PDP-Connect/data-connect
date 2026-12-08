@@ -7,7 +7,23 @@ import { type FormEvent, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
-import { useProviderSettings } from "./use-provider-settings.ts";
+import { type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
+
+function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) {
+  if (typeof value === "string" || !value.configuredOrigin) {
+    return <p role="alert">{typeof value === "string" ? value : value.message}</p>;
+  }
+  const href = new URL("/settings/how-people-sign-in", value.configuredOrigin).href;
+  return (
+    <p role="alert">
+      Open DataConnect at{" "}
+      <a className="underline" href={href}>
+        {value.configuredOrigin}
+      </a>{" "}
+      to manage the sign-in service.
+    </p>
+  );
+}
 
 export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boolean; testResult?: string }) {
   const settings = useProviderSettings(testResult);
@@ -18,7 +34,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
   if ("problem" in load) {
     return (
       <div className="rr-g-stack">
-        <p role="alert">{load.problem}</p>
+        <ProviderProblem value={load.problem} />
         <Button onClick={settings.retry} tone="outlined">
           Try again
         </Button>
@@ -140,7 +156,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
           save={settings.enable}
           saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
         />
-        {feedback ? <p role="alert">{feedback}</p> : null}
+        {feedback ? <ProviderProblem value={feedback} /> : null}
         {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
       </form>
     </div>
