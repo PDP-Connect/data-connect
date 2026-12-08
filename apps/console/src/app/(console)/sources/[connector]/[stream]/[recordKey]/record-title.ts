@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 
@@ -53,7 +54,7 @@ export function recordDetailModel(
     const property = properties?.[name];
     const declared = property && typeof property === "object" && "x_pdpp_role" in property ? property.x_pdpp_role : undefined;
     return {
-      granted: capability?.granted !== false,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability?.role === "string" ? capability.role : typeof declared === "string" ? declared : undefined,
       type: typeof capability?.type === "string" ? capability.type : undefined,
