@@ -234,6 +234,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/explore-browse-badge-query-cost.test.ts",
   "test/explore-new-records-cap.test.ts",
+  "test/explore-placement-index-fallback.test.ts",
   "test/explore-undated-count-cap.test.ts",
   // Drops one column from a booted schema to model an older database; the boot it checks starts from that.
   "test/records-placement-columns-boot-lock.test.ts",

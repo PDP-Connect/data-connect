@@ -130,7 +130,7 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
         try {
           const early = await executeExploreRecordBuckets({ now: NOW }, buildPostgresExploreRecordBucketsDeps(person));
           assert.equal(early.undated_count, null, "the count is not known before its index is valid");
-          assert.equal(early.extent.count, 6000, "the buckets are returned");
+          assert.equal(early.extent.count, 6000 + UNDATED_COUNT_CAP + 500, "the buckets are returned, by the older key, which places every live record");
           assert.ok(early.buckets.length > 0);
           assert.ok(!sent.some((sql) => sql.includes(`LIMIT ${UNDATED_COUNT_CAP + 1}`)), "no counting statement was sent");
         } finally {

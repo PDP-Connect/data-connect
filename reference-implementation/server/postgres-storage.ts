@@ -477,12 +477,15 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+/** The index the PostgreSQL Explore reads order by when they place a record by event time, else first-copy time. */
+export const PLACEMENT_TIME_INDEX_NAME = "idx_pg_records_placement_time";
+
 /** The partial index of live records with no placement. `rs.explore.record_buckets` counts undated records only once it is valid. */
 export const PLACEMENT_MISSING_INDEX_NAME = "idx_pg_records_placement_missing";
 
 export const EXPLORE_PLACEMENT_READ_INDEXES = [
   {
-    name: "idx_pg_records_placement_time",
+    name: PLACEMENT_TIME_INDEX_NAME,
     table: "records",
     columns: "connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC",
     where: "COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL",

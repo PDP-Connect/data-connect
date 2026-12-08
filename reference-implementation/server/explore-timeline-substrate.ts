@@ -62,7 +62,7 @@ import {
   requirePersonScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
-import { isPostgresReadIndexValid, isPostgresStorageBackend, PLACEMENT_MISSING_INDEX_NAME, postgresQuery } from "./postgres-storage.ts";
+import { isPostgresReadIndexValid, isPostgresStorageBackend, PLACEMENT_MISSING_INDEX_NAME, PLACEMENT_TIME_INDEX_NAME, postgresQuery } from "./postgres-storage.ts";
 
 // Wall-clock helper. Isolated so the cursor TTL has a single time source.
 function nowMs(): number {
@@ -84,6 +84,14 @@ function nowMs(): number {
 
 const CURSOR_HANDLE_PREFIX = "ecr1_";
 const EXPLORE_PLACEMENT_SQL = "COALESCE(NULLIF(semantic_time, ''), first_copied_at)";
+// What the PostgreSQL reads place a record by until idx_pg_records_placement_time is valid: the expression the older
+// idx_pg_records_semantic_time serves, so the first start after an upgrade does not scan `records` while that index builds.
+const EXPLORE_PLACEMENT_FALLBACK_SQL = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
+
+/** The placement expression for a PostgreSQL read: by first-copy time once its index is valid, else the older key. */
+async function postgresPlacementSql(): Promise<string> {
+  return (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) ? EXPLORE_PLACEMENT_SQL : EXPLORE_PLACEMENT_FALLBACK_SQL;
+}
 // Retain cursor blobs for a generous browsing session. A handle older than this
 // is treated as expired; the owner simply reloads to anchor a fresh snapshot.
 const CURSOR_TTL_SECONDS = 24 * 60 * 60;
@@ -1128,7 +1136,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const direction = partitionPageDirection(input);
 
   // Order by declared event time or first-copy time; snapshot membership is still the ingest id.
-  const semExpr = EXPLORE_PLACEMENT_SQL;
+  const semExpr = await postgresPlacementSql();
 
   // Snapshot stability via ingest sequence: id <= snapshotSeq excludes rows
   // ingested after the snapshot, including backfilled rows with old emitted_at.
@@ -1192,7 +1200,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 }
 
 async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): Promise<number> {
-  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${EXPLORE_PLACEMENT_SQL} IS NOT NULL`];
+  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${await postgresPlacementSql()} IS NOT NULL`];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, person, input);
   let join = "";
@@ -1256,7 +1264,7 @@ async function postgresFetchUpcoming(
   options: { readonly onInFlightChange?: (inFlight: number) => void } = {},
   browseStream: AsyncTimelineBrowseStream = () => Promise.resolve(undefined)
 ): Promise<UpcomingFetchResult> {
-  const semExpr = EXPLORE_PLACEMENT_SQL;
+  const semExpr = await postgresPlacementSql();
   const computeTotal = input.computeTotal !== false;
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
 
@@ -1711,7 +1719,7 @@ async function postgresFetchExploreBucketRows(
   input: ExploreRecordBucketQueryInput,
   person: PersonScope
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
-  const semText = EXPLORE_PLACEMENT_SQL;
+  const semText = await postgresPlacementSql();
   const semTs = `(${semText})::timestamptz`;
   const scope = postgresBucketScope(input, person);
   const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
@@ -1767,7 +1775,8 @@ async function postgresFetchExploreBucketRows(
   // The count is cheap only through its partial index. That index is built after the service starts listening, and
   // the statement stops after cap + 1 matches, not after cap + 1 rows examined. Until the index is valid the buckets
   // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.
-  const undatedCount = (await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME)) ? await postgresCountUndated(input, person) : null;
+  const countable = semText === EXPLORE_PLACEMENT_SQL && (await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME));
+  const undatedCount = countable ? await postgresCountUndated(input, person) : null;
   return result.rows.map((row: unknown) => ({
     ...parseBucketRow(
       row as {
