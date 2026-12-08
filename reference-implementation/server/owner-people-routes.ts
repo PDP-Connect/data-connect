@@ -605,6 +605,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.setHeader("Content-Type", "application/json")
 			.json({
 				claimOffered: !outcome.invitingAllowed && (await onlyPerson()),
+				displayName: outcome.displayName,
 				invitingAllowed: outcome.invitingAllowed,
 				object: "first_invite_check",
 				ownership: outcome.ownership as unknown as Record<
@@ -632,9 +633,24 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 409, "first_invite_check_required", "Run the ownership check first.");
 			return;
 		}
-		const claim = await claimUnassigned(deps.people, subjectId);
+		// The names the page last had checked, as the check route normalises them. Absent names match nothing the
+		// server holds, so a caller that sends none is told to check again.
+		const checked = { displayName: field(req, "name").trim(), signInName: field(req, "signInName").trim().toLowerCase() };
+		const claim = await claimUnassigned(deps.people, subjectId, checked);
 		if (claim.kind === "forbidden") {
 			error(res, 403, "not_admin", "Only an admin can do this.");
+			return;
+		}
+		if (claim.kind === "names_changed") {
+			// The stored pair rides along so the page can show what the server holds before asking for a new check.
+			res
+				.status(409)
+				.setHeader("Content-Type", "application/json")
+				.json({
+					error: { code: "names_changed", message: "Your name or sign-in name changed since you checked. Check again." },
+					displayName: claim.displayName,
+					signInName: claim.signInName,
+				});
 			return;
 		}
 		if (claim.kind === "several_people") {
@@ -645,7 +661,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 409, "not_first_owner", "This is only possible on a server that has only ever had you.");
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId }, admin.signInName);
+		const outcome = await runFirstInviteCheck(deps.people, { subjectId }, checked.signInName);
 		if (outcome.kind !== "ok") {
 			error(res, 409, "first_invite_check_required", "Run the ownership check again.");
 			return;
@@ -656,6 +672,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.json({
 				claimed: claim.claimed,
 				claimOffered: false,
+				displayName: outcome.displayName,
 				invitingAllowed: outcome.invitingAllowed,
 				object: "first_invite_check",
 				ownership: outcome.ownership as unknown as Record<string, unknown> | null,

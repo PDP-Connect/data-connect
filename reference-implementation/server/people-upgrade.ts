@@ -328,6 +328,8 @@ function ownershipResult(counts: Record<string, number>, unowned: Record<string,
 export type FirstInviteStep = "name_saved" | "checked";
 
 export interface FirstInviteResult {
+	/** The admin's name as stored when the transaction ended: what a page shows, whatever was typed. */
+	readonly displayName: string;
 	readonly invitingAllowed: boolean;
 	readonly ownership: OwnershipCheck | null;
 	readonly signInName: string;
@@ -367,14 +369,15 @@ export async function runFirstInviteCheck(
 		await checkOwnership({ query: sqlAll, exec: async () => { throw new Error("read only"); } }, admin.subjectId);
 		await checkpoint("checked");
 		return await withSqlitePeopleFence((tx): FirstInviteOutcome => {
-			const actor = tx.query<{ sign_in_name: string | null }>(
-				"SELECT sign_in_name FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL", [admin.subjectId],
+			const actor = tx.query<{ name: string | null; sign_in_name: string | null }>(
+				"SELECT name, sign_in_name FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL", [admin.subjectId],
 			)[0];
 			if (!actor) throw new Error("person_inactive");
 			const marked = tx.query<{ inviting_allowed_at: number | null }>("SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1")[0]?.inviting_allowed_at;
 			if (marked != null) {
 				if (actor.sign_in_name !== signInName) return { kind: "name_locked" };
-				return { invitingAllowed: true, kind: "ok", ownership: null, signInName };
+				// Already passed: nothing is written, so the stored name is the answer, not the one typed.
+				return { displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
 			}
 			if (actor.sign_in_name !== signInName) {
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
@@ -387,7 +390,7 @@ export async function runFirstInviteCheck(
 				tx.exec(`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
 				 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`, [now, now]);
 			}
-			return { invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+			return { displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
 	}
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
@@ -396,16 +399,17 @@ export async function runFirstInviteCheck(
 				"SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1",
 			)
 		)[0]?.inviting_allowed_at;
-		const current = (
-			await tx.query<{ sign_in_name: string | null }>(
-				"SELECT sign_in_name FROM people WHERE subject_id = ?",
+		const stored = (
+			await tx.query<{ name: string | null; sign_in_name: string | null }>(
+				"SELECT name, sign_in_name FROM people WHERE subject_id = ?",
 				[admin.subjectId],
 			)
-		)[0]?.sign_in_name ?? null;
+		)[0];
+		const current = stored?.sign_in_name ?? null;
 		if (marked !== null && marked !== undefined) {
 			// Already passed. The name was fixed when it did.
 			if (current !== signInName) return { kind: "name_locked" } as const;
-			return { invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
+			return { displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
 		}
 		if (current !== signInName) {
 			const taken = await tx.query(
@@ -432,6 +436,7 @@ export async function runFirstInviteCheck(
 			);
 		}
 		return {
+			displayName: options.displayName || (stored?.name ?? ""),
 			invitingAllowed: ownership.passed,
 			kind: "ok",
 			ownership,
@@ -440,8 +445,16 @@ export async function runFirstInviteCheck(
 	});
 }
 
+/** The names a page last had checked, as the server normalises them (sign-in name in lower case, name trimmed). */
+export interface CheckedNames {
+	readonly displayName: string;
+	readonly signInName: string;
+}
+
 export type ClaimOutcome =
 	| { readonly kind: "claimed"; readonly claimed: number }
+	/** The stored names are not the ones the caller last checked: another page changed them. Nothing was assigned. */
+	| { readonly kind: "names_changed"; readonly displayName: string; readonly signInName: string }
 	| { readonly kind: "forbidden" }
 	| { readonly kind: "several_people" }
 	/** The server has had another person, or has already allowed inviting: unowned rows are no longer surely the admin's. */
@@ -475,10 +488,10 @@ function claimStatement(root: Root): string {
  * TODO(person-scope): annotate with `scope: SystemScope` and a purpose once server/person-scope.ts
  * lands on this branch (people-scope/person-scope-1204). It is an install-wide write by design.
  */
-export async function claimUnassigned(people: PeopleStore, adminSubject: string): Promise<ClaimOutcome> {
+export async function claimUnassigned(people: PeopleStore, adminSubject: string, checked: CheckedNames): Promise<ClaimOutcome> {
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx): Promise<ClaimOutcome> => {
-		const actor = await tx.query(
-			"SELECT 1 AS n FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL",
+		const actor = await tx.query<{ name: string | null; sign_in_name: string | null }>(
+			"SELECT name, sign_in_name FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL",
 			[adminSubject],
 		);
 		if (actor.length === 0) return { kind: "forbidden" };
@@ -490,6 +503,12 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string)
 		const everHad = await countRow(tx, "SELECT COUNT(*) AS n FROM people", []);
 		const marked = (await tx.query<{ inviting_allowed_at: number | string | null }>("SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1"))[0]?.inviting_allowed_at;
 		if (everHad !== 1 || (marked !== null && marked !== undefined)) return { kind: "not_first_owner" };
+		// The names the caller checked must still be the stored ones: a page that is out of date must check again.
+		const storedName = actor[0]?.name ?? "";
+		const storedSignIn = actor[0]?.sign_in_name ?? "";
+		if (storedName !== checked.displayName || storedSignIn !== checked.signInName) {
+			return { displayName: storedName, kind: "names_changed", signInName: storedSignIn };
+		}
 		let claimed = 0;
 		for (const root of ROOTS) {
 			claimed += await tx.exec(claimStatement(root), [adminSubject]);

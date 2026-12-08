@@ -28,6 +28,9 @@ async function change(sql: string): Promise<void> {
 	else getDb().exec(sql);
 }
 
+/** What a page sends to "Make them mine": the names the server last answered a check with. */
+const checkedNames = (answer: { displayName: string; signInName: string }) => ({ name: answer.displayName, signInName: answer.signInName });
+
 let solo: SoloOwnerWorld;
 let cookie: string;
 
@@ -99,7 +102,7 @@ test("the claim assigns only rows with no owner, deletes nothing, and the check 
 	assert.equal(checked.body.claimOffered, true, "the only person is offered the claim");
 	assert.equal(checked.body.ownership.claimable, 3, "two documents and one app registration have no owner");
 
-	const claimed = await post("/owner/people/claim-unowned");
+	const claimed = await post("/owner/people/claim-unowned", checkedNames(checked.body));
 	assert.equal(claimed.status, 200);
 	assert.equal(claimed.body.claimed, 3);
 	assert.equal(claimed.body.invitingAllowed, false, "the document owned by someone else still keeps inviting off");
@@ -124,7 +127,7 @@ test("the claim assigns only rows with no owner, deletes nothing, and the check 
 
 	// With the stranger's document gone the check passes, and nothing more is claimed.
 	await change("DELETE FROM cimd_client_documents WHERE document_id = 'doc_stranger'");
-	const again = await post("/owner/people/claim-unowned");
+	const again = await post("/owner/people/claim-unowned", checkedNames(claimed.body));
 	assert.equal(again.status, 200);
 	assert.equal(again.body.claimed, 0, "running it again changes nothing");
 	assert.equal(again.body.invitingAllowed, true);
@@ -144,5 +147,5 @@ test("a claim without a person signed in is refused and changes nothing", async 
 
 test("claimUnassigned refuses someone who is not an active admin", async () => {
 	const people = createPeopleStore();
-	assert.deepEqual(await claimUnassigned(people, "a_subject_nobody_knows"), { kind: "forbidden" });
+	assert.deepEqual(await claimUnassigned(people, "a_subject_nobody_knows", { displayName: "", signInName: "" }), { kind: "forbidden" });
 });

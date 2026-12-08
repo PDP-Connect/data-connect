@@ -28,7 +28,7 @@ const PASSWORD_SET_FRAGMENT = "#before-invite-password-set";
 type Names = { displayName: string; signInName: string };
 
 type Result =
-  | { kind: "passed"; summary: string; signInName: string }
+  | { kind: "passed"; summary: string }
   | {
       kind: "failed";
       summary: string;
@@ -44,7 +44,7 @@ const sameNames = (a: Names, b: Names) =>
 /** What an answer from the server shows: a pass with the admin's counts, or why inviting is still off. */
 function resultOf(outcome: Extract<CheckFirstInviteResult, { ok: true }>): Result {
   if (outcome.invitingAllowed) {
-    return { kind: "passed", signInName: outcome.signInName ?? "", summary: passedSummary(outcome.ownership?.counts ?? {}) };
+    return { kind: "passed", summary: passedSummary(outcome.ownership?.counts ?? {}) };
   }
   const unassigned = outcome.ownership?.claimable ?? 0;
   const alsoBlocked = outcome.ownership !== null && unassigned > 0 && blockedBeyondClaim(outcome.ownership);
@@ -67,21 +67,26 @@ function resultOf(outcome: Extract<CheckFirstInviteResult, { ok: true }>): Resul
 export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteState; passwordSet: boolean }) {
   const router = useRouter();
   const [result, setResult] = useState<Result>();
-  // What the person has typed, and what the server last checked and saved (Check sends the typed names; Make them mine sends none).
+  // What the person has typed, and what the server held when it last answered. Every answer replaces the typed
+  // names with the server's, so the page never shows a name the server did not save. `checked` is empty after
+  // another page changed the names: nothing can be assigned until this page has checked them again.
   const [typed, setTyped] = useState<Names>({ displayName: state.displayName ?? "", signInName: state.signInName ?? "" });
   const [checked, setChecked] = useState<Names>();
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
   const { openWindow } = usePasswordWindow(requestOwnerPasswordWindowAction, () => router.refresh(), PASSWORD_SET_FRAGMENT);
   const passed = state.invitingAllowed || result?.kind === "passed";
-  // After a pass the fields show what the server holds, not what the inputs say.
-  const saved: Names = {
-    displayName: checked?.displayName ?? state.displayName ?? "",
-    signInName: (result?.kind === "passed" ? result.signInName : checked?.signInName) || (state.signInName ?? ""),
-  };
-  const shown = passed ? saved : typed;
-  // A claim runs against the names the server saved, so it is off while the fields say something else.
-  const edited = !passed && checked !== undefined && !sameNames(typed, checked);
+  // After a pass the names are the server's, shown as text: a person cannot change them here.
+  const saved: Names = checked ?? { displayName: state.displayName ?? "", signInName: state.signInName ?? "" };
+  // A claim runs against the names the server holds, so it is off while the fields say something else.
+  const claimReady = checked !== undefined && sameNames(typed, checked);
+  const edited = !passed && !claimReady;
+
+  /** Take the server's answer as the page's names. */
+  function adopt(names: Names) {
+    setTyped(names);
+    setChecked(names);
+  }
 
   async function setPassword() {
     setMessage("");
@@ -110,7 +115,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
         message: "Couldn’t check. Try again.",
       }));
       if (outcome.ok) {
-        setChecked({ displayName: displayName.trim(), signInName: outcome.signInName ?? name.trim().toLowerCase() });
+        adopt({ displayName: outcome.displayName, signInName: outcome.signInName ?? "" });
         setResult(resultOf(outcome));
       } else {
         setMessage(outcome.message);
@@ -118,19 +123,26 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
     });
   }
 
-  /** "Make them mine": the server assigns the records that have no owner and checks again. */
+  /** "Make them mine": the server assigns the records that have no owner, if it still holds the names this page checked. */
   function claim() {
-    if (pending || edited) {
+    if (pending || edited || !checked) {
       return;
     }
+    const names = checked;
     setMessage("");
     startTransition(async () => {
-      const outcome = await claimUnassigned().catch(() => ({
+      const outcome = await claimUnassigned(names).catch(() => ({
         ok: false as const,
         message: "Couldn’t assign these records. Try again.",
       }));
       if (outcome.ok) {
+        adopt({ displayName: outcome.displayName, signInName: outcome.signInName ?? "" });
         setResult(resultOf(outcome));
+      } else if ("changed" in outcome && outcome.changed) {
+        // Another page changed the names: show what the server holds, and check again before anything is assigned.
+        setTyped(outcome.changed);
+        setChecked(undefined);
+        setMessage(outcome.message);
       } else {
         setMessage(outcome.message);
       }
@@ -139,33 +151,43 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
 
   return passwordSet || passed ? (
     <form className="rr-g-form" onSubmit={runCheck}>
-      <Field help="This is how people see you." id="invite-display-name" label="Your name">
-        <input
-          autoComplete="name"
-          id="invite-display-name"
-          maxLength={100}
-          name="display-name"
-          onChange={(event) => setTyped((names) => ({ ...names, displayName: event.target.value }))}
-          readOnly={passed}
-          required
-          value={shown.displayName}
-        />
-      </Field>
-      <Field help="Your password stays the same." id="invite-sign-in-name" label="Your sign-in name">
-        <input
-          autoCapitalize="none"
-          autoComplete="username"
-          id="invite-sign-in-name"
-          maxLength={32}
-          minLength={2}
-          name="sign-in-name"
-          onChange={(event) => setTyped((names) => ({ ...names, signInName: event.target.value }))}
-          readOnly={passed}
-          required
-          spellCheck={false}
-          value={shown.signInName}
-        />
-      </Field>
+      {passed ? (
+        // The names are fixed now: plain text, drawn from what the server saved, not boxes that cannot be used.
+        <dl className={styles.names}>
+          <dt>Your name</dt>
+          <dd>{saved.displayName}</dd>
+          <dt>Your sign-in name</dt>
+          <dd>{saved.signInName}</dd>
+        </dl>
+      ) : (
+        <>
+          <Field help="This is how people see you." id="invite-display-name" label="Your name">
+            <input
+              autoComplete="name"
+              id="invite-display-name"
+              maxLength={100}
+              name="display-name"
+              onChange={(event) => setTyped((names) => ({ ...names, displayName: event.target.value }))}
+              required
+              value={typed.displayName}
+            />
+          </Field>
+          <Field help="Your password stays the same." id="invite-sign-in-name" label="Your sign-in name">
+            <input
+              autoCapitalize="none"
+              autoComplete="username"
+              id="invite-sign-in-name"
+              maxLength={32}
+              minLength={2}
+              name="sign-in-name"
+              onChange={(event) => setTyped((names) => ({ ...names, signInName: event.target.value }))}
+              required
+              spellCheck={false}
+              value={typed.signInName}
+            />
+          </Field>
+        </>
+      )}
       <h2 className={styles.heading}>Check what is already here</h2>
       <p>Before someone else joins, everything already here needs to belong to you.</p>
       {passed ? (

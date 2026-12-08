@@ -7,7 +7,11 @@ import { JSDOM } from "jsdom";
 import * as React from "react";
 
 const calls: string[] = [];
-/** The server, as far as this page can tell: what a check saved, and what a claim and a pass then fix. */
+/**
+ * The server, as far as this page can tell: the names it holds, which only a check writes (and not once a
+ * pass fixed them), and what a claim does with the names it is sent. The route's own behavior is proven
+ * against both stores in reference-implementation/test/people-claim-unowned-two-pages.test.ts.
+ */
 const server: { displayName: string; signInName: string; passed: boolean } = { displayName: "", signInName: "", passed: false };
 let offered = true;
 let ownership: { claimable: number; counts: Record<string, number>; summary: string; unowned: Record<string, number> } = {
@@ -17,34 +21,52 @@ let ownership: { claimable: number; counts: Record<string, number>; summary: str
   unowned: { records: 0 },
 };
 let claimAnswer: unknown;
+const passedCounts = { claimable: 0, counts: { sources: 2, apps: 1, tokens: 3 }, summary: "", unowned: {} };
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 mock.module("./people-actions.ts", {
   exports: {
     checkFirstInvite: async (signInName: string, displayName: string) => {
       calls.push(`check ${signInName} / ${displayName}`);
-      server.displayName = displayName.trim();
-      server.signInName = signInName.trim().toLowerCase();
-      return { ok: true, claimOffered: offered, invitingAllowed: false, signInName: server.signInName, ownership };
+      if (!server.passed) {
+        server.displayName = displayName.trim();
+        server.signInName = signInName.trim().toLowerCase();
+      }
+      // After a pass nothing is written: the answer carries the stored names, not the typed ones.
+      return {
+        ok: true,
+        claimOffered: !server.passed && offered,
+        displayName: server.displayName,
+        invitingAllowed: server.passed,
+        signInName: server.signInName,
+        ownership: server.passed ? passedCounts : ownership,
+      };
     },
-    claimUnassigned: async () => {
-      calls.push("claim");
+    claimUnassigned: async (names: { displayName: string; signInName: string }) => {
+      calls.push(`claim ${names.signInName} / ${names.displayName}`);
       if (claimAnswer) {
         return claimAnswer;
       }
-      // The claim sends no names: it rechecks the ones the server saved, and answers with them.
+      if (names.displayName !== server.displayName || names.signInName !== server.signInName) {
+        return {
+          ok: false,
+          changed: { displayName: server.displayName, signInName: server.signInName },
+          message: "Your name or sign-in name changed since you checked. Check again.",
+        };
+      }
       server.passed = true;
-      return passed(server.signInName);
+      return passed(server.displayName, server.signInName);
     },
   },
 });
 mock.module("../owner-password-first-setup-actions.ts", { exports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) } });
 
-const passed = (signInName: string) => ({
+const passed = (displayName: string, signInName: string) => ({
   ok: true,
   claimOffered: false,
+  displayName,
   invitingAllowed: true,
   signInName,
-  ownership: { claimable: 0, counts: { sources: 2, apps: 1, tokens: 3 }, summary: "", unowned: {} },
+  ownership: passedCounts,
 });
 
 function reset(options: { claimOffered?: boolean; unowned?: Record<string, number> } = {}) {
@@ -90,9 +112,11 @@ async function openCheck() {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
       input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
+  /** The two names drawn as text once the check has passed: label, then value. */
+  const names = () => [...container.querySelectorAll("dt, dd")].map((el) => el.textContent);
   const tone = (name: string) => button(name)?.getAttribute("data-tone");
   const filled = () => container.querySelectorAll("button[data-tone='filled']").length;
-  return { button, container, dom, field, filled, link, press, root, tone, type };
+  return { button, container, dom, field, filled, link, names, press, root, tone, type };
 }
 
 async function close({ dom, root }: Awaited<ReturnType<typeof openCheck>>) {
@@ -116,15 +140,15 @@ test("records with no owner are offered to the only person here, and Check, Make
     assert.equal(page.tone("Check again"), "outlined");
     assert.equal(page.filled(), 1, "never two filled buttons");
     await page.press("Make them mine");
-    assert.deepEqual(calls, ["check sam / Sam Rivera", "claim"]);
+    assert.deepEqual(calls, ["check sam / Sam Rivera", "claim sam / Sam Rivera"]);
     assert.match(page.container.textContent ?? "", /Everything here is yours\. 2 data sources, 1 app and 3 tokens\./);
     assert.equal(page.button("Make them mine"), undefined);
     assert.equal(page.button("Check again"), undefined);
     assert.equal(page.link("Invite someone")?.getAttribute("href"), "/settings/people?invite=1");
     assert.equal(page.container.querySelector("form button"), null, "the link is the one action left");
-    // The fields show what the server holds, and the server holds what the check saved.
-    assert.deepEqual({ name: page.field("Your name").value, signIn: page.field("Your sign-in name").value }, { name: "Sam Rivera", signIn: "sam" });
-    assert.equal(page.field("Your sign-in name").readOnly, true);
+    // The names are text now, the server's own; nothing on the page can be typed into.
+    assert.deepEqual(page.names(), ["Your name", "Sam Rivera", "Your sign-in name", "sam"]);
+    assert.equal(page.container.querySelectorAll("input").length, 0, "no textbox after a pass");
     assert.deepEqual(server, { displayName: "Sam Rivera", passed: true, signInName: "sam" });
   } finally {
     await close(page);
@@ -154,8 +178,8 @@ test("a sign-in name edited after a failed check cannot be claimed under: Check 
     assert.equal(page.button("Make them mine")?.disabled, false);
     assert.equal(page.tone("Make them mine"), "filled");
     await page.press("Make them mine");
-    assert.equal(page.field("Your sign-in name").value, "sam2");
-    assert.equal(page.field("Your sign-in name").value, server.signInName, "the screen and the server agree");
+    assert.deepEqual(page.names(), ["Your name", "Sam Rivera", "Your sign-in name", "sam2"]);
+    assert.equal(page.names()[3], server.signInName, "the screen and the server agree");
     assert.equal(server.passed, true);
   } finally {
     await close(page);
@@ -173,22 +197,61 @@ test("a display name edited after a failed check is checked before anything is a
     await page.press("Check again");
     assert.equal(server.displayName, "Samantha Rivera");
     await page.press("Make them mine");
-    assert.equal(page.field("Your name").value, "Samantha Rivera");
-    assert.equal(page.field("Your name").value, server.displayName);
+    assert.equal(page.names()[1], "Samantha Rivera");
+    assert.equal(page.names()[1], server.displayName);
   } finally {
     await close(page);
   }
 });
 
-test("after a pass the fields show the server's sign-in name, not what was typed", async () => {
+test("after a pass the page shows the names the server answered with, not what was typed", async () => {
   reset();
   const page = await openCheck();
   try {
     await page.type("Your sign-in name", "  SAM ");
     await page.press("Check");
-    claimAnswer = passed("sam");
+    assert.equal(page.field("Your sign-in name").value, "sam", "the server's answer replaces what was typed");
     await page.press("Make them mine");
-    assert.equal(page.field("Your sign-in name").value, "sam");
+    assert.deepEqual(page.names(), ["Your name", "Sam Rivera", "Your sign-in name", "sam"]);
+  } finally {
+    await close(page);
+  }
+});
+
+test("another page changed the name after this one checked: the claim is refused, the page shows the server's name, and nothing is assigned until it checks again", async () => {
+  reset();
+  const page = await openCheck();
+  try {
+    await page.press("Check");
+    // Another page saves a new display name on its own failed check.
+    server.displayName = "Sam B";
+    await page.press("Make them mine");
+    assert.equal(server.passed, false, "nothing was assigned");
+    assert.match(page.container.textContent ?? "", /changed since you checked\. Check again\./);
+    assert.equal(page.field("Your name").value, "Sam B", "the page shows what the server holds");
+    assert.equal(page.button("Make them mine")?.disabled, true, "off until the names are checked again");
+    assert.equal(page.tone("Check again"), "filled");
+    await page.press("Check again");
+    assert.equal(page.button("Make them mine")?.disabled, false);
+    await page.press("Make them mine");
+    assert.deepEqual(page.names(), ["Your name", "Sam B", "Your sign-in name", "sam"]);
+    assert.equal(page.names()[1], server.displayName);
+  } finally {
+    await close(page);
+  }
+});
+
+test("a page that is out of date after the pass is shown the stored name, not the one it sent", async () => {
+  reset();
+  const page = await openCheck();
+  try {
+    await page.press("Check");
+    // Another page passes the check with a different display name.
+    Object.assign(server, { displayName: "Sam B", passed: true });
+    await page.press("Check again");
+    assert.deepEqual(page.names(), ["Your name", "Sam B", "Your sign-in name", "sam"]);
+    assert.equal(page.container.querySelectorAll("input").length, 0, "no textbox after a pass");
+    assert.equal(page.link("Invite someone")?.getAttribute("href"), "/settings/people?invite=1");
   } finally {
     await close(page);
   }

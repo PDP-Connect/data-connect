@@ -84,6 +84,8 @@ export const firstInviteState = z.object({
 export type FirstInviteState = z.infer<typeof firstInviteState>;
 
 export const firstInviteOutcome = z.object({
+  /** The admin's name as the server stored it when it answered: what the page shows, never what was typed. */
+  displayName: z.string(),
   invitingAllowed: z.boolean(),
   /** The server offers "Make them mine": the caller is the admin and the only person here. */
   claimOffered: z.boolean().default(false),
@@ -159,7 +161,8 @@ export const createdInvitation = z.object({
 
 export type CheckFirstInviteResult =
   | ({ ok: true } & z.infer<typeof firstInviteOutcome>)
-  | { ok: false; message: string };
+  /** `changed`: another page changed the names since this one checked them; these are what the server holds now. */
+  | { ok: false; message: string; changed?: { displayName: string; signInName: string } };
 export type CreateInvitationResult =
   | ({ ok: true } & z.infer<typeof createdInvitation>)
   /** `ambiguous`: the server may have made the invitation although no link came back. */

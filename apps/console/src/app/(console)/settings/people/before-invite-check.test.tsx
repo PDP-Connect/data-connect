@@ -52,23 +52,18 @@ test("before the check passes the admin picks a sign-in name and can only check"
   assert.equal(document.querySelector("a"), null);
 });
 
-test("the display name is asked for beside the sign-in name and kept once the check has passed", async () => {
+test("once the check has passed the two names are text, not boxes, and Invite someone follows", async () => {
   const document = await render({ displayName: "Sam Rivera", invitingAllowed: true, passwordSet: true, signInName: "sam" });
-  const name = document.querySelector<HTMLInputElement>("input[name='display-name']");
-  assert.equal(name?.value, "Sam Rivera");
-  assert.equal(name?.readOnly, true);
-});
-
-test("a passed check shows that it passed, fixes the name, and leads to the invitation", async () => {
-  const document = await render({ invitingAllowed: true, passwordSet: false, signInName: "sam" });
-  assert.ok(document.body.textContent?.includes("Everything here is yours."));
-  const input = document.querySelector<HTMLInputElement>("input[name='sign-in-name']");
-  assert.equal(input?.value, "sam");
-  assert.equal(input?.readOnly, true);
+  assert.equal(document.querySelectorAll("input").length, 0, "no textbox after a pass");
+  assert.deepEqual(
+    [...document.querySelectorAll("dt, dd")].map((el) => el.textContent),
+    ["Your name", "Sam Rivera", "Your sign-in name", "sam"]
+  );
   assert.equal(document.querySelector("button[type='submit']"), null);
   const link = document.querySelector("a");
   assert.equal(link?.textContent, "Invite someone");
   assert.equal(link?.getAttribute("href"), "/settings/people?invite=1");
+  assert.ok(document.body.textContent?.includes("Everything here is yours."));
 });
 
 test("without a password the admin is asked for one before the check", async () => {

@@ -56,7 +56,7 @@ test("with two people the admin is refused and a member gets a 404; no row chang
 
 test("claimUnassigned itself re-checks the count of people inside its transaction", async () => {
 	const before = await everyOwner();
-	const result = await claimUnassigned(createPeopleStore(), world.people.A.subject);
+	const result = await claimUnassigned(createPeopleStore(), world.people.A.subject, { displayName: "", signInName: "" });
 	assert.deepEqual(result, { kind: "several_people" });
 	assert.deepEqual(await everyOwner(), before);
 });

@@ -135,9 +135,22 @@ export async function createInvite(name: string, idempotencyKey: string): Promis
  * "Make them mine": give the only person here the records that have no owner, then check again.
  * The server refuses anyone who is not the admin and any install with two or more people.
  */
-export async function claimUnassigned(): Promise<CheckFirstInviteResult> {
-  const response = await postPeople("/owner/people/claim-unowned", {});
+export async function claimUnassigned(checked: { displayName: string; signInName: string }): Promise<CheckFirstInviteResult> {
+  // The names this page last had checked ride along: the server assigns nothing if it holds others now.
+  const response = await postPeople("/owner/people/claim-unowned", { name: checked.displayName, signInName: checked.signInName });
   if (!response.ok) {
+    const changed = (await response.clone().json().catch(() => null)) as {
+      error?: { code?: unknown; message?: unknown };
+      displayName?: unknown;
+      signInName?: unknown;
+    } | null;
+    if (changed?.error?.code === "names_changed" && typeof changed.displayName === "string" && typeof changed.signInName === "string") {
+      return {
+        ok: false,
+        message: typeof changed.error.message === "string" ? changed.error.message : "Your names changed. Check again.",
+        changed: { displayName: changed.displayName, signInName: changed.signInName },
+      };
+    }
     return failure(response, "Could not assign these records. Try again.");
   }
   const outcome = firstInviteOutcome.safeParse(await response.json().catch(() => null));

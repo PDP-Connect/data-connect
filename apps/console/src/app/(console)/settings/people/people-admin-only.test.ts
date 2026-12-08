@@ -95,7 +95,7 @@ test("every People action reports a member's 404 as a refusal and returns no lin
   answerEvery(404, { error: { code: "not_found" } });
   const refusal = { ok: false, message: "That item is no longer available." };
   assert.deepEqual(await checkFirstInvite("sam", "Sam Rivera"), refusal);
-  assert.deepEqual(await claimUnassigned(), refusal);
+  assert.deepEqual(await claimUnassigned({ displayName: "Sam Rivera", signInName: "sam" }), refusal);
   assert.deepEqual(await createInvite("Alex Rivera", "attempt-0123456789abcdef"), refusal);
   assert.deepEqual(await cancelInvite(`inv_${"a".repeat(22)}`), refusal);
   assert.deepEqual(await changePerson("person_1", "pause"), refusal);

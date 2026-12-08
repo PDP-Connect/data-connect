@@ -30,6 +30,9 @@ async function change(sql: string): Promise<void> {
 }
 
 // One world for the file: a second one would find the first one's rows and be refused as pre-existing data.
+/** What a page sends to "Make them mine": the names the server last answered a check with. */
+const checkedNames = (answer: { displayName: string; signInName: string }) => ({ name: answer.displayName, signInName: answer.signInName });
+
 let world: SoloOwnerWorld;
 let cookie: string;
 before(async () => {
@@ -73,7 +76,7 @@ test("a person who joined and was purged leaves no right to claim: refused, noth
 		const refused = await post("/owner/people/claim-unowned");
 		assert.equal(refused.status, 409);
 		assert.equal(refused.body.error.code, "not_first_owner");
-		assert.deepEqual(await claimUnassigned(createPeopleStore(), world.people.A.subject), { kind: "not_first_owner" });
+		assert.deepEqual(await claimUnassigned(createPeopleStore(), world.people.A.subject, { displayName: "", signInName: "" }), { kind: "not_first_owner" });
 		assert.deepEqual(await documentOwners(), before);
 		assert.equal(before.find((row) => row.k === "doc_theirs")?.s, null);
 	} finally {
@@ -126,7 +129,7 @@ test("an app registration whose document holds data that is not an object is lef
 			assert.equal(checked.body.invitingAllowed, false, `${what}: it is not the admin's, so the check fails`);
 			assert.ok(checked.body.ownership.unowned["app registrations"] >= 1, `${what}: the check names it`);
 			assert.equal(checked.body.ownership.claimable, 1, `${what}: only the stray document can be claimed`);
-			const claimed = await post("/owner/people/claim-unowned");
+			const claimed = await post("/owner/people/claim-unowned", checkedNames(checked.body));
 			assert.equal(claimed.status, 200, `${what}: the claim goes through`);
 			assert.equal(claimed.body.claimed, 1, `${what}: and takes only what it can`);
 			assert.equal(claimed.body.invitingAllowed, false);
@@ -145,7 +148,7 @@ test("an app registration whose document is JSON null is claimed, and the check 
 	const checked = await post("/owner/people/first-invite", { signInName: "ada" });
 	assert.equal(checked.body.invitingAllowed, false);
 	assert.equal(checked.body.ownership.claimable, 1);
-	const claimed = await post("/owner/people/claim-unowned");
+	const claimed = await post("/owner/people/claim-unowned", checkedNames(checked.body));
 	assert.equal(claimed.status, 200);
 	assert.equal(claimed.body.claimed, 1);
 	assert.equal(claimed.body.invitingAllowed, true, "the same claim that reports success makes the check pass");
