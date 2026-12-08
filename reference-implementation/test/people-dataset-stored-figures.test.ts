@@ -240,7 +240,8 @@ eachBackend("a save that lands during a refresh is not written over by the older
   await exec("UPDATE retained_size_stream SET dirty = 1");
   let calls = 0;
   await reconcilePersonalRetainedSize(ownerScope(OWNER), {
-    beforePublish: async () => {
+    beforePublish: async ({ kind }) => {
+      if (kind !== "stream") return;
       calls += 1;
       await save("m2", "messages", "two", "2026-01-02T00:00:00.000Z");
     },

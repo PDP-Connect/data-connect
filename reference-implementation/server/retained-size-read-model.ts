@@ -2740,6 +2740,7 @@ async function refreshStoredConnection(
             computed_at = ?,
             generation = generation + 1
       WHERE connector_instance_id = ? AND generation = ?
+        AND (SELECT COALESCE(SUM(generation), 0) FROM retained_size_stream WHERE connector_instance_id = ?) = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [
       ...RETAINED_SIZE_MEASURE_FIELDS.map((field) => numbers[field]),
@@ -2754,6 +2755,8 @@ async function refreshStoredConnection(
       at,
       id,
       Number(current.generation),
+      id,
+      Number(sums?.stream_generations ?? 0),
       owner,
       owner,
     ]
