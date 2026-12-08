@@ -18,7 +18,7 @@
  */
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { type ListGroupData, RowGroups } from "./row.tsx";
 import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
@@ -82,10 +82,16 @@ function Trail({ items }: { items: readonly Crumb[] }) {
 }
 
 /** A form disclosure for settings already in use, closed unless `open`; an unset label leaves setup unfolded. */
-export function SettingsDisclosure({ label, open, onToggle, children }: { label: string | undefined; open?: boolean; onToggle?: (open: boolean) => void; children: ReactNode }) {
+export function SettingsDisclosure({ label, open, onToggle, ref, children }: {
+  label: string | undefined;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+  ref?: Ref<HTMLDetailsElement>;
+  children: ReactNode;
+}) {
   if (label === undefined) return <>{children}</>;
   return (
-    <details open={open || undefined} onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}>
+    <details ref={ref} open={open || undefined} onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}>
       <summary>{label}</summary>
       <div className="rr-g-stack">{children}</div>
     </details>

@@ -3,7 +3,7 @@
 
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
@@ -28,22 +28,13 @@ function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) 
 
 export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boolean; testResult?: string }) {
   const settings = useProviderSettings(testResult);
-  const { load } = settings;
-  // Whether the fold is open now, as the person last left it (the toggle reports it): kept here so it survives
-  // the test screen and edits that are undone. A new result or edit opens it, even if it was closed meanwhile.
-  const [foldOpen, setFoldOpen] = useState(false);
-  // A new result, or the first edit, opens the fold. Adjusted while rendering, not in an effect, so there is no extra pass.
-  const waitingForSave = settings.tested || settings.edited;
-  const [seen, setSeen] = useState<{ feedback: typeof settings.feedback; waitingForSave: boolean }>({
-    feedback: null,
-    waitingForSave: false,
-  });
-  if (seen.feedback !== settings.feedback || seen.waitingForSave !== waitingForSave) {
-    setSeen({ feedback: settings.feedback, waitingForSave });
-    if ((settings.feedback && settings.feedback !== seen.feedback) || (waitingForSave && !seen.waitingForSave)) {
-      setFoldOpen(true);
-    }
-  }
+  const { fold, load } = settings;
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    // The browser changes open before delivering toggle. Reconcile even when React last rendered the same value.
+    const element = disclosure.current;
+    if (element && element.open !== fold.open) element.open = fold.open;
+  }, [fold]);
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
   }
@@ -92,8 +83,9 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
       {/* Closed on a plain visit; opened when a result or the next step (Save) arrives inside it. */}
       <SettingsDisclosure
         label={active ? `Change ${active.label} settings` : undefined}
-        onToggle={setFoldOpen}
-        open={foldOpen}
+        onToggle={settings.toggleFold}
+        open={fold.open}
+        ref={disclosure}
       >
         <Field label={`Return address · copy this into ${providerLabel}`}>
           <CopyField label="Return address" value={callback} />

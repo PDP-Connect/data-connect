@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { ProviderSettings } from "./provider-settings.tsx";
 
 const settingsPath = "/settings/how-people-sign-in";
 const configPath = "/owner/provider/config";
@@ -49,6 +48,7 @@ async function withSettings(
   assert.ok(container);
   // Loaded after the page globals exist, or React decides this environment cannot deliver typing events.
   const { createRoot } = await import("react-dom/client");
+  const { ProviderSettings } = await import("./provider-settings.tsx");
   const root = createRoot(container);
   try {
     const testResult = new URL(dom.window.location.href).searchParams.get("test") ?? undefined;
@@ -300,6 +300,7 @@ test("turns on a verified draft and reloads the invite-only status", async () =>
       await act(async () => button(container, "Turn on Pocket ID").click());
       assert.equal(enabled, true);
       assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", inviteOnly);
+      assert.equal(container.querySelector("details")?.open, false);
     }
   );
 });
@@ -355,6 +356,7 @@ test("an unconfirmed turn-on offers only Check, which reads the saved settings a
       await act(async () => button(container, "Check").click());
       assert.equal(reads, 2);
       assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.equal(container.querySelector("details")?.open, false);
       assert.doesNotMatch(container.textContent ?? "", /Reload|It may have been saved/);
     }
   );
@@ -432,7 +434,7 @@ test("a saved draft whose read-back gets no answer offers only Check, which read
       assert.equal(path, configPath);
       if (init.method === "POST") {
         writes += 1;
-        return Response.json({ revision: saved.revision });
+        return Response.json({ revision: saved.revision }, { status: 201 });
       }
       reads += 1;
       if (reads === 2) {
@@ -475,24 +477,23 @@ async function toggleFold(container: HTMLElement) {
   await settle();
 }
 
-test("an enabled service's fold stays open when an edit is undone or a confirmation is cancelled", async () => {
-  const draft = { ...active, label: "Home ID", revision: "draft" };
+test("an enabled service's fold stays open when an edit is undone", async () => {
+  const warning = /Changing the provider address or App ID can affect how people sign in/;
   await withSettings(
-    (path, init) =>
-      path === configPath && init.method === undefined
-        ? Response.json({ active, callback, csrfToken: "csrf", draft: null })
-        : Response.json({ revision: draft.revision }, { status: 201 }),
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
     async (container, dom) => {
       const fold = container.querySelector("details");
       assert.ok(fold);
       assert.equal(fold.open, false);
       await toggleFold(container);
       assert.equal(fold.open, true);
-      const input = container.querySelector<HTMLInputElement>("#provider-label");
+      const input = container.querySelector<HTMLInputElement>("#provider-issuer");
       assert.ok(input);
-      await setValue(dom, input, "Home ID");
+      await setValue(dom, input, "https://new-id.example.test");
+      assert.match(fold.textContent ?? "", warning);
       assert.equal(fold.open, true);
-      await setValue(dom, input, "Pocket ID");
+      await setValue(dom, input, active.issuer);
+      assert.doesNotMatch(fold.textContent ?? "", warning);
       assert.equal(fold.open, true, "undoing the edit does not close the form the person is using");
     }
   );
@@ -512,36 +513,39 @@ test("an enabled service's fold stays open after the confirmation screen is canc
   );
 });
 
-test("a refusal that arrives after the fold was closed opens it with the reason inside", async () => {
-  let refuse: (response: Response) => void = () => undefined;
-  await withSettings(
-    (path, init) =>
-      init.method === "POST"
-        ? new Promise<Response>((resolve) => {
-            refuse = resolve;
-          })
-        : Response.json({ active, callback, csrfToken: "csrf", draft: null }),
-    async (container, dom) => {
-      const fold = container.querySelector("details");
-      assert.ok(fold);
-      await toggleFold(container);
-      const issuer = container.querySelector<HTMLInputElement>("#provider-issuer");
-      assert.ok(issuer);
-      await setValue(dom, issuer, "http://new-id.example.test");
-      const secret = container.querySelector<HTMLInputElement>('input[name="clientSecret"]');
-      assert.ok(secret);
-      await act(async () => button(container, "Test sign-in").click());
-      await toggleFold(container);
-      assert.equal(fold.open, false, "the person closed the fold while the test was running");
-      await act(async () => refuse(Response.json({ error: { code: "invalid_provider_config" } }, { status: 400 })));
-      await settle();
-      assert.equal(fold.open, true);
-      assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", /Check the provider address/);
-    }
-  );
-});
+for (const toggleOrder of ["before refusal", "after refusal"] as const) {
+  test(`a refusal opens the closed fold when the toggle notification arrives ${toggleOrder}`, async () => {
+    let refuse: (response: Response) => void = () => undefined;
+    await withSettings(
+      (path, init) =>
+        init.method === "POST"
+          ? new Promise<Response>((resolve) => {
+              refuse = resolve;
+            })
+          : Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+      async (container, dom) => {
+        const fold = container.querySelector("details");
+        assert.ok(fold);
+        await toggleFold(container);
+        await act(async () => button(container, "Test sign-in").click());
+        const notifyToggle = () => fold.dispatchEvent(new dom.window.Event("toggle"));
+        await act(async () => {
+          fold.open = false;
+          if (toggleOrder === "before refusal") notifyToggle();
+          refuse(ownerError("invalid_provider_config", 400));
+        });
+        assert.equal(fold.open, true);
+        if (toggleOrder === "after refusal") await act(async () => notifyToggle());
+        await settle();
+        assert.equal(fold.open, true);
+        assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", /Check the provider address/);
+        await toggleFold(container);
+        assert.equal(fold.open, false, "a new user toggle can close the refusal");
+      }
+    );
+  });
+}
 
-const unreachable = () => Response.json({ error: { code: "reference_unreachable" } }, { status: 502 });
 const checkOnly = (container: HTMLElement) => {
   assert.match(container.textContent ?? "", /Couldn’t confirm the change\. It may have been saved\./);
   assert.equal(container.querySelector("form"), null);
@@ -551,52 +555,87 @@ const checkOnly = (container: HTMLElement) => {
   );
 };
 
-test("a draft save the proxy could not deliver offers only Check", async () => {
-  let reads = 0;
-  await withSettings(
-    (path, init) => {
-      if (init.method === "POST") {
-        return unreachable();
-      }
-      reads += 1;
-      return Response.json({ active, callback, csrfToken: "csrf", draft: null });
-    },
-    async (container) => {
-      await act(async () => button(container, "Test sign-in").click());
-      checkOnly(container);
-      await act(async () => button(container, "Check").click());
-      assert.equal(reads, 2);
-      assert.equal(container.querySelectorAll("form").length, 1);
-    }
-  );
-});
+const testedDraft = { ...active, revision: "draft", tested: true };
+const ownerError = (code: string, status: number) => Response.json({ error: { code } }, { status });
+const writeCases = [
+  { name: "acknowledged", response: acknowledged },
+  {
+    name: "refused",
+    response: (enable: boolean) =>
+      enable ? ownerError("provider_only_people", 409) : ownerError("invalid_provider_config", 400),
+  },
+  { name: "network rejection", response: () => Promise.reject(new TypeError("network down")) },
+  { name: "empty 502", response: () => new Response(null, { status: 502 }) },
+  { name: "proxy 502 envelope", response: () => ownerError("reference_unreachable", 502) },
+  { name: "HTML 504", response: () => new Response("<html>bad gateway</html>", { status: 504 }) },
+  { name: "500 with an owner refusal code", response: () => ownerError("provider_origin_mismatch", 500) },
+  { name: "uncoded 400", response: () => Response.json({ error: {} }, { status: 400 }) },
+  { name: "unrecognized 400 envelope", response: () => ownerError("unexpected_error", 400) },
+  { name: "empty 201", response: () => new Response(null, { status: 201 }) },
+  { name: "HTML 201", response: () => new Response("<html>error</html>", { status: 201 }) },
+  { name: "unreadable JSON 201", response: () => new Response("{", { status: 201 }) },
+  { name: "201 without a revision", response: () => Response.json({}, { status: 201 }) },
+  { name: "wrong success status", response: (enable: boolean) => acknowledged(!enable) },
+  { name: "failed read-back", response: acknowledged, failRead: true },
+] as const;
 
-test("a draft save whose answer is unreadable offers only Check", async () => {
-  await withSettings(
-    (path, init) =>
-      init.method === "POST"
-        ? new Response("<html>bad gateway</html>", { status: 201 })
-        : Response.json({ active, callback, csrfToken: "csrf", draft: null }),
-    async (container) => {
-      await act(async () => button(container, "Test sign-in").click());
-      checkOnly(container);
-    }
-  );
-});
+function acknowledged(enable: boolean) {
+  return enable
+    ? new Response(null, { status: 204 })
+    : Response.json({ revision: testedDraft.revision }, { status: 201 });
+}
 
-test("turning on a service the proxy could not deliver to offers only Check", async () => {
-  const draft = { ...active, revision: "draft", tested: true };
-  await withSettings(
-    (path) =>
-      path === configPath
-        ? Response.json({ active: null, callback, csrfToken: "csrf", draft })
-        : unreachable(),
-    async (container) => {
-      await act(async () => button(container, "Turn on Pocket ID").click());
-      checkOnly(container);
-    }
-  );
-});
+for (const enable of [false, true]) {
+  const writePath = enable ? "/owner/provider/enable" : configPath;
+  for (const writeCase of writeCases) {
+    test(`${writePath} handles ${writeCase.name}`, async () => {
+      let reads = 0;
+      let writes = 0;
+      await withSettings(
+        (path, init) => {
+          if (init.method === "POST") {
+            assert.equal(path, writePath);
+            writes += 1;
+            return writeCase.response(enable);
+          }
+          assert.equal(path, configPath);
+          reads += 1;
+          if (reads > 1 && "failRead" in writeCase) throw new TypeError("read-back failed");
+          return Response.json({
+            active: enable ? (reads > 1 ? { ...testedDraft, tested: false } : null) : active,
+            callback,
+            csrfToken: "csrf",
+            draft: enable === (reads === 1) ? testedDraft : null,
+          });
+        },
+        async (container) => {
+          if (!enable) await toggleFold(container);
+          await act(async () => button(container, enable ? "Turn on Pocket ID" : "Test sign-in").click());
+          assert.equal(writes, 1);
+          if (writeCase.name === "acknowledged") {
+            assert.equal(reads, 2);
+            if (enable) {
+              assert.match(container.textContent ?? "", /Pocket ID is on\./);
+              assert.equal(container.querySelector("details")?.open, false);
+            } else {
+              assert.equal(container.querySelector("form")?.getAttribute("action"), "/owner/provider/test");
+            }
+          } else if (writeCase.name === "refused") {
+            assert.equal(reads, 1);
+            assert.match(
+              container.querySelector('[role="alert"]')?.textContent ?? "",
+              enable ? dependencyRefusal : /Check the provider address/
+            );
+            assert.ok(container.querySelector("form"));
+          } else {
+            assert.equal(reads, "failRead" in writeCase ? 2 : 1);
+            checkOnly(container);
+          }
+        }
+      );
+    });
+  }
+}
 
 test("a turn-on that succeeded but whose read-back fails offers only Check, which shows the service is on", async () => {
   const draft = { ...active, revision: "draft", tested: true };
@@ -621,6 +660,7 @@ test("a turn-on that succeeded but whose read-back fails offers only Check, whic
       checkOnly(container);
       await act(async () => button(container, "Check").click());
       assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.equal(container.querySelector("details")?.open, false);
     }
   );
 });

@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { z } from "zod";
 
 const slot = z.object({
@@ -11,7 +11,7 @@ const slot = z.object({
   clientId: z.string(),
   hasClientSecret: z.boolean(),
   label: z.string(),
-  revision: z.string(),
+  revision: z.string().min(1),
   tested: z.boolean(),
 });
 const configSchema = z.object({
@@ -127,13 +127,13 @@ function toProblemMessage(error: unknown, fallback: string): ProviderProblemMess
 }
 
 async function problem(response: Response, fallback: string): Promise<ProviderSettingsError> {
-  const parsed = errorSchema.safeParse(await response.json().catch(() => null));
-  const code = parsed.success ? parsed.data.error.code : "";
+  const body = errorSchema.safeParse(await response.json().catch(() => null));
+  return providerProblem(body.success ? body.data.error : { code: "" }, fallback);
+}
+
+function providerProblem({ code, configured_origin }: z.infer<typeof errorSchema>["error"], fallback: string) {
   const message = saveProblems.get(code) ?? testProblems.get(code) ?? fallback;
-  const configuredOrigin =
-    code === "provider_origin_mismatch" && parsed.success
-      ? safeConfiguredOrigin(parsed.data.error.configured_origin)
-      : null;
+  const configuredOrigin = code === "provider_origin_mismatch" ? safeConfiguredOrigin(configured_origin) : null;
   return new ProviderSettingsError(message, code, configuredOrigin);
 }
 
@@ -150,34 +150,99 @@ async function readConfig(signal?: AbortSignal): Promise<Config> {
   return config.data;
 }
 
-/** A write was sent and may have been saved, but its result could not be read. */
-class UnconfirmedWrite extends Error {}
+type WritePath = "/config" | "/enable";
+type WriteReply = { status: number; body: unknown };
+type WriteAcknowledgement = { kind: "confirmed"; revision?: string };
+type WriteFailure = { kind: "refused"; issue: ProviderSettingsError } | { kind: "unconfirmed" };
 
-/** The console's proxy lost the connection to the owner service: the write may or may not have been applied. */
-const unreachableCode = "reference_unreachable";
+// These owner routes and their shared guards refuse before changing the settings.
+const sharedRefusals = new Set([
+  "400 provider_origin_mismatch",
+  "401 conflicting_credentials",
+  "401 no_credential",
+  "401 person_removed",
+  "401 provider_admin_required",
+  "401 unknown_person",
+  "403 csrf_token_invalid",
+  "403 provider_admin_required",
+  "403 server_pages_need_session",
+  "403 unsupported_credential",
+  "404 provider_origin_unconfigured",
+]);
+const writeRefusals = {
+  "/config": new Set([
+    "400 invalid_provider_config",
+    "409 credential_encryption_key_file_unreadable",
+    "409 credential_encryption_key_invalid",
+    "409 credential_encryption_key_missing",
+    "409 credential_plaintext_invalid",
+  ]),
+  "/enable": new Set(["409 identity_taken", "409 provider_only_people", "409 stale"]),
+};
+const writeFallback = {
+  "/config": "Couldn’t save the sign-in settings. Try again.",
+  "/enable": "Couldn’t turn on the sign-in service. Try again.",
+};
 
-async function saveDraft(fields: Fields, clientSecret: string): Promise<string> {
-  // A rejected request may still have reached the server, so it is unconfirmed, not a plain failure.
-  let saved: Response;
+function classifyWrite(path: WritePath, reply: WriteReply | null): WriteAcknowledgement | WriteFailure {
+  if (!reply || reply.status >= 500) return { kind: "unconfirmed" };
+  if (path === "/enable" && reply.status === 204) return { kind: "confirmed" };
+  if (path === "/config" && reply.status === 201) {
+    const revision = revisionSchema.safeParse(reply.body);
+    if (revision.success) return { kind: "confirmed", revision: revision.data.revision };
+  }
+  const refusal = errorSchema.safeParse(reply.body);
+  if (refusal.success) {
+    const key = `${reply.status} ${refusal.data.error.code}`;
+    if (sharedRefusals.has(key) || writeRefusals[path].has(key)) {
+      return { kind: "refused", issue: providerProblem(refusal.data.error, writeFallback[path]) };
+    }
+  }
+  return { kind: "unconfirmed" };
+}
+
+async function writeSettings(
+  path: WritePath,
+  payload: object,
+  onReadBack?: () => void
+): Promise<(WriteAcknowledgement & { config: Config }) | WriteFailure> {
+  let reply: WriteReply | null = null;
   try {
-    saved = await request("/config", {
-      issuer: fields.issuer.trim(),
-      clientId: fields.clientId.trim(),
-      label: fields.label.trim(),
-      clientSecret,
-    });
+    const response = await request(path, payload);
+    const { status } = response;
+    const body = status === 204 || status >= 500 ? null : await response.json().catch(() => null);
+    reply = { status, body };
   } catch {
-    throw new UnconfirmedWrite(unconfirmedMessage);
+    // The request may have reached the server even if fetch produced no response.
   }
-  if (!saved.ok) {
-    const issue = await problem(saved, "Couldn’t save the sign-in settings. Try again.");
-    throw issue.code === unreachableCode ? new UnconfirmedWrite(unconfirmedMessage) : issue;
+  const outcome = classifyWrite(path, reply);
+  if (outcome.kind !== "confirmed") return outcome;
+  onReadBack?.();
+  const config = await readConfig().catch(() => null);
+  return config ? { ...outcome, config } : { kind: "unconfirmed" };
+}
+
+type FoldState = { open: boolean; revision: number };
+type FoldEvent =
+  | { type: "activated" | "test-started" | "test-passed" | "refused" | "edit" | "undo" | "test-cancelled" }
+  | { type: "toggled"; open: boolean; revision: number };
+
+function reduceFold(state: FoldState, event: FoldEvent): FoldState {
+  switch (event.type) {
+    case "activated":
+      return { open: false, revision: state.revision + 1 };
+    case "test-started":
+    case "test-passed":
+    case "refused":
+    case "edit":
+    case "test-cancelled":
+      return { open: true, revision: state.revision + 1 };
+    case "undo":
+      return state;
+    case "toggled":
+      // A queued toggle can report an older DOM state before React commits the new one.
+      return event.revision === state.revision && event.open !== state.open ? { ...state, open: event.open } : state;
   }
-  const result = revisionSchema.safeParse(await saved.json().catch(() => null));
-  if (!result.success) {
-    throw new UnconfirmedWrite(unconfirmedMessage);
-  }
-  return result.data.revision;
 }
 
 function initialFeedback(testResult?: string): string | null {
@@ -202,11 +267,23 @@ export function useProviderSettings(testResult?: string) {
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
+  const [fold, dispatchFold] = useReducer(reduceFold, { open: false, revision: 0 });
+  const previouslyActive = useRef<boolean | null>(null);
   // Set while a change may have been saved; kept on screen until a read of the settings succeeds, so a failed
   // read never replaces "it may have been saved" with a plain read error.
   const unconfirmed = useRef(false);
 
-  function setLoaded(nextConfig: Config) {
+  function setLoaded(nextConfig: Config, returnedTestFailure = false) {
+    if (nextConfig.active) {
+      if (previouslyActive.current === false) {
+        dispatchFold({ type: "activated" });
+      } else if (returnedTestFailure) {
+        dispatchFold({ type: "refused" });
+      } else if (nextConfig.draft?.tested) {
+        dispatchFold({ type: "test-passed" });
+      }
+    }
+    previouslyActive.current = nextConfig.active !== null;
     unconfirmed.current = false;
     setLoad({ config: nextConfig });
     setFields(savedFields(nextConfig));
@@ -233,7 +310,7 @@ export function useProviderSettings(testResult?: string) {
     readConfig(controller.signal).then(
       (nextConfig) => {
         if (!controller.signal.aborted) {
-          setLoaded(nextConfig);
+          setLoaded(nextConfig, initialFeedback(testResult) !== null);
         }
       },
       (error: unknown) => {
@@ -259,15 +336,28 @@ export function useProviderSettings(testResult?: string) {
     clearResultFromAddress();
   }
 
-  function changeField(field: keyof Fields, value: string) {
-    setFields((current) => ({ ...current, [field]: value }));
+  function refuse(message: string | ProviderProblemMessage) {
+    setFeedback(message);
+    if (config?.active) dispatchFold({ type: "refused" });
+  }
+
+  function edit(nextFields: Fields, nextSecretPresent: boolean, nextClearSecret: boolean) {
     clearFeedback();
+    if (!config?.active) return;
+    const stillEdited = nextSecretPresent || nextClearSecret || difference(nextFields, savedFields(config));
+    dispatchFold({ type: stillEdited ? "edit" : "undo" });
+  }
+
+  function changeField(field: keyof Fields, value: string) {
+    const nextFields = { ...fields, [field]: value };
+    setFields(nextFields);
+    edit(nextFields, secretPresent, clearSecret);
   }
 
   async function retry() {
     setLoad(null);
     try {
-      setLoaded(await readConfig());
+      setLoaded(await readConfig(), feedback !== null);
     } catch (error) {
       loadFailed(error);
     }
@@ -280,35 +370,42 @@ export function useProviderSettings(testResult?: string) {
     clearFeedback();
     const mustSave = !config.draft || changed;
     if (mustSave && existingSecret && !clientSecret && !clearSecret) {
-      setFeedback("Enter the app secret again, or choose to use an app without a secret.");
+      refuse("Enter the app secret again, or choose to use an app without a secret.");
       return;
     }
+    if (config.active) dispatchFold({ type: "test-started" });
     setBusy(true);
     try {
-      const revision = mustSave ? await saveDraft(fields, clearSecret ? "" : clientSecret) : config.draft?.revision;
-
-      // Once the draft is saved, a failed read-back leaves the page unsure what is saved: Check only.
+      let revision = config.draft?.revision;
       let current: Config;
-      try {
-        current = await readConfig();
-      } catch (error) {
-        if (mustSave) {
-          throw new UnconfirmedWrite(unconfirmedMessage);
+      if (mustSave) {
+        const outcome = await writeSettings("/config", {
+          issuer: fields.issuer.trim(),
+          clientId: fields.clientId.trim(),
+          label: fields.label.trim(),
+          clientSecret: clearSecret ? "" : clientSecret,
+        });
+        if (outcome.kind === "unconfirmed") {
+          uncertain();
+          return;
         }
-        throw error;
+        if (outcome.kind === "refused") {
+          refuse(outcome.issue);
+          return;
+        }
+        current = outcome.config;
+        revision = outcome.revision;
+      } else {
+        current = await readConfig();
       }
       setLoaded(current);
       if (current.draft?.revision !== revision) {
-        setFeedback("The provider settings changed. Check them before testing again.");
+        refuse("The provider settings changed. Check them before testing again.");
         return;
       }
       setProof(true);
     } catch (error) {
-      if (error instanceof UnconfirmedWrite) {
-        uncertain();
-        return;
-      }
-      setFeedback(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
+      refuse(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
     } finally {
       setBusy(false);
     }
@@ -321,24 +418,15 @@ export function useProviderSettings(testResult?: string) {
     clearFeedback();
     setBusy(true);
     try {
-      const saved = await request("/enable", { revision: config.draft.revision });
-      if (!saved.ok) {
-        const issue = await problem(saved, "Couldn’t turn on the sign-in service. Try again.");
-        if (issue.code === unreachableCode) {
-          uncertain();
-          return;
-        }
-        if (issue.code === "stale") {
-          setNeedsTest(true);
-        }
-        setFeedback(toProblemMessage(issue, "Couldn’t turn on the sign-in service. Try again."));
-        return;
+      const outcome = await writeSettings("/enable", { revision: config.draft.revision }, () => setLoad(null));
+      if (outcome.kind === "unconfirmed") {
+        uncertain();
+      } else if (outcome.kind === "refused") {
+        if (outcome.issue.code === "stale") setNeedsTest(true);
+        refuse(outcome.issue);
+      } else {
+        setLoaded(outcome.config);
       }
-      unconfirmed.current = true; // the change went through; if the re-read fails, offer Check, not Try again
-      await retry();
-    } catch {
-      // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.
-      uncertain();
     } finally {
       setBusy(false);
     }
@@ -349,25 +437,29 @@ export function useProviderSettings(testResult?: string) {
     changeField,
     changingRegistration,
     clearSecret,
-    edited: changed,
     enable,
     existingSecret,
     feedback,
     fields,
+    fold,
     load,
     prepareTest,
     proof,
     providerProofLabel,
     retry,
     tested,
-    cancelProof: () => setProof(false),
+    toggleFold: (open: boolean) => dispatchFold({ type: "toggled", open, revision: fold.revision }),
+    cancelProof: () => {
+      setProof(false);
+      if (config?.active) dispatchFold({ type: "test-cancelled" });
+    },
     changeSecret: (present: boolean) => {
       setSecretPresent(present);
-      clearFeedback();
+      edit(fields, present, clearSecret);
     },
     changeClearSecret: (clear: boolean) => {
       setClearSecret(clear);
-      clearFeedback();
+      edit(fields, secretPresent, clear);
     },
   };
 }
