@@ -5,7 +5,7 @@ import ts from "typescript";
 import { matchLines, type ScanRule } from "../../lib/source-scan.ts";
 
 // Fixed Tailwind palettes (not semantic utilities like text-warning).
-const PALETTE_CLASS = /^(?:bg|text|border(?:-[xytrblsbe])?|ring(?:-offset)?|inset-ring|outline|fill|stroke|divide|accent|caret|placeholder|decoration|from|via|to|shadow|inset-shadow|drop-shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)(?=\/|!?$)/;
+const PALETTE_CLASS = /^(?:bg|text|border(?:-[xytrblsbe])?|ring(?:-offset)?|inset-ring|outline|fill|stroke|divide|accent|caret|placeholder|decoration|from|via|to|shadow|inset-shadow|drop-shadow)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)|black|white)(?=\/|!?$)/;
 const RAW_COLOR = /(?<![\w-])(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![\w-])|(?:oklch|rgba?|hsla?)\s*\()/gi;
 const EXACT_COLOR = /^(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})|(?:oklch|rgba?|hsla?)\s*\([\s\S]*\))$/i;
 const CLASS_NAMES = /^(?:class(?:Name|Names|es)?|.*Class(?:Name|Names|es)?)$/;
@@ -22,17 +22,21 @@ function colors(value: string): string[] {
     .map(([color]) => color);
 }
 
+function utilityOf(word: string): string {
+  // Strip variants, but not colons inside an arbitrary selector or value.
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < word.length; i++) {
+    if (word[i] === "[") depth++;
+    else if (word[i] === "]") depth--;
+    else if (word[i] === ":" && depth === 0) start = i + 1;
+  }
+  return word.slice(start).replace(/^!/, "");
+}
+
 function classColors(value: string): string[] {
   return value.trim().split(/\s+/).flatMap((word) => {
-    // Strip variants, but not colons inside an arbitrary selector or value.
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < word.length; i++) {
-      if (word[i] === "[") depth++;
-      else if (word[i] === "]") depth--;
-      else if (word[i] === ":" && depth === 0) start = i + 1;
-    }
-    const utility = word.slice(start).replace(/^!/, "");
+    const utility = utilityOf(word);
     if (PALETTE_CLASS.test(utility)) return [utility];
     const bracket = utility.indexOf("[");
     if (bracket === -1) return [];
@@ -90,7 +94,9 @@ function codeViolations(source: string, file: string): string[] {
         const where = context(node);
         const matches = where === "class" ? classColors(text)
           : where === "style" ? colors(text)
-          : where === "literal" && EXACT_COLOR.test(text.trim()) ? colors(text) : [];
+          : where === "literal" && EXACT_COLOR.test(text.trim()) ? colors(text)
+          // A lone palette utility returned or assigned outside a class context.
+          : where === "literal" && /^\S+$/.test(text) && PALETTE_CLASS.test(utilityOf(text)) ? [utilityOf(text)] : [];
         const line = parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
         found.push(...matches.map((match) => "line " + line + ": " + match));
       }

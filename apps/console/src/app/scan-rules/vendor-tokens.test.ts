@@ -61,3 +61,14 @@ test("source: vendor-tokens: JSX link and ID literals, selector calls and prose 
   assert.deepEqual(found('const href = "#fee"; document.querySelector("#add"); const prose = "Prefer purple to bg-purple-500";'), []);
   assert.deepEqual(found('<svg fill="url(#add)" className="[#fee]:fill-warning bg-[url(#add)]" />'), []);
 });
+
+test("source: vendor-tokens: unnumbered black and white utilities are reported, near misses are clean", () => {
+  assert.equal(found('<div className={cn("fixed inset-0 bg-black/40 text-white", x)} />').length, 2);
+  assert.deepEqual(found('<div className="bg-blackout text-whitespace-nowrap border-white-ish" />'), []);
+});
+
+test("source: vendor-tokens: a lone palette utility returned from a helper is reported, prose and design tokens are clean", () => {
+  assert.equal(found('function row(s: string): string {\n  if (s) {\n    return "border-l-green-600";\n  }\n  return "border-l-amber-500";\n}').length, 2);
+  assert.deepEqual(found('function row(): string { return "border-l-destructive"; }'), []);
+  assert.deepEqual(found('const label = "text-red-500 is a palette class";'), []);
+});
