@@ -15,13 +15,15 @@
 // dependency) into the timeline summary path. Used by both the live
 // dashboard and the sandbox mock-owner timeline.
 
+import { type DeclaredFieldTypes, formatDeclaredAmount, isMonetaryDeclaredType } from "@pdpp/display";
+
 // biome-ignore lint/suspicious/noShadow: The concise local helper parameter matches the established value vocabulary.
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
 export type RecordData = Record<string, unknown>;
-type SummaryFn = (data: RecordData) => string;
+type SummaryFn = (data: RecordData, fieldTypes: DeclaredFieldTypes, language: string) => string;
 
 function s(v: unknown, max = 80): string {
   if (v === null || v === undefined) {
@@ -62,17 +64,6 @@ function connectorShortName(connectorId: string): string {
 // Stream-specific summaries. Keyed by the short connector name (e.g.
 // "chatgpt", "github") so we don't have to keep the full URL form in sync.
 const SUMMARIES: Record<string, SummaryFn> = {
-  // Finance
-  // Chase `amount` is signed INTEGER CENTS (manifest declares
-  // `x_pdpp_type: currency`, documented "signed amount in cents"). It must use
-  // `formatCents`, not the milliunit-straddling `formatAmount` — otherwise a
-  // small value like -1245 renders as -$1245.00 instead of -$12.45, the same
-  // live-fidelity bug the Explorer money preview had.
-  "chase::transactions": (d) => {
-    const amt = typeof d.amount === "number" ? formatCents(d.amount) : s(d.amount, 16);
-    const desc = s(d.name ?? d.merchant ?? d.description ?? d.memo, 80);
-    return [amt, desc].filter(Boolean).join(" — ");
-  },
   "chatgpt::conversations": (d) => s(d.title ?? d.name, 100),
   "chatgpt::memories": (d) => s(d.content ?? d.text ?? d.memory, 100),
   // Messaging / chat
@@ -136,24 +127,19 @@ const SUMMARIES: Record<string, SummaryFn> = {
     const text = s(d.text ?? d.content, 100);
     return [who, text].filter(Boolean).join(": ");
   },
-  "usaa::transactions": (d) => {
-    const amt = typeof d.amount === "number" ? formatAmount(d.amount) : s(d.amount, 16);
-    const desc = s(d.description ?? d.memo ?? d.merchant, 80);
-    return [amt, desc].filter(Boolean).join(" — ");
-  },
-  "ynab::month_categories": (d) => {
+  "ynab::month_categories": (d, types, language) => {
     const cat = s(d.category_name, 40);
     const group = s(d.category_group_name, 30);
-    const budgeted = typeof d.budgeted === "number" ? formatAmount(d.budgeted) : null;
-    const activity = typeof d.activity === "number" ? formatAmount(d.activity) : null;
+    const budgeted = moneyField(d, "budgeted", types, language) || null;
+    const activity = moneyField(d, "activity", types, language) || null;
     const name = group && cat ? `${group} / ${cat}` : cat || group;
     const amts = [budgeted && `budgeted ${budgeted}`, activity && `spent ${activity}`].filter(Boolean).join(", ");
     return [name, amts].filter(Boolean).join(" — ");
   },
-  "ynab::months": (d) => {
+  "ynab::months": (d, types, language) => {
     const month = s(d.month, 16);
-    const income = typeof d.income === "number" ? formatAmount(d.income) : null;
-    const budgeted = typeof d.budgeted === "number" ? formatAmount(d.budgeted) : null;
+    const income = moneyField(d, "income", types, language) || null;
+    const budgeted = moneyField(d, "budgeted", types, language) || null;
     const parts = [month];
     if (income) {
       parts.push(`income ${income}`);
@@ -163,24 +149,10 @@ const SUMMARIES: Record<string, SummaryFn> = {
     }
     return parts.join(" — ");
   },
-  "ynab::transactions": (d) => {
-    const amt = typeof d.amount === "number" ? formatAmount(d.amount) : s(d.amount, 16);
-    const payee = s(d.payee_name ?? d.payee, 40);
-    const memo = s(d.memo ?? d.category_name, 60);
-    return [amt, payee, memo].filter(Boolean).join(" — ");
-  },
 };
 
 // A numeric field whose name ends in `cents` is an unambiguous cents amount.
 const CENTS_FIELD_RE = /_cents$|^cents$/;
-
-function formatAmount(milli: number): string {
-  // YNAB-style milliunits convention; usaa amounts are in dollars. We
-  // heuristically format both: if |n| > 10000 assume milliunits.
-  const n = Math.abs(milli) > 10_000 ? milli / 1000 : milli;
-  const sign = n < 0 ? "-" : "";
-  return `${sign}$${Math.abs(n).toFixed(2)}`;
-}
 
 function summarizeMessageLike(data: RecordData): string | null {
   const author = s(data.author_role ?? data.role ?? data.from ?? data.user, 24);
@@ -191,34 +163,35 @@ function summarizeMessageLike(data: RecordData): string | null {
   return null;
 }
 
-// Cents-denominated amount (e.g. `amount_cents: -1245` -> "-$12.45"). Distinct
-// from `formatAmount`, which heuristically straddles dollars vs. YNAB
-// milliunits; a field whose name ends in `_cents` is unambiguous.
-function formatCents(cents: number): string {
-  const sign = cents < 0 ? "-" : "";
-  return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
+function moneyField(
+  data: RecordData, field: string, fieldTypes: DeclaredFieldTypes, language: string,
+): string {
+  const value = data[field];
+  // Legacy *_cents wire fields spell out their unit. A bare amount without a
+  // declaration stays at face value; neither its size nor another field
+  // implies its denomination or a currency symbol.
+  const declaration = fieldTypes[field] ?? (CENTS_FIELD_RE.test(field) ? "currency_minor_units" : "currency_major_units");
+  const amount = formatDeclaredAmount(value, declaration, data, language);
+  return amount?.text ?? s(value, 16);
 }
 
-function pickMoneyAmount(data: RecordData): string {
-  if (typeof data.amount === "number") {
-    return formatAmount(data.amount);
-  }
-  // Any `*_cents` field (amount_cents, gross_pay_cents, net_pay_cents, ...).
-  for (const [k, v] of Object.entries(data)) {
-    if (typeof v === "number" && CENTS_FIELD_RE.test(k)) {
-      return formatCents(v);
+function pickMoneyAmount(data: RecordData, fieldTypes: DeclaredFieldTypes, language: string): string {
+  if (typeof data.amount === "number") return moneyField(data, "amount", fieldTypes, language);
+  for (const [field, value] of Object.entries(data)) {
+    if (typeof value === "number" && (isMonetaryDeclaredType(fieldTypes[field]) || CENTS_FIELD_RE.test(field))) {
+      return moneyField(data, field, fieldTypes, language);
     }
   }
   return s(data.amount, 16);
 }
 
-function summarizeTransactionLike(data: RecordData): string | null {
-  const amt = pickMoneyAmount(data);
+function summarizeTransactionLike(data: RecordData, fieldTypes: DeclaredFieldTypes, language: string): string | null {
+  const amt = pickMoneyAmount(data, fieldTypes, language);
   // Broaden the descriptor set so demo and real connectors that label the
   // counterparty `merchant` (not `description`/`payee_name`) still surface a
   // human line instead of falling through to a bare timestamp.
   const desc = s(
-    data.merchant ?? data.description ?? data.memo ?? data.payee_name ?? data.employer ?? data.category,
+    data.merchant ?? data.description ?? data.memo ?? data.payee_name ?? data.payee ?? data.name ?? data.employer ?? data.category ?? data.category_name,
     80
   );
   if (amt || desc) {
@@ -271,7 +244,7 @@ function summarizeNameSuffix(data: RecordData): string | null {
   return null;
 }
 
-function summarizeFallback(stream: string, data: RecordData): string {
+function summarizeFallback(stream: string, data: RecordData, fieldTypes: DeclaredFieldTypes, language: string): string {
   const streamLower = stream.toLowerCase();
   if (streamLower.includes("message") || streamLower.includes("chat")) {
     const msg = summarizeMessageLike(data);
@@ -282,8 +255,8 @@ function summarizeFallback(stream: string, data: RecordData): string {
   // Money-shaped by stream name *or* by carrying an unambiguous `*_cents`
   // field - covers connectors (and the sandbox demo) whose stream is
   // `pay_statements` / `orders` / etc. rather than literally "transactions".
-  if (streamLower.includes("transaction") || hasCentsField(data)) {
-    const tx = summarizeTransactionLike(data);
+  if (streamLower.includes("transaction") || hasCentsField(data) || Object.values(fieldTypes).some(isMonetaryDeclaredType)) {
+    const tx = summarizeTransactionLike(data, fieldTypes, language);
     if (tx) {
       return tx;
     }
@@ -295,12 +268,12 @@ function summarizeFallback(stream: string, data: RecordData): string {
   return firstString(data) || "(no summary)";
 }
 
-export function summarize(connectorId: string, stream: string, data: RecordData): string {
+export function summarize(connectorId: string, stream: string, data: RecordData, fieldTypes: DeclaredFieldTypes = {}, language = "en-US"): string {
   const key = `${connectorShortName(connectorId)}::${stream}`;
   const fn = SUMMARIES[key];
-  const specific = fn?.(data);
+  const specific = fn?.(data, fieldTypes, language);
   if (specific) {
     return specific;
   }
-  return summarizeFallback(stream, data);
+  return summarizeFallback(stream, data, fieldTypes, language);
 }
