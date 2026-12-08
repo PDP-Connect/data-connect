@@ -16,6 +16,15 @@ export const approvalLabels = {
   unverified: "not verified",
 };
 
+export const APPROVAL_SECTION_ORDER = ["identity", "duration", "after", "read"] as const;
+
+export type ApprovalSection = (typeof APPROVAL_SECTION_ORDER)[number];
+
+/** Assemble visible sections without changing their contents or decision controls. */
+export function approvalSections<T>(sections: Record<ApprovalSection, T>): T[] {
+  return APPROVAL_SECTION_ORDER.map(section => sections[section]);
+}
+
 export const unverifiedAppWarning =
   "DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.";
 
