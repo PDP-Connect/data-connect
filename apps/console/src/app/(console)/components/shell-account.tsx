@@ -78,9 +78,10 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   if (account.name === null && account.csrfToken === null && preferencesScope) {
     return { name: null, csrfToken: null, preferencesScope };
   }
+  // A signed-in person who has not chosen a name yet has none (null); an empty name is not an answer.
+  const name = account.name === null ? null : typeof account.name === "string" && account.name.trim() ? account.name : undefined;
   if (
-    typeof account.name !== "string" ||
-    account.name.trim().length === 0 ||
+    name === undefined ||
     typeof account.csrfToken !== "string" ||
     account.csrfToken.length === 0
   ) return null;
@@ -88,7 +89,7 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   // it is not a session change: the payload is not an account this page can use.
   if (!preferencesScope) return null;
   const sessionRef = typeof account.sessionRef === "string" && /^[A-Za-z0-9_-]+$/u.test(account.sessionRef) ? account.sessionRef : null;
-  return { name: account.name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
+  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
@@ -368,7 +369,7 @@ export function ShellAccountDrawerAction() {
 function AccountDetails({ account, header = false }: { account: SignedInOwnerAccount; header?: boolean }) {
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{account.name}</span>
+      <span className={styles.name}>{account.name ?? "Account"}</span>
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;

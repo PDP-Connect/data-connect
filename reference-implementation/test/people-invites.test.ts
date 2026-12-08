@@ -169,3 +169,17 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 404);
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
 });
+
+test("the invite names the admin who made it, and no one while the admin still has the placeholder name", async () => {
+  const rename = (name: string) =>
+    sqlAll("UPDATE people SET name = ? WHERE is_admin = 1 RETURNING person_id", [name]);
+  assert.equal((await rename("Admin")).length, 1);
+  const { token } = await issue("Robin");
+  const unnamed = await request(previewPath, { token });
+  assert.equal(unnamed.status, 200);
+  assert.equal((await unnamed.json() as { invitedBy: unknown }).invitedBy, null);
+
+  await rename("Sam Rivera");
+  const named = await request(previewPath, { token });
+  assert.equal((await named.json() as { invitedBy: unknown }).invitedBy, "Sam Rivera");
+});

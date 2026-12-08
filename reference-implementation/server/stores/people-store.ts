@@ -23,6 +23,9 @@ import {
 	withPostgresTransaction,
 } from "../postgres-storage.ts";
 
+/** The name an adopted install owner carries until they choose one. */
+export const PLACEHOLDER_ADMIN_NAME = "Admin";
+
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
 
@@ -572,7 +575,10 @@ export async function previewPeopleInvite(token: string) {
 		 JOIN people p ON p.person_id = i.inviter_id WHERE ${LIVE_INVITE}`,
 		[hashInviteToken(token), nowSeconds()],
 	);
-	return row ? { name: row.name, expiresAt: Number(row.expires_at), invitedBy: row.invited_by } : null;
+	if (!row) return null;
+	// An admin who has not chosen a name still carries the placeholder; the invited person is not shown it.
+	const invitedBy = row.invited_by === PLACEHOLDER_ADMIN_NAME ? null : row.invited_by;
+	return { name: row.name, expiresAt: Number(row.expires_at), invitedBy };
 }
 
 type RedeemInviteResult =

@@ -59,8 +59,7 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
   if (
     typeof value.csrfToken === "string" &&
     value.csrfToken.length > 0 &&
-    typeof value.name === "string" &&
-    value.name.trim().length > 0
+    (value.name === null || (typeof value.name === "string" && value.name.trim().length > 0))
   ) {
     return { preferencesScope: value.preferencesScope, kind: "signed" };
   }

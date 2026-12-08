@@ -85,7 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord, PLACEHOLDER_ADMIN_NAME } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
@@ -1990,7 +1990,8 @@ export function createOwnerAuthPlaceholder({
         }
         res.status(200).json({
           object: "owner_account",
-          name: person.name,
+          // An admin who has not chosen a name yet has none to show.
+          name: person.name === PLACEHOLDER_ADMIN_NAME ? null : person.name,
           sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
