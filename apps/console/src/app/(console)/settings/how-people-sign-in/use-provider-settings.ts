@@ -64,6 +64,16 @@ const saveProblems: ReadonlyMap<string, string> = new Map([
   ["provider_origin_mismatch", "Open DataConnect at the server’s configured address to manage the sign-in service."],
 ]);
 
+const turnOffProblems: ReadonlyMap<string, string> = new Map([
+  [
+    "provider_only_people",
+    "Some people sign in only through this service. Each of them needs to add a password or be removed first.",
+  ],
+  ["stale", "The sign-in settings changed. Check them and try again."],
+  ["provider_link_password_required", "That password didn’t match. Try again."],
+  ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],
+]);
+
 function savedFields(config: Config): Fields {
   const candidate = config.draft ?? config.active;
   return {
@@ -195,6 +205,7 @@ export function useProviderSettings(testResult?: string) {
   // Set while a change may have been saved; kept on screen until a read of the settings succeeds, so a failed
   // read never replaces "it may have been saved" with a plain read error.
   const unconfirmed = useRef(false);
+  const [turnOffFeedback, setTurnOffFeedback] = useState<string | ProviderProblemMessage | null>(null);
 
   function setLoaded(nextConfig: Config) {
     unconfirmed.current = false;
@@ -320,7 +331,46 @@ export function useProviderSettings(testResult?: string) {
     }
   }
 
+  async function turnOff(currentPassword: string) {
+    if (!config?.active || busy) {
+      return;
+    }
+    setTurnOffFeedback(null);
+    setBusy(true);
+    try {
+      let response: Response;
+      try {
+        response = await request("/disable", { revision: config.active.revision, currentPassword });
+      } catch {
+        // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.
+        uncertain();
+        return;
+      }
+      if (!response.ok) {
+        const fallback = "Couldn’t turn off the sign-in service. Try again.";
+        const issue = await problem(response, fallback);
+        setTurnOffFeedback(
+          turnOffProblems.get(issue.code) ?? (issue.configuredOrigin ? toProblemMessage(issue, fallback) : fallback)
+        );
+        // The list of people may have changed under the page: show the current one.
+        if (issue.code === "provider_only_people" || issue.code === "stale") {
+          try {
+            setLoaded(await readConfig());
+          } catch (error) {
+            loadFailed(error);
+          }
+        }
+        return;
+      }
+      await retry();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return {
+    turnOff,
+    turnOffFeedback,
     busy,
     changeField,
     changingRegistration,

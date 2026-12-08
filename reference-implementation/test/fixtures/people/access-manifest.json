@@ -4374,6 +4374,13 @@
 			"reason": "Admits only the identity and live invitation already bound to this browser.",
 			"result": "not_applicable"
 		},
+		"AS POST /owner/provider/disable": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /owner/provider/enable": {
 			"class": "admin",
 			"evidence": "test",

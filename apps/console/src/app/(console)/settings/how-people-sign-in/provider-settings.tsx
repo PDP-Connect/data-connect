@@ -160,6 +160,13 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
         <section aria-label="Who gets in" className="rr-g-prose">
           <p>{active.label} is on.</p>
           <p>Only people you invite can join. Passwords remain available.</p>
+          <TurnOff
+            busy={settings.busy}
+            feedback={settings.turnOffFeedback}
+            label={active.label}
+            people={providerOnlyPeople}
+            turnOff={settings.turnOff}
+          />
         </section>
       ) : null}
       {active ? (
@@ -173,6 +180,72 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
 }
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
+
+function TurnOff({
+  busy,
+  feedback,
+  label,
+  people,
+  turnOff,
+}: {
+  busy: boolean;
+  feedback: string | ProviderProblemMessage | null;
+  label: string;
+  people?: string[];
+  turnOff: (currentPassword: string) => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const startAsking = () => setAsking(true);
+  const stopAsking = () => setAsking(false);
+  const left = [...new Set(people)];
+  if (!asking) {
+    return (
+      <Button onClick={startAsking} tone="outlined">
+        Turn off {label}
+      </Button>
+    );
+  }
+  return (
+    <form
+      className="rr-g-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && left.length === 0) {
+          turnOff(String(new FormData(event.currentTarget).get("currentPassword") ?? ""));
+        }
+      }}
+    >
+      {left.length ? (
+        <>
+          <ul>
+            {left.map((name) => (
+              <li key={name}>
+                {name} signs in only with {label}.
+              </li>
+            ))}
+          </ul>
+          <p>Before you turn it off, each of these people needs to add a password or be removed.</p>
+        </>
+      ) : (
+        <>
+          <p>Turn off {label}? People who use it will sign in with their passwords.</p>
+          <Field id="provider-off-password" label="Your password">
+            <input autoComplete="current-password" id="provider-off-password" name="currentPassword" required type="password" />
+          </Field>
+        </>
+      )}
+      {feedback ? <ProviderProblem value={feedback} /> : null}
+      <div className="rr-g-form__submit">
+        <Button disabled={busy || left.length > 0} type="submit">
+          Turn off {label}
+        </Button>
+        <Button onClick={stopAsking} tone="outlined">
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 function ProviderFormActions({
   busy,
