@@ -477,7 +477,7 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
-		assert.match(first, /From 1 Jan 2026 onward/);
+		assert.match(first, /From Jan 1, 2026 onward/);
 		assert.match(second, /Playlists/);
 		assert.match(second, /Fields: Title/);
 		assert.doesNotMatch(second, /Saved tracks|Fields: Artist|2026-01-01/);
@@ -903,7 +903,7 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
     const visible = String(response.body).split(/<button[^>]*>Allow<\/button>/u)[0]!
       .replace(/<details\b[\s\S]*?<\/details>/gu, "").replace(/<[^>]*>/gu, " ");
     const expected = [client.client_display.name, approvalLabels.read, "Spotify", "Personal", "Saved tracks",
-      "Fields: Artist", "1 specific record", "1 Jan 2026", "Work", "Playlists", approvalLabels.duration,
+      "Fields: Artist", "1 specific record", "Jan 1, 2026", "Work", "Playlists", approvalLabels.duration,
       approvalDuration("continuous", final ? frozen.expires_at : null), approvalCopies("Listening Tools")];
     let previous = -1;
     for (const fact of expected) {

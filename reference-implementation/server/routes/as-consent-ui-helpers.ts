@@ -2435,7 +2435,7 @@ function buildBatchConsentSummaryScript(): string {
   const form = document.getElementById("hosted-ui-batch-per-source-form");
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
-  const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+  const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit]")) {
     limit.dataset.initial = limit.textContent;
   }
@@ -4050,7 +4050,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   ${approvalEnd.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
-  const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+  const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
     const row = document.createElement("div");

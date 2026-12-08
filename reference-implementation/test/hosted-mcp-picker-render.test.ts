@@ -391,7 +391,7 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   });
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  assert.deepEqual(names, ["added 3 Mar", "practice@example.test"]);
+  assert.deepEqual(names, ["added Mar 3", "practice@example.test"]);
 });
 
 test("a filtered review keeps the account label it had in the picker", async () => {
@@ -1018,7 +1018,7 @@ test("picker asks how long as one list, with the same four words as the console"
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
   const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
   assert.ok(durationIndex >= 0 && durationIndex < controlIndex, "the heading names the list");
-  // The sentence under the lengths ("Until 3 Mar 2027.") is the person's own date, so the page's script writes
+  // The sentence under the lengths ("Until Mar 3, 2027.") is the person's own date, so the page's script writes
   // it; the markup holds an empty, hidden place for it, never a date of the server's.
   assert.match(html, /<p data-hosted-approval-duration hidden><\/p>/);
   assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");

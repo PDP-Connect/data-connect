@@ -31,6 +31,7 @@
  * `field_capabilities` consumer, this heuristic extraction is the seam that a
  * declared-schema dispatch would replace.
  */
+import { personTime, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 import { parseTimestampValue } from "../time/timestamp.ts";
 import {
   type DeclaredFieldRoles,
@@ -220,14 +221,6 @@ function genericValue(v: unknown): string | undefined {
   return str(v, GENERIC_VALUE_MAX);
 }
 
-// 24h or 12h clock fragment, optionally a range. Locale-pinned UTC formatting
-// so SSR and client agree and tests can pin it.
-const TIME_FMT = new Intl.DateTimeFormat("en-US", {
-  hour: "numeric",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
-
 /**
  * Format the time value of the DECLARED `event-time` field. Never guesses the time
  * from `start`/`end`/`when` field names (end-review P0: event time is the
@@ -236,11 +229,12 @@ const TIME_FMT = new Intl.DateTimeFormat("en-US", {
  */
 function extractEventTimeFromField(data: RecordData, field: string): string | undefined {
   const v = data[field];
-  const ms = typeof v === "string" || typeof v === "number" ? Date.parse(String(v)) : Number.NaN;
-  if (Number.isNaN(ms)) {
+  if (typeof v !== "string") {
     return;
   }
-  return TIME_FMT.format(new Date(ms));
+  // Locale-pinned UTC, so SSR and client agree and tests can pin it. A day with no clock has no time to show.
+  const written = personTime(v, "UTC", "en-US");
+  return written === "" || written === TIME_NOT_AVAILABLE ? undefined : written;
 }
 
 function buildMoneyPreview(

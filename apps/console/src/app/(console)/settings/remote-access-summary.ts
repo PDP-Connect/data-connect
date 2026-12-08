@@ -3,7 +3,7 @@
 // The one line Settings shows for Remote access. It uses the card's own words
 // (routeHeadline, proofLine) on the routes the card would list; it adds none.
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
-import { listedRoutes, proofLine, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
+import { listedRoutes, proofWhere, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
 
 type SummaryRoute = RouteDisplayInput & { handle: { id: string; kind?: string }; stopRequested?: boolean };
 export type RemoteAccessSummaryState = {
@@ -33,7 +33,7 @@ export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.no
   if (!route) return "Off";
   const headline = headlineOf(route);
   if (headline !== "On") return headline;
-  return `On · ${proofLine(route, now).split(" · ")[0]}`;
+  return `On · ${proofWhere(route)}`;
 }
 
 // The row's words for one read of the card's route. A failure the card names (for example the background
