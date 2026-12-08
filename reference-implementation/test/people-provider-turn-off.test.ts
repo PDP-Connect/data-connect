@@ -6,7 +6,8 @@
  * The admin (Ada) turns it off with their own password and only then; the
  * member (Bea) cannot, whatever they type, and the provider stays on. Nobody
  * is left without a way in: a person who has only the provider blocks it until
- * they have a password. Runs on whichever backend the runner supplies.
+ * they have a password, and so does a person whose password the sign-in page
+ * could not find them by (no sign-in name, with several people on the install). Runs on whichever backend the runner supplies.
  */
 
 import assert from "node:assert/strict";
@@ -141,6 +142,29 @@ async function twoPeopleOneProvider() {
 		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
 			tx.exec("DELETE FROM people_oidc_identities WHERE person_id = ?", [cy.personId]),
 		);
+
+		// Dee has a password of their own but no sign-in name. With several people, the password page finds a person
+		// only by sign-in name, so it could not find Dee: Dee depends on the provider too, and blocks turning it off.
+		const dee = await people.createPerson({
+			isAdmin: false,
+			name: "Dee",
+			subjectId: "turn-off-dee",
+			verifier: await createOwnerPasswordVerifier("turn-off-dee-password"),
+		});
+		assert.equal(dee.signInName, null);
+		await people.withPeopleWriteFence(["people_oidc_identities"], (tx) =>
+			tx.exec("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [ISSUER, "pocket-dee", dee.personId]),
+		);
+		const namedDee = (await (await get("/owner/provider/config", ada)).json()) as { providerOnlyPeople: string[] };
+		assert.deepEqual(namedDee.providerOnlyPeople, ["Dee"]);
+		const blockedByDee = await post("/owner/provider/disable", { revision, currentPassword: OWNER_PASSWORD }, ada);
+		assert.equal(blockedByDee.status, 409);
+		assert.deepEqual(await blockedByDee.json(), { error: { code: "provider_only_people" } });
+		assert.equal(await activeRevision(), revision, "the provider is still on while Dee cannot be found by the password page");
+		// Once Dee has a sign-in name, the password page can find Dee, who no longer blocks it.
+		assert.equal(await people.setSignInName("turn-off-dee", "dee"), true);
+		const afterName = (await (await get("/owner/provider/config", ada)).json()) as { providerOnlyPeople: string[] };
+		assert.deepEqual(afterName.providerOnlyPeople, []);
 
 		// A page that is out of date cannot turn off a provider it does not know.
 		const stale = await post("/owner/provider/disable", { revision: "a-revision-nobody-has", currentPassword: OWNER_PASSWORD }, ada);

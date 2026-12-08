@@ -85,7 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord, signInNameRequiredFor } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
@@ -1647,7 +1647,7 @@ export function createOwnerAuthPlaceholder({
   // (`reset-owner-password <sign-in-name>`, people-admin-reset.ts).
   async function signInNameRequired(): Promise<boolean> {
     await ensureInstallOwner();
-    return (await people.count()) > 1;
+    return signInNameRequiredFor(await people.count());
   }
 
   // One person: the sole person, whatever was typed. Several: only the person
@@ -1657,7 +1657,7 @@ export function createOwnerAuthPlaceholder({
     await ensureInstallOwner();
     const everyone = await people.list();
     const found =
-      everyone.length <= 1
+      !signInNameRequiredFor(everyone.length)
         ? (everyone[0] ?? null)
         : signInName
           ? await people.findBySignInName(signInName)
