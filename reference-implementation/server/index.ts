@@ -404,7 +404,6 @@ import {
   teardownConnectionSearchProjection,
 } from "./records.ts";
 import {
-  type ConnectorSummaryRouteOptions,
   collectRecordsTimelineEntries,
   getConnectorAttentionProjection,
   getConnectorDetail,
@@ -6373,7 +6372,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       getConnectorDetail(id, controller, options),
     getConnectorSummaryForRoute: (
       routeId: string,
-      options?: ConnectorSummaryRouteOptions
+      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
     ) => getConnectorSummaryForRoute(routeId, controller, options),
     getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the

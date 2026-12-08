@@ -8232,22 +8232,14 @@ async function projectConnectorSummaryForInstance(
   });
 }
 
-/** The person a connector read is for. Omitted, the read is about the install owner. */
-export interface ConnectorScopeOptions {
-  readonly scope?: PersonScope;
-}
-
-/** Options of a one-connection summary read: whose connection it is, and how much to project. */
-export interface ConnectorSummaryRouteOptions extends ConnectorScopeOptions {
-  readonly profile?: ConnectorSummaryPageProfile;
-}
-
 /**
  * A read that names no person (the scheduler's owner-action check, a test) is
  * about the install owner, as it always was. One place makes that scope.
+ * Interim: it goes away when the last scope wave folds the gap reader built
+ * from a required scope into these readers.
  */
-function scopeOrInstallOwner(options: ConnectorScopeOptions): PersonScope {
-  return options.scope ?? personScopeFromCheckedSubject(REFERENCE_OWNER_SUBJECT_ID, "owner_token");
+function scopeOrInstallOwner(scope: PersonScope | undefined): PersonScope {
+  return scope ?? personScopeFromCheckedSubject(REFERENCE_OWNER_SUBJECT_ID, "owner_token");
 }
 
 /**
@@ -8774,7 +8766,7 @@ async function listAllConnectorSummariesByPaging(
   controller: ControllerLike | null | undefined,
   options: ListConnectorSummariesOptions = {}
 ): Promise<ConnectorSummary[]> {
-  const scope = scopeOrInstallOwner(options);
+  const scope = scopeOrInstallOwner(options.scope);
   const includeRunSummaries: ConnectorRunSummaryInclusion = options.includeRunSummaries ?? true;
   if (options.visibleConnections) {
     if (options.visibleConnections.some((row) => row.ownerSubjectId !== scope.personId)) {
@@ -9596,17 +9588,17 @@ export function getConnectorSummaryForRoute(
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: ConnectorSummaryRouteOptions
+  options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: ConnectorSummaryRouteOptions = {}
+  options: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
   // The person whose connection this is. A caller with a request passes the
   // read authority's data owner; a background caller without one keeps the
   // install owner it always read.
-  const scope = scopeOrInstallOwner(options);
+  const scope = scopeOrInstallOwner(options.scope);
   const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, scope.personId);
   if (match === null) {
     return null;
@@ -9708,11 +9700,11 @@ function buildUnresolvedConnectorDetail(
 export async function getConnectorDetail(
   connectorId: string,
   controller?: ControllerLike | null,
-  options: ConnectorScopeOptions = {}
+  options: { readonly scope?: PersonScope } = {}
 ): Promise<ConnectorDetail> {
   // The person whose connection this is; a caller without a request keeps the
   // install owner it always read.
-  const scope = scopeOrInstallOwner(options);
+  const scope = scopeOrInstallOwner(options.scope);
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
     throw new RefControlError(`Unknown connector: ${connectorId}`, "not_found");
@@ -9980,7 +9972,7 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
   controller?: ControllerLike | null,
-  options: ConnectorScopeOptions = {}
+  options: { readonly scope?: PersonScope } = {}
 ): Promise<OwnerConnectionDiagnostics | null> {
   const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {
