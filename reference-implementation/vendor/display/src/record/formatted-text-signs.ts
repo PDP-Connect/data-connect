@@ -13,7 +13,7 @@ const INLINE_CODE = /(?<![\\`])`([^`\r\n]+)`(?!`)/gu;
 function matchingFence(lines: readonly string[], start: number, open: string): number {
   for (let end = start + 1; end < lines.length; end++) {
     const close = FENCE_CLOSE.exec(lines[end] ?? "")?.[1];
-    if (close?.[0] === open[0] && close.length >= open.length) return end;
+    if (close !== undefined && close[0] === open[0] && close.length >= open.length) return end;
   }
   return -1;
 }
