@@ -1,0 +1,4 @@
+# Files in ask-devices that still break "dates". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/device-exporters/collector-model.ts
+apps/console/src/components/ask/record-row-text.ts
+apps/console/src/components/consent-screen/consent-screen-client.tsx
