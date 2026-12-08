@@ -447,7 +447,8 @@ test("a sync that finished with a recognised gap while cooling off still offers 
   const gap = { kind: "skip_result", stream: "messages", reason: "upstream_unavailable" };
   const last_run = { ...base.source.last_run!, status: "succeeded_with_gaps", failure_reason: null, terminal_reason: null, connector_error: null, known_gaps: [gap] } as never;
   const collection_report = [{ stream: "messages", coverage_condition: "retryable_gap", collected: 0 }] as never;
-  const source = { ...base.source, source_kind: "account", last_run, schedule, collection_report, owner_state: { ...base.source.owner_state!, resolver: "healthy" } } as typeof base.source;
+  // A measured zero held and nothing copied: the gap reaches the main line, so its cause joins the words.
+  const source = { ...base.source, source_kind: "account", stream_records: [{ stream: "messages", last_updated: null, record_count: 0, retained_record_count: 0, count_state: "known" }], last_run, schedule, collection_report, owner_state: { ...base.source.owner_state!, resolver: "healthy" } } as typeof base.source;
   const model = { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source } as typeof base;
   const words = sourceStatusWords(source, { now: NOW });
   assert.match(words.words, /on its own/, "the words still say a retry is coming");
