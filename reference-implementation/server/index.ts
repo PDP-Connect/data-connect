@@ -211,6 +211,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import {
+  assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
@@ -243,7 +244,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -4433,7 +4434,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({
@@ -6086,7 +6087,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // an owner identity.
       const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(run_id);
       if (restoreFailureOwnerSubjectId) {
-        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
+        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId, { by: "system" });
       }
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
@@ -6122,7 +6123,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         // cancellation because the connector may need it in order to exit.
         const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(runId);
         const cancellation = restoreFailureOwnerSubjectId
-          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId)
+          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId, { by: "system" })
           : undefined;
         await originalRespondToInteraction(runId, {
           interaction_id: interactionId,
@@ -6146,9 +6147,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return originalRespondToInteraction(runId, input as Parameters<typeof originalRespondToInteraction>[1]);
     };
     if (originalCancelRun) {
-      controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
+      controller.cancelRun = async (runId, requestingOwnerSubjectId, cancelOptions) => {
         if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
-          return originalCancelRun(runId, requestingOwnerSubjectId);
+          return originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
         }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
@@ -6158,7 +6159,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "run_cancelled",
           run_id: runId,
         });
-        return await originalCancelRun(runId, requestingOwnerSubjectId);
+        return await originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
       };
     }
     if (opts.presentationTerminalBarrier && typeof opts.presentationTerminalBarrier === "object") {
@@ -9047,6 +9048,7 @@ async function startServerOwned(
   const connectorEnvironmentPolicy = resolveConnectorEnvironmentPolicy(opts);
   setConnectorSummaryReconcileObservationSink(createConnectorSummaryReconcileObservationSink(logger));
   const nativeConfig = validateNativeConfiguration(opts);
+  assertConnectorInstanceWriteSettings();
   const storageBackend = (
     resolveStorageBackend as (...args: unknown[]) => {
       backend: string;
@@ -11199,6 +11201,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
@@ -11337,6 +11340,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);

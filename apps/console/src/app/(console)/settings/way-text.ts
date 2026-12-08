@@ -58,10 +58,12 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
 
 /**
  * Said above the list when the address is for an assistant on the internet and no way that keeps the same
- * address is ready on this computer. `assistant` is the assistant's name from the page's own data.
+ * address is ready on this computer. `assistant` is the assistant's name from the page's own data. `way` is
+ * the name of a way in this computer's list that keeps its address and is not ready yet, or null when the
+ * list has none; the second sentence is then left out.
  */
-export const stableAddressNeeded = (assistant: string): string =>
-  `${assistant} needs an address that stays the same. Tailscale gives you one with a free account.`;
+export const stableAddressNeeded = (assistant: string, way: string | null): string =>
+  `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way}.` : ""}`;
 
 /** True when the way's address can stop working within minutes. */
 export const isQuickTest = (providerId: string): boolean => WAY_TEXT[providerId]?.quickTest === true;

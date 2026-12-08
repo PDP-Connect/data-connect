@@ -28,6 +28,7 @@ import {
   collectOldStageGenerations,
   installStageGeneration,
   publishStageGeneration,
+  reuseStagedStacksRequested,
 } from "./stage-generations.js"
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -896,6 +897,7 @@ export function stageReferenceStack({
   nodeBinary = defaultNodeBinary(projectRoot),
   target,
   profile,
+  requireCurrent = false,
 } = {}) {
   const resolvedProjectRoot = resolve(projectRoot)
   const resolvedTarget = manifestTarget(target)
@@ -948,6 +950,15 @@ export function stageReferenceStack({
         root: resolvedOutputRoot,
       }
     }
+  }
+
+  // The caller (the release workflow) verified this root earlier in the same
+  // job. Staging a new one here would ship a reference stack that no check
+  // has seen, so stop instead.
+  if (requireCurrent) {
+    fail(
+      `staged root at ${resolvedOutputRoot} no longer matches the build verified earlier in this job; refusing to restage it. Unset PDPP_REUSE_STAGED_STACKS to restage.`
+    )
   }
 
   ensureHostDependencies(resolvedProjectRoot, nodeBinary)
@@ -1040,7 +1051,10 @@ function parseArgs(argv) {
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   try {
-    const result = stageReferenceStack(parseArgs(process.argv.slice(2)))
+    const result = stageReferenceStack({
+      ...parseArgs(process.argv.slice(2)),
+      requireCurrent: reuseStagedStacksRequested(),
+    })
     console.log(
       result.reused
         ? `[ensure-reference-stack] staged root is current: ${result.root}`

@@ -112,6 +112,7 @@ export const rule: ScanRule = {
   exempt: {
     [`${C}settings/sign-out-words.ts`]: "the home of the sign-out sentences",
     [`${C}settings/recovery-key-words.ts`]: "the home of the recovery key sentences",
+    [`${C}components/load-failure-words.ts`]: "the home of the sentence for data that could not be read",
     [`${C}deployment/check-names.ts`]: "the home of the server check names",
     [`${C}lib/connect-error-words.ts`]: "the home of the connect error sentences",
     [`${C}syncs/[runId]/stream/browser-trouble-words.ts`]:
