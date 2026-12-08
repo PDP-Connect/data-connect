@@ -1,3 +1,5 @@
+import { formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -18,7 +20,7 @@ import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
-import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
@@ -108,7 +110,7 @@ export function NeedsBlock({ data }: { data: HomeData }) {
   if (!data.needsVisible) return null;
 
   return (
-    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label="Needs you">
+    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -155,7 +157,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
       ) : data.showMoreSources ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-border/70 border-t py-3">
           <Text as="p" className={`${SECOND_LINE} tabular-nums`}>
-            Showing {data.shownSourceCount.toLocaleString("en-US")} of your data sources.
+            Showing {formatCount(data.shownSourceCount, "en-US")} of your data sources.
           </Text>
           <Link
             className="rr-g-text-body text-primary underline-offset-4 hover:underline"
@@ -178,7 +180,7 @@ function SourcesSummary({ data }: { data: HomeData }) {
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
-          : `Checked ${data.partialSourceCount.toLocaleString("en-US")} of your data sources.`} />
+          : `Checked ${formatCount(data.partialSourceCount, "en-US")} of your data sources.`} />
       )}
     </RowGroup>
   );
@@ -288,7 +290,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : "Nothing needs you · No data sources yet") : activitySlot ?? data.subtitle}
+      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : `${needsYouOf("Nothing")} · No data sources yet`) : activitySlot ?? data.subtitle}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
@@ -297,7 +299,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
           <NeedsBlock data={data} />
-          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
+          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
           {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
         </div>
         <div className="rr-g-split__aside">

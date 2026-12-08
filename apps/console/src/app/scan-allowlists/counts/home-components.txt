@@ -1,7 +1,2 @@
 # Files in home-components that still break "counts". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/components/reading-view.tsx
 apps/console/src/app/(console)/components/views/home-copy.ts
-apps/console/src/app/(console)/components/views/standing-overview.tsx
-apps/console/src/app/(console)/components/views/standing-view-model.ts
-apps/console/src/app/(console)/components/warnings-banner.tsx
-apps/console/src/app/(console)/components/web-push-settings.tsx

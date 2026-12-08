@@ -1,3 +1,5 @@
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
@@ -63,6 +65,9 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
+
+/** What Home says in place of the records when the person's Today choices could not be read. */
+export const TODAY_CHOICES_UNAVAILABLE = "Couldn't load your Today choices.";
 
 export type HomeSummaryRead =
   | { status: "not-read" }
@@ -142,7 +147,8 @@ export function sourcesEmptyLine(input: { needingSources: readonly { name: strin
   const needing = input.needingSources.length;
   if (needing === 0) return "No active data sources.";
   if (input.total !== null && needing >= input.total) {
-    return needing === 1 ? `${input.needingSources[0]?.name} is listed above under Needs you.` : `All ${needing} are listed above under Needs you.`;
+    if (needing === 1) return `${input.needingSources[0]?.name} is listed above under ${NEEDS_YOU}.`;
+    return `All ${needing} are listed above under ${NEEDS_YOU}.`;
   }
   return "The rest are not active.";
 }
@@ -362,11 +368,11 @@ function lastSyncTime({ source }: PreparedSource): number {
 }
 
 function number(value: number): string {
-  return value.toLocaleString("en-US");
+  return formatCount(value, "en-US");
 }
 
 function counted(value: number, one: string, many: string): string {
-  return `${number(value)} ${value === 1 ? one : many}`;
+  return countWords(value, { one, other: many }, "en-US");
 }
 
 export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
