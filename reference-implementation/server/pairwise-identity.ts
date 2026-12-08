@@ -3,12 +3,82 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import { getDb } from "./db.ts";
+import { requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
 import {
 	isPostgresStorageBackend,
 	type PostgresTransactionClient,
 	postgresQuery,
 	withPostgresTransaction,
 } from "./postgres-storage.ts";
+
+/**
+ * Install-wide on purpose. "Does any identity state exist under another
+ * issuer" must see every person's rows and returns only a boolean, so the
+ * issuer checks below take a `SystemScope` and read no person's data out.
+ */
+const ISSUER_CHECK_SCOPE = systemScope("pairwise issuer check across the install");
+
+/** True when a root key, handle or trusted-client sector exists under an issuer other than `issuer`. */
+async function otherIssuerStateExistsPostgres(
+	system: SystemScope,
+	client: PostgresTransactionClient,
+	issuer: string,
+): Promise<boolean> {
+	requireStorageScope(system);
+	const foreign = await client.query(
+		`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1
+				 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1
+				 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>$1 LIMIT 1`,
+		[issuer],
+	);
+	return Boolean(foreign.rowCount);
+}
+
+function otherIssuerStateExistsSqlite(
+	system: SystemScope,
+	db: ReturnType<typeof getDb>,
+	issuer: string,
+): boolean {
+	requireStorageScope(system);
+	return Boolean(
+		db
+			.prepare(
+				`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>?
+			 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>?
+			 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>? LIMIT 1`,
+			)
+			.get(issuer, issuer, issuer),
+	);
+}
+
+/** True when any version-1 handle was ever issued under `issuer`. */
+async function v1HandleIssuedPostgres(
+	system: SystemScope,
+	client: PostgresTransactionClient,
+	issuer: string,
+): Promise<boolean> {
+	requireStorageScope(system);
+	const issued = await client.query<{ exists: boolean }>(
+		"SELECT EXISTS (SELECT 1 FROM pairwise_identity_handles WHERE issuer=$1 AND scheme='v1') AS exists",
+		[issuer],
+	);
+	return Boolean(issued.rows[0]?.exists);
+}
+
+function v1HandleIssuedSqlite(
+	system: SystemScope,
+	db: ReturnType<typeof getDb>,
+	issuer: string,
+): boolean {
+	requireStorageScope(system);
+	return Boolean(
+		db
+			.prepare(
+				"SELECT 1 AS issued FROM pairwise_identity_handles WHERE issuer=? AND scheme='v1' LIMIT 1",
+			)
+			.get(issuer),
+	);
+}
 
 const ROOT_KEY_HEX = /^[0-9a-f]{64}$/i;
 
@@ -138,12 +208,9 @@ export async function initializePairwiseIdentityRootKey(
 					"Configured issuer changed; record an issuer migration first",
 				);
 			}
-			const existing = await client.query<{ issuer: string }>(
-				`SELECT issuer FROM pairwise_identity_root_keys
-           UNION SELECT issuer FROM pairwise_identity_handles
-           UNION SELECT issuer FROM pairwise_trusted_client_sectors`,
-			);
-			if (existing.rows.some((row) => row.issuer !== issuer)) {
+			if (
+				await otherIssuerStateExistsPostgres(ISSUER_CHECK_SCOPE, client, issuer)
+			) {
 				throw new PairwiseIdentityDeploymentError(
 					"Existing identity state requires an explicit issuer migration",
 				);
@@ -162,11 +229,7 @@ export async function initializePairwiseIdentityRootKey(
 				validRootKey(prior.rows[0]?.root_key_hex);
 				return;
 			}
-			const issued = await client.query<{ exists: boolean }>(
-				"SELECT EXISTS (SELECT 1 FROM pairwise_identity_handles WHERE issuer=$1 AND scheme='v1') AS exists",
-				[issuer],
-			);
-			if (issued.rows[0]?.exists)
+			if (await v1HandleIssuedPostgres(ISSUER_CHECK_SCOPE, client, issuer))
 				throw new Error(
 					"Pairwise identity root key is missing after prior issuance",
 				);
@@ -190,14 +253,7 @@ export async function initializePairwiseIdentityRootKey(
 				"Configured issuer changed; record an issuer migration first",
 			);
 		}
-		const existing = db
-			.prepare(
-				`SELECT issuer FROM pairwise_identity_root_keys
-         UNION SELECT issuer FROM pairwise_identity_handles
-         UNION SELECT issuer FROM pairwise_trusted_client_sectors`,
-			)
-			.all<{ issuer: string }>();
-		if (existing.some((row) => row.issuer !== issuer)) {
+		if (otherIssuerStateExistsSqlite(ISSUER_CHECK_SCOPE, db, issuer)) {
 			throw new PairwiseIdentityDeploymentError(
 				"Existing identity state requires an explicit issuer migration",
 			);
@@ -216,12 +272,7 @@ export async function initializePairwiseIdentityRootKey(
 			validRootKey(prior.root_key_hex);
 			return;
 		}
-		const issued = db
-			.prepare(
-				"SELECT 1 AS issued FROM pairwise_identity_handles WHERE issuer=? AND scheme='v1' LIMIT 1",
-			)
-			.get(issuer);
-		if (issued) {
+		if (v1HandleIssuedSqlite(ISSUER_CHECK_SCOPE, db, issuer)) {
 			throw new Error(
 				"Pairwise identity root key is missing after prior issuance",
 			);
@@ -251,8 +302,10 @@ export async function readPairwiseDeploymentIssuer(): Promise<string | null> {
 
 /** Records completion of the optional legacy-client sector backfill. */
 export async function completePairwiseIdentityLegacyBackfill(
+	system: SystemScope,
 	issuer: string,
 ): Promise<void> {
+	requireStorageScope(system);
 	requireDeploymentString(issuer, "issuer");
 	const now = new Date().toISOString();
 	if (isPostgresStorageBackend()) {
@@ -267,13 +320,12 @@ export async function completePairwiseIdentityLegacyBackfill(
 				throw new PairwiseIdentityDeploymentError(
 					"Configured issuer changed; record an issuer migration first",
 				);
-			const foreign = await client.query(
-				`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>$1 LIMIT 1`,
-				[issuer],
+			const foreign = await otherIssuerStateExistsPostgres(
+				ISSUER_CHECK_SCOPE,
+				client,
+				issuer,
 			);
-			if (foreign.rowCount)
+			if (foreign)
 				throw new PairwiseIdentityDeploymentError(
 					"Identity state exists outside the configured issuer",
 				);
@@ -331,10 +383,14 @@ export async function completePairwiseIdentityLegacyBackfill(
 }
 
 /** Explicitly changes an issuer namespace while preserving every stored handle. */
-export async function migratePairwiseIdentityIssuer(input: {
-	fromIssuer: string;
-	toIssuer: string;
-}): Promise<void> {
+export async function migratePairwiseIdentityIssuer(
+	system: SystemScope,
+	input: {
+		fromIssuer: string;
+		toIssuer: string;
+	},
+): Promise<void> {
+	requireStorageScope(system);
 	validateMigrationInput(input);
 	const now = new Date().toISOString();
 	if (isPostgresStorageBackend()) {
@@ -556,13 +612,12 @@ async function persistTrustedClientSectorMembership(
 				throw new PairwiseIdentityDeploymentError(
 					"Configured issuer changed; record an issuer migration first",
 				);
-			const foreign = await client.query(
-				`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>$1 LIMIT 1`,
-				[input.issuer],
+			const foreign = await otherIssuerStateExistsPostgres(
+				ISSUER_CHECK_SCOPE,
+				client,
+				input.issuer,
 			);
-			if (foreign.rowCount)
+			if (foreign)
 				throw new PairwiseIdentityDeploymentError(
 					"Identity state exists outside the configured issuer",
 				);
@@ -623,14 +678,7 @@ function assertConfiguredIssuerSqlite(
 			"Configured issuer changed; record an issuer migration first",
 		);
 	}
-	const foreign = db
-		.prepare(
-			`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>?
-			 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>?
-			 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>? LIMIT 1`,
-		)
-		.get(issuer, issuer, issuer);
-	if (foreign)
+	if (otherIssuerStateExistsSqlite(ISSUER_CHECK_SCOPE, db, issuer))
 		throw new PairwiseIdentityDeploymentError(
 			"Identity state exists outside the configured issuer",
 		);
@@ -724,13 +772,12 @@ async function resolvePairwiseHandle(
 					"Configured issuer changed; record an issuer migration first",
 				);
 			}
-			const foreign = await client.query(
-				`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>$1 LIMIT 1`,
-				[input.issuer],
+			const foreign = await otherIssuerStateExistsPostgres(
+				ISSUER_CHECK_SCOPE,
+				client,
+				input.issuer,
 			);
-			if (foreign.rowCount)
+			if (foreign)
 				throw new PairwiseIdentityDeploymentError(
 					"Identity state exists outside the configured issuer",
 				);
@@ -917,13 +964,12 @@ export async function lookupPairwiseInstanceMapping(
 					"Configured issuer changed; record an issuer migration first",
 				);
 			}
-			const foreign = await client.query(
-				`SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1
-				 UNION ALL SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>$1 LIMIT 1`,
-				[input.issuer],
+			const foreign = await otherIssuerStateExistsPostgres(
+				ISSUER_CHECK_SCOPE,
+				client,
+				input.issuer,
 			);
-			if (foreign.rowCount) {
+			if (foreign) {
 				throw new PairwiseIdentityDeploymentError(
 					"Identity state exists outside the configured issuer",
 				);

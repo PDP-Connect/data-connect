@@ -15,7 +15,7 @@ import { findPolicy } from "../scripts/compact-record-history.ts";
 // `compaction_class` ONCE per request, batched, before the per-row loop.
 import { getConnectorManifest } from "./auth.ts";
 import { getDb } from "./db.ts";
-import { requireStorageScope, type StorageScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import { listRetainedSizeStreams } from "./retained-size-read-model.ts";
 import {
@@ -53,16 +53,30 @@ interface StreamKey {
 
 /** Optional connector-instance / stream filter for a ground-truth read. */
 interface StreamFilter {
-  /** Narrow an already-authorized scan; this selector grants no access. */
-  subjectId?: string | undefined;
   connectorInstanceId?: string | undefined;
   stream?: string | undefined;
 }
 
+/** An install-wide ground-truth read may narrow itself to one person's connections. */
+interface InstallStreamFilter extends StreamFilter {
+  person?: PersonScope | undefined;
+}
+
+/**
+ * Install-wide on purpose, for the read that scans `record_changes` and `records`:
+ * a person's read narrows it to that person's connections (`person` is always
+ * given by the person entry point), and a diagnostic read may leave it
+ * install-wide. The bounded scan by key reads only the keys its caller already
+ * narrowed to one person.
+ */
+const GROUND_TRUTH_SCOPE = systemScope(
+  "scan record history for streams the caller already narrowed to one person or to the install"
+);
+
 /** The store adapter over the record-version ground-truth aggregates. */
 interface RecordVersionStatsStore {
-  listGroundTruthForKeys: (keyList: StreamKey[]) => Row[] | Promise<Row[]>;
-  listGroundTruthStreams: (scope: StorageScope, params?: StreamFilter) => Row[] | Promise<Row[]>;
+  listGroundTruthForKeys: (system: SystemScope, keyList: StreamKey[]) => Row[] | Promise<Row[]>;
+  listGroundTruthStreams: (system: SystemScope, params?: InstallStreamFilter) => Row[] | Promise<Row[]>;
 }
 
 export function clampRecordVersionStatsLimit(value: unknown): number {
@@ -129,8 +143,7 @@ export function classifyRecordVersionChurn({
 }
 
 function buildGroundTruthWhere(
-  scope: StorageScope,
-  { connectorInstanceId, stream, subjectId }: StreamFilter,
+  { connectorInstanceId, stream, person }: InstallStreamFilter,
   dialect: "sqlite" | "postgres"
 ): { params: string[]; where: string } {
   const clauses: string[] = [];
@@ -144,13 +157,12 @@ function buildGroundTruthWhere(
     clauses.push(`stream = ${placeholder()}`);
     params.push(stream);
   }
-  // A subject selector only narrows rows. It cannot replace the person
-  // authorized by the authenticated scope. System diagnostics may narrow
-  // their already-authorized install-wide view to a single subject.
-  if (scope.kind === "person" && (!scope.personId || (subjectId && subjectId !== scope.personId))) {
+  // A person's read always narrows to that person's connections. An install-wide
+  // diagnostic read may name no person.
+  if (person && !requirePersonScope(person).personId) {
     return { params: [], where: "WHERE 1 = 0" };
   }
-  const owner = scope.kind === "person" ? scope.personId : subjectId;
+  const owner = person?.personId;
   if (owner) {
     clauses.push(
       `connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${placeholder()})`
@@ -186,7 +198,8 @@ function shapeGroundTruthRow(row: Row) {
 function getRecordVersionStatsStore(): RecordVersionStatsStore {
   if (isPostgresStorageBackend()) {
     return {
-      async listGroundTruthForKeys(keyList: StreamKey[]) {
+      async listGroundTruthForKeys(system: SystemScope, keyList: StreamKey[]) {
+        requireStorageScope(system);
         // Build a VALUES list so a single bounded query covers every candidate key.
         const params: string[] = [];
         const tuples = keyList.map((k) => {
@@ -234,8 +247,9 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
         );
         return result.rows;
       },
-      async listGroundTruthStreams(scope: StorageScope, filters: StreamFilter = {}) {
-        const historyFilter = buildGroundTruthWhere(requireStorageScope(scope), filters, "postgres");
+      async listGroundTruthStreams(system: SystemScope, filters: InstallStreamFilter = {}) {
+        requireStorageScope(system);
+        const historyFilter = buildGroundTruthWhere(filters, "postgres");
         const currentWhere = historyFilter.where
           ? `${historyFilter.where} AND deleted = FALSE`
           : "WHERE deleted = FALSE";
@@ -275,7 +289,8 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
   }
 
   return {
-    listGroundTruthForKeys(keyList: StreamKey[]) {
+    listGroundTruthForKeys(system: SystemScope, keyList: StreamKey[]) {
+      requireStorageScope(system);
       // SQLite has no row-VALUES join idiom as ergonomic as Postgres'; a temp
       // filter table keeps the query bounded and avoids an N-placeholder IN
       // list blowing the SQLite variable limit on large candidate sets.
@@ -336,8 +351,9 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
       })();
     },
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared RecordVersionStatsStore contract.
-    async listGroundTruthStreams(scope: StorageScope, filters: StreamFilter = {}) {
-      const filter = buildGroundTruthWhere(requireStorageScope(scope), filters, "sqlite");
+    async listGroundTruthStreams(system: SystemScope, filters: InstallStreamFilter = {}) {
+      requireStorageScope(system);
+      const filter = buildGroundTruthWhere(filters, "sqlite");
       const currentWhere = filter.where ? `${filter.where} AND deleted = 0` : "WHERE deleted = 0";
       return getDb()
         .prepare(
@@ -374,11 +390,25 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
   };
 }
 
+/** A person's ground truth: always narrowed to the connections the person owns. */
 export async function listRecordVersionGroundTruthStreams(
-  scope: StorageScope,
-  { connectorInstanceId, stream, subjectId }: StreamFilter = {}
+  scope: PersonScope,
+  { connectorInstanceId, stream }: StreamFilter = {}
 ) {
-  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(scope, { connectorInstanceId, stream, subjectId });
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(GROUND_TRUTH_SCOPE, {
+    connectorInstanceId,
+    person: requirePersonScope(scope),
+    stream,
+  });
+  return rows.map(shapeGroundTruthRow);
+}
+
+/** Install-wide ground truth for diagnostics; it may narrow itself to one person. */
+export async function listInstallRecordVersionGroundTruthStreams(
+  system: SystemScope,
+  { connectorInstanceId, person, stream }: InstallStreamFilter = {}
+) {
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(system, { connectorInstanceId, person, stream });
   return rows.map(shapeGroundTruthRow);
 }
 
@@ -392,13 +422,16 @@ export async function listRecordVersionGroundTruthStreams(
  * scan (`listRecordVersionGroundTruthStreams`) is reserved for explicit filters
  * and the dirty-global fallback.
  */
-export async function listRecordVersionGroundTruthForKeys({ keys }: { keys?: StreamKey[] } = {}) {
+export async function listRecordVersionGroundTruthForKeys(
+  system: SystemScope,
+  { keys }: { keys?: StreamKey[] } = {}
+) {
   const keyList = Array.isArray(keys) ? keys.filter((k) => k?.connectorInstanceId && k.stream) : [];
   if (keyList.length === 0) {
     return [];
   }
 
-  const rows = await getRecordVersionStatsStore().listGroundTruthForKeys(keyList);
+  const rows = await getRecordVersionStatsStore().listGroundTruthForKeys(system, keyList);
   return rows.map(shapeGroundTruthRow);
 }
 
@@ -612,7 +645,7 @@ export async function buildRecordVersionStatsEnvelope(
     connectorInstanceStore = null,
     listStreams = listRetainedSizeStreams,
     listGroundTruthStreams,
-    listGroundTruthForKeys = listRecordVersionGroundTruthForKeys,
+    listGroundTruthForKeys = (params) => listRecordVersionGroundTruthForKeys(GROUND_TRUTH_SCOPE, params),
     getProjection,
     resolveConnectorManifest = getConnectorManifest,
   }: {

@@ -18,6 +18,7 @@ import {
   buildRecordVersionStatsEnvelope,
   classifyRecordVersionChurn,
   isVersionChurnCandidate,
+  listInstallRecordVersionGroundTruthStreams,
   listRecordVersionGroundTruthForKeys,
   listRecordVersionGroundTruthStreams,
 } from "../server/record-version-stats.ts";
@@ -154,7 +155,7 @@ async function buildEnvelopeWithGroundTruthForKeysDisabled(): Promise<VersionSta
   return untyped({}, {
     getProjection: retainedTotals,
     listGroundTruthForKeys: null,
-    listGroundTruthStreams: () => listRecordVersionGroundTruthStreams(diagnosticScope),
+    listGroundTruthStreams: () => listInstallRecordVersionGroundTruthStreams(diagnosticScope),
   });
 }
 
@@ -1112,7 +1113,7 @@ test("projection record_history_count is exact and clean after ingest+rebuild", 
   try {
     await seedHotpathCorpus();
     // Ground truth straight from record_changes.
-    const gt = await listRecordVersionGroundTruthStreams(diagnosticScope);
+    const gt = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     const hotGt = streamRow(gt, "hot");
     assert.ok(hotGt);
     assert.equal(hotGt.record_history_count, 30);
@@ -1159,9 +1160,9 @@ test("bounded for-keys helper returns facts identical to the full scan", async (
   initDb();
   try {
     await seedHotpathCorpus();
-    const full = await listRecordVersionGroundTruthStreams(diagnosticScope);
+    const full = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     const fullHot = streamRow(full, "hot");
-    const bounded = await listRecordVersionGroundTruthForKeys({
+    const bounded = await listRecordVersionGroundTruthForKeys(diagnosticScope, {
       keys: [{ connectorInstanceId: GT_INSTANCE, stream: "hot" }],
     });
     assert.equal(bounded.length, 1, "bounded helper returns only the requested key");
@@ -1276,7 +1277,7 @@ test("dirty connection totals keep the unfiltered request bounded", async () => 
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         listGroundTruthForKeys: async ({ keys }: { keys?: StreamKey[] } = {}) => {
           forKeysCalled = true;
-          return listRecordVersionGroundTruthForKeys(keys ? { keys } : {});
+          return listRecordVersionGroundTruthForKeys(diagnosticScope, keys ? { keys } : {});
         },
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         listGroundTruthStreams: async () => {
@@ -1438,7 +1439,7 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
     await seed(ownerA, instanceA, "only_a");
     await seed(ownerB, instanceB, "only_b");
 
-    const allStreams = await listRecordVersionGroundTruthStreams(diagnosticScope);
+    const allStreams = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     assert.deepEqual(
       allStreams
         .filter((row) => row.connector_id === connectorId)
@@ -1460,8 +1461,7 @@ async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
       await listRecordVersionGroundTruthStreams(scope, { connectorInstanceId: instanceB, stream: "only_b" }),
       rows
     );
-    assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { subjectId: ownerA }), []);
-    assert.deepEqual(await listRecordVersionGroundTruthStreams(diagnosticScope, { subjectId: ownerB }), rows);
+    assert.deepEqual(await listInstallRecordVersionGroundTruthStreams(diagnosticScope, { person: scope }), rows);
   } finally {
     if (pg) {
       await postgresQuery("DELETE FROM record_changes WHERE connector_instance_id IN ($1, $2)", [instanceA, instanceB]);
@@ -1505,7 +1505,7 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     await seedGroundTruthCorpusPostgres();
 
     // Full-scan ground truth straight from record_changes on Postgres.
-    const full = await listRecordVersionGroundTruthStreams(diagnosticScope);
+    const full = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     const hotGt = streamRow(full, "hot");
     const coldGt = streamRow(full, "cold");
     assert.ok(hotGt, "postgres full scan surfaces the hot stream");
@@ -1526,7 +1526,7 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     assert.equal(coldGt.current_record_count, 12);
 
     // Scoped full-scan: connectorInstanceId + stream filter narrows to one row.
-    const scoped = await listRecordVersionGroundTruthStreams(diagnosticScope, {
+    const scoped = await listInstallRecordVersionGroundTruthStreams(diagnosticScope, {
       connectorInstanceId: PG_GT_INSTANCE,
       stream: "hot",
     });
@@ -1536,14 +1536,14 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     // Bounded for-keys helper returns facts identical to the full scan, just
     // like the SQLite "bounded for-keys helper returns facts identical to the
     // full scan" test asserts.
-    const bounded = await listRecordVersionGroundTruthForKeys({
+    const bounded = await listRecordVersionGroundTruthForKeys(diagnosticScope, {
       keys: [{ connectorInstanceId: PG_GT_INSTANCE, stream: "hot" }],
     });
     assert.equal(bounded.length, 1, "bounded helper returns only the requested key");
     assert.deepEqual(bounded[0], hotGt, "bounded facts byte-identical to full-scan facts");
 
     // for-keys with both streams returns both, matching the full scan rows.
-    const both = await listRecordVersionGroundTruthForKeys({
+    const both = await listRecordVersionGroundTruthForKeys(diagnosticScope, {
       keys: [
         { connectorInstanceId: PG_GT_INSTANCE, stream: "hot" },
         { connectorInstanceId: PG_GT_INSTANCE, stream: "cold" },
@@ -1554,7 +1554,7 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     assert.deepEqual(streamRow(both, "cold"), coldGt);
 
     // Empty key list short-circuits to [] on the Postgres path too.
-    const none = await listRecordVersionGroundTruthForKeys({ keys: [] });
+    const none = await listRecordVersionGroundTruthForKeys(diagnosticScope, { keys: [] });
     assert.deepEqual(none, []);
   } finally {
     await cleanupGroundTruthPostgres();
