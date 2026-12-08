@@ -22,6 +22,18 @@ test("local collector bookkeeping uses the same predicate on every owner surface
 // Round 10 (F17): a record kind inside a sentence drops its capital, by this one function.
 test("a record kind inside a sentence is lower-cased when it opens with a common word", () => {
   const streams = [{ name: "friends", display: { label: "Your Steam friends" } }] as never;
-  assert.equal(sourceRecordLabelInSentence("friends", streams), "your Steam friends");
+  assert.equal(sourceRecordLabelInSentence("friends", streams, { displayName: "Steam" }), "your Steam friends");
   assert.equal(sourceRecordLabelInSentence("transactions"), "transactions");
+});
+
+test("a kind's first word is lowered whatever it is, except the service's own name", () => {
+  const streams = [
+    { name: "message_bodies", display: { label: "The text of your emails" } },
+    { name: "transactions", display: { label: "Your USAA transactions" } },
+    { name: "plays", display: { label: "Steam games" } },
+  ] as never;
+  assert.equal(sourceRecordLabelInSentence("message_bodies", streams, { displayName: "Gmail" }), "the text of your emails");
+  assert.equal(sourceRecordLabelInSentence("transactions", streams, { displayName: "USAA" }), "your USAA transactions");
+  assert.equal(sourceRecordLabelInSentence("plays", streams, { displayName: "Steam" }), "Steam games");
+  assert.equal(sourceRecordLabelInSentence("plays", streams, { displayName: "Other" }), "steam games");
 });

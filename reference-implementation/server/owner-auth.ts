@@ -339,14 +339,14 @@ function renderLoginPage({
     <label for="hosted-ui-password">Password</label>
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
-    <p class="hosted-ui-muted">${credentialSource === "desktop"
+    ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
       ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
+      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
-    ${askSignInName ? '<a href="/owner/recover">Forgot password?</a>' : ""}
   </div>
+  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
 </form>`;
 
   const body = [
@@ -926,6 +926,34 @@ function replyLogoutCsrfFailure(req: AuthRequest, res: AuthResponse, providerNam
     });
 }
 
+function replyLogoutSessionChanged(req: AuthRequest, res: AuthResponse, providerName: string): void {
+  if (wantsHtml(req)) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(409).send(
+      renderHostedDocument({
+        body: renderPageIntro({
+          eyebrow: "Owner approval UI",
+          lede: "This browser session changed. Reload the page before signing out.",
+          title: "Sign-out not done",
+        }),
+        providerName,
+        title: `${providerName} — Sign-out not done`,
+      })
+    );
+    return;
+  }
+  res
+    .status(409)
+    .setHeader("Content-Type", "application/json")
+    .json({
+      error: {
+        code: "session_changed",
+        message: "The session this sign-out was for is not the current session.",
+        type: "invalid_request",
+      },
+    });
+}
+
 function sendOwnerLoginPage(
   res: AuthResponse,
   providerName: string,
@@ -1136,6 +1164,14 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
     return;
   }
   const endingSession = context.enabled ? await context.session.readSessionRecord(req) : null;
+  // Console forms name the session they were drawn for. Validate that binding
+  // before revocation or any cookie changes; older clients may omit it.
+  if (context.enabled && req.body && Object.hasOwn(req.body, "session_ref")) {
+    if (!endingSession || endingSession.publicId !== req.body.session_ref) {
+      replyLogoutSessionChanged(req, res, context.providerName);
+      return;
+    }
+  }
   await context.session.revokeSession(req);
   if (endingSession) {
     try {
@@ -1947,9 +1983,15 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
+        const session = await context.session.readSessionRecord(req);
+        if (!session || session.sub !== current.sub) {
+          denyOwnerAccess(req, res);
+          return;
+        }
         res.status(200).json({
           object: "owner_account",
           name: person.name,
+          sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
         });

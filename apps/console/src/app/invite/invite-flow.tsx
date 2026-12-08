@@ -12,6 +12,7 @@ import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx"
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 
 interface Invite {
+  expiresAt: number | null;
   invitedBy: string;
   name: string;
 }
@@ -90,11 +91,14 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     }
     return { kind: "preview-failed" };
   }
-  const { name, invitedBy } = await response.json();
+  const { name, invitedBy, expiresAt } = await response.json();
   if (typeof name !== "string" || typeof invitedBy !== "string") {
     return { kind: "preview-failed" };
   }
-  return { kind: "intro", invite: { name, invitedBy } };
+  const expiry = typeof expiresAt === "number" && Number.isFinite(new Date(expiresAt * 1000).getTime())
+    ? expiresAt
+    : null;
+  return { kind: "intro", invite: { name, invitedBy, expiresAt: expiry } };
 }
 
 export function InviteFlow() {
@@ -261,11 +265,16 @@ export function InviteFlow() {
     case "signed-in":
       return (
         <TaskPage
-          intro="Sign out to accept this invite."
+          intro="This invite is for someone else. Send them the link, or sign out to use it yourself."
           submit={
-            <Button disabled={busy} onClick={signOut}>
-              {busy ? "Signing out…" : "Sign out"}
-            </Button>
+            <div className="rr-g-buttons">
+              <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
+                Back to DataConnect
+              </Link>
+              <Button disabled={busy} onClick={signOut} tone="outlined">
+                {busy ? "Signing out…" : "Sign out"}
+              </Button>
+            </div>
           }
           title="You’re already signed in."
         >
@@ -279,6 +288,9 @@ export function InviteFlow() {
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
           title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
         >
+          {screen.invite.expiresAt === null ? null : (
+            <p>This invite expires on {new Date(screen.invite.expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.</p>
+          )}
           <HouseholdPrivacy>
             <p>Whoever controls the server could get at what it stores.</p>
           </HouseholdPrivacy>
@@ -286,7 +298,7 @@ export function InviteFlow() {
       );
     case "method":
       return (
-        <TaskPage title="How do you want to sign in?">
+        <TaskPage title="Choose how you’ll sign in">
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
               <>
@@ -321,7 +333,7 @@ export function InviteFlow() {
       );
     case "password":
       return (
-        <TaskPage title="Set a password">
+        <TaskPage title="Your name and password">
           <form className="rr-g-form" onSubmit={accept}>
             <Field id="invite-name" label="Name">
               <input autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
@@ -355,7 +367,7 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean 
   const [saved, setSaved] = useState(false);
   return (
     <TaskPage
-      intro="If you lose your password and have no device still signed in, you’ll need this code."
+      intro="If you lose your password and have no device still signed in, you’ll need this code. This is the only time this code is shown."
       submit={
         saved ? (
           <Link
