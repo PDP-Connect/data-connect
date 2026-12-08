@@ -135,12 +135,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests skip the Intel macOS leg: it is the slowest runner (about
-        # 40 minutes) and shares its code paths with the Apple silicon leg. The
-        # merge-candidate build after a merge into integration, and every release,
-        # still build it, so an Intel-only break is caught before main.
-        exclude:
-          - target: ${{ github.event_name == 'pull_request' && 'x86_64-apple-darwin' || 'none' }}
         include:
           - platform: macos-15
             os_family: macos
@@ -155,17 +149,13 @@ jobs:
             ps_binary_name: personal-server
           # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
           # this leg on its current x64 runner until the package provides x64.
-          - platform: macos-15-intel
-            os_family: macos
-            target: x86_64-apple-darwin
-            verify_reference_stacks: false
-            artifact_key: macos-x64
-            expected_arch: x86_64
-            node_platform: darwin
-            node_arch: x64
-            pkg_target: node22-macos-x64
-            binary_name: playwright-runner
-            ps_binary_name: personal-server
+          #
+          # Pull requests skip this leg: it is the slowest runner (about 40
+          # minutes) and shares its code paths with the Apple silicon leg. The
+          # merge-candidate build after a merge into integration, and every
+          # release, still build it, so an Intel-only break is caught before
+          # main. On a pull request the entry is empty, which adds nothing.
+          - ${{ github.event_name == 'pull_request' && fromJSON('{}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner","ps_binary_name":"personal-server"}') }}
           - platform: ubuntu-22.04
             os_family: linux
             target: x86_64-unknown-linux-gnu

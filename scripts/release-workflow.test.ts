@@ -568,9 +568,16 @@ describe("release workflow", () => {
     const workflow = readReleaseWorkflow()
 
     // Intel macOS is skipped on pull requests only; every other event builds it.
-    expect(workflow).toContain(
-      "        exclude:\n          - target: ${{ github.event_name == 'pull_request' && 'x86_64-apple-darwin' || 'none' }}\n"
+    const intelLeg = workflow.match(
+      /^ {10}- \$\{\{ github\.event_name == 'pull_request' && fromJSON\('\{\}'\) \|\| fromJSON\('(.*)'\) \}\}$/m
     )
+    expect(intelLeg).not.toBeNull()
+    expect(JSON.parse(intelLeg?.[1] ?? "")).toMatchObject({
+      platform: "macos-15-intel",
+      target: "x86_64-apple-darwin",
+      artifact_key: "macos-x64",
+      pkg_target: "node22-macos-x64",
+    })
     // The Windows installer uses zlib on pull requests only.
     const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
     expect(build).toContain(
