@@ -561,7 +561,7 @@ async function hourlyBuckets(subject: string, request: string) {
 			return typeof named === "string" && named !== "" ? named : row.emitted_at;
 		})
 		.sort();
-	if (times.length === 0) return { buckets: [], extent: { count: 0, end: null, start: null }, granularity, object: "explore_record_buckets", time_zone: "UTC" };
+	if (times.length === 0) return { buckets: [], extent: { count: 0, end: null, start: null }, granularity, object: "explore_record_buckets", time_zone: "UTC", undated_count: 0 };
 	const counts = new Map<number, number>();
 	for (const time of times) counts.set(floorHour(time).getTime(), (counts.get(floorHour(time).getTime()) ?? 0) + 1);
 	const buckets: { count: number; end: string; start: string }[] = [];
@@ -573,6 +573,7 @@ async function hourlyBuckets(subject: string, request: string) {
 		granularity,
 		object: "explore_record_buckets",
 		time_zone: "UTC",
+		undated_count: 0,
 	};
 }
 

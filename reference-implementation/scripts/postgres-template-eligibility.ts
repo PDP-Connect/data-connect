@@ -235,6 +235,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/explore-browse-badge-query-cost.test.ts",
   "test/explore-new-records-cap.test.ts",
   "test/explore-undated-count-cap.test.ts",
+  // Drops one column from a booted schema to model an older database; the boot it checks starts from that.
+  "test/records-placement-columns-boot-lock.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",
@@ -358,8 +360,6 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/run-history-device-run-provenance-migration.test.ts",
   // Exercises bounded boot retries and cursor recovery after run_history lock timeouts.
   "test/run-history-device-run-provenance-migration-deadlines.test.ts",
-  // Exercises the bounded boot lock wait for the records columns, so it needs a schema built from nothing.
-  "test/records-placement-columns-boot-lock.test.ts",
   "test/run-history-duplicate-run-id-identity.test.ts",
   "test/run-history-interrupted-migration-reconciliation.test.ts",
   "test/run-history-terminal-count-keeps-running-count.test.ts",
