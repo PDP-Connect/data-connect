@@ -335,6 +335,7 @@ import {
   type ReachabilityContract,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
+  getReachabilityRequestContext,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
   parseReachabilityContract,
@@ -4846,6 +4847,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    // With owner auth off the machine itself is the owner: only a request proven to come from it is admitted.
+    isFromThisDevice: (req) =>
+      getReachabilityRequestContext(req as unknown as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true,
     hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
     hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
