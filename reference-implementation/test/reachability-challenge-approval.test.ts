@@ -307,7 +307,7 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
     route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
   const validUntil = new Date(Date.now() + validForMs).toISOString()
   const fresh: FakeRoute = { ...scenario, verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } } }
-  const library = { current: fresh, statusError: null as Error | null, failWatch: (_error: Error) => {} }
+  const library = { current: fresh, statusError: null as Error | null, failWatch: (() => {}) as (error: Error) => void }
   const api = {
     routeStatus: async () => {
       if (library.statusError) throw library.statusError
