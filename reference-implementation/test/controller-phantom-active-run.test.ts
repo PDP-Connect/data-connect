@@ -399,7 +399,8 @@ test("watchdog tags its abort as run_timed_out and records no owner cancellation
 
   assert.equal(seenSignal?.aborted, true, "the watchdog aborts the run's signal");
   assert.equal(seenSignal?.reason, "run_timed_out", "the abort names the timeout, as the scheduler's own timeout does");
-  const events = listSpineEventsPage("run", "run_tagged_abort", { limit: 100 }).events;
+  const events = listSpineEventsPage("run", "run_tagged_abort", { subjectId: "owner_local", limit: 100 }).events;
+  assert.ok(events.length > 0, "the owner's run events are listed");
   assert.equal(
     events.some((event) => event.actor_type === "owner" || event.event_type === "run.cancel_requested"),
     false,
