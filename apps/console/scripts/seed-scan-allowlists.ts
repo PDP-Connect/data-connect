@@ -20,7 +20,7 @@ if (names.length === 0) {
   process.exit(2);
 }
 
-for (const name of names) {
+async function seed(name: string): Promise<void> {
   const { rule } = (await import(`../src/app/scan-rules/${name}.rule.ts`)) as { rule: ScanRule };
   if (rule.rule !== name) throw new Error(`${name}.rule.ts names its rule "${rule.rule}"`);
   const folder = join(REPO_ROOT, ALLOWLIST_DIR, name);
@@ -38,3 +38,7 @@ for (const name of names) {
   const total = [...byArea.values()].reduce((sum, files) => sum + files.length, 0);
   console.log(`${name}: ${total} files in ${byArea.size} areas`);
 }
+
+void (async () => {
+  for (const name of names) await seed(name);
+})();
