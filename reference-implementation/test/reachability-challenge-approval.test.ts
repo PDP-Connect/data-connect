@@ -307,18 +307,25 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
     route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
   const validUntil = new Date(Date.now() + validForMs).toISOString()
   const fresh: FakeRoute = { ...scenario, verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } } }
-  const library = { current: fresh, statusError: null as Error | null, failWatch: (() => {}) as (error: Error) => void }
+  const library = {
+    current: fresh,
+    statusError: null as Error | null,
+    failWatch: (() => {}) as (error: Error) => void,
+    endWatch: () => {},
+  }
   const api = {
     routeStatus: async () => {
       if (library.statusError) throw library.statusError
       return library.current
     },
+    // Never yields: the watch either fails (failWatch), ends cleanly (endWatch) or is aborted.
     watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
-      await new Promise<never>((_, reject) => {
+      await new Promise<void>((resolve, reject) => {
         library.failWatch = reject
+        library.endWatch = resolve
         signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
       })
-      yield undefined as never
+      yield* []
     })(),
   }
   const service = new ReachabilityService(api as never, {
@@ -356,6 +363,16 @@ test("when the change watch fails, the route's address is withdrawn until a fres
   library.failWatch(new Error("watch lost"))
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(service.publishedOrigins(), [], "an unobservable route no longer vouches for its address")
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
+})
+
+test("when the change watch ends without a stop, the route's address is withdrawn", async (t) => {
+  const { fresh, origin, library, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.endWatch()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [], "a route no one is watching no longer vouches for its address")
   await service.check(fresh.handle.id, fresh.handle.generation)
   assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
 })

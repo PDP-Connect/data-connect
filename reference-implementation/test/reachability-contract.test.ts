@@ -439,11 +439,15 @@ test("a held route's exact origin passes the hosted Host check; any other host k
     return evaluateReachabilityRequest(req, contract, { hosted: true, publishedOrigins: () => held })
   }
   assert.equal(evaluate({ host: "fixture.app.lhr.life" }), null)
+  // https's default port named explicitly is the same address.
+  assert.equal(evaluate({ host: "fixture.app.lhr.life:443" }), null)
   assert.equal(evaluate({ host: "fixture.tail0000.ts.net:8443" }), null)
   for (const host of [
     "attacker.example",
     "fixture.app.lhr.life:8080",
+    // A non-default published port must be named exactly: no port, or :443, is another address.
     "fixture.tail0000.ts.net",
+    "fixture.tail0000.ts.net:443",
     // A held origin that is not https is never trusted.
     "plain.example",
   ]) {

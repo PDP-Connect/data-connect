@@ -197,7 +197,14 @@ async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>)
   }
 }
 
-for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
+// A client or proxy may name https's default port; it is the same address.
+const LOCALHOST_RUN_EXPLICIT_PORT: RelayShape = {
+  ...LOCALHOST_RUN,
+  name: "localhost.run with an explicit :443",
+  consoleBase: "http://fixture.app.lhr.life:443",
+};
+
+for (const shape of [LOCALHOST_RUN, LOCALHOST_RUN_EXPLICIT_PORT, TAILSCALE_FUNNEL]) {
   test(`with remote access on through ${shape.name}, discovery and the MCP challenge name the active address`, async () => {
     await withRemoteAccessDesktop([shape.origin], async () => {
       const results = await readDiscoveryThroughConsole(shape.consoleBase, shape.headers);
@@ -226,6 +233,7 @@ test("with remote access on, a host that is not the active address gets 421 and 
       // The active host on another port, and the Funnel host without its port, are other addresses.
       ["http://fixture.app.lhr.life:8080", "fixture.app.lhr.life:8080"],
       ["http://fixture.tail0000.ts.net", "fixture.tail0000.ts.net"],
+      ["http://fixture.tail0000.ts.net:443", "fixture.tail0000.ts.net"],
     ] as const) {
       for (const result of await readDiscoveryThroughConsole(consoleBase)) {
         assert.equal(result.status, 421, `${result.label} for ${host}: ${result.body}`);
