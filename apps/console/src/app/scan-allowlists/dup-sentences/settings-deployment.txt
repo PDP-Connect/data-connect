@@ -1,0 +1,19 @@
+# Files in settings-deployment that still break "dup-sentences". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/page.tsx
+apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx
+apps/console/src/app/(console)/settings/desktop-pairing-actions.ts
+apps/console/src/app/(console)/settings/desktop-pairing-setting.tsx
+apps/console/src/app/(console)/settings/desktop-settings-setting.tsx
+apps/console/src/app/(console)/settings/origin-form.tsx
+apps/console/src/app/(console)/settings/owner-password-setting.tsx
+apps/console/src/app/(console)/settings/owner-sessions-setting.tsx
+apps/console/src/app/(console)/settings/password-gate.ts
+apps/console/src/app/(console)/settings/prepare-remote-access.ts
+apps/console/src/app/(console)/settings/provider-setup.tsx
+apps/console/src/app/(console)/settings/reachability-consent.tsx
+apps/console/src/app/(console)/settings/reachability-errors.ts
+apps/console/src/app/(console)/settings/recovery-key-actions.ts
+apps/console/src/app/(console)/settings/recovery-key-setting.tsx
+apps/console/src/app/(console)/settings/server-remote-access.tsx
+apps/console/src/app/(console)/settings/signed-in-sessions.tsx
+apps/console/src/app/(console)/settings/turn-on.tsx

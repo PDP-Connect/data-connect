@@ -10,7 +10,7 @@ import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appOriginLine } from "../../apps/app-access-words.ts";
+import { appOriginLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
 const SOURCE_APPS_PREVIEW = 3;
@@ -81,7 +81,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
           ) : null}
         </>
       ) : (
-        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note="No app can read this yet." />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
       )}
     </RowGroup>
   );

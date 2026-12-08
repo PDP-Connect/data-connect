@@ -127,8 +127,7 @@ the normal entry points, which keep the sandbox, the per-file databases and the 
 Since `test-sandbox` c1ae39d, `/tmp` paths passed as arguments are visible inside the sandbox, so the list
 may live in `/tmp`.
 - New PG test file: register it in `scripts/postgres-template-eligibility.ts` (eligible if it only uses
-  Postgres as seeded data; cold-required if it observes bootstrap or migration), update the counts in
-  [`docs/260906-pg-profile-51-report.md`](../docs/260906-pg-profile-51-report.md), and run `test/postgres-template-eligibility-inventory.test.ts` before the PR.
+  Postgres as seeded data; cold-required if it observes bootstrap or migration), and run `test/postgres-template-eligibility-inventory.test.ts` before the PR.
   Then run `npm run test:postgres` once: it is the check that the file works under the runner.
 
 What the pass found (real product bugs, each fixed with its test):

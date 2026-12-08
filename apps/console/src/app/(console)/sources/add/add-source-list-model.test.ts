@@ -573,7 +573,7 @@ test("the visible browser way stays labeled when the other way is hidden or alre
 test("two rows with the same name and the same way show a label from the catalog, in text and accessible name", () => {
   const entries = ["acme-alpha", "acme-beta"].map((connectorKey) => ({ ...chase, connectorKey, displayName: "Acme" }));
   const model = build({}, entries);
-  const acme = [...model.rows, ...model.blocked].filter((row) => row.displayName === "Acme");
+  const acme = shownRows(model, "acme", true).filter((row) => row.displayName === "Acme");
   assert.equal(acme.length, 2);
   const labels = acme.map((row) => row.collisionWay?.distinguisher);
   assert.equal(new Set(labels).size, 2, "each row names itself differently");
@@ -582,9 +582,32 @@ test("two rows with the same name and the same way show a label from the catalog
   for (const row of acme) assert.ok(row.collisionWay?.accessibleName.endsWith(row.collisionWay.distinguisher ?? "?"));
 });
 
+test("two rows that share the same raw catalog label fall back to their distinct connector keys", () => {
+  const entries = ["acme-alpha", "acme-beta"].map((connectorKey) => ({ ...chase, connectorKey, displayName: "Acme (Browser Sign-In)" }));
+  const acme = shownRows(build({}, entries), "acme", true);
+  assert.deepEqual(acme.map((row) => row.collisionWay?.distinguisher).sort(), ["acme-alpha", "acme-beta"]);
+});
+
 test("a way that is already unique gets no extra label", () => {
   const api = { ...ynab, connectorKey: "acme-api", displayName: "Acme" };
   const browser = { ...chase, connectorKey: "acme-web", displayName: "Acme" };
   const model = build({}, [api, browser]);
-  for (const row of [...model.rows, ...model.blocked]) assert.equal(row.collisionWay?.distinguisher, undefined);
+  for (const row of shownRows(model, "acme", true)) assert.equal(row.collisionWay?.distinguisher, undefined);
 });
+
+test("the shipped same-name pair gets a raw label only while Developer mode shows both rows", () => {
+  const entries = ["acme-alpha", "acme-beta"].map((connectorKey, index) => ({ ...chase, connectorKey, displayName: "Acme", publicTier: index === 0 ? "supported" : "development" }) as ConnectorCatalogEntry);
+  const model = build({}, entries);
+  const off = shownRows(model, "acme", false);
+  assert.deepEqual(off.map((row) => row.connectorKey), ["acme-alpha"]);
+  assert.equal(off[0]?.collisionWay?.distinguisher, undefined);
+  assert.equal(off[0]?.collisionWay?.accessibleName.includes("acme-alpha"), false);
+  const on = shownRows(model, "acme", true);
+  assert.equal(on.length, 2);
+  for (const row of on) assert.ok(row.collisionWay?.distinguisher);
+});
+
+function shownRows(model: ReturnType<typeof build>, query: string, developerMode: boolean) {
+  const result = searchAddSourceList(model, query, developerMode);
+  return result.kind === "rows" ? [...result.rows, ...result.blocked] : [];
+}

@@ -562,6 +562,24 @@ describe("bundled personal-server verifier", () => {
     ).toBe(true)
   })
 
+  it("accepts --skip-dmg only for macOS and --skip-deb only for Linux", () => {
+    const mac = [
+      "--platform",
+      "macos",
+      "--expected-arch",
+      "arm64",
+      "--bundle-root",
+      "bundle",
+    ]
+    const linux = ["--platform", "linux", "--bundle-root", "bundle"]
+    expect(parseArgs(mac).skipDmg).toBe(false)
+    expect(parseArgs([...mac, "--skip-dmg"]).skipDmg).toBe(true)
+    expect(parseArgs(linux).skipDeb).toBe(false)
+    expect(parseArgs([...linux, "--skip-deb"]).skipDeb).toBe(true)
+    expect(() => parseArgs([...linux, "--skip-dmg"])).toThrow("--skip-dmg")
+    expect(() => parseArgs([...mac, "--skip-deb"])).toThrow("--skip-deb")
+  })
+
   it("streams a large Windows installer listing and retains only required entries", async () => {
     const entries = await collectRelevantWindowsInstallerEntries(
       process.execPath,
