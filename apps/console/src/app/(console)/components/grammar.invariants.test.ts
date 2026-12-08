@@ -107,9 +107,9 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'447:div|"flex items-start justify-between"|gap',
 	],
 	"app/(console)/components/connector-summary-page.tsx": [
-		'209:nav|"rr-connector-pager"|display,gap,marginTop',
-		'239:div|"rr-s-toast"|marginBottom',
-		"240:p||margin",
+		'210:nav|"rr-connector-pager"|display,gap,marginTop',
+		'240:div|"rr-s-toast"|marginBottom',
+		"241:p||margin",
 	],
 	"components/ask/ask-thread.tsx": [
 		'278:MessagePrimitive.Root|"rr-g-text-body mb-5 flex justify-end"|scrollMarginTop',

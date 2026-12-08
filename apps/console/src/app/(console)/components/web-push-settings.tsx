@@ -802,7 +802,7 @@ export function WebPushSettings({
       if (body.unavailable) {
         setTestStatus("Web Push is unavailable on the server.");
       } else if (sent > 0) {
-        setTestStatus(`Test notification sent to ${countWords(sent, { one: "subscription", other: "subscriptions" }, "en-US")}.`);
+        setTestStatus(`Test notification sent to ${countWords(sent, { one: "subscription", other: "subscriptions" }, language)}.`);
       } else if (body.failed) {
         setTestStatus("Push provider did not accept the test notification. Re-enable Web Push for this browser.");
       } else if ((body.attempted ?? 0) === 0) {
@@ -1089,6 +1089,7 @@ function WebPushSetupDetails({
   showDetails: boolean;
   onToggleDetails: () => void;
 }) {
+  const { language } = usePersonDate();
   return (
     <div className="mt-4 border-border/60 border-t pt-4" id="web-push-setup">
       <p className="pdpp-caption max-w-3xl text-muted-foreground">{detail}</p>
@@ -1148,7 +1149,7 @@ function WebPushSetupDetails({
       </div>
       {subscriptionsCount > 0 ? (
         <p className="pdpp-caption mt-3 text-muted-foreground">
-          {countWords(subscriptionsCount, { one: "saved browser subscription", other: "saved browser subscriptions" }, "en-US")}. Last status:{" "}
+          {countWords(subscriptionsCount, { one: "saved browser subscription", other: "saved browser subscriptions" }, language)}. Last status:{" "}
           {lastSubscription?.last_failure_reason || lastSubscription?.last_success_at || "not used yet"}.
         </p>
       ) : null}

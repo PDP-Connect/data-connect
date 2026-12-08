@@ -128,7 +128,7 @@ function DataSourceRow({ source }: { source: HomeSourceRow }) {
     time={sourceRecordCountLabel(source.source)} />;
 }
 
-function DataSourcesBlock({ data }: { data: HomeData }) {
+function DataSourcesBlock({ data, language }: { data: HomeData; language: string }) {
   return (
     <RowGroup label="Data sources" action={data.firstRun || data.noSources ? undefined : <Link href={data.addSourceHref}>Add a data source</Link>}>
 
@@ -157,7 +157,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
       ) : data.showMoreSources ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-border/70 border-t py-3">
           <Text as="p" className={`${SECOND_LINE} tabular-nums`}>
-            Showing {formatCount(data.shownSourceCount, "en-US")} of your data sources.
+            Showing {formatCount(data.shownSourceCount, language)} of your data sources.
           </Text>
           <Link
             className="rr-g-text-body text-primary underline-offset-4 hover:underline"
@@ -172,7 +172,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
 }
 
 /** While something needs the person, the sources list would show a second, different problem list; one line points to it. */
-function SourcesSummary({ data }: { data: HomeData }) {
+function SourcesSummary({ data, language }: { data: HomeData; language: string }) {
   return (
     <RowGroup label="Data sources">
       {data.dataSourceError ? (
@@ -180,7 +180,7 @@ function SourcesSummary({ data }: { data: HomeData }) {
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
-          : `Checked ${formatCount(data.partialSourceCount, "en-US")} of your data sources.`} />
+          : `Checked ${formatCount(data.partialSourceCount, language)} of your data sources.`} />
       )}
     </RowGroup>
   );
@@ -307,7 +307,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
         </div>
         <div className="rr-g-split__rest">
           <OlderNeedsLine data={data} />
-          {data.needsVisible || data.olderNeeds ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
+          {data.needsVisible || data.olderNeeds ? <SourcesSummary data={data} language={language} /> : <DataSourcesBlock data={data} language={language} />}
         </div>
       </div>
     </ListPage>

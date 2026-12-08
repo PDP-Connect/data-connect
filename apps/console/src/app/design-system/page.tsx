@@ -130,7 +130,7 @@ function GrammarSpecimens() {
         >
           <RowGroup label="Manage">
             <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
-            <Row href="#again" name="Copy everything again" second="Starts over. Your records and sign-in are kept while it runs." />
+            <Row href="#again" name="Copy everything again" second={`Starts over. ${recordsKept("en-US", ["records", "sign-in"])}`} />
           </RowGroup>
           <RowGroup label="Remove">
             <Row href="#keep" name="Disconnect" second={`Syncing stops. ${recordsKept("en-US")}`} />
