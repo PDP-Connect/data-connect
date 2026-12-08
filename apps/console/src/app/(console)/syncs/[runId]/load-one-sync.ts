@@ -46,6 +46,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const kinds = getCollectedKinds(terminal);
   const gaps = classifyKnownGaps(extractKnownGapsFromEventData({ known_gaps: status?.known_gaps ?? terminal?.data.known_gaps }).gaps).coverageGaps;
   const setAside = setAsideGaps(gaps).map(gap => (gap.stream ? currentSource?.kinds?.find(kind => kind.name === gap.stream)?.display?.label ?? null : null));
+  const viewerIsRunOwner = persisted?.viewer_is_run_owner ?? false;
   const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection) : null;
   return { offset, language, model: { currentSource, id, name: sourceName(sources,connection,connector), connector, connection,
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
@@ -64,6 +65,8 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     ].map(row => [row.name, row])).values()], setAside, assistance,
     retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
     // Missing history owner context keeps the attribution neutral.
-    viewerIsRunOwner: persisted?.viewer_is_run_owner ?? false,
+    viewerIsRunOwner,
+    updateSignInHref: viewerIsRunOwner && setup?.setup_kind === "browser_session" && setup.status === "active"
+      ? setupHref(setup, { repair: true }) : null,
   } };
 }

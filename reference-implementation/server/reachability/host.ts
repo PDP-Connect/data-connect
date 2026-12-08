@@ -15,7 +15,7 @@ import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
 
 /** What the process that hosts remote access injects into the server. */
-export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "usage"> & {
+export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> & {
   /** Answers the service challenge on the resource-server listener. Absent where another process answers it. */
   serviceVerifier?: (req: unknown, res: unknown) => boolean;
 };
@@ -137,7 +137,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
       recoverAtBoot: true,
       ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
       acknowledgeDisconnect: async () => undefined,
-      prepare: async () => requireUsableSocketHome(home),
+      prepare: async () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
       query: {
         home,
         owner: SERVER_STORAGE_OWNER,
