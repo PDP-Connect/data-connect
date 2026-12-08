@@ -85,6 +85,7 @@ import {
   type PersonScope,
   personScopeForConnectionOwner,
   personScopeFromBearer,
+  personScopeFromOwnerToken,
   postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
@@ -2208,7 +2209,7 @@ export function resetVectorIndexForTests(kind?: "blob-flat") {
  * every scope.
  */
 async function readSemanticConnectionOwner(connectorInstanceId: string): Promise<string> {
-  return (await readSemanticConnectionOwnerRow(connectorInstanceId)) ?? OWNER_AUTH_DEFAULT_SUBJECT_ID;
+  return (await readSemanticConnectionOwnerRow(connectorInstanceId)) ?? personScopeFromOwnerToken({}).personId;
 }
 
 async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Promise<string | null> {

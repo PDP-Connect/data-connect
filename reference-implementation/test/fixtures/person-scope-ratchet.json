@@ -534,6 +534,7 @@
     "server/routes/rs-read.ts#mountRsRecordFieldWindow.app.get(callback)": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/search-index-reconcile.ts#runScopeBackfills": 2,
+    "server/search-semantic.ts#readSemanticConnectionOwner": 1,
     "server/search-semantic.ts#runSemanticSearch": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
