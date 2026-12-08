@@ -220,7 +220,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Venmo", name: "fresh", path: "/data-sources/add" },
-      { expect: "Installing support for Venmo", holdFirstAction: true, name: "installing", path: "/data-sources/add/venmo" },
+      { expect: "Adding Venmo", holdFirstAction: true, name: "installing", path: "/data-sources/add/venmo" },
       {
         actions: [{ name: "Venmo", role: "link" }],
         expect: "Connect Venmo",
@@ -261,7 +261,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Import a file", name: "picker", path: "/data-sources/add?source_q=Strava" },
-      { expect: "Installing", holdFirstAction: true, name: "installing", path: "/data-sources/add/strava" },
+      { expect: "Adding", holdFirstAction: true, name: "installing", path: "/data-sources/add/strava" },
       {
         actions: [{ name: "Strava Import a file", role: "link" }],
         expect: "DataConnect does not sign in to Strava.",
