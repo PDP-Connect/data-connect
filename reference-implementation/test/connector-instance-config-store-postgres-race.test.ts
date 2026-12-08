@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import pg from "pg";
 
 import { ConnectorInstanceAdmissionError } from "../server/connector-instance-write-coordinator.ts";
@@ -27,6 +28,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-12-07T12:00:00.000Z";
 const OWNER = "owner-1";
+const ownerScope = personScopeFromCheckedSubject(OWNER, "owner_session");
 const ROUNDS = 8;
 const SKIP = configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset";
 
@@ -98,14 +100,14 @@ test("concurrent confirms of two proposals leave exactly one active revision, na
     for (let round = 0; round < ROUNDS; round += 1) {
       const id = `cin_confirm_race_${round}`;
       await seedConnection(id);
-      const first = await store.propose({
+      const first = await store.propose(ownerScope, {
         baseEpoch: 1,
         baseRevision: 0,
         config: { CHANNEL_ALLOWLIST: ["C01"] },
         connectorInstanceId: id,
         provenance: PROVENANCE,
       });
-      const second = await store.propose({
+      const second = await store.propose(ownerScope, {
         baseEpoch: 1,
         baseRevision: 0,
         config: { CHANNEL_ALLOWLIST: ["C02"] },
@@ -117,7 +119,7 @@ test("concurrent confirms of two proposals leave exactly one active revision, na
 
       await Promise.allSettled(
         [first.revision, second.revision].map((revision) =>
-          store.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: id, revision })
+          store.confirm(ownerScope, { confirmedAt: NOW, connectorInstanceId: id, revision })
         )
       );
 
@@ -138,7 +140,7 @@ test("concurrent transport proposals on the same base give one success and one s
       await seedConnection(id);
       const results = await Promise.allSettled(
         [true, false].map((skipFiles) =>
-          store.propose({
+          store.propose(ownerScope, {
             baseEpoch: 1,
             baseRevision: 0,
             config: { SKIP_FILES: skipFiles },
@@ -173,7 +175,7 @@ test("a settings write blocked by another writer's row lock answers busy, not a 
     const id = "cin_row_lock_busy";
     await seedConnection(id);
     const store = createPostgresConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -191,8 +193,7 @@ test("a settings write blocked by another writer's row lock answers busy, not a 
       await holder.query("BEGIN");
       await holder.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [id]);
       await assert.rejects(
-        store.confirm({
-          authenticatedOwnerSubjectId: OWNER,
+        store.confirm(ownerScope, {
           confirmedAt: NOW,
           connectorInstanceId: id,
           revision: proposed.revision,

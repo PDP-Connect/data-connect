@@ -21,6 +21,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type { ResolvedConnectorOptionsSchema } from "@pdpp/polyfill-connectors/connector-options-schema";
 import { ConnectorOptionsSchemaError } from "@pdpp/polyfill-connectors/connector-options-schema";
 import {
@@ -34,6 +35,7 @@ import { createSqliteConnectorInstanceConfigStore } from "../server/stores/conne
 
 const NOW = "2026-08-23T10:00:00.000Z";
 const OWNER_SUBJECT_ID = "owner-1";
+const ownerScope = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 const OTHER_SUBJECT_ID = "owner-2";
 const CONNECTION_ID = "cin_slack_1";
 
@@ -224,7 +226,7 @@ test(
     // The authenticated caller is NOT the connection owner.
     const harness = mountHarness(OTHER_SUBJECT_ID);
 
-    const proposed = await harness.store.propose({
+    const proposed = await harness.store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C1"] },
@@ -268,7 +270,7 @@ test(
   withDb(async () => {
     seedConnectorInstance(CONNECTION_ID, OWNER_SUBJECT_ID);
     const harness = mountHarness(OWNER_SUBJECT_ID);
-    const proposed = await harness.store.propose({
+    const proposed = await harness.store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C1"] },
@@ -362,7 +364,7 @@ test(
     seedConnectorInstance(CONNECTION_ID);
     const harness = mountHarness();
     // Land an ACTIVE transport revision so the pointer advances to 1.
-    await harness.store.propose({
+    await harness.store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { SKIP_FILES: true },
@@ -440,7 +442,7 @@ test(
   withDb(async () => {
     seedConnectorInstance(CONNECTION_ID);
     const harness = mountHarness(OWNER_SUBJECT_ID);
-    const active = await harness.store.propose({
+    const active = await harness.store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { SKIP_FILES: true },
@@ -510,7 +512,7 @@ test(
     assert.equal(emptyBody.base_epoch, 1);
     assert.equal(emptyBody.current, null);
 
-    await harness.store.propose({
+    await harness.store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { SKIP_FILES: true },
@@ -794,7 +796,7 @@ test(
   withDb(async () => {
     seedConnectorInstance(CONNECTION_ID);
     const harness = mountHarness();
-    await harness.store.propose({
+    await harness.store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C1"] },

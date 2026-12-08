@@ -35,6 +35,7 @@ import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStor
 import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
 import {
@@ -2256,12 +2257,13 @@ test("the setting history, which prints set_by and confirmed_by, is readable onl
 	const { readers } = await memberComputerFixture();
 	const member = B();
 	const store = createConnectorInstanceConfigStore();
-	const proposed = await store.propose({
+	const scope = personScopeFromCheckedSubject(member.subject, "owner_session");
+	const proposed = await store.propose(scope, {
 		baseEpoch: 1, baseRevision: 0, connectorInstanceId: member.connectionId,
 		config: { gate_marker: "set-by-b" },
 		provenance: { isExplicit: true, origin: "owner", setAt: new Date().toISOString(), setBy: member.subject, sourceOfChange: "people gate test" },
 	});
-	await store.confirm({ authenticatedOwnerSubjectId: member.subject, confirmedAt: new Date().toISOString(), connectorInstanceId: member.connectionId, revision: proposed.revision });
+	await store.confirm(scope, { confirmedAt: new Date().toISOString(), connectorInstanceId: member.connectionId, revision: proposed.revision });
 	const own = await actAs(world, credentialActor("B", member.subject, "owner_token")).rs(`/v1/owner/connections/${member.connectionId}/config/revisions`);
 	assert.equal(own.status, 200, `control: B reads their own setting history: ${own.text.slice(0, 200)}`);
 	assert.ok(own.text.includes(member.subject), "control: the history carries set_by and confirmed_by");

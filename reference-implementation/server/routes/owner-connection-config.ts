@@ -16,7 +16,7 @@
 //
 // The two decisions that carry the safety here:
 //
-// 1. `authenticatedOwnerSubjectId` comes from `getOwnerTokenSubjectId(req)` --
+// 1. The authenticated owner subject comes from `getOwnerTokenSubjectId(req)` --
 //    the authenticated bearer session -- and NEVER from the request body. A
 //    body-supplied owner subject would make owner confirmation a forgeable
 //    field, which is the exact attack the propose/confirm split exists to
@@ -64,6 +64,7 @@
 // current revision/epoch so the caller can rebase explicitly rather than
 // re-reading and racing again.
 
+import { personScopeFromCheckedSubject } from "../person-scope.ts";
 import type {
   ResolvedConfigOption,
   ResolvedConnectorOptionsSchema,
@@ -428,7 +429,8 @@ function buildListRevisionsHandler(ctx: MountOwnerConnectionConfigContext): Rout
         connectorInstanceId: decodeURIComponent(req.params.connectionId as string),
         ownerSubjectId,
       });
-      const revisions = await ctx.store.listRevisions(namespace.connectorInstanceId);
+      const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_token");
+      const revisions = await ctx.store.listRevisions(scope, namespace.connectorInstanceId);
       res.json({
         connection_id: namespace.connectorInstanceId,
         data: revisions.map((revision) => revisionForWire(revision)),
@@ -455,7 +457,8 @@ function buildProposeHandler(ctx: MountOwnerConnectionConfigContext): RouteHandl
         ownerSubjectId,
       });
       const now = (ctx.now?.() ?? new Date()).toISOString();
-      const revision = await ctx.store.propose({
+      const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_token");
+      const revision = await ctx.store.propose(scope, {
         baseEpoch: parsed.proposal.baseEpoch,
         baseRevision: parsed.proposal.baseRevision,
         boundaryFingerprint: parsed.proposal.boundaryFingerprint,
@@ -506,8 +509,8 @@ function buildConfirmHandler(ctx: MountOwnerConnectionConfigContext): RouteHandl
         connectorInstanceId: decodeURIComponent(req.params.connectionId as string),
         ownerSubjectId,
       });
-      const confirmed = await ctx.store.confirm({
-        authenticatedOwnerSubjectId: ownerSubjectId,
+      const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_token");
+      const confirmed = await ctx.store.confirm(scope, {
         confirmedAt: (ctx.now?.() ?? new Date()).toISOString(),
         connectorInstanceId: namespace.connectorInstanceId,
         revision: revisionNumber,
@@ -549,8 +552,8 @@ function buildRejectHandler(ctx: MountOwnerConnectionConfigContext): RouteHandle
         connectorInstanceId: decodeURIComponent(req.params.connectionId as string),
         ownerSubjectId,
       });
-      const rejected = await ctx.store.reject({
-        authenticatedOwnerSubjectId: ownerSubjectId,
+      const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_token");
+      const rejected = await ctx.store.reject(scope, {
         connectorInstanceId: namespace.connectorInstanceId,
         rejectedAt: (ctx.now?.() ?? new Date()).toISOString(),
         revision: revisionNumber,

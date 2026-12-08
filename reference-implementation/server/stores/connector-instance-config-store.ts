@@ -40,6 +40,12 @@ import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/d
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { getDb } from "../db.ts";
 import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
+import {
   getStorageBackendKind,
   isPostgresStorageBackend,
   type PostgresTransactionClient,
@@ -187,7 +193,6 @@ interface PointerRow {
 
 interface ConnectorInstanceAuthorityRow {
   connector_id: string;
-  owner_subject_id: string;
 }
 
 function mapRevisionRow(row: RevisionRow): ConfigRevision {
@@ -254,16 +259,12 @@ export interface ProposeArgs {
 }
 
 export interface ConfirmArgs {
-  /** Established by the caller's authentication boundary; this store verifies it owns the connection. */
-  readonly authenticatedOwnerSubjectId: string;
   readonly confirmedAt: string;
   readonly connectorInstanceId: string;
   readonly revision: number;
 }
 
 export interface RejectArgs {
-  /** Established by the caller's authentication boundary; this store verifies it owns the connection. */
-  readonly authenticatedOwnerSubjectId: string;
   readonly connectorInstanceId: string;
   readonly rejectedAt: string;
   readonly revision: number;
@@ -271,10 +272,10 @@ export interface RejectArgs {
 
 export interface ConnectorInstanceConfigStore {
   /** Move a `proposed` revision to `active` after the authenticated owner subject matches the connection owner. */
-  confirm: (args: ConfirmArgs) => Promise<ConfigRevision>;
+  confirm: (scope: PersonScope, args: ConfirmArgs) => Promise<ConfigRevision>;
   getActiveRevision: (connectorInstanceId: string) => Promise<ConfigRevision | null>;
   getCurrentPointer: (connectorInstanceId: string) => Promise<CurrentPointer | null>;
-  listRevisions: (connectorInstanceId: string) => Promise<ConfigRevision[]>;
+  listRevisions: (scope: PersonScope, connectorInstanceId: string) => Promise<ConfigRevision[]>;
   /**
    * Append a new immutable revision. Rejects with {@link ConfigStaleWriteError}
    * if `baseRevision`/`baseEpoch` do not match the connection's current
@@ -283,7 +284,7 @@ export interface ConnectorInstanceConfigStore {
    * `proposed` and requires a separate {@link confirm} call before any run
    * resolves against it.
    */
-  propose: (args: ProposeArgs) => Promise<ConfigRevision>;
+  propose: (scope: PersonScope, args: ProposeArgs) => Promise<ConfigRevision>;
   /**
    * Move a `proposed` revision to `rejected` — the owner was asked and said no.
    *
@@ -293,15 +294,17 @@ export interface ConnectorInstanceConfigStore {
    * collects; it only closes the decision. Terminal by design — a rejected
    * revision is never reopened, and a later change is a new proposal.
    */
-  reject: (args: RejectArgs) => Promise<ConfigRevision>;
+  reject: (scope: PersonScope, args: RejectArgs) => Promise<ConfigRevision>;
 }
 
-function nextRevisionSqlite(db: ReturnType<typeof getDb>, connectorInstanceId: string): number {
+function nextRevisionSqlite(scope: PersonScope, db: ReturnType<typeof getDb>, connectorInstanceId: string): number {
+  const owner = sqlitePersonConnectionFilter(scope);
   const row = db
     .prepare(
-      "SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM connector_instance_config_revisions WHERE connector_instance_id = ?"
+      `SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM connector_instance_config_revisions
+       WHERE connector_instance_id = ? AND ${owner.sql}`
     )
-    .get(connectorInstanceId) as { next: number };
+    .get(connectorInstanceId, ...owner.binds) as { next: number };
   return row.next;
 }
 
@@ -311,46 +314,35 @@ function readPointerSqlite(connectorInstanceId: string): CurrentPointer | null {
 }
 
 function requireConnectorInstanceAuthoritySqlite(
+  scope: PersonScope,
   db: ReturnType<typeof getDb>,
   connectorInstanceId: string
 ): ConnectorInstanceAuthorityRow {
   const row = db
-    .prepare("SELECT connector_id, owner_subject_id FROM connector_instances WHERE connector_instance_id = ?")
-    .get(connectorInstanceId) as ConnectorInstanceAuthorityRow | undefined;
+    .prepare("SELECT connector_id FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?")
+    .get(connectorInstanceId, scope.personId) as ConnectorInstanceAuthorityRow | undefined;
   if (!row) {
-    throw new Error(`connector_instance_config: no connector instance ${connectorInstanceId}`);
+    throw new Error(`connector_instance_config: authenticated owner subject does not own ${connectorInstanceId}`);
   }
   return row;
 }
 
-function assertAuthenticatedOwnerSubject(
-  authenticatedOwnerSubjectId: unknown
-): asserts authenticatedOwnerSubjectId is string {
-  if (typeof authenticatedOwnerSubjectId !== "string" || authenticatedOwnerSubjectId.trim().length === 0) {
-    throw new Error("connector_instance_config: authenticated owner subject must not be empty");
-  }
-}
-
-function assertOwnerSubjectMatches(
-  connectorInstanceId: string,
-  authenticatedOwnerSubjectId: string,
-  ownerSubjectId: string
-): void {
-  if (authenticatedOwnerSubjectId !== ownerSubjectId) {
-    throw new Error(`connector_instance_config: authenticated owner subject does not own ${connectorInstanceId}`);
+function requireConfigOwner(scope: PersonScope): void {
+  try {
+    requirePersonScope(scope);
+  } catch (cause) {
+    throw new TypeError("connector_instance_config: authenticated owner subject scope is required", { cause });
   }
 }
 
 export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceConfigStore {
   return {
-    async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
-      assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
+    async confirm(scope, { connectorInstanceId, revision, confirmedAt }) {
+      requireConfigOwner(scope);
       return writeTransaction(() => {
         const db = getDb();
-        const authority = requireConnectorInstanceAuthoritySqlite(db, connectorInstanceId);
-        // The HTTP/owner-agent boundary authenticates this subject. The store
-        // only verifies that authenticated identity owns this exact connection.
-        assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
+        // Bind the checked credential to this exact connection inside the write transaction.
+        requireConnectorInstanceAuthoritySqlite(scope, db, connectorInstanceId);
         const target = getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [
           connectorInstanceId,
           revision,
@@ -364,21 +356,23 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
           );
         }
         const pointer = readPointerSqlite(connectorInstanceId);
+        const owner = sqlitePersonConnectionFilter(scope);
         db.prepare(
-          "UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ?"
-        ).run(authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision);
+          `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ? AND ${owner.sql}`
+        ).run(scope.personId, confirmedAt, connectorInstanceId, revision, ...owner.binds);
         if (pointer) {
           db.prepare(
-            "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
-          ).run(connectorInstanceId, pointer.activeRevision);
+            `UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ? AND ${owner.sql}`
+          ).run(connectorInstanceId, pointer.activeRevision, ...owner.binds);
         }
         db.prepare(
           `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
-           VALUES (?, ?, ?, ?)
+           SELECT connector_instance_id, ?, ?, ? FROM connector_instances
+           WHERE connector_instance_id = ? AND owner_subject_id = ?
            ON CONFLICT(connector_instance_id) DO UPDATE SET
              active_revision = excluded.active_revision,
              updated_at = excluded.updated_at`
-        ).run(connectorInstanceId, revision, pointer?.storageEpoch ?? 1, confirmedAt);
+        ).run(revision, pointer?.storageEpoch ?? 1, confirmedAt, connectorInstanceId, scope.personId);
 
         const confirmed = getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [
           connectorInstanceId,
@@ -409,19 +403,21 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
       return readPointerSqlite(connectorInstanceId);
     },
 
-    async listRevisions(connectorInstanceId) {
+    async listRevisions(scope, connectorInstanceId) {
+      requirePersonScope(scope);
       const { rows } = getMany<RevisionRow & Record<string, unknown>>(
         referenceQueries.connectorInstanceConfigListRevisionsByInstance,
-        [connectorInstanceId],
+        [connectorInstanceId, scope.personId],
         { limit: MAX_REVISIONS_PER_INSTANCE }
       );
       return rows.map((row) => mapRevisionRow(row));
     },
-    async propose({ connectorInstanceId, config, provenance, baseRevision, baseEpoch, boundaryFingerprint }) {
+    async propose(scope, { connectorInstanceId, config, provenance, baseRevision, baseEpoch, boundaryFingerprint }) {
+      requirePersonScope(scope);
       assertProvenanceOrThrow(provenance);
       return writeTransaction(() => {
         const db = getDb();
-        const authority = requireConnectorInstanceAuthoritySqlite(db, connectorInstanceId);
+        const authority = requireConnectorInstanceAuthoritySqlite(scope, db, connectorInstanceId);
         const existingPointer = readPointerSqlite(connectorInstanceId);
         const currentRevision = existingPointer?.activeRevision ?? 0;
         const currentEpoch = existingPointer?.storageEpoch ?? 1;
@@ -429,7 +425,7 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
           throw new ConfigStaleWriteError(currentRevision, currentEpoch);
         }
 
-        const revision = nextRevisionSqlite(db, connectorInstanceId);
+        const revision = nextRevisionSqlite(scope, db, connectorInstanceId);
         const optionKind = deriveOptionKind(authority.connector_id, config);
         const status = initialStatusFor(optionKind);
         db.prepare(
@@ -437,9 +433,10 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
              connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
              option_kind, origin, is_explicit, status, collection_boundary_fingerprint,
              source_of_change, set_by, set_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           )
+           SELECT connector_instance_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?`
         ).run(
-          connectorInstanceId,
           revision,
           JSON.stringify(config),
           CONNECTOR_CONFIG_CONTRACT_ID,
@@ -451,22 +448,26 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
           boundaryFingerprint ?? null,
           provenance.sourceOfChange,
           provenance.setBy,
-          provenance.setAt
+          provenance.setAt,
+          connectorInstanceId,
+          scope.personId
         );
 
         if (status === "active") {
           if (existingPointer) {
+            const owner = sqlitePersonConnectionFilter(scope);
             db.prepare(
-              "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
-            ).run(connectorInstanceId, existingPointer.activeRevision);
+              `UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ? AND ${owner.sql}`
+            ).run(connectorInstanceId, existingPointer.activeRevision, ...owner.binds);
           }
           db.prepare(
             `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
-             VALUES (?, ?, ?, ?)
+             SELECT connector_instance_id, ?, ?, ? FROM connector_instances
+             WHERE connector_instance_id = ? AND owner_subject_id = ?
              ON CONFLICT(connector_instance_id) DO UPDATE SET
                active_revision = excluded.active_revision,
                updated_at = excluded.updated_at`
-          ).run(connectorInstanceId, revision, currentEpoch, provenance.setAt);
+          ).run(revision, currentEpoch, provenance.setAt, connectorInstanceId, scope.personId);
         }
 
         const written = getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [
@@ -480,12 +481,11 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
       });
     },
 
-    async reject({ connectorInstanceId, revision, authenticatedOwnerSubjectId, rejectedAt }) {
-      assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
+    async reject(scope, { connectorInstanceId, revision, rejectedAt }) {
+      requireConfigOwner(scope);
       return writeTransaction(() => {
         const db = getDb();
-        const authority = requireConnectorInstanceAuthoritySqlite(db, connectorInstanceId);
-        assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
+        requireConnectorInstanceAuthoritySqlite(scope, db, connectorInstanceId);
         const target = getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [
           connectorInstanceId,
           revision,
@@ -503,9 +503,10 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         // `confirmed_at` carry the DECISION identity and time for both
         // outcomes — the `status` says which way it went, so a refusal is as
         // attributable as an acceptance.
+        const owner = sqlitePersonConnectionFilter(scope);
         db.prepare(
-          "UPDATE connector_instance_config_revisions SET status = 'rejected', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ?"
-        ).run(authenticatedOwnerSubjectId, rejectedAt, connectorInstanceId, revision);
+          `UPDATE connector_instance_config_revisions SET status = 'rejected', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ? AND ${owner.sql}`
+        ).run(scope.personId, rejectedAt, connectorInstanceId, revision, ...owner.binds);
 
         const rejected = getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [
           connectorInstanceId,
@@ -575,33 +576,32 @@ async function withConfigWriteTransaction<T>(
 }
 
 async function requireConnectorInstanceAuthorityPostgres(
+  scope: PersonScope,
   client: PostgresTransactionClient,
   connectorInstanceId: string
 ): Promise<ConnectorInstanceAuthorityRow> {
   // Take the instance advisory lock before this row lock, as instance deletion
   // does. This row exists even before the first active revision is recorded.
   const { rows } = await client.query<ConnectorInstanceAuthorityRow>(
-    "SELECT connector_id, owner_subject_id FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
-    [connectorInstanceId]
+    "SELECT connector_id FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+    [connectorInstanceId, scope.personId]
   );
   const row = rows[0];
   if (!row) {
-    throw new Error(`connector_instance_config: no connector instance ${connectorInstanceId}`);
+    throw new Error(`connector_instance_config: authenticated owner subject does not own ${connectorInstanceId}`);
   }
   return row;
 }
 
 export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceConfigStore {
   return {
-    async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
-      assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
+    async confirm(scope, { connectorInstanceId, revision, confirmedAt }) {
+      requireConfigOwner(scope);
       return withConfigWriteTransaction(
         connectorInstanceId,
         async (client) => {
-          const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
-          // The caller/auth boundary establishes authentication; this store binds
-          // that authenticated subject to the persisted connection owner.
-          assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
+          // Bind the checked credential to this exact connection inside the write transaction.
+          await requireConnectorInstanceAuthorityPostgres(scope, client, connectorInstanceId);
           const target = await readRevisionPostgres(connectorInstanceId, revision, client);
           if (!target) {
             throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
@@ -612,25 +612,28 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             );
           }
           const pointer = await readPointerPostgres(connectorInstanceId, client);
+          const owner = postgresPersonConnectionFilter(scope, 5);
           await client.query(
             `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = $1, confirmed_at = $2
-             WHERE connector_instance_id = $3 AND revision = $4`,
-            [authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision]
+             WHERE connector_instance_id = $3 AND revision = $4 AND ${owner.sql}`,
+            [scope.personId, confirmedAt, connectorInstanceId, revision, owner.param]
           );
           if (pointer) {
+            const previousOwner = postgresPersonConnectionFilter(scope, 3);
             await client.query(
               `UPDATE connector_instance_config_revisions SET status = 'superseded'
-               WHERE connector_instance_id = $1 AND revision = $2`,
-              [connectorInstanceId, pointer.activeRevision]
+               WHERE connector_instance_id = $1 AND revision = $2 AND ${previousOwner.sql}`,
+              [connectorInstanceId, pointer.activeRevision, previousOwner.param]
             );
           }
           await client.query(
             `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
-             VALUES ($1, $2, $3, $4)
+             SELECT connector_instance_id, $2, $3, $4 FROM connector_instances
+             WHERE connector_instance_id = $1 AND owner_subject_id = $5
              ON CONFLICT (connector_instance_id) DO UPDATE SET
                active_revision = excluded.active_revision,
                updated_at = excluded.updated_at`,
-            [connectorInstanceId, revision, pointer?.storageEpoch ?? 1, confirmedAt]
+            [connectorInstanceId, revision, pointer?.storageEpoch ?? 1, confirmedAt, scope.personId]
           );
           const confirmed = await readRevisionPostgres(connectorInstanceId, revision, client);
           if (!confirmed) {
@@ -648,7 +651,7 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
       if (!pointer) {
         return null;
       }
-      const row = await readRevisionPostgres(connectorInstanceId, pointer.activeRevision);
+      const row = await readRevisionPostgres(connectorInstanceId, pointer.activeRevision, ...owner.binds);
       return mapActiveRevision(row);
     },
 
@@ -656,25 +659,31 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
       return readPointerPostgres(connectorInstanceId);
     },
 
-    async listRevisions(connectorInstanceId) {
+    async listRevisions(scope, connectorInstanceId) {
+      requirePersonScope(scope);
       const result = await postgresQuery<RevisionRow>(
         `SELECT connector_instance_id, revision, config_json::text AS config_json, config_contract_id,
                 config_contract_version, option_kind, origin, is_explicit, status,
                 collection_boundary_fingerprint, source_of_change, set_by, set_at, confirmed_by, confirmed_at
          FROM connector_instance_config_revisions
-         WHERE connector_instance_id = $1
+         WHERE connector_instance_id = $1 AND EXISTS (
+           SELECT 1 FROM connector_instances AS connection
+           WHERE connection.connector_instance_id = connector_instance_config_revisions.connector_instance_id
+             AND connection.owner_subject_id = $2
+         )
          ORDER BY revision DESC
-         LIMIT $2`,
-        [connectorInstanceId, MAX_REVISIONS_PER_INSTANCE]
+         LIMIT $3`,
+        [connectorInstanceId, scope.personId, MAX_REVISIONS_PER_INSTANCE]
       );
       return result.rows.map((row) => mapRevisionRow(row));
     },
-    async propose({ connectorInstanceId, config, provenance, baseRevision, baseEpoch, boundaryFingerprint }) {
+    async propose(scope, { connectorInstanceId, config, provenance, baseRevision, baseEpoch, boundaryFingerprint }) {
+      requirePersonScope(scope);
       assertProvenanceOrThrow(provenance);
       return withConfigWriteTransaction(
         connectorInstanceId,
         async (client) => {
-          const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
+          const authority = await requireConnectorInstanceAuthorityPostgres(scope, client, connectorInstanceId);
           // Compare the base of the active pointer while holding the instance
           // lock. Pending-only proposals append revisions without advancing it.
           const existingPointer = await readPointerPostgres(connectorInstanceId, client);
@@ -684,9 +693,11 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             throw new ConfigStaleWriteError(currentRevision, currentEpoch);
           }
 
+          const owner = postgresPersonConnectionFilter(scope, 2);
           const nextRevisionResult = await client.query<{ next: string }>(
-            "SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM connector_instance_config_revisions WHERE connector_instance_id = $1",
-            [connectorInstanceId]
+            `SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM connector_instance_config_revisions
+             WHERE connector_instance_id = $1 AND ${owner.sql}`,
+            [connectorInstanceId, owner.param]
           );
           const revision = Number(nextRevisionResult.rows[0]?.next ?? 1);
           const optionKind = deriveOptionKind(authority.connector_id, config);
@@ -697,7 +708,9 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
                connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
                option_kind, origin, is_explicit, status, collection_boundary_fingerprint,
                source_of_change, set_by, set_at
-             ) VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+             )
+             SELECT connector_instance_id, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+             FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $14`,
             [
               connectorInstanceId,
               revision,
@@ -712,24 +725,27 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
               provenance.sourceOfChange,
               provenance.setBy,
               provenance.setAt,
+              scope.personId,
             ]
           );
 
           if (status === "active") {
             if (existingPointer) {
+              const previousOwner = postgresPersonConnectionFilter(scope, 3);
               await client.query(
                 `UPDATE connector_instance_config_revisions SET status = 'superseded'
-                 WHERE connector_instance_id = $1 AND revision = $2`,
-                [connectorInstanceId, existingPointer.activeRevision]
+                 WHERE connector_instance_id = $1 AND revision = $2 AND ${previousOwner.sql}`,
+                [connectorInstanceId, existingPointer.activeRevision, previousOwner.param]
               );
             }
             await client.query(
               `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
-               VALUES ($1, $2, $3, $4)
+               SELECT connector_instance_id, $2, $3, $4 FROM connector_instances
+               WHERE connector_instance_id = $1 AND owner_subject_id = $5
                ON CONFLICT (connector_instance_id) DO UPDATE SET
                  active_revision = excluded.active_revision,
                  updated_at = excluded.updated_at`,
-              [connectorInstanceId, revision, currentEpoch, provenance.setAt]
+              [connectorInstanceId, revision, currentEpoch, provenance.setAt, scope.personId]
             );
           }
 
@@ -742,13 +758,12 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
       );
     },
 
-    async reject({ connectorInstanceId, revision, authenticatedOwnerSubjectId, rejectedAt }) {
-      assertAuthenticatedOwnerSubject(authenticatedOwnerSubjectId);
+    async reject(scope, { connectorInstanceId, revision, rejectedAt }) {
+      requireConfigOwner(scope);
       return withConfigWriteTransaction(
         connectorInstanceId,
         async (client) => {
-          const authority = await requireConnectorInstanceAuthorityPostgres(client, connectorInstanceId);
-          assertOwnerSubjectMatches(connectorInstanceId, authenticatedOwnerSubjectId, authority.owner_subject_id);
+          await requireConnectorInstanceAuthorityPostgres(scope, client, connectorInstanceId);
           const target = await readRevisionPostgres(connectorInstanceId, revision, client);
           if (!target) {
             throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
@@ -760,10 +775,11 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
           }
           // Mirrors the SQLite branch exactly: no pointer read, no pointer write.
           // A refusal closes a decision; it never changes what a run collects.
+          const owner = postgresPersonConnectionFilter(scope, 5);
           await client.query(
             `UPDATE connector_instance_config_revisions SET status = 'rejected', confirmed_by = $1, confirmed_at = $2
-             WHERE connector_instance_id = $3 AND revision = $4`,
-            [authenticatedOwnerSubjectId, rejectedAt, connectorInstanceId, revision]
+             WHERE connector_instance_id = $3 AND revision = $4 AND ${owner.sql}`,
+            [scope.personId, rejectedAt, connectorInstanceId, revision, owner.param]
           );
           const rejected = await readRevisionPostgres(connectorInstanceId, revision, client);
           if (!rejected) {
