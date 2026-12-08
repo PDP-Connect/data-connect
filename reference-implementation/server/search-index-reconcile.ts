@@ -33,7 +33,7 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { LocalTransformerExecutorError } from "./local-transformer-executor.ts";
-import { systemScope } from "./person-scope.ts";
+import { detachFromRequest, systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresBulkTransaction } from "./postgres-storage.ts";
 import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
@@ -578,7 +578,9 @@ export function triggerSearchIndexDirtySelfHeal(): void {
   if (searchIndexDirtySelfHealInFlight || searchIndexDirtyAutoReconcileInCooldown()) {
     return;
   }
-  const attempt = runSelfHealAttempt().finally(() => {
+  // The attempt is the server's own work, started by a request but no longer part of it:
+  // it heals other people's connections under their owners' scopes.
+  const attempt = detachFromRequest(() => runSelfHealAttempt()).finally(() => {
     if (searchIndexDirtySelfHealInFlight === attempt) {
       searchIndexDirtySelfHealInFlight = null;
     }

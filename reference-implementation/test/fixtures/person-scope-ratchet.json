@@ -462,7 +462,7 @@
   },
   "scopeMakers": {
     "runtime/controller.ts#createController.mintRuntimeOwnerToken": 1,
-    "server/auth.ts#registerConnector": 1,
+    "server/auth.ts#registerConnector.detachFromRequest(callback)": 1,
     "server/auth.ts#requireValidParentPackageLinkage": 1,
     "server/auth.ts#resolveCimdClientForGrant": 1,
     "server/db.ts#buildSqliteSchemaInTransaction.raw\n    .transaction(callback)": 1,
@@ -519,6 +519,8 @@
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
   "serverWorkOwnerScopes": {
+    "server/auth.ts#registerConnector": 1,
+    "server/search-index-reconcile.ts#triggerSearchIndexDirtySelfHeal": 1,
     "server/search-semantic.ts#backfillSemanticIndexForConnectorInstance": 1
   },
   "unscopedPersonalSql": {
