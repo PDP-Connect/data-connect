@@ -13,7 +13,7 @@
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { groupDateFallbackRuns, type FeedRowItem } from "./explore-presentation.ts";
-import { personDayHeading } from "../history/day-cut.ts";
+import { personDayHeading, relativeDayWord } from "../history/day-cut.ts";
 import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
@@ -21,7 +21,7 @@ import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone 
 export const MS_PER_DAY = 86_400_000;
 
 /**
- * Human-readable day label with relative names for recent days.
+ * Human-readable day label with localized relative names for nearby days.
  *
  * - "Today"     — if `day` matches today in the viewer’s zone
  * - "Yesterday" — if `day` matches yesterday in the viewer’s zone
@@ -46,13 +46,13 @@ export function dayLabel(day: string, nowMs: number, offset: ViewerTimeZone, lan
   const yesterdayKey = calendarDayAt(today - MS_PER_DAY, 0);
   const tomorrowKey = calendarDayAt(today + MS_PER_DAY, 0);
   if (day === todayKeyValue) {
-    return "Today";
+    return relativeDayWord(0, language, true);
   }
   if (day === yesterdayKey) {
-    return "Yesterday";
+    return relativeDayWord(-1, language, true);
   }
   if (day === tomorrowKey) {
-    return "Tomorrow";
+    return relativeDayWord(1, language, true);
   }
   return personDayHeading(day, language, todayKeyValue.slice(0, 4));
 }

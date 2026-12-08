@@ -55,13 +55,24 @@ for (const [language, date, dateOther, withTime, withTimeOther, time, heading, h
     assert.equal(personTime(THIS_YEAR, "UTC", language), time);
     assert.equal(personDayHeading("2026-12-06", language, "2026"), heading);
     assert.equal(personDayHeading("2025-12-07", language, "2026"), headingOther);
-    // A heading names Today and Yesterday, and a date inside a sentence has no weekday.
-    assert.equal(dayLabel("2026-12-07", 0, language, NOW), "Today");
-    assert.equal(dayLabel("2026-12-06", 0, language, NOW), "Yesterday");
+    // Past absolute dates use a heading or a sentence form as appropriate.
     assert.equal(dayLabel("2026-12-05", 0, language, NOW), personDayHeading("2026-12-05", language, "2026"));
     assert.equal(dayLabel("2025-12-07", 0, language, NOW), headingOther);
-    assert.equal(sentenceDayLabel("2026-12-06", 0, language, NOW), "yesterday");
     assert.equal(sentenceDayLabel("2026-09-05", 0, language, NOW), date);
+  });
+}
+
+for (const [language, today, yesterday, todayTitle, yesterdayTitle] of [
+  ["en-US", "today", "yesterday", "Today", "Yesterday"],
+  ["en-GB", "today", "yesterday", "Today", "Yesterday"],
+  ["de-DE", "heute", "gestern", "Heute", "Gestern"],
+  ["fr-FR", "aujourd’hui", "hier", "Aujourd’hui", "Hier"],
+] as const) {
+  test(`history names nearby days in ${language} in headings and sentences`, () => {
+    assert.equal(dayLabel("2026-12-07", 0, language, NOW), todayTitle);
+    assert.equal(dayLabel("2026-12-06", 0, language, NOW), yesterdayTitle);
+    assert.equal(sentenceDayLabel("2026-12-07", 0, language, NOW), today);
+    assert.equal(sentenceDayLabel("2026-12-06", 0, language, NOW), yesterday);
   });
 }
 
