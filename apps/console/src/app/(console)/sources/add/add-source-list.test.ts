@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { amazon, chase, claudeCode, installed } from "./add-flow-fixtures.ts";
+import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
@@ -219,4 +219,23 @@ test("a service with two unavailable ways stays grouped under Unavailable here",
   assert.match(html, /Browser not available/);
   assert.match(html, /Export not available/);
   assert.doesNotMatch(html, /How do you want to copy|add-source-row-archive/);
+});
+
+test("flat same-name rows expose different way descriptions and accessible link names", () => {
+  const collision = buildAddSourceList({
+    catalog: [
+      { ...ynab, connectorKey: "fixture-token", displayName: "Example" },
+      { ...chase, connectorKey: "fixture-browser", displayName: "Example (Browser Sign-In)" },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: entry => installed(entry.connectorKey),
+  });
+  assert.deepEqual(collision.rows.map(row => row.connectorKey), ["fixture-browser", "fixture-token"]);
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: collision, query: "example" }));
+  assert.match(html, /aria-label="Example, from your signed-in browser"/);
+  assert.match(html, /aria-label="Example, with an access token"/);
+  assert.match(html, />From your signed-in browser</);
+  assert.match(html, />With an access token</);
 });
