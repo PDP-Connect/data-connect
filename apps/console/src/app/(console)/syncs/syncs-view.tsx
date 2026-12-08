@@ -23,7 +23,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
-import { sourceStatusWords } from "../lib/source-status-words.ts";
+import { FINISHED_PARTIAL_SYNC, sourceStatusWords } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { SOURCE_WORK_GROUP_COPY } from "../lib/source-actionability.ts";
 import type {
@@ -309,10 +309,10 @@ function DuplicateSyncGroupPanel({ group, connectorIcons }: { group: DuplicateSy
 export function recentSyncPhrase(entry: RecentSyncEntry, needsYou: boolean): string {
   if (needsYou) return "Needs you";
   if (entry.outcome === "ok") {
-    return "Sync finished";
+    return "Finished";
   }
   if (entry.outcome === "partial") {
-    return "Sync finished with gaps";
+    return FINISHED_PARTIAL_SYNC;
   }
   if (entry.outcome === "failed") return "Sync failed";
   if (entry.outcome === "running") return "Syncing now";

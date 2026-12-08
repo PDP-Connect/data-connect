@@ -5,7 +5,7 @@ import type {RefConnectorSummary,RefConnectorIdentitySummary} from "../lib/ref-c
 import {isOwnerRecordKind} from "../lib/source-record-label.ts";
 import {sourceKindLine} from "../lib/source-kind-line.ts";
 import {sourceRecordCount} from "../lib/source-record-count.ts";
-import {scheduleArmed,sourceAnswer} from "../lib/source-status-words.ts";
+import {scheduleArmed,sourceAnswer,sourceGapClasses} from "../lib/source-status-words.ts";
 import type {HistorySource} from "./source-names.ts";
 const FINAL_STOP = /\.$/;
 /** History keeps the past event and the present answer as separate facts. */
@@ -16,7 +16,7 @@ export function currentSourceWords(row:RefConnectorSummary,source:HistorySource,
   const interruptedRunId = row.last_run?.terminal_reason === "orphaned_started_run" ? row.last_run.run_id : undefined;
   const currentKinds = Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,row.connector_id)).map(kind => [kind, sourceKindLine(row, kind)] as const));
   const storedTotal = sourceRecordCount(row).count;
-  return {setupFailed,interruptedRunId,retryArmed:scheduleArmed(row,now),lastRunId:row.last_run?.run_id ?? null,savingResumeTries:row.saving_resume_tries ?? null,savingLimitMs:row.saving_stalled_after_ms ?? null,currentKinds,storedTotal,currentAnswer:answer,currentProblem:answer.problem,
+  return {setupFailed,interruptedRunId,retryArmed:scheduleArmed(row,now),lastRunId:row.last_run?.run_id ?? null,savingResumeTries:row.saving_resume_tries ?? null,savingLimitMs:row.saving_stalled_after_ms ?? null,latestGapClasses:sourceGapClasses(row.last_run?.known_gaps,source.serviceName ?? source.name),currentKinds,storedTotal,currentAnswer:answer,currentProblem:answer.problem,
     currentState:`Now: ${answer.words.replace(FINAL_STOP,"")}.${answer.action ? ` See ${source.name} for the next step.` : ""}`};
 }
 export function applyCurrentSourceWords(rows:(RefConnectorSummary|RefConnectorIdentitySummary)[],sources:HistorySource[],offset?:number) {

@@ -13,13 +13,10 @@ import { historyKindName, historySourceDetailHref, type HistorySource } from "..
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { type PersonZone, clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { resolveSyncCause, retryPendingForRun, savingTriesSpentForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
-import { runStatusWithGaps } from "../../lib/run-gaps.ts";
+import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../../lib/source-status-words.ts";
 import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
-}
-function syncMissingSentence(row:SyncEntry,sources:HistorySource[]): string {
-  return row.missing?.some(gap=>gap.stream) ? `Didn’t come: ${row.missing.filter(gap=>gap.stream).map(gap=>historyKindName(sources,row.connection_id,gap.stream)).join(", ")}.` : "Some records didn’t come.";
 }
 export function SyncDayRows({name,day,offset,zone=offset,rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;zone?:PersonZone;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
   const labels = { finished: "Finished", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted", could_not_start: "Could not start", syncing: "Syncing now" };
@@ -34,14 +31,18 @@ export function SyncDayRows({name,day,offset,zone=offset,rows,demo,fixture,sourc
     const stop=resolved?.stop;
     const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);
     const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
+    const classified = row.id && source?.lastRunId === row.id ? source.latestGapClasses : undefined;
+    const incomplete = nonRetriedHistoryGap(row.missing, classified);
+    const missingNames = (row.missing ?? []).filter(gap => gap.stream && !(classified?.some(other => other.stream === gap.stream && other.kind !== "not_retried")))
+      .map(gap => historyKindName(sources, row.connection_id, gap.stream));
     const more=[
       row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
       now,
-      row.missing?.length ? syncMissingSentence(row,sources) : null,
+      incomplete && missingNames.length ? `Not copied: ${[...new Set(missingNames)].join(", ")}.` : row.outcome !== "finished" && incomplete ? "Some records were not copied." : null,
       row.trigger === "manual" ? startedByHandWords(source?.viewerIsRunOwner) : null,
     ].filter((line): line is string => Boolean(line));
-    const label = runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps"
-      ? "Finished with gaps"
+    const label = row.outcome === "finished" && incomplete
+      ? FINISHED_PARTIAL_SYNC
       : stop?.label?.(retryByItself) ?? labels[row.outcome];
     return <Row
       href={row.id ? historyHref(`/sync-history/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}

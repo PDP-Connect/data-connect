@@ -393,7 +393,7 @@ test("schedule.active_run_id wins over a live last_run on the same connection", 
 
   const byConnection = new Map(model.groups.map((group) => [group.connectionId, group]));
   assert.equal(byConnection.get("cin_heb_scheduled")?.activeRunId, "run_1784089918638");
-  assert.equal(byConnection.get("cin_heb_scheduled")?.lastRunOutcome, "Sync finished");
+  assert.equal(byConnection.get("cin_heb_scheduled")?.lastRunOutcome, "Finished");
 });
 
 test("a genuinely active last_run backfills the exact sync link when schedule is null", () => {
@@ -559,7 +559,7 @@ test("connection summary last_run remains available without connector-wide run a
     runs: [],
   });
 
-  assert.equal(model.groups[0]?.lastRunOutcome, "Sync finished");
+  assert.equal(model.groups[0]?.lastRunOutcome, "Finished");
   assert.deepEqual(model.groups[0]?.lastRunRhythm, ["ok"]);
 });
 
@@ -736,9 +736,9 @@ test("sync groups use the manifest name when a saved connection name is its key"
 });
 
 test("describeLastRunOutcome reports run status without presenting event count as records", () => {
-  assert.equal(describeLastRunOutcome({ failed: false, status: "succeeded" }), "Sync finished");
+  assert.equal(describeLastRunOutcome({ failed: false, status: "succeeded" }), "Finished");
   assert.equal(describeLastRunOutcome({ failed: false, status: "in_progress" }), "Syncing now");
-  assert.equal(describeLastRunOutcome({ failed: false, status: "succeeded_with_gaps" }), "Sync finished with gaps");
+  assert.equal(describeLastRunOutcome({ failed: false, status: "succeeded_with_gaps" }), "Finished · some records not copied");
   assert.equal(describeLastRunOutcome({ failed: false, status: "deferred" }), "Status not available");
   assert.equal(describeLastRunOutcome({ failed: true, status: "failed" }), "Sync failed");
 });
@@ -800,7 +800,7 @@ test("a broken connector does not rewrite a successful last run into a failure",
 
   const [group] = model.groups;
   assert.equal(group?.health, "failing", "the group still shows the current connector state");
-  assert.equal(group?.lastRunOutcome, "Sync finished", "the run feed event count is not shown as a record count");
+  assert.equal(group?.lastRunOutcome, "Finished", "the run feed event count is not shown as a record count");
   assert.equal(
     group?.streams[0]?.failed,
     false,
@@ -1588,7 +1588,7 @@ test("connection-level last-run facts live on the group, not on each stream row"
   assert.ok(group, "group must exist");
 
   // Connection-level facts on the group header.
-  assert.equal(group.lastRunOutcome, "Sync finished", "the run feed event count is not shown as a record count");
+  assert.equal(group.lastRunOutcome, "Finished", "the run feed event count is not shown as a record count");
   assert.equal(group.lastRunDuration, "6 s", "duration is on the group");
   assert.ok(group.lastRunAt, "lastRunAt is on the group");
   assert.ok(group.lastRunRhythm.length > 0, "rhythm ticks are on the group");
@@ -1637,7 +1637,7 @@ test("honest empty state when collection_report is absent — no fabricated conn
   // The connection-level event_count must NOT appear on the stream row.
   assert.notEqual(
     (row as unknown as { delta?: string }).delta,
-    "Sync finished",
+    "Finished",
     "the connection total must not be fabricated on the stream row"
   );
 });
@@ -1866,4 +1866,19 @@ test("recent syncs render every run the caller passes in — no hidden re-trunca
   });
 
   assert.equal(model.recentSyncs.length, 25);
+});
+
+test("only non-retried finished-run coverage gets the incomplete list label", () => {
+  const pending = { kind: "detail_gap", reason: "rate_limited", stream: "test_stream", recovery_hint: { retryable: true } };
+  const terminal = { ...pending, reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false } };
+  for (const [gap, expected] of [[pending, "Finished"], [terminal, "Finished · some records not copied"]] as const) {
+    const baseline = connector();
+    const current = connectorRun();
+    const model = buildSyncsViewModel({
+      connectors: [connector({ last_run: { ...current, run_id: "synthetic-status", status: "succeeded", known_gaps: [gap] } })],
+      runs: [run({ connection_id: baseline.connection_id, run_id: "synthetic-status", status: "succeeded_with_gaps" })],
+    });
+    assert.ok(model.recentSyncs[0]);
+    assert.equal(describeRecentSyncOutcome(model.recentSyncs[0].outcome), expected);
+  }
 });
