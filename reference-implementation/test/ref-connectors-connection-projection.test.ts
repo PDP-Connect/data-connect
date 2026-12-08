@@ -750,11 +750,13 @@ test(
     assert.equal(summary.connection_health.axes.coverage, "partial");
     assert.equal(summary.connection_health.state, "degraded");
     assert.equal(summary.rendered_verdict.pill.label, "Missing data");
+    assert.equal(JSON.parse(JSON.stringify(summary)).rendered_verdict.pill.code, "missing_data");
 
     const detail = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
     assert.ok(detail, "the partial-coverage connection resolves a source-detail summary");
     assert.equal(detail.connection_health.axes.coverage, "partial");
     assert.equal(detail.rendered_verdict.pill.label, "Missing data");
+    assert.deepEqual(JSON.parse(JSON.stringify(detail)).rendered_verdict.pill, summary.rendered_verdict.pill);
   })
 );
 
@@ -1714,6 +1716,9 @@ test(
     assert.ok(scoped, "a connector_id-only route resolves when there is exactly one configured source");
     assert.equal(scoped.connector_id, CONNECTOR_ID);
     assert.equal(scoped.connector_instance_id, WORK_INSTANCE_ID);
+    const byInstance = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
+    assert.ok(byInstance?.rendered_verdict.pill.code, "exact connection projects a stable code");
+    assert.deepEqual(scoped.rendered_verdict.pill, byInstance.rendered_verdict.pill);
   })
 );
 

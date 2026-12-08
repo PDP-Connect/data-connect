@@ -1,0 +1,4 @@
+# Files in lib that still break "rel-time". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/connection-evidence.ts
+apps/console/src/app/(console)/lib/connector-readiness-copy.ts
+apps/console/src/app/(console)/lib/source-status-words.ts
