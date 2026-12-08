@@ -38,6 +38,7 @@ import { getRunTerminalEvent, listSpineEventsPage } from "../lib/spine.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
@@ -134,9 +135,10 @@ function makeHangingImpl() {
   };
 }
 
-function freshDb(t: TestContext): void {
+async function freshDb(t: TestContext): Promise<void> {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-gen-fence-"));
+  await createPeopleStore().adoptInstallOwner("owner_local");
   __resetControllerInteractionStateForTests();
   // Keep the event loop alive for this test's duration. This file exercises
   // run-generation fencing around reclaimed/zombie runs, which deliberately
@@ -159,7 +161,7 @@ function freshDb(t: TestContext): void {
 }
 
 function countTerminalEvents(runId: string): number {
-  const page = listSpineEventsPage("run", runId, { limit: 100 });
+  const page = listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 100 });
   return page.events.filter((e) =>
     ["run.completed", "run.failed", "run.cancelled", "run.abandoned"].includes(e.event_type)
   ).length;
@@ -168,7 +170,7 @@ function countTerminalEvents(runId: string): number {
 // ─── (a) generation starts at 1 for the first run ──────────────────────────
 
 test("first admitted run for a connector_instance gets run_generation=1", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const store = createCapturingSchedulerStore();
   const controller = createController({
@@ -200,7 +202,7 @@ test("first admitted run for a connector_instance gets run_generation=1", async 
 // ─── (b) generation increments on reclaim ───────────────────────────────────
 
 test("generation increments to 2 when a stale run is reclaimed and a new run is admitted", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const store = createCapturingSchedulerStore();
   const hang = makeHangingImpl();
@@ -260,7 +262,7 @@ test("generation increments to 2 when a stale run is reclaimed and a new run is 
 // ─── (c) zombie run does NOT emit terminal after new generation is active ────
 
 test("zombie run (stale generation) is refused when emitting launch-failure terminal after reclaim", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   // This tests the .catch() fence path: if runConnectorImpl rejects AFTER
   // the watchdog has reclaimed the slot and bumped the generation, the catch
@@ -340,7 +342,7 @@ test("zombie run (stale generation) is refused when emitting launch-failure term
   await new Promise((res) => setTimeout(res, 300).unref());
 
   // Watchdog must have emitted a run_timed_out terminal for run_1.
-  const timedOutTerminal = await getRunTerminalEvent("run_zombie_1");
+  const timedOutTerminal = await getRunTerminalEvent("run_zombie_1", "owner_local");
   assert.ok(timedOutTerminal, "watchdog must have emitted a terminal for run_zombie_1");
   assert.equal(timedOutTerminal.data?.reason, "run_timed_out", "terminal reason must be run_timed_out");
 
@@ -420,7 +422,7 @@ test("zombie run (stale generation) is refused when emitting launch-failure term
 // ─── (d) REGRESSION: normal run commits fine (no generation interference) ───
 
 test("REGRESSION: a normal run (current generation) completes successfully without interference", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const store = createCapturingSchedulerStore();
   const controller = createController({
@@ -460,7 +462,7 @@ test("REGRESSION: a normal run (current generation) completes successfully witho
 // ─── (e) run_generation is persisted to controller_active_runs ───────────────
 
 test("run_generation is persisted in the DB row via upsertActiveRun", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const store = createCapturingSchedulerStore();
   const hang = makeHangingImpl();

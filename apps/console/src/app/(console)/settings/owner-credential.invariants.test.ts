@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const SETTING_FILE = `${HERE}owner-credential-setting.tsx`
 const ACTIONS_FILE = `${HERE}owner-credential-actions.ts`
-const PAGE_FILE = `${HERE}sign-in/page.tsx`
+const PAGE_FILE = `${HERE}password-and-sign-in/page.tsx`
 
 test("the sign-in page places one Password row under Password and sign-in", async () => {
   const page = await readFile(PAGE_FILE, "utf8")
@@ -20,7 +20,7 @@ test("the sign-in page places one Password row under Password and sign-in", asyn
   assert.equal(page.match(/<RowGroup[^>]*label="Password"/g)?.length, 1)
   assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
   assert.doesNotMatch(page, /<OwnerCredentialSetting/)
-  assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting practice=\{practice\} \/> : null/)
+  assert.match(passwordSetting, /canReveal \|\| !credentialRevealPeopleAllowed \? <OwnerCredentialSetting practice=\{practice\} revealPeopleAllowed=\{credentialRevealPeopleAllowed\} \/> : null/)
   assert.doesNotMatch(page, /Sign in from another device, such as your phone over remote access/)
 })
 
@@ -32,7 +32,7 @@ test("reveal is offered only for the RI's desktop source in the desktop's own we
   )
   assert.match(
     page,
-    /canReveal=\{ownerPasswordSource === "desktop" && hasLocalRevealProof\}/
+    /ownerPasswordState\.isAdmin\s*&&\s*ownerPasswordSource === "desktop"\s*&&\s*hasLocalRevealProof/
   )
   assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
   assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)
@@ -81,7 +81,7 @@ test("the reveal client forwards the cookie value as the proof for RI verificati
 test("the reveal warning is about screen visibility", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
   const warningMatch = setting.match(
-    /<p className="rr-g-second">\s*([\s\S]*?)\s*<\/p>/
+    /<p className="rr-g-second">\s*(Make sure[\s\S]*?)\s*<\/p>/
   )
   assert.ok(warningMatch, "expected a rendered warning paragraph")
   const warningText = warningMatch?.[1] ?? ""

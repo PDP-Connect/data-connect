@@ -39,7 +39,7 @@ const INLINE_FEED_LOADER_RE =
   /\bfunction\s+loadEmptyQueryFeed\b|\bfunction\s+loadTimeRangeFeed\b|\bfunction\s+loadSearchFeed\b/;
 const OWNER_FACING_DEMO_COPY_RE =
   /jump to an id|same call any client makes|window capped|names overlap across connections/i;
-const ACTIVE_RANGE_HELPER_RE = /activeRangeKey\(\{\s*since:\s*data\.since,\s*until:\s*data\.until\s*\}\)/;
+const ACTIVE_RANGE_HELPER_RE = /activeRangeKey\(\{\s*since:\s*data\.since,\s*until:\s*data\.until\s*\},\s*exploreNow,\s*timeZone\)/;
 const STREAM_RECORDS_HREF_HELPER_RE = /function buildStreamRecordsHref\(\s*recordsBasePath: string,/;
 const LIVE_PAGE_ROUTE_MAP_RECORDS_BASE_RE = /recordsBasePath=\{dashboardRoutes\.section\.records\}/g;
 const CANVAS_RECORDS_BASE_PROP_RE = /recordsBasePath: string;/;
@@ -174,7 +174,7 @@ const GENERIC_KV_CSS_RE = /\.rr-x-kv\s*\{/;
 // role is parsed via parseFieldRole (unknown roles drop → generic fallback).
 const ASSEMBLER_ROLES_SEAM_RE =
   /function declaredRolesFromCapabilities\([\s\S]*\):\s*DeclaredFieldRoles\s*\{[\s\S]*parseFieldRole\(cap\.role\)/;
-const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles\)/;
+const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles(?:, [^)]*\)?)?\)/;
 // The live feed uses one shared presentation rule for its title and context.
 const CANVAS_RECORD_ROW_HELPER_RE = /const \{ title, source: sourceName, kind, time \} = exploreRecordRow\(entry, useExploreNow\(\)\);/;
 const CANVAS_ROW_CONTEXT_RE = /<span className="rr-x-row__meta">\{kind\} · \{sourceName\}<\/span>/;
@@ -362,8 +362,8 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
-  assert.ok(row.includes("href={`/sources/"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
@@ -490,8 +490,8 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
-  assert.ok(row.includes("href={`/sources/"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));

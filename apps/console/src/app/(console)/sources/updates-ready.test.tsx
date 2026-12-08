@@ -72,7 +72,7 @@ test("a settled update read shows its line above the list", async () => {
   const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two")));
   assert.match(markup, /Updates are ready for 2 data sources\./);
   assert.ok(markup.indexOf("Data source updates") < markup.indexOf('data-testid="sources-list"'));
-  assert.match(markup, /href="\/settings\/packages"[^>]*>View updates</);
+  assert.match(markup, /href="\/settings\/data-source-updates"[^>]*>View updates</);
 });
 
 test("no update line shows while no data source needs an update to sync", async () => {
@@ -100,7 +100,7 @@ test("list renders while the separate updates read never resolves", () => {
 // DIRECTION.md, “Data sources /sources”: the page starts the update read apart from the list read and only through the safe wrapper.
 test("the list page passes the update read through the safe wrapper", async () => {
   const { readFile } = await import("node:fs/promises");
-  const page = await readFile(new URL("./page.tsx", import.meta.url), "utf8");
+  const page = await readFile(new URL("../data-sources/page.tsx", import.meta.url), "utf8");
   assert.match(page, /const updatesReady = readUpdatesReadySafely\(\(\) => withinDeadline\(readAddSourceCatalog\(\{ withAccounts: false \}\), UPDATES_READ_DEADLINE_MS\)\);/);
   assert.doesNotMatch(page, /await readAddSourceCatalog/);
 });

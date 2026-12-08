@@ -1,36 +1,30 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import test from "node:test";
 import { requireUsableSocketHome } from "../server/reachability/desktop-host.ts";
+import { socketHomeLimit } from "../server/reachability/socket-home.ts";
 import { ReachabilityOperations } from "../server/reachability/operations.ts";
 import { publicReachabilityError } from "../server/routes/owner-reachability.ts";
+import { privateTempRoot } from "./helpers/private-temp-root.ts";
 
-const SOCKET_TAIL = "/resolver-0123456789ab.sock";
-
-test("Gozar home must leave room for its resolver socket inside the AF_UNIX limit", () => {
-  const ok = "/".padEnd(103 - SOCKET_TAIL.length, "a");
-  assert.equal(Buffer.byteLength(ok + SOCKET_TAIL), 103);
+test("a Gozar home must leave room for its longest socket, and the error names folder, length and limit", () => {
+  const limit = socketHomeLimit();
+  const ok = "/".padEnd(limit, "a");
+  assert.equal(Buffer.byteLength(ok), limit);
   assert.doesNotThrow(() => requireUsableSocketHome(ok));
   assert.throws(() => requireUsableSocketHome(`${ok}a`), { code: "host_path_too_long" });
-  // A typical Linux profile with the real app layout is fine.
-  assert.doesNotThrow(() => requireUsableSocketHome("/home/owner/.local/share/dev.dataconnect/unified/reachability"));
-  // The failing walk profile (131-byte socket path) is rejected, with a public code.
-  const long = `/home/owner/.cache/app-walk/profile-pkg-1794981390/.local/share/dev.dataconnect/unified/reachability`;
-  assert.equal(Buffer.byteLength(long + SOCKET_TAIL) > 103, true);
-  assert.throws(() => requireUsableSocketHome(long), (error: unknown) => {
-    assert.equal(publicReachabilityError(error).code, "host_path_too_long");
-    return true;
-  });
+  let caught: unknown;
+  try { requireUsableSocketHome(`${ok}a`, "PDPP_DATA_DIR"); } catch (error) { caught = error; }
+  const message = publicReachabilityError(caught);
+  assert.equal(message.code, "host_path_too_long");
+  assert.match(message.message, new RegExp(`${ok.length + 1} characters, and the most it can be is ${limit}\\. Set PDPP_DATA_DIR to a shorter folder`));
+  assert.equal(message.message.includes(`${ok}a`), true);
 });
 
 test("a masked apply failure is logged with its original class and message", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const lines: string[] = [];
   const original = console.error;
@@ -56,9 +50,7 @@ async function waitSettled(operations: ReachabilityOperations, operationId: stri
 }
 
 test("a failed settlement write keeps the handle the effect returned", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = console.error;
   console.error = () => {};
@@ -80,9 +72,7 @@ test("a failed settlement write keeps the handle the effect returned", async (t)
 });
 
 test("a thrown partial route handle is journaled", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = console.error;
   console.error = () => {};
@@ -99,9 +89,7 @@ test("a thrown partial route handle is journaled", async (t) => {
 });
 
 test("a nullish thrown value still journals an uncertain failure", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = console.error;
   console.error = () => {};

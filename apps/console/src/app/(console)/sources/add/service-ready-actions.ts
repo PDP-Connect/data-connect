@@ -15,7 +15,7 @@ import { connectPageHref } from "./service-setup-href.ts";
  * just got.
  */
 export async function serviceReadinessAction(connectorKey: string): Promise<ReadinessCheck> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   const read = await readAddSourceCatalog({ checkKeyStorage: true, connectorKey, withAccounts: false });
   const entry = findCatalogEntry(read, connectorKey);
   // A catalog read that failed for now lists no packages, so a service known only

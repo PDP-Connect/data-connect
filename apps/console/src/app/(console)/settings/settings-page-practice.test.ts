@@ -36,7 +36,7 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
     await act(async () => root.render(page));
     await act(async () => {});
     const text = container.textContent ?? '';
-    assert.equal(container.querySelector('details'), null);
+    assert.deepEqual([...container.querySelectorAll('details')].filter((node) => node.querySelector('summary')?.textContent !== 'Use a different way'), []);
     assert.equal(container.querySelectorAll('main').length, 1);
     assert.doesNotMatch(container.querySelector('main > div')?.className ?? '', /min-w-\[/);
     if (demo === 'browser-desktop') assert.doesNotMatch(text, /Recovery code|Start at login/);
@@ -52,7 +52,7 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
     assert.doesNotMatch(text, /\b(?:PDPP_|DATACONNECT_)|Code:|\b[a-z]+_[a-z]+_[a-z]+\b/);
     assert.equal([...container.querySelectorAll('button')].filter(row => row.textContent === 'Revoke access token').length, 0);
     assert.doesNotMatch(text, /Chrome on Linux/);  // sign-ins live on /settings/sign-in
-    assert.ok(container.querySelector('a[href="/settings/remote-access"]') && container.querySelector('a[href="/settings/sign-in"]'));
+    assert.ok(container.querySelector('a[href="/settings/remote-access"]') && container.querySelector('a[href="/settings/password-and-sign-in"]'));
     if (demo.startsWith('server')) assert.doesNotMatch(text, /Quit and reopen/);
     // Practice controls may explain their simulated action but must never call the live actions above.
     for (const label of ['Show password', 'Choose a password', 'Change password', 'Show recovery code']) {

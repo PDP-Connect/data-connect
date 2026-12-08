@@ -18,10 +18,11 @@
 //
 // See openspec/changes/add-owner-run-cancellation-control.
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface RouteRequest {
-  readonly ownerSession?: { readonly sub?: string | null } | null;
+  readonly readAuthority?: ReadAuthority;
   readonly params: Readonly<Record<string, string>>;
 }
 
@@ -49,10 +50,10 @@ export interface MountRefRunCancelContext {
   cancelRun?: (runId: string, requestingOwnerSubjectId: string) => Promise<RunCancelResult> | RunCancelResult;
   readonly controller: RunCancelController | null | undefined;
   handleError: (res: unknown, err: unknown) => void;
-  /** Fallback subject when no owner session is attached to the request (matches the rest of the owner-session-optional surface). */
-  readonly ownerSubjectId: string;
   pdppError: PdppErrorFn;
+  canAccessRun: (runId: string, subjectId: string) => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
 }
 
 // Maps a controller cancel-run outcome onto the route's HTTP response.
@@ -103,13 +104,16 @@ function hasCallableCancelRunController(ctx: Pick<MountRefRunCancelContext, "con
 }
 
 export function mountRefRunCancel(app: AppLike, ctx: MountRefRunCancelContext): void {
-  app.post("/_ref/runs/:runId/cancel", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/runs/:runId/cancel", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       if (!hasCallableCancelRunController(ctx)) {
         return ctx.pdppError(res, 404, "not_found", "Controller is not configured on this server");
       }
       const runId = decodeURIComponent(req.params.runId as string);
-      const requestingOwnerSubjectId = req.ownerSession?.sub ?? ctx.ownerSubjectId;
+      const requestingOwnerSubjectId = ownDataOwner(req);
+      if (!(await ctx.canAccessRun(runId, requestingOwnerSubjectId))) {
+        return respondToCancelOutcome(res, ctx, runId, { run_id: runId, status: "no_active_run" });
+      }
       const result = await requestRunCancellation(ctx, runId, requestingOwnerSubjectId);
       return respondToCancelOutcome(res, ctx, runId, result);
     } catch (err) {

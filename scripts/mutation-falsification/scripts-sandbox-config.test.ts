@@ -26,7 +26,9 @@ async function scriptsSandboxInputs(): Promise<string[]> {
   // The package entry initialises modules the reader depends on; importing the
   // reader alone hits an initialisation-order error.
   await import("@stryker-mutator/core")
-  const readerPath = resolve("node_modules/@stryker-mutator/core/dist/src/fs/project-reader.js")
+  const readerPath = resolve(
+    "node_modules/@stryker-mutator/core/dist/src/fs/project-reader.js"
+  )
   const { ProjectReader } = await import(pathToFileURL(readerPath).href)
   const configPath = "../../stryker.scripts.config.mjs"
   const { default: config } = await import(configPath)
@@ -43,7 +45,7 @@ async function scriptsSandboxInputs(): Promise<string[]> {
   })
   const root = process.cwd()
   const files: string[] = await reader.resolveInputFileNames()
-  return files.map((file) => file.slice(root.length + 1))
+  return files.map(file => file.slice(root.length + 1))
 }
 
 describe("scripts cohort sandbox", () => {
@@ -55,29 +57,40 @@ describe("scripts cohort sandbox", () => {
     "reference-implementation/connector-dependency-loader-bootstrap.mjs",
   ]
 
+  // The changed-file classifier that `scripts/reference-classifier.test.ts` runs
+  // through the reference workflow's `classify` step, by relative path.
+  const CLASSIFIER = "reference-implementation/scripts/run-tests-impact-paths.ts"
+
   // The release scripts read each lockstep package's manifest.
-  const VENDORED_MANIFEST = /^reference-implementation\/vendor\/[^/]+\/package\.json$/
+  const VENDORED_MANIFEST =
+    /^reference-implementation\/vendor\/[^/]+\/package\.json$/
   const lockstepManifests = lockstepPackages()
     .map(({ root }) => `${root}/package.json`)
-    .filter((manifest) => manifest.startsWith("reference-implementation/"))
+    .filter(manifest => manifest.startsWith("reference-implementation/"))
 
-  it("holds the reference configuration, test tree, loader files and vendored manifests that scripts tests read, and nothing else of the reference implementation", async () => {
-    const reference = (await scriptsSandboxInputs()).filter((file) =>
+  it("holds the reference configuration, test tree, loader files, classifier and package manifests that scripts tests read, and nothing else of the reference implementation", async () => {
+    const reference = (await scriptsSandboxInputs()).filter(file =>
       file.startsWith("reference-implementation/")
     )
     expect(reference).toContain("reference-implementation/stryker.config.mjs")
-    expect(reference.some((file) => file.startsWith("reference-implementation/test/"))).toBe(true)
+    expect(reference).toContain("reference-implementation/package.json")
+    expect(
+      reference.some(file => file.startsWith("reference-implementation/test/"))
+    ).toBe(true)
     for (const loader of LOADER_FILES) {
       expect(reference).toContain(loader)
     }
+    expect(reference).toContain(CLASSIFIER)
     expect(lockstepManifests.length).toBeGreaterThan(0)
     for (const manifest of lockstepManifests) {
       expect(reference).toContain(manifest)
     }
     const outside = reference.filter(
-      (file) =>
+      file =>
         file !== "reference-implementation/stryker.config.mjs" &&
+        file !== "reference-implementation/package.json" &&
         !LOADER_FILES.includes(file) &&
+        file !== CLASSIFIER &&
         !VENDORED_MANIFEST.test(file) &&
         !file.startsWith("reference-implementation/test/")
     )

@@ -26,7 +26,7 @@ type Trailing =
   | { time?: never; action?: never; control: ReactNode }
   | { time?: never; action?: never; control?: never };
 
-export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
+export type RowProps = Trailing & Pick<AriaAttributes, "aria-current" | "aria-label"> & {
   name: ReactNode;
   second?: ReactNode;
   /** Keep long record context on one line at desktop widths. */
@@ -99,6 +99,7 @@ export function Row(props: RowProps) {
     "data-tone": tone,
     "aria-current": props["aria-current"],
     "aria-disabled": linkDisabled ? true : undefined,
+    "aria-label": props["aria-label"],
   };
   const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press

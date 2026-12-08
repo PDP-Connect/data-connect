@@ -137,7 +137,7 @@ test("no password set says to choose one and links to sign-in settings", async (
     await type(PASSWORD)
     await submit()
     assert.match(container.textContent ?? "", /Choose a password first\./)
-    assert.equal(container.querySelector('a[href="/settings/sign-in"]')?.textContent?.length ? true : false, true)
+    assert.equal(container.querySelector('a[href="/settings/password-and-sign-in"]')?.textContent?.length ? true : false, true)
     assert.doesNotMatch(container.innerHTML, new RegExp(PASSWORD, "u"))
   })
 })
@@ -146,7 +146,7 @@ test("a password DataConnect made adds the pointer to Password and sign-in", asy
   await mountSetting({ passwordSource: "desktop" }, async ({ container, press }) => {
     await press("Show recovery code")
     assert.match(container.textContent ?? "", /You can see your password under Password and sign-in\./)
-    assert.ok(container.querySelector('a[href="/settings/sign-in"]'))
+    assert.ok(container.querySelector('a[href="/settings/password-and-sign-in"]'))
   })
   await mountSetting({ passwordSource: "app" }, async ({ container, press }) => {
     await press("Show recovery code")

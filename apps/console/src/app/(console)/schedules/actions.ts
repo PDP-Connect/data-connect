@@ -28,7 +28,7 @@ export async function upsertScheduleAction(
       policy_warning?: string | null;
     };
     revalidatePath("/schedules");
-    revalidatePath("/sources");
+    revalidatePath("/data-sources");
     // `body` is `as {...}` on an awaited network-backed call; the cast
     // doesn't guarantee the runtime shape. Not dead code.
     // biome-ignore lint/suspicious/noUnnecessaryConditions: see comment above.
@@ -45,7 +45,7 @@ export async function pauseScheduleAction(
   try {
     await (connectionId ? pauseConnectionSchedule(connectionId) : pauseConnectorSchedule(connectorId));
     revalidatePath("/schedules");
-    revalidatePath("/sources");
+    revalidatePath("/data-sources");
     return { ok: true };
   } catch (err) {
     return { message: err instanceof Error ? err.message : String(err), ok: false };
@@ -59,7 +59,7 @@ export async function resumeScheduleAction(
   try {
     await (connectionId ? resumeConnectionSchedule(connectionId) : resumeConnectorSchedule(connectorId));
     revalidatePath("/schedules");
-    revalidatePath("/sources");
+    revalidatePath("/data-sources");
     return { ok: true };
   } catch (err) {
     return { message: err instanceof Error ? err.message : String(err), ok: false };
@@ -73,7 +73,7 @@ export async function deleteScheduleAction(
   try {
     await (connectionId ? deleteConnectionSchedule(connectionId) : deleteConnectorSchedule(connectorId));
     revalidatePath("/schedules");
-    revalidatePath("/sources");
+    revalidatePath("/data-sources");
     return { ok: true };
   } catch (err) {
     return { message: err instanceof Error ? err.message : String(err), ok: false };

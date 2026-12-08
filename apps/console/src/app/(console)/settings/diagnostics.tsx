@@ -4,10 +4,10 @@
 // Plain-words errors with the raw code one click away, and the collapsed
 // Details block that holds host internals. Everything inside `Diagnostics`
 // may show codes and flags; nothing outside it may.
-import { TechnicalDetailsLink } from "../components/technical-details-link.tsx";
-import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
-import { formatLocalTime } from "./plain-text.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
+import { formatLocalTime, type LocalTimeOptions } from "./plain-text.ts";
 import { type ButtonKind, recoveryFor } from "./failure-recovery.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import {
@@ -28,7 +28,8 @@ export const DiagnosticsContext = createContext<{ appVersion?: string; technical
 export type Recover = {
   request: typeof requestReachability;
   onTryAgain: () => void;
-  onTryAnotherWay: () => void;
+  // Absent when no other way can be chosen: the button is then not shown.
+  onTryAnotherWay?: () => void;
   // Reads the host again and prepares again, with no page reload.
   onRefresh: () => void;
   // Set only where the desktop host can restart itself.
@@ -64,10 +65,10 @@ export function toDisplayError(
   return { ...base, message, at: Date.now(), source, ...(service ? { service } : {}) };
 }
 
-export function diagnosticsText(error: DisplayError, appVersion?: string): string {
+export function diagnosticsText(error: DisplayError, appVersion: string | undefined, dates: LocalTimeOptions): string {
   return [
     `Code: ${error.code}`,
-    `Time: ${formatLocalTime(error.at)}`,
+    `Time: ${formatLocalTime(error.at, dates)}`,
     `Service: ${error.service ?? "not chosen"}`,
     `App version: ${appVersion ?? "unknown"}`,
     ...(error.serverMessage ? [`Server message: ${error.serverMessage}`] : []),
@@ -103,85 +104,132 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   );
 }
 
-type PathReport = { paths: { path: string; fixable: boolean }[]; command: string | null };
+type PathReport = { paths: { path: string; fixable: boolean }[]; command?: string | null };
 
-// A folder the service refuses because others can write to it. The host repairs
-// the ones inside DataConnect's own directory; for any other it shows the command.
+/**
+ * A folder the service refuses because others can write to it. The host repairs the ones inside
+ * DataConnect's own directory, and this repairs them as soon as it sees them: the person is never
+ * asked to run a command for a folder the app made. A folder the app cannot change is named here, in plain view.
+ */
 function StatePathsFix({ recover }: { recover: Recover }) {
-  const { technical } = useContext(DiagnosticsContext);
   const [report, setReport] = useState<PathReport | "unavailable" | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const { request } = recover;
+  // The card builds `recover` afresh on every render; only the request decides when to look again.
+  const latest = useRef(recover);
+  useEffect(() => {
+    latest.current = recover;
+  });
+  const onRefresh = () => latest.current.onRefresh();
+  const live = useRef(true);
+  const repair = useCallback(async () => {
+    setFailed(false);
+    const result = await request("/state-paths/fix", {});
+    if (!live.current) return;
+    if (!result.ok) {
+      setFailed(true);
+      return;
+    }
+    const after = result.data as PathReport;
+    if (after.paths.length === 0) {
+      latest.current.onRefresh();
+      return;
+    }
+    setReport(after);
+    // The fix answered, yet a folder is still fixable: it did not work, and the person may try again.
+    if (after.paths.some((item) => item.fixable)) setFailed(true);
+  }, [request]);
+  useEffect(() => {
+    live.current = true;
+    void request("/state-paths").then((result) => {
+      if (!live.current) return;
+      if (!result.ok) {
+        setReport("unavailable");
+        return;
+      }
+      const found = result.data as PathReport;
+      setReport(found);
+      if (found.paths.some((item) => item.fixable)) void repair();
+    });
+    return () => {
+      live.current = false;
+    };
+  }, [request, repair]);
+  const paths = report && report !== "unavailable" ? report.paths : [];
+  const unfixable = paths.filter((item) => !item.fixable);
+  const fixable = paths.some((item) => item.fixable);
+  return (
+    <div className="grid gap-2">
+      {report === null || (fixable && !failed) ? <p className="rr-g-text-body text-muted-foreground" role="status">Repairing folder permissions…</p> : null}
+      {unfixable.length > 0 ? (
+        <div className="grid gap-2">
+          <p className="pdpp-caption">
+            DataConnect can't change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
+          </p>
+          <ul className="grid gap-1">
+            {unfixable.map((item) => (
+              <li key={item.path}>
+                <code className="font-mono text-sm break-all">{item.path}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {report === "unavailable" ? <p className="pdpp-caption">DataConnect couldn't tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</p> : null}
+      {failed ? <p className="pdpp-caption">Couldn't change the permissions.</p> : null}
+      {(unfixable.length > 0 && !fixable) || report === "unavailable" || failed ? (
+        <div>
+          <Button tone="outlined" onClick={() => void (failed && fixable ? repair() : onRefresh())} type="button">
+            Try again
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Where remote access keeps its files: a folder apart from the data folder, so removing or resetting
+ * DataConnect's data has to remove it too. Shown only when the host answers with it.
+ */
+export function RemoteAccessFiles({ request }: { request: typeof requestReachability }) {
+  const [files, setFiles] = useState<{ home: string; other: string | null } | null>(null);
   useEffect(() => {
     let active = true;
     void request("/state-paths").then((result) => {
-      if (active) setReport(result.ok ? result.data as PathReport : "unavailable");
+      const data = result.ok ? (result.data as { home?: unknown; conflict?: { other?: unknown } | null }) : null;
+      if (active && typeof data?.home === "string" && data.home) {
+        setFiles({ home: data.home, other: typeof data.conflict?.other === "string" ? data.conflict.other : null });
+      }
     });
     return () => {
       active = false;
     };
   }, [request]);
-  const paths = report && report !== "unavailable" ? report.paths : [];
-  const command = report && report !== "unavailable" ? report.command : null;
-  const fixable = paths.some((item) => item.fixable);
-  const hasUnfixable = paths.some((item) => !item.fixable);
-  async function fix() {
-    setBusy(true);
-    setFailed(null);
-    try {
-      const result = await request("/state-paths/fix", {});
-      if (!result.ok) {
-        setFailed("Couldn't change the permissions. Try again, or copy the details for support.");
-        return;
-      }
-      const after = result.data as PathReport;
-      if (after.paths.length === 0) recover.onRefresh();
-      else setReport(after);
-    } finally {
-      setBusy(false);
-    }
-  }
+  if (!files) return null;
   return (
-    <div className="grid gap-2">
-      {fixable ? (
-        <Button tone="filled" disabled={busy} onClick={() => void fix()} type="button">
-          Fix permissions
-        </Button>
+    <>
+      <p className="break-words">
+        Remote access files: <code>{files.home}</code>. Removing or resetting DataConnect&apos;s data removes this folder too.
+      </p>
+      {files.other ? (
+        <p className="break-words">
+          A second set of remote access files is at <code>{files.other}</code>. DataConnect kept using the first, which holds this
+          installation&apos;s identity, and did not move it. Remove or rename the second folder, then restart DataConnect.
+        </p>
       ) : null}
-      {report === "unavailable" || (hasUnfixable && command) ? (
-        technical && command ? <>
-          <p className="pdpp-caption">Run this command, then try again:</p>
-          <code className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-sm break-all">{command}</code>
-          <div className="flex flex-wrap gap-3">
-            <CopyButton label="Copy command" text={command} />
-            {fixable ? null : (
-              <Button tone="outlined" onClick={recover.onRefresh} type="button">
-                Try again
-              </Button>
-            )}
-          </div>
-        </> : <div className="grid gap-2">
-          <p className="pdpp-caption">
-            {report === "unavailable" ? "Check the DataConnect data folder and the folders above it. " : null}
-            Remove write access for other accounts from the affected folder, then try again.
-          </p>
-          {command ? <TechnicalDetailsLink href="/settings/technical" /> : null}
-          {!fixable ? <Button tone="outlined" onClick={recover.onRefresh} type="button">Try again</Button> : null}
-        </div>
-      ) : null}
-      {failed ? <p className="pdpp-caption">{failed}</p> : null}
-    </div>
+    </>
   );
 }
 
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
-  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
+  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay ?? null : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 
 export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError; action?: ActionKind }) {
   const { appVersion, technical } = useContext(DiagnosticsContext);
   const recover = useContext(RecoveryContext);
-  const text = diagnosticsText(error, appVersion);
+  const dates = usePersonDate();
+  const text = diagnosticsText(error, appVersion, dates);
   const recovery = recoveryFor(error.code, action);
   const actions = recovery.buttons.filter((button) => button.kind !== "copy-diagnostics");
   const nextAction = actions.find((button) => recover && handlerFor(button.kind, recover));

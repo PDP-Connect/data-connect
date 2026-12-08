@@ -70,6 +70,30 @@ const req = (url: string): DeliveryRequest => ({
 // public host that resolves (or rebinds) to a forbidden address.
 const resolvesTo = (address: string) => async () => [{ address, family: 4 }];
 
+test("a stalled lookup stops delivery when its deadline expires", async () => {
+  const controller = new AbortController();
+  let finishLookup!: (value: { address: string; family: number }[]) => void;
+  let sends = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { sends++; return new Response("ok"); };
+  try {
+    const result = transport(req("https://receiver.example/hook"), {
+      dnsLookupImpl: () => new Promise((resolve) => { finishLookup = resolve; }),
+      lookupTimeout: (milliseconds) => {
+        assert.equal(milliseconds, 5000);
+        return controller.signal;
+      },
+    });
+    controller.abort();
+    assert.match((await result).errorMessage ?? "", /timed out/);
+    finishLookup([{ address: "8.8.8.8", family: 4 }]);
+    await Promise.resolve();
+    assert.equal(sends, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("blocks delivery when the callback host resolves to link-local metadata (169.254.169.254)", async () => {
   let fetched = false;
   const originalFetch = globalThis.fetch;

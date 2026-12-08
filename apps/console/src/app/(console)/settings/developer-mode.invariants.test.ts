@@ -45,7 +45,7 @@ test("developer-only data sources share one settings gate", async () => {
   const [panel, setting, page, nav] = await Promise.all([
     readFile(PANEL_FILE, "utf8"),
     readFile(SETTING_FILE, "utf8"),
-    readFile(new URL("./developers/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("./for-developers/page.tsx", import.meta.url), "utf8"),
     readFile(NAV_FILE, "utf8"),
   ])
 

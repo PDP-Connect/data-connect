@@ -9,7 +9,7 @@
 	},
 	"connector_key": "readwise",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/readwise",
-	"version": "0.1.0",
+	"version": "0.1.6",
 	"display_name": "Readwise",
 	"brand": {
 		"icon": "icon.svg",
@@ -53,6 +53,7 @@
 			"recommended_mode": "automatic",
 			"recommended_interval_seconds": 86400,
 			"minimum_interval_seconds": 3600,
+			"maximum_staleness_seconds": 604800,
 			"interaction_posture": "none",
 			"rate_limit_sensitivity": "medium",
 			"bot_detection_sensitivity": "low",

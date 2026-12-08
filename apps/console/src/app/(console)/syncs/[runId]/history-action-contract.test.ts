@@ -24,7 +24,7 @@ test("stop and answer preserve the existing server arguments and access checks",
   form.set("run_id", "sample sync"); form.set("interaction_id", "step"); form.set("status", "success"); form.set("code", "123456");
   await actions.submitRunInteractionAction({ error: null, status: null }, form);
   assert.deepEqual(calls, [
-    ["access", "/syncs/sample%20sync"], ["cancel", "sample sync"], ["refresh", "/syncs/sample sync"],
-    ["access", "/syncs/sample%20sync"], ["answer", "sample sync", { data: { code: "123456" }, interactionId: "step", status: "success" }], ["refresh", "/syncs/sample sync"],
+    ["access", "/sync-history/sample%20sync"], ["cancel", "sample sync"], ["refresh", "/sync-history/sample sync"],
+    ["access", "/sync-history/sample%20sync"], ["answer", "sample sync", { data: { code: "123456" }, interactionId: "step", status: "success" }], ["refresh", "/sync-history/sample sync"],
   ]);
 });

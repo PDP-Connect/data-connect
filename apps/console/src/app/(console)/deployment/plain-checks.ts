@@ -111,7 +111,7 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
               ? "Your data is stored. DataConnect could not check the search index."
               : "Your data is stored. No search-index problems were reported.",
     ...(rebuilding
-      ? { action: "Check again.", href: "/deployment" }
+      ? { action: "Check again.", href: "/server-checks" }
       : (inputs.vectorIndexState === "stale" && !health) || unknownIndex
         ? { action: "Restart DataConnect." }
         : {}),
@@ -151,7 +151,7 @@ export function plainServerChecks(
           ? "No password is set. Anyone who can open this address can open DataConnect."
           : "A password protects DataConnect.",
       ...(inputs.ownerPasswordProvenance === "absent"
-        ? { action: "Set a password", href: "/settings/sign-in" }
+        ? { action: "Set a password", href: "/settings/password-and-sign-in" }
         : {}),
     },
     {
@@ -202,7 +202,7 @@ export function plainServerChecks(
               ? "Apps can stay connected without asking you again."
               : "This version of DataConnect is too old for apps to stay connected. Update DataConnect.",
       ...(probe.state === "unreachable"
-        ? { action: "Check again.", href: "/deployment" }
+        ? { action: "Check again.", href: "/server-checks" }
         : {}),
     },
   ]

@@ -219,6 +219,16 @@ export interface SchedulerLastRunTimeRecord {
 // ─── Public store surface ───────────────────────────────────────────────────
 
 // biome-ignore assist/source/useSortedInterfaceMembers: The interface is grouped by lifecycle concern, not alphabetically.
+/** The scheduled failures newer than the newest scheduled success: how many, and when the first of them started. */
+export interface ScheduledFailureStreak {
+  readonly connectionId: string;
+  readonly failures: number;
+  /** `started_at` of the earliest-completing failed run after the last success, no earlier than that success completed: the instant the current streak began. */
+  readonly since: string | null;
+  /** `run_id` of the newest failed run in the streak: which run the streak ends at. */
+  readonly latestRunId: string | null;
+}
+
 export interface SchedulerStore {
   // Scheduler run history + interval gate timestamps.
   appendRunHistory: (record: SchedulerRunHistoryRecord) => Promise<void> | void;
@@ -322,7 +332,7 @@ export interface SchedulerStore {
   listLatestSettledRunHistoryForProductByConnectionIds?: (
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
-  listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly { connectionId: string; failures: number }[]> | readonly { connectionId: string; failures: number }[];
+  listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly ScheduledFailureStreak[]> | readonly ScheduledFailureStreak[];
   listRunHistory: (
     limit: number
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
@@ -1050,14 +1060,33 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     listScheduledFailureStreaks(connectorInstanceIds) {
-      const rows: { connectionId: string; failures: number }[] = [];
+      const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunks(connectorInstanceIds)) {
         // REVIEWED-DYNAMIC: bound connection IDs scope this history query to the page.
-        const result = iterateDynamicSqlAcknowledged<{ connector_instance_id: string; failures: number }>(`WITH ranked AS (
-              SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+        // Newest first with an undated settled run ahead of every dated one, the order PostgreSQL's DESC gives and the
+        // PostgreSQL streak query spells out, so both engines read the same streak from the same history.
+        // `since`: the start of the streak's earliest-completing failure (same order as the streak, so the last
+        // position), never earlier than the last scheduled success completed. MIN(started_at) was wrong for
+        // overlapping runs: a failure that began before the success and completed after it dated the streak back
+        // to before the success, and a longer-running later failure could date it before the first one finished.
+        const result = iterateDynamicSqlAcknowledged<{ connector_instance_id: string; failures: number; since: string | null; latest_run_id: string | null }>(`WITH ranked AS (
+              SELECT connector_instance_id, status, started_at, run_id,
+                ROW_NUMBER() OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC) AS position,
+                SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC ROWS UNBOUNDED PRECEDING) AS successes
               FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
-            ) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`, ids);
-        for (const row of result) rows.push({ connectionId: row.connector_instance_id, failures: row.failures });
+            ), streak AS (SELECT * FROM ranked WHERE successes = 0 AND status = 'failed'),
+            summary AS (
+              SELECT connector_instance_id, COUNT(*) AS failures,
+                (SELECT oldest.started_at FROM streak AS oldest WHERE oldest.connector_instance_id = streak.connector_instance_id ORDER BY oldest.position DESC LIMIT 1) AS first_started_at,
+                (SELECT success.completed_at FROM run_history AS success WHERE success.connector_instance_id = streak.connector_instance_id AND success.scheduler_managed AND success.status = 'succeeded' ORDER BY success.completed_at DESC NULLS FIRST, success.id DESC LIMIT 1) AS success_completed_at,
+                (SELECT newest.run_id FROM streak AS newest WHERE newest.connector_instance_id = streak.connector_instance_id ORDER BY newest.position LIMIT 1) AS latest_run_id
+              FROM streak GROUP BY connector_instance_id
+            )
+            SELECT connector_instance_id, failures,
+              CASE WHEN success_completed_at IS NOT NULL AND first_started_at < success_completed_at THEN success_completed_at ELSE first_started_at END AS since,
+              latest_run_id
+            FROM summary`, ids);
+        for (const row of result) rows.push({ connectionId: row.connector_instance_id, failures: row.failures, since: row.since ?? null, latestRunId: row.latest_run_id ?? null });
       }
       return rows;
     },
@@ -1635,18 +1664,22 @@ export function createPostgresSchedulerStore(): SchedulerStore {
     },
 
     async listScheduledFailureStreaks(connectorInstanceIds) {
-      const rows: { connectionId: string; failures: number }[] = [];
+      const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
+        // `since` is the start of the earliest-completing failure in the streak, never earlier than the success completed
+        // (see the SQLite streak query for why MIN(started_at) was wrong for overlapping runs).
         // A streak is the scheduled failures newer than the newest scheduled success, in the order
         // `completed_at DESC, id DESC` (NULL completed_at first, as a descending sort puts it). Find that
         // success with one probe of `idx_pg_run_history_instance_completed`, then count only the rows after it:
         // the work follows the streak, not the history. Each UNION branch is one position of the success row
         // (none, dated, undated) so the planner can bound the count by index range.
-        const newerFailures = (position: string) => `SELECT 1 FROM run_history AS h
+        const newerFailures = (position: string) => `SELECT h.started_at, h.completed_at, h.id, h.run_id FROM run_history AS h
               WHERE h.connector_instance_id = input.connector_instance_id AND h.scheduler_managed AND h.status = 'failed'
                 AND ${position}`;
         const result = await postgresQueryWithoutJit(
-          `SELECT input.connector_instance_id, streak.failures
+          `SELECT input.connector_instance_id, streak.failures,
+           CASE WHEN success.completed_at IS NOT NULL AND streak.first_started_at COLLATE "C" < success.completed_at COLLATE "C" THEN success.completed_at ELSE streak.first_started_at END AS since,
+           streak.latest_run_id
          FROM unnest($1::text[]) AS input(connector_instance_id)
          LEFT JOIN LATERAL (
            SELECT completed_at, id FROM run_history
@@ -1655,7 +1688,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            LIMIT 1
          ) AS success ON true
          CROSS JOIN LATERAL (
-           SELECT COUNT(*) AS failures FROM (
+           SELECT COUNT(*) AS failures, (ARRAY_AGG(newer.started_at ORDER BY newer.completed_at ASC NULLS LAST, newer.id ASC))[1] AS first_started_at, (ARRAY_AGG(newer.run_id ORDER BY newer.completed_at DESC, newer.id DESC))[1] AS latest_run_id FROM (
              ${newerFailures("success.id IS NULL")}
              UNION ALL
              ${newerFailures("success.completed_at IS NOT NULL AND (h.completed_at, h.id) > (success.completed_at, success.id)")}
@@ -1668,7 +1701,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
          WHERE streak.failures > 0`,
           [ids]
         );
-        for (const row of result.rows) rows.push({ connectionId: String(row.connector_instance_id), failures: Number(row.failures) });
+        for (const row of result.rows) rows.push({ connectionId: String(row.connector_instance_id), failures: Number(row.failures), since: row.since === null || row.since === undefined ? null : String(row.since), latestRunId: row.latest_run_id === null || row.latest_run_id === undefined ? null : String(row.latest_run_id) });
       }
       return rows;
     },

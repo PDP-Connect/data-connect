@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { homedir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
@@ -24,7 +24,7 @@ import {
 
 test("restores the personal-server runtime tree in a nested AppDir", () => {
   const root = mkdtempSync(
-    join(homedir(), ".tmp", "finalize-linux-appimage-test-")
+    join(tmpdir(), "finalize-linux-appimage-test-")
   )
   try {
     const source = join(root, "source-dist")
@@ -68,7 +68,7 @@ test("restores the personal-server runtime tree in a nested AppDir", () => {
 
 test("restores both reference-stack roots in a nested AppDir", () => {
   const root = mkdtempSync(
-    join(homedir(), ".tmp", "finalize-linux-reference-stack-test-")
+    join(tmpdir(), "finalize-linux-reference-stack-test-")
   )
   try {
     const source = join(root, "staged-reference-stack")

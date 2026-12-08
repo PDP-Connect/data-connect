@@ -269,7 +269,6 @@ test("PostgreSQL: a pinned install's source declaration digest survives the SQL 
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_install_sql_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");

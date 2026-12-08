@@ -15,7 +15,7 @@ const NOW = new Date("2026-12-01T10:00:00.000Z");
 
 test("the clipboard holds only a code, a fixed page label, the version, the time and a checked digest", () => {
   const copied = JSON.parse(
-    buildSupportClipboard({ kind: "load_failed", pathname: "/sources/acct-4821/records/9912", version: "1.2.3", digest: "1234567890", now: NOW })
+    buildSupportClipboard({ kind: "load_failed", pathname: "/data-sources/acct-4821/records/9912", version: "1.2.3", digest: "1234567890", now: NOW })
   );
   assert.deepEqual(copied, { code: "load_failed", page: "Data sources", version: "1.2.3", time: NOW.toISOString(), digest: "1234567890" });
 });
@@ -35,7 +35,7 @@ test("the page label comes from a fixed list, so an id or email in the path cann
 });
 
 test("an error whose message holds a token, an email and a file path copies none of them", async (t) => {
-  const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost/sources/anna@example.test" });
+  const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost/data-sources/anna@example.test" });
   const globals = { Element: window.Element, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true, MutationObserver: window.MutationObserver, Node: window.Node, React, document: window.document, self: window, window };
   Object.assign(globalThis, globals);
   const copies: string[] = [];

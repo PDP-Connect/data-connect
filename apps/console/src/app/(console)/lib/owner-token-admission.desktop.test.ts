@@ -28,17 +28,16 @@ type SettingsActions = typeof import("../settings/desktop-settings-actions.ts");
 let reference: Awaited<ReturnType<typeof startReference>>;
 let fetches: ReturnType<typeof recordFetches>;
 let ownerCookie: string;
-let clearOwnerToken: OwnerTokenModule["clearOwnerToken"];
 let getOwnerToken: OwnerTokenModule["getOwnerToken"];
 let isOwnerSessionGateEnabled: OwnerTokenModule["isOwnerSessionGateEnabled"];
 let loadAppConfigAction: SettingsActions["loadAppConfigAction"];
 let saveAppConfigAction: SettingsActions["saveAppConfigAction"];
 
 test.before(async () => {
-  installNextRequestMocks(test);
+  installNextRequestMocks(test, { renderCache: true });
   process.env.PDPP_OWNER_PASSWORD = OWNER_PASSWORD;
   reference = await startReference({ ownerAuthPassword: OWNER_PASSWORD });
-  ({ clearOwnerToken, getOwnerToken, isOwnerSessionGateEnabled } = await import("./owner-token.ts"));
+  ({ getOwnerToken, isOwnerSessionGateEnabled } = await import("./owner-token.ts"));
   ({ loadAppConfigAction, saveAppConfigAction } = await import("../settings/desktop-settings-actions.ts"));
   ownerCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
   fetches = recordFetches();
@@ -58,27 +57,27 @@ test("desktop topology: the console holds the password, so its local gate is on"
   assert.equal(isOwnerSessionGateEnabled(), true);
 });
 
-test("desktop: admission asks the AS before returning a warm cached bearer", async () => {
-  clearOwnerToken();
+test("desktop: every request asks the AS and mints its own bearer", async () => {
   const token = await asRequest(ownerCookie, () => getOwnerToken());
-  const before = asCalls().length;
+  const checks = () => asCalls().filter((url) => url.endsWith("/owner/session")).length;
+  const mints = () => asCalls().filter((url) => url.endsWith("/oauth/owner_bearer")).length;
+  const [checksBefore, mintsBefore] = [checks(), mints()];
   assert.equal(await asRequest(ownerCookie, () => getOwnerToken()), token);
-  assert.ok(asCalls().length > before, "warm-cache admission still checks /owner/session");
+  assert.equal(checks(), checksBefore + 1, "the next request is judged by the AS");
+  assert.equal(mints(), mintsBefore + 1, "the next request mints; no bearer is held between requests");
 });
 
 test("desktop: the console mints as the client the reference server registers for it", async () => {
-  clearOwnerToken();
   const token = await asRequest(ownerCookie, () => getOwnerToken());
   assert.equal(await reference.clientIdOf(token), CONSOLE_OWNER_CLIENT_ID);
 });
 
-test("desktop: an anonymous request is refused even with a warm cache", async () => {
+test("desktop: an anonymous request is refused after the owner has been served", async () => {
   await asRequest(ownerCookie, () => getOwnerToken());
   await assert.rejects(asRequest(null, () => getOwnerToken()), isLoginRedirect);
 });
 
 test("desktop: an anonymous request cannot join an in-flight owner mint", async () => {
-  clearOwnerToken();
   const owner = asRequest(ownerCookie, () => getOwnerToken());
   const anonymous = asRequest(null, () => getOwnerToken());
   const [ownerResult, anonymousResult] = await Promise.allSettled([owner, anonymous]);

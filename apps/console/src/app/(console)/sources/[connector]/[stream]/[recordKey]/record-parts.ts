@@ -8,6 +8,8 @@ import type {
 	StreamRecord,
 } from "../../../../lib/rs-client.ts";
 
+import type { ReadingStream } from "../../../lib/reading-view.ts";
+
 /** Discovery chooses requests; only the server's expansion authority may return child data. */
 export function partExpansionNames(
 	streams: readonly FeedStream[],
@@ -47,6 +49,7 @@ export function presentRecordParts(
 	capabilities: ExpandCapability[],
 	expanded: StreamRecord["expanded"] = {},
 	metadata: Record<string, StreamMetadata | null> = {},
+	streams: readonly ReadingStream[] = [],
 ) {
 	return links.map((link) => {
 		const capability = capabilities.find(
@@ -57,7 +60,8 @@ export function presentRecordParts(
 			capability?.usable === true && isFieldGranted(capability)
 				? expanded?.[capability.name] : undefined;
 		const records = value ? ("id" in value ? [value] : value.data) : [];
-		const texts: string[] = [];
+		const properties = streams.find((stream) => stream.name === link.stream)?.schema?.properties;
+		const texts: { text: string; markdown?: true }[] = [];
 		const rows: StreamRecord[] = [];
 		for (const record of records) {
 			const text = Object.entries(
@@ -69,7 +73,10 @@ export function presentRecordParts(
 					field.role === "primary-title" &&
 					typeof value === "string" &&
 					value.trim() !== ""
-					? [value.replace(/^(?:[^\S\r\n]*\r?\n)+/, "")]
+					? [{
+							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
+							...(properties?.[name]?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+						}]
 					: [];
 			});
 			if (text.length) {

@@ -13,12 +13,12 @@ export const browseScenes = [
     id: "records-browse",
     journey: "browse",
     pages: [
-      { expect: "Portal 1", name: "stream-records", path: "/sources/{conn:a}/owned_games" },
-      { expect: "Portal 1", name: "one-record", path: `/sources/{conn:a}/owned_games/${game1}` },
+      { expect: "Portal 1", name: "stream-records", path: "/data-sources/{conn:a}/owned_games" },
+      { expect: "Portal 1", name: "one-record", path: `/data-sources/{conn:a}/owned_games/${game1}` },
       { expect: "Portal", name: "search", path: "/search?q=Portal" },
       { expect: "Portal 2", name: "explore", path: "/explore" },
       { expect: "Steam", name: "schedules", path: "/schedules" },
-      { expect: "No app has read your data yet", name: "audit", path: "/audit" },
+      { expect: "No app has read your data yet", name: "audit", path: "/activity" },
     ],
     step: 1,
     steps: [steam("a", steamRun(2))],
@@ -27,7 +27,7 @@ export const browseScenes = [
   defineScene({
     id: "sync-detail-succeeded",
     journey: "browse",
-    pages: [{ expect: "Steam", name: "sync", path: "/syncs/{run:a}" }],
+    pages: [{ expect: "Steam", name: "sync", path: "/sync-history/{run:a}" }],
     step: 2,
     steps: [steam("a", steamRun(2))],
     title: "Sync run detail: a sync that finished",
@@ -35,7 +35,7 @@ export const browseScenes = [
   defineScene({
     id: "sync-detail-failed",
     journey: "browse",
-    pages: [{ expect: "Steam", name: "sync", path: "/syncs/{run:a}" }],
+    pages: [{ expect: "Steam", name: "sync", path: "/sync-history/{run:a}" }],
     step: 3,
     steps: [steam("a", steamRun(2, [], "failed"))],
     title: "Sync run detail: a sync that failed",
@@ -43,7 +43,7 @@ export const browseScenes = [
   defineScene({
     id: "sync-detail-running",
     journey: "browse",
-    pages: [{ expect: "Steam", name: "sync", path: "/syncs/{run:a}" }],
+    pages: [{ expect: "Steam", name: "sync", path: "/sync-history/{run:a}" }],
     step: 4,
     steps: [steam("a", steamRun(2, [hold]))],
     title: "Sync run detail: a sync still going",
@@ -51,7 +51,7 @@ export const browseScenes = [
   defineScene({
     id: "app-access-detail",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", name: "app", path: "/grants/{grant:g}" }],
+    pages: [{ expect: "Scene Assistant", name: "app", path: "/apps/{grant:g}" }],
     step: 5,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "An app's access page: what it can read",
@@ -59,7 +59,7 @@ export const browseScenes = [
   defineScene({
     id: "app-remove-confirm",
     journey: "apps",
-    pages: [{ expect: "will no longer be able to read your data", name: "app-remove", path: "/grants/{grant:g}", press: "Remove access" }],
+    pages: [{ expect: "will no longer be able to read your data", name: "app-remove", path: "/apps/{grant:g}", press: "Remove access" }],
     step: 6,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "An app's page: the question after pressing Remove access",

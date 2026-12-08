@@ -20,10 +20,12 @@
 //   - foreign/unknown id -> connector_instance_not_found (404)
 //   - non-active id -> connector_instance_not_active (409)
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { applyPause, type PauseApplyContext, pauseResponse } from "./owner-connection-pause.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
 }
@@ -57,10 +59,10 @@ export interface MountRefConnectionPauseContext extends PauseApplyContext {
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   // Resolves the connector-instance namespace for the given owner. Scoped to
   // an EXACT connectorInstanceId (no connector-only fallback); admits
   // `allowStatuses: ['active']` so a non-active target surfaces
@@ -168,12 +170,13 @@ export function mountRefConnectionPause(app: AppLike, ctx: MountRefConnectionPau
   app.post(
     "/_ref/connections/:connectorInstanceId/pause",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
       let connectorKey: string | null = null;
       try {
-        ownerSubjectId = ctx.getOwnerSubjectId(req);
+        ownerSubjectId = ownDataOwner(req);
         const namespace = await resolveSessionPauseNamespace(ctx, req, res, ownerSubjectId, connectorInstanceId);
         if (!namespace) {
           return;

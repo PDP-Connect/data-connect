@@ -9,7 +9,7 @@
 	},
 	"connector_key": "google-takeout",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-takeout",
-	"version": "0.1.28",
+	"version": "0.1.35",
 	"display_name": "Google Takeout",
 	"brand": {
 		"icon": "icon.svg",
@@ -165,10 +165,10 @@
 		},
 		{
 			"name": "search_history",
-			"description": "Google search queries from My Activity.",
+			"description": "Google search queries from My Activity. Only entries that are searches are imported; visited result pages, notification digests and other notices in the same Search activity file are left out.",
 			"display": {
 				"label": "Your Google search history",
-				"detail": "Search queries with timestamps and products (Search, Maps, Images, etc.)."
+				"detail": "Search queries with timestamps and products (Search, Maps, Images, etc.). Pages you visited from results and Search notifications are not included."
 			},
 			"semantics": "append_only",
 			"schema": {
@@ -221,7 +221,7 @@
 			"description": "Photos and videos from Google Takeout.",
 			"display": {
 				"label": "Your Google photos and videos",
-				"detail": "Photos/videos with metadata: timestamps, title, description, geolocation when available. Full-resolution media. Parsed from Google Takeout Photos/ directory."
+				"detail": "Photos/videos with metadata: timestamps, title, description, geolocation when available. Full-resolution media. Parsed from the Google Takeout Google Photos/ directory (Photos/ in older exports)."
 			},
 			"semantics": "append_only",
 			"schema": {
@@ -317,7 +317,10 @@
 	"reason_display_messages": {
 		"directory_read_failed": "We couldn't read a folder in your Google Takeout export",
 		"history_not_found": "We couldn't find any history to import",
+		"location_records_malformed": "Your Google Takeout location history file is in a format we couldn't read, so no locations were imported",
+		"photo_event_time_missing": "We skipped some photos or videos that have no usable date or time",
 		"photos_not_found": "We couldn't find your Google Photos export",
-		"records_not_found": "We didn't find any records to import"
+		"records_not_found": "We didn't find any records to import",
+		"timeline_kept_on_device": "Your Google Timeline is kept on your phone, so this Takeout export has no location history"
 	}
 }

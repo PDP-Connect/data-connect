@@ -93,7 +93,7 @@ async function fetchJson(url: string, opts: RequestInit = {}): Promise<{ status:
   return { body, status: resp.status };
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "cli_longview";
   const { body: device } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -101,7 +101,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
     method: "POST",
   });
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
+    body: new URLSearchParams({ user_code: device.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -119,7 +119,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
 
 async function withHarness(
   fn: (handles: TestHarness) => Promise<void>,
-  options: { mutateManifest?: (manifest: JsonObject) => void; native?: boolean } = {}
+  options: { ownerSubjectId?: string; mutateManifest?: (manifest: JsonObject) => void; native?: boolean } = {}
 ): Promise<void> {
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
@@ -139,6 +139,7 @@ async function withHarness(
   };
   options.mutateManifest?.(spotifyManifest);
   const server = await startServer({
+    ...(options.ownerSubjectId ? { ownerAuthSubjectId: options.ownerSubjectId } : {}),
     asPort: 0,
     // A native source has no per-connection rebinding of the owner's storage binding.
     ...(options.native
@@ -682,14 +683,14 @@ test("connector discovery scopes client tokens to the granted source and streams
     assert.equal(serialized.includes("fields"), false);
     assert.equal(serialized.includes("saved_tracks"), false);
     assert.equal(serialized.includes("recently_played"), false);
-  });
+  }, { ownerSubjectId: "schema_discovery_owner" });
 });
 
 test("schema discovery enumerates owner-visible polyfill connectors with full per-stream capabilities", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const gmailManifest = readGmailManifest();
     assert.equal((await registerConnectorManifest(asUrl, gmailManifest)).status, 201);
-    const ownerToken = await issueOwnerToken(asUrl, "schema_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const { status, body } = await fetchJson(`${rsUrl}/v1/schema`, {
       headers: { Authorization: `Bearer ${ownerToken}` },
     });
@@ -730,7 +731,7 @@ test("schema discovery enumerates owner-visible polyfill connectors with full pe
     const messages = gmail.streams.find((s: JsonObject) => s.name === "messages");
     assert.equal(messages.field_capabilities.subject.lexical_search.usable, true);
     assert.ok(messages.expand_capabilities.some((entry: JsonObject) => entry.name === "attachments"));
-  });
+  }, { ownerSubjectId: "schema_owner" });
 });
 
 test("schema discovery scopes a client token to its grant source and streams", async () => {
@@ -780,7 +781,7 @@ test("schema discovery scopes a client token to its grant source and streams", a
     const serialized = JSON.stringify(body);
     assert.equal(serialized.includes(gmailManifest.connector_id), false, "must not leak other connectors");
     assert.equal(serialized.includes("saved_tracks"), false, "must not leak ungranted streams");
-  });
+  }, { ownerSubjectId: "schema_client_owner" });
 });
 
 test("schema discovery returns an empty connector array when no connectors are registered", async () => {
@@ -795,7 +796,7 @@ test("schema discovery returns an empty connector array when no connectors are r
   try {
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const ownerToken = await issueOwnerToken(asUrl, "empty_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const { status, body } = await fetchJson(`${rsUrl}/v1/schema`, {
       headers: { Authorization: `Bearer ${ownerToken}` },
     });
@@ -840,7 +841,7 @@ test("stream metadata advertises lexical, semantic, and expansion capabilities f
     const gmailManifest = readGmailManifest();
     const registerResp = await registerConnectorManifest(asUrl, gmailManifest);
     assert.equal(registerResp.status, 201);
-    const ownerToken = await issueOwnerToken(asUrl, "gmail_capability_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const { status, body } = await fetchJson(
       `${rsUrl}/v1/streams/messages?connector_id=${encodeURIComponent(gmailManifest.connector_id)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
@@ -884,13 +885,13 @@ test("stream metadata advertises lexical, semantic, and expansion capabilities f
         },
       ]
     );
-  });
+  }, { ownerSubjectId: "gmail_capability_owner" });
 });
 
 test("stream metadata projects only frozen grant fields for client tokens", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    await materializeSpotifyConnection(spotifyManifest.connector_id, "capability_limited_spotify_owner");
-    const approved = await approveGrant(asUrl, "capability_limited_spotify_owner", {
+    await materializeSpotifyConnection(spotifyManifest.connector_id, "capability_limited_stream_owner");
+    const approved = await approveGrant(asUrl, "capability_limited_stream_owner", {
       access_mode: "continuous",
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
@@ -921,9 +922,9 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
       connectorId: gmailManifest.connector_id,
       connectorInstanceId: "cin_query_contract_gmail",
       displayName: "Gmail",
-      ownerSubjectId: "capability_limited_gmail_owner",
+      ownerSubjectId: "capability_limited_stream_owner",
     });
-    const gmailGrant = await approveGrant(asUrl, "capability_limited_gmail_owner", {
+    const gmailGrant = await approveGrant(asUrl, "capability_limited_stream_owner", {
       access_mode: "continuous",
       client_id: "longview",
       connector_id: gmailManifest.connector_id,
@@ -949,7 +950,7 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
     assert.equal(gmailMetadata.body.field_capabilities.from_email, undefined);
     assert.equal(gmailMetadata.body.field_capabilities.snippet, undefined);
     assert.deepEqual(gmailMetadata.body.expand_capabilities, []);
-  });
+  }, { ownerSubjectId: "capability_limited_stream_owner" });
 });
 
 test("stream metadata publishes query.aggregations for declared aggregate fields", async () => {
@@ -1060,7 +1061,7 @@ test("stream aggregate computes count, sum, min/max, grouped counts, and declare
 
 test("stream aggregate enforces grants and declared aggregate fields", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "aggregation_grant_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await seedSpotifyTopArtists(rsUrl, ownerToken, connectorId, [
       { followers: 100, id: "grant_a", name: "Alpha", popularity: 10, source_updated_at: "2026-01-01T00:00:00Z" },
@@ -1090,12 +1091,12 @@ test("stream aggregate enforces grants and declared aggregate fields", async () 
     const undeclaredGroup = await fetchJson(`${base}?metric=count&group_by=source_updated_at`, { headers });
     assert.equal(undeclaredGroup.status, 400);
     assert.equal(undeclaredGroup.body.error.code, "invalid_request");
-  });
+  }, { ownerSubjectId: "aggregation_grant_owner" });
 });
 
 test("stream aggregate enforces grant resources and time while rejecting client filters", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "aggregation_scope_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await seedSpotifyTopArtists(rsUrl, ownerToken, connectorId, [
       { followers: 100, id: "scoped_old", name: "Alpha", popularity: 10, source_updated_at: "2026-01-01T00:00:00Z" },
@@ -1141,7 +1142,7 @@ test("stream aggregate enforces grant resources and time while rejecting client 
     assert.equal(status, 200);
     assert.equal(body.filtered_record_count, 1);
     assert.equal(body.value, 40);
-  });
+  }, { ownerSubjectId: "aggregation_scope_owner" });
 });
 
 test("stream metadata includes freshness when records exist", async () => {
@@ -1291,7 +1292,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       assert.equal(schema.status, 200, JSON.stringify(schema.body));
       assert.equal(attempted(schema.body.connectors[0].streams, "top_artists"), bAt);
     },
-    { mutateManifest: addTestRefreshPolicy }
+    { mutateManifest: addTestRefreshPolicy, ownerSubjectId: "freshness_scope_owner" }
   );
 });
 
@@ -1583,9 +1584,9 @@ test("fields projection on an unknown field is rejected under a full-stream gran
 
 test("a wrong field name gets an error that lists only the fields this caller may read", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    await materializeSpotifyConnection(spotifyManifest.connector_id, "wrong_field_owner");
+    await materializeSpotifyConnection(spotifyManifest.connector_id);
     const ownerToken = await issueOwnerToken(asUrl);
-    const approved = await approveGrant(asUrl, "wrong_field_owner", {
+    const approved = await approveGrant(asUrl, "owner_local", {
       access_mode: "continuous",
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
@@ -1653,7 +1654,7 @@ test("record-detail fields projection on an unknown field is rejected under a fu
 test("fields projection on a manifest-unknown field is rejected under a restricted grant", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const connectorId = spotifyManifest.connector_id;
-    const ownerToken = await issueOwnerToken(asUrl, "restricted_fields_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedSpotifyTopArtists(rsUrl, ownerToken, connectorId, [
       { id: "a1", name: "A", source_updated_at: "2026-01-01T00:00:00Z" },
     ]);
@@ -1679,13 +1680,13 @@ test("fields projection on a manifest-unknown field is rejected under a restrict
     assert.equal(body.error.code, "unknown_field");
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(body.error.message || "", /Unknown field: not_a_real_field/);
-  });
+  }, { ownerSubjectId: "restricted_fields_owner" });
 });
 
 test("fields projection on a declared but ungranted field is rejected under a restricted grant", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const connectorId = spotifyManifest.connector_id;
-    const ownerToken = await issueOwnerToken(asUrl, "ungranted_fields_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     await seedSpotifyTopArtists(rsUrl, ownerToken, connectorId, [
       { id: "a1", name: "A", popularity: 95, source_updated_at: "2026-01-01T00:00:00Z" },
     ]);
@@ -1705,7 +1706,7 @@ test("fields projection on a declared but ungranted field is rejected under a re
     assert.equal(status, 403, JSON.stringify(body));
     assert.equal(body.error.code, "field_not_granted");
     assert.equal(body.error.type, "permission_error");
-  });
+  }, { ownerSubjectId: "ungranted_fields_owner" });
 });
 
 test("query-time view applies a real projection (not a silent no-op)", async () => {
@@ -2044,7 +2045,7 @@ test("exact filter on declared scalar field works", async () => {
 
 test("owner expansion hydrates declared has_many relations", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "expand_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await seedSpotifyStream(rsUrl, ownerToken, connectorId, "saved_tracks", [
       {
@@ -2098,12 +2099,12 @@ test("owner expansion hydrates declared has_many relations", async () => {
     const child = record.expanded.recently_played.data[0];
     assert.deepEqual(Object.keys(child.data || {}).sort(), ["id", "played_at", "track_id", "track_name"]);
     assert.equal(child.id, "play_1");
-  });
+  }, { ownerSubjectId: "expand_owner" });
 });
 
 test("owner single-record fetch honors declared expand and expand_limit", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "record_expand_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await seedSpotifyStream(rsUrl, ownerToken, connectorId, "saved_tracks", [
       {
@@ -2144,12 +2145,12 @@ test("owner single-record fetch honors declared expand and expand_limit", async 
     assert.equal(body.expanded.recently_played.has_more, true);
     assert.equal(body.expanded.recently_played.data.length, 1);
     assert.equal(body.expanded.recently_played.data[0].id, "play_1");
-  });
+  }, { ownerSubjectId: "record_expand_owner" });
 });
 
 test("client expansion rejects before related-stream grant evaluation", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "expand_scope_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await seedSpotifyStream(rsUrl, ownerToken, connectorId, "saved_tracks", [
       {
@@ -2196,12 +2197,12 @@ test("client expansion rejects before related-stream grant evaluation", async ()
     assert.equal(status, 400);
     assert.equal(body.error.code, "invalid_request");
     assert.equal(body.error.param, "expand");
-  });
+  }, { ownerSubjectId: "expand_scope_owner" });
 });
 
 test("owner Gmail message reads expand message_bodies on list and detail", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "gmail_expand_body_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const gmailManifest = readGmailManifest();
     const connectorId = gmailManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, gmailManifest);
@@ -2250,12 +2251,12 @@ test("owner Gmail message reads expand message_bodies on list and detail", async
     assert.equal(detail.status, 200);
     assert.equal(detail.body.expanded.message_bodies.id, "body-msg-1");
     assert.equal(detail.body.expanded.message_bodies.data.body_text, "Here is your train receipt for Milan.");
-  });
+  }, { ownerSubjectId: "gmail_expand_body_owner" });
 });
 
 test("owner Gmail message reads expand attachment metadata with limits and missing-child parity", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "gmail_expand_attachment_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const gmailManifest = readGmailManifest();
     const connectorId = gmailManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, gmailManifest);
@@ -2297,12 +2298,12 @@ test("owner Gmail message reads expand attachment metadata with limits and missi
     assert.equal(messageWithoutAttachments.expanded.attachments.object, "list");
     assert.equal(messageWithoutAttachments.expanded.attachments.has_more, false);
     assert.deepEqual(messageWithoutAttachments.expanded.attachments.data, []);
-  });
+  }, { ownerSubjectId: "gmail_expand_attachment_owner" });
 });
 
 test("owner Gmail message reads expand hydrated attachments with blob fetch_url", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "gmail_expand_attachment_blob_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const gmailManifest = readGmailManifest();
     const connectorId = gmailManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, gmailManifest);
@@ -2406,12 +2407,12 @@ test("owner Gmail message reads expand hydrated attachments with blob fetch_url"
     });
     assert.equal(blobResp.status, 200);
     assert.deepEqual(Buffer.from(await blobResp.arrayBuffer()), bytes);
-  });
+  }, { ownerSubjectId: "gmail_expand_attachment_blob_owner" });
 });
 
 test("gmail message expansion rejects missing child grant and reverse thread relation", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "gmail_expand_reject_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const gmailManifest = readGmailManifest();
     const connectorId = gmailManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, gmailManifest);
@@ -2442,7 +2443,7 @@ test("gmail message expansion rejects missing child grant and reverse thread rel
     );
     assert.equal(reverseThread.status, 400);
     assert.equal(reverseThread.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "gmail_expand_reject_owner" });
 });
 
 function readSlackManifest() {
@@ -2801,7 +2802,7 @@ test("repositories → issues shape fails the first-party manifest requiredness 
 
 test("owner GitHub user reads expand user_stats by current user_id relation", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "github_expand_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const githubManifest = readGithubManifest();
     const connectorId = githubManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, githubManifest);
@@ -2829,12 +2830,12 @@ test("owner GitHub user reads expand user_stats by current user_id relation", as
     const hubot = list.body.data.find((record: JsonObject) => record.id === "202");
     assert.equal(hubot.expanded.user_stats.data.length, 1);
     assert.equal(hubot.expanded.user_stats.data[0].data.user_id, "202");
-  });
+  }, { ownerSubjectId: "github_expand_owner" });
 });
 
 test("owner GitHub user_stats expand_limit caps the child fan-out and reports has_more", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "github_expand_limit_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const githubManifest = readGithubManifest();
     const connectorId = githubManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, githubManifest);
@@ -2848,12 +2849,12 @@ test("owner GitHub user_stats expand_limit caps the child fan-out and reports ha
     assert.equal(detail.status, 200, JSON.stringify(detail.body));
     assert.equal(detail.body.expanded.user_stats.data.length, 2);
     assert.equal(detail.body.expanded.user_stats.has_more, true, "octocat has 3 stats rows, capped at 2");
-  });
+  }, { ownerSubjectId: "github_expand_limit_owner" });
 });
 
 test("github user expansion rejects requests missing the user_stats grant", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "github_expand_reject_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const githubManifest = readGithubManifest();
     const connectorId = githubManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, githubManifest);
@@ -2886,12 +2887,12 @@ test("github user expansion rejects requests missing the user_stats grant", asyn
     );
     assert.equal(reverse.status, 400);
     assert.equal(reverse.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "github_expand_reject_owner" });
 });
 
 test("github repositories → issues expansion is not declared in this change", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "github_repo_issues_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const githubManifest = readGithubManifest();
     const connectorId = githubManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, githubManifest);
@@ -2906,12 +2907,12 @@ test("github repositories → issues expansion is not declared in this change", 
     );
     assert.equal(resp.status, 400);
     assert.equal(resp.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "github_repo_issues_owner" });
 });
 
 test("github user stream metadata surfaces the user_stats expand capability with target naming", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "github_metadata_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const githubManifest = readGithubManifest();
     const connectorId = githubManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, githubManifest);
@@ -2930,12 +2931,12 @@ test("github user stream metadata surfaces the user_stats expand capability with
     assert.equal(usableEntry.cardinality, "has_many");
     assert.equal(usableEntry.usable, true);
     assert.equal(usableEntry.granted, true);
-  });
+  }, { ownerSubjectId: "github_metadata_owner" });
 });
 
 test("owner Slack message reads expand attachments and reactions on list and detail", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "slack_expand_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const slackManifest = readSlackManifest();
     const connectorId = slackManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, slackManifest);
@@ -3000,12 +3001,12 @@ test("owner Slack message reads expand attachments and reactions on list and det
     );
     assert.equal(detail.status, 200);
     assert.equal(detail.body.expanded.message_attachments.data.length, 3);
-  });
+  }, { ownerSubjectId: "slack_expand_owner" });
 });
 
 test("owner Slack expand_limit caps attachments and reactions independently", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "slack_expand_limit_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const slackManifest = readSlackManifest();
     const connectorId = slackManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, slackManifest);
@@ -3029,12 +3030,12 @@ test("owner Slack expand_limit caps attachments and reactions independently", as
     );
     assert.equal(overMax.status, 400);
     assert.equal(overMax.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "slack_expand_limit_owner" });
 });
 
 test("slack message expansion rejects requests missing the child grant", async () => {
   await withHarness(async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "slack_expand_reject_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const slackManifest = readSlackManifest();
     const connectorId = slackManifest.connector_id;
     const reg = await registerConnectorManifest(asUrl, slackManifest);
@@ -3065,7 +3066,7 @@ test("slack message expansion rejects requests missing the child grant", async (
     );
     assert.equal(reverseChannel.status, 400);
     assert.equal(reverseChannel.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "slack_expand_reject_owner" });
 });
 
 test("connector manifest validation rejects unsafe query.expand declarations", async () => {
@@ -3142,7 +3143,7 @@ test("connector manifest validation accepts gmail attachment blob_ref and reject
 
 test("blob upload requires owner authority and validates binding inputs", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "blob_upload_validation_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await materializeConnection({
       connectorId,
@@ -3193,12 +3194,12 @@ test("blob upload requires owner authority and validates binding inputs", async 
     );
     assert.equal(unknownStream.status, 404);
     assert.equal(unknownStream.body.error.code, "not_found");
-  });
+  }, { ownerSubjectId: "blob_upload_validation_owner" });
 });
 
 test("blob upload is content-addressed, idempotent, and fetch-safe through visible blob_ref", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "blob_upload_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x0a, 0xff]);
     const expectedSha = createHash("sha256").update(bytes).digest("hex");
@@ -3286,12 +3287,12 @@ test("blob upload is content-addressed, idempotent, and fetch-safe through visib
     assert.equal(blobResp.headers.get("content-type"), "application/pdf");
     assert.equal(blobResp.headers.get("content-length"), String(bytes.length));
     assert.deepEqual(Buffer.from(await blobResp.arrayBuffer()), bytes);
-  });
+  }, { ownerSubjectId: "blob_upload_owner" });
 });
 
 test("blob upload preserves non-UTF-8 bytes whose declared MIME type is text/plain", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "blob_upload_text_binary_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x61]);
     const expectedSha = createHash("sha256").update(bytes).digest("hex");
@@ -3309,12 +3310,12 @@ test("blob upload preserves non-UTF-8 bytes whose declared MIME type is text/pla
     assert.equal(uploaded.body.sha256, expectedSha);
     assert.equal(uploaded.body.size_bytes, bytes.byteLength);
     assert.equal(uploaded.body.mime_type, "text/plain");
-  });
+  }, { ownerSubjectId: "blob_upload_text_binary_owner" });
 });
 
 test("blob fetch injects fetch_url and requires blob_ref visibility under the grant", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "blob_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
     await seedSpotifyStream(rsUrl, ownerToken, connectorId, "saved_tracks", [
       {
@@ -3396,5 +3397,5 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
     });
     assert.equal(hiddenBlobResp.status, 404);
     assert.equal(hiddenBlobResp.body.error.code, "blob_not_found");
-  });
+  }, { ownerSubjectId: "blob_owner" });
 });

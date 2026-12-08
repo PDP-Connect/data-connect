@@ -8,11 +8,12 @@
  * navigation and quick actions; `mock-owner` (sandbox) returns navigation only.
  * `basePath` prefixes every href so the sandbox mirror stays under `/sandbox`.
  *
- * `segments` names the three route segments whose owner-facing route diverged
+ * `segments` names the four route segments whose owner-facing route diverged
  * from their legacy physical folder when the console adopted clean top-level
  * routes (`redesign-owner-console-product-experience` §10.B): the live console
- * serves Sources/Syncs/Audit at `/sources`, `/syncs`, `/audit`, while the
- * `/sandbox` mirror keeps its legacy `records`/`runs`/`traces` folders. The
+ * serves Apps/Sources/Syncs/Activity at `/apps`, `/sources`, `/syncs`,
+ * `/activity`, while the `/sandbox` mirror keeps its legacy
+ * `grants`/`records`/`runs`/`traces` folders. The
  * DEFAULT is the clean owner console (empty `basePath` -> `/` overview, clean
  * `CONSOLE_SEGMENTS`). Sandbox callers must pass `basePath: "/sandbox"` AND
  * `segments: LEGACY_SEGMENTS` explicitly to keep their historical
@@ -23,19 +24,23 @@
  * working after the palette was unified.
  */
 
+import { CONSOLE_SEGMENTS, dashboardRoutes } from "./views/routes.ts";
+
 export type DashboardMode = "live" | "mock-owner";
 
 /**
- * Owner-route segment names for the three sections whose clean route differs
+ * Owner-route segment names for the four sections whose clean route differs
  * from the legacy physical folder. The registry defaults to the clean console
  * segments; the sandbox passes `LEGACY_SEGMENTS` explicitly.
  */
 export interface DashboardSegments {
+  /** Apps section — clean `apps`, legacy `grants`. */
+  grants: string;
   /** Sources section — clean `sources`, legacy `records`. */
   records: string;
   /** Syncs section — clean `syncs`, legacy `runs`. */
   runs: string;
-  /** Audit section — clean `audit`, legacy `traces`. */
+  /** Activity section — clean `activity`, legacy `traces`. */
   traces: string;
 }
 
@@ -43,10 +48,7 @@ export interface DashboardSegments {
  * Legacy folder segments — the `/sandbox` mirror keeps these (its physical
  * routes stay `records`/`runs`/`traces`). Sandbox callers pass this explicitly.
  */
-export const LEGACY_SEGMENTS: DashboardSegments = { records: "records", runs: "runs", traces: "traces" };
-
-/** Clean owner-console segments (Sources/Syncs/Audit) for the live console. */
-const CONSOLE_SEGMENTS: DashboardSegments = { records: "sources", runs: "syncs", traces: "audit" };
+export const LEGACY_SEGMENTS: DashboardSegments = { grants: "grants", records: "records", runs: "runs", traces: "traces" };
 
 /**
  * Resolve the overview href. An empty `basePath` (the clean console root) maps
@@ -107,7 +109,7 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
     },
     {
       description: "Apps and assistants that can read your data, and requests waiting for you.",
-      href: `${basePath}/grants`,
+      href: `${basePath}/${segments.grants}`,
       id: "nav-grants",
       keywords: ["apps", "access", "grant", "grants", "approval", "consent"],
       kind: "jump",
@@ -143,7 +145,7 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
     },
     {
       description: "How this DataConnect is running, and its access tokens.",
-      href: `${basePath}/deployment`,
+      href: basePath ? `${basePath}/deployment` : dashboardRoutes.section.deployment,
       id: "nav-deployment",
       keywords: ["server", "deployment", "deploy", "tokens", "owner"],
       kind: "jump",
@@ -176,7 +178,7 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
     {
       description:
         "Let an app or assistant read the data you choose. To add data, use Data sources.",
-      href: `${basePath}/connect`,
+      href: basePath ? `${basePath}/connect` : dashboardRoutes.section.connect,
       id: "nav-connect",
       keywords: ["connect", "ai apps", "read access", "mcp", "claude", "codex", "chatgpt", "agent", "client", "setup"],
       kind: "jump",
@@ -194,7 +196,7 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
     },
     {
       description: "Experimental. Event notices sent to apps.",
-      href: `${basePath}/event-subscriptions`,
+      href: basePath ? `${basePath}/event-subscriptions` : dashboardRoutes.section.eventSubscriptions,
       id: "nav-event-subscriptions",
       keywords: ["event", "subscription", "subscriptions", "webhook"],
       kind: "jump",
@@ -208,7 +210,7 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
   return [
     {
       description: "Apps asking to read your data.",
-      href: `${basePath}/grants#pending-approvals`,
+      href: `${basePath}/${segments.grants}#pending-approvals`,
       id: "quick-pending-approvals",
       keywords: ["approval", "approve", "consent", "pending", "grant"],
       kind: "action",
@@ -217,7 +219,7 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
     },
     {
       description: "Make a token so a program of yours can read your data.",
-      href: `${basePath}/deployment/tokens`,
+      href: basePath ? `${basePath}/deployment/tokens` : dashboardRoutes.section.deploymentTokens,
       id: "quick-owner-token",
       keywords: ["access token", "owner token", "device flow", "bootstrap", "token", "login", "personal access token"],
       kind: "action",
@@ -226,7 +228,7 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
     },
     {
       description: "For developers: register a test app and send an access request.",
-      href: `${basePath}/grants/request`,
+      href: `${basePath}/${segments.grants}/request`,
       id: "quick-grant-request",
       keywords: ["grant request", "par", "register client", "consent", "dcr"],
       kind: "action",
