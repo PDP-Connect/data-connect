@@ -3,7 +3,7 @@
 
 import { parseTimestampValue } from "@pdpp/display";
 import { formatReadTime, readStoredTime } from "@pdpp/display/date-words";
-import { personDateWithYear, personDay, personTime, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, personDateWithYear, personDay, personTime, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
 
 // Keep the established 24-hour clock on rows that have no language setting of their own.
 const RECORD_CLOCK_LOCALE = "en-GB";
@@ -35,7 +35,7 @@ export function recordClockLabel(value: string, clock: PersonClock): string | nu
 }
 
 /** A declared instant as an absolute date and clock in the reader's zone, not the import time. */
-export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = RECORD_CLOCK_LOCALE): { dateTime: string; label: string } | null {
+export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = DEFAULT_LANGUAGE): { dateTime: string; label: string } | null {
   const parsed = parseTimestampValue(value);
   if (parsed?.kind !== "instant") return null;
   const date = personDateWithYear(personDay(parsed.dateTime, zone), language, true);
