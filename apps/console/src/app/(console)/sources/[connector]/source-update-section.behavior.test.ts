@@ -52,7 +52,7 @@ test("after a refusal the reason stays beside the current offer, which names its
   const root = createRoot(container);
   const render = (model: SourceUpdateModel) =>
     act(async () => root.render(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: "1.4.0" })));
-  const button = () => container.querySelector<HTMLButtonElement>("button")!;
+  const button = () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!;
   try {
     await render(offer("1.5.0", "b"));
     assert.match(container.textContent ?? "", /An update for Northwind is ready\./);
@@ -96,12 +96,12 @@ test("the refusal stays on the page when the refresh leaves no offer, because th
   const { container, done, render } = await mount();
   try {
     await render(offer("1.5.0", "b"));
-    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.click());
     // The page re-reads and finds no update to offer.
     await render(null);
     const text = container.textContent ?? "";
     assert.ok(text.includes(NOTICE), "the person still reads that nothing was updated");
-    assert.equal(container.querySelector("button"), null, "there is nothing to confirm");
+    assert.equal(container.querySelector("button[aria-label^=\"Update\"]"), null, "there is nothing to confirm");
   } finally {
     await done();
   }
@@ -113,13 +113,13 @@ test("after a refusal, a different release the page could not confirm does not e
   const { container, done, render } = await mount();
   try {
     await render(offer("1.5.0", "b"));
-    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.click());
     await render({ ...offer("1.6.0", "c"), confirmed: false });
-    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, true);
+    assert.equal(container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.disabled, true);
     await render(offer("1.5.0", "b"));
     assert.doesNotMatch(container.textContent ?? "", /version/i, "the waiting words name no version");
     await render({ ...offer("1.6.0", "c"), confirmed: true });
-    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, false, "a confirmed, different release can be confirmed");
+    assert.equal(container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.disabled, false, "a confirmed, different release can be confirmed");
     assert.match(container.textContent ?? "", /A newer update for Northwind is ready\./);
   } finally {
     await done();
@@ -132,13 +132,13 @@ test("a release that was refused and is then confirmed current again by a newer 
   const { container, done, render } = await mount();
   try {
     await render(offer("1.5.0", "b"));
-    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
-    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, true, "waits for the page to re-read");
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.click());
+    assert.equal(container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.disabled, true, "waits for the page to re-read");
     // The page re-reads: nothing newer is current, so the same release is confirmed again.
     await render(offer("1.5.0", "b"));
-    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, false);
+    assert.equal(container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.disabled, false);
     assert.doesNotMatch(container.textContent ?? "", /Checking|Nothing was updated/);
-    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.click());
     assert.deepEqual(asked.at(-1), ["claude-code", `sha256:${"b".repeat(64)}`]);
   } finally {
     await done();
