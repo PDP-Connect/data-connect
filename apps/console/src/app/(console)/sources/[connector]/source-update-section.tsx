@@ -21,8 +21,17 @@ export interface SourceUpdateModel {
 }
 
 type Offer = SourceUpdateModel | null | "unavailable";
-/** The release the server refused. It lives in the slot, which stays on the page when the offer goes away. */
-type Refused = { digest: string } | null;
+/**
+ * The offer the server refused. It lives in the slot, which stays on the page when the offer goes away. It is tied to
+ * that one reading of the catalog (`offer`): a newer, confirmed reading that shows the same release clears it.
+ */
+type Refused = { digest: string; offer: SourceUpdateModel } | null;
+
+/** The refusal that still applies to what the page shows now. */
+function activeRefusal(refused: Refused, model: SourceUpdateModel | null): Refused {
+  const confirmedAgain = refused && model && model !== refused.offer && model.confirmed && model.targetDigest === refused.digest;
+  return confirmedAgain ? null : refused;
+}
 
 export function SourceUpdateSlot({
   demoModel,
@@ -58,7 +67,8 @@ function ResolvedSourceUpdate({ updates, ...shared }: Shared & { updates: Promis
   return <SourceUpdateOffer {...shared} model={use(updates)} />;
 }
 
-function SourceUpdateOffer({ model, ...shared }: Shared & { model: Offer }) {
+function SourceUpdateOffer({ model, ...unchecked }: Shared & { model: Offer }) {
+  const shared = { ...unchecked, refused: activeRefusal(unchecked.refused, model === "unavailable" ? null : model) };
   if (model === "unavailable") {
     return (
       <>
@@ -83,12 +93,12 @@ function SourceUpdateSection({
   const [updated, setUpdated] = useState(false);
   // Until the page shows a different, confirmed release than the refused one, the button would ask for the refused
   // release again, or for one nobody has confirmed: it waits.
-  const awaitingCurrentOffer = model !== null && refused !== null && (refused.digest === model.targetDigest || !model.confirmed);
+  const awaitingCurrentOffer = model !== null && refused !== null && (model === refused.offer || !model.confirmed);
   return (
     <div className="mb-6 pdpp-body text-muted-foreground">
       <p>
         {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
-        {model === null ? null : awaitingCurrentOffer ? waitingSentence(model, refused) : offerSentence(model, displayName, mayFix, refused !== null)}
+        {model === null ? null : awaitingCurrentOffer ? waitingSentence(model, refused) : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
       </p>
       {model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
         <p className="mt-1">It also updates {formatNames(model.otherSources)}.</p>
@@ -105,7 +115,7 @@ function SourceUpdateSection({
               const result = await updateConnectorAction(model.connectorKey, model.targetDigest);
               if (!result.ok) {
                 if (result.reason === "release_changed") {
-                  onRefused({ digest: model.targetDigest });
+                  onRefused({ digest: model.targetDigest, offer: model });
                   router.refresh();
                   return;
                 }
@@ -137,9 +147,9 @@ function SourceUpdateSection({
 
 /** What the page says while the button waits after a refusal. */
 function waitingSentence(model: SourceUpdateModel, refused: Refused): string {
-  return refused?.digest === model.targetDigest
+  return refused?.offer === model
     ? "Checking for the current update…"
-    : "A newer update is listed, but DataConnect could not confirm it yet. Reload this page to check again.";
+    : "DataConnect could not confirm the current update yet. Reload this page to check again.";
 }
 
 /**

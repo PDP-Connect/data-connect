@@ -125,3 +125,22 @@ test("after a refusal, a different release the page could not confirm does not e
     await done();
   }
 });
+
+test("a release that was refused and is then confirmed current again by a newer reading can be updated, with the refusal cleared", async () => {
+  asked.length = 0;
+  answers = [{ ok: false, message: REASON, reason: "release_changed" }, { ok: true, version: "1.5.0" }];
+  const { container, done, render } = await mount();
+  try {
+    await render(offer("1.5.0", "b"));
+    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, true, "waits for the page to re-read");
+    // The page re-reads: nothing newer is current, so the same release is confirmed again.
+    await render(offer("1.5.0", "b"));
+    assert.equal(container.querySelector<HTMLButtonElement>("button")!.disabled, false);
+    assert.doesNotMatch(container.textContent ?? "", /Checking|Nothing was updated/);
+    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    assert.deepEqual(asked.at(-1), ["claude-code", `sha256:${"b".repeat(64)}`]);
+  } finally {
+    await done();
+  }
+});

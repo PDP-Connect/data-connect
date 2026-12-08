@@ -1551,20 +1551,22 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
+            // One reading of the catalog under the lock decides both checks below. Two readings could disagree when
+            // the release changes between them, and the second check would then give the admin-only refusal for what
+            // is a changed release.
+            const current = installOptions.expectDigest !== undefined || installOptions.currentVersionOnly
+              ? await currentCatalogTarget(connectorId, signal)
+              : undefined;
             // The release the person was shown must still be the catalog's current one: the check before the lock
             // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
             // that names a release gets this, an admin included. It comes first, so a person who may only install
             // the current release hears "the update changed" (which the page answers by reloading), not the
             // admin-only refusal for the same cause.
-            if (installOptions.expectDigest !== undefined) {
-              const current = await currentCatalogTarget(connectorId, signal);
-              if (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest) {
-                throw new ConnectorUpdateReleaseChangedError();
-              }
+            if (installOptions.expectDigest !== undefined && (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest)) {
+              throw new ConnectorUpdateReleaseChangedError();
             }
-            // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
-            // when the request arrived cannot install after it stopped being current.
-            if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
+            // A pick that was current when the request arrived cannot install after it stopped being current.
+            if (installOptions.currentVersionOnly && current?.digest !== entry.digest) {
               throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
                 code: "connector_version_not_current",
               });

@@ -156,3 +156,33 @@ test("a person who may only install the current release gets the changed-release
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("a named update judges the shown release and the current-release rule from one reading of the catalog under the lock", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-update-one-reading-"));
+  const shown: ConnectorCatalogEntry = { ...entry, latest: true };
+  const replacement: ConnectorCatalogEntry = { ...entry, digest: `sha256:${"d".repeat(64)}`, latest: true, version: "1.2.0" };
+  let reads = 0;
+  const service = createConnectorInstallService({
+    catalogTtlMs: 0,
+    // Read 1 is the check before the lock, read 2 the one under it. A third read (the old second check) would see the
+    // replacement: the release changes between the two checks.
+    catalogLoader: async () => (++reads <= 2 ? [shown] : [replacement]),
+    dataDir,
+    installArtifact: async () => { throw new Error("fixture: reached the install"); },
+    registerManifest: async () => undefined,
+    store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await assert.rejects(
+      service.update("fixture", { currentVersionOnly: true, expectDigest: shown.digest }),
+      (error: unknown) => {
+        assert.notEqual((error as { code?: string }).code, "connector_version_not_current", "never the admin-only refusal for a changed release");
+        assert.match((error as Error).message, /reached the install/, "the one reading said the shown release was current");
+        return true;
+      },
+    );
+    assert.equal(reads, 2, "the lock read the catalog once");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
