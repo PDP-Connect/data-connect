@@ -81,14 +81,15 @@ import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import {
-  detachFromRequest,
   type PersonScope,
   personScopeForConnectionOwner,
   personScopeFromBearer,
   postgresPersonConnectionFilter,
   requirePersonScope,
+  requireServerWorkScope,
   requireStorageScope,
   type SystemScope,
+  systemScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
@@ -106,7 +107,6 @@ import {
   postgresListSemanticStreamsForConnector,
   postgresSemanticDeleteCandidatesWithClient,
   postgresSemanticIndexCandidatesPage,
-  postgresSemanticIndexDelete,
   postgresSemanticIndexDeleteByConnectorStream,
   postgresSemanticIndexDeleteWithClient,
   postgresSemanticIndexInsertManyGuarded,
@@ -360,14 +360,24 @@ interface SemanticIndexEntry {
   version?: number;
 }
 
-/**
- * Every method takes the person whose rows it may touch. A connection id the
- * caller names, or none (every connection of the connector), is narrowed to
- * that person's connections.
- */
+const OWNERLESS_SEMANTIC_MAINTENANCE = systemScope("maintain semantic index rows whose connection has no connector_instances row");
+export type SemanticMaintenanceScope = PersonScope | SystemScope;
+
+function isOwnerlessMaintenance(scope: SemanticMaintenanceScope): boolean {
+  if (scope !== OWNERLESS_SEMANTIC_MAINTENANCE) return false;
+  requireServerWorkScope(OWNERLESS_SEMANTIC_MAINTENANCE);
+  return true;
+}
+
+/** SQL uses NULL exclusively for the named D6 maintenance scope. */
+function semanticMaintenancePersonId(scope: SemanticMaintenanceScope): string | null {
+  return isOwnerlessMaintenance(scope) ? null : requirePersonScope(scope).personId;
+}
+
+/** Every index operation is scoped to a person or to ownerless maintenance. */
 interface SemanticIndex {
   deleteByConnectorStream: (
-    scope: PersonScope,
+    scope: SemanticMaintenanceScope,
     args: {
       connectorId: string;
       connectorInstanceId?: string | null;
@@ -375,7 +385,7 @@ interface SemanticIndex {
     }
   ) => Promise<void> | void;
   deleteRecord: (
-    scope: PersonScope,
+    scope: SemanticMaintenanceScope,
     args: {
       connectorId: string;
       connectorInstanceId?: string | null;
@@ -385,7 +395,7 @@ interface SemanticIndex {
   ) => Promise<void> | void;
   kind: string;
   inputIdentitiesFor?: (
-    scope: PersonScope,
+    scope: SemanticMaintenanceScope,
     args: {
       connectorId: string;
       connectorInstanceId: string;
@@ -404,17 +414,32 @@ interface SemanticIndex {
       recordKeys?: string[] | null;
     }
   ) => Promise<SemanticIndexHit[]> | SemanticIndexHit[];
-  upsert: (scope: PersonScope, args: SemanticIndexEntry) => Promise<void> | void;
-  upsertMany: (scope: PersonScope, entries: SemanticIndexEntry[]) => Promise<void> | void;
+  upsert: (scope: SemanticMaintenanceScope, args: SemanticIndexEntry) => Promise<void> | void;
+  upsertMany: (scope: SemanticMaintenanceScope, entries: SemanticIndexEntry[]) => Promise<void> | void;
 }
 
 /**
  * ` AND <column> is not another person's connection`, with its binds, for a
  * statement this module composes at call time.
  */
-function sqlitePersonClause(scope: PersonScope, column = "connector_instance_id"): { sql: string; binds: readonly string[] } {
-  const filter = sqlitePersonConnectionFilter(scope, column);
+function sqlitePersonClause(scope: SemanticMaintenanceScope, column = "connector_instance_id"): { sql: string; binds: readonly string[] } {
+  if (isOwnerlessMaintenance(scope)) {
+    return { binds: [], sql: ` AND ${ownerlessConnectionFilter(column)}` };
+  }
+  const filter = sqlitePersonConnectionFilter(requirePersonScope(scope), column);
   return { binds: filter.binds, sql: ` AND ${filter.sql}` };
+}
+
+/** D6 maintenance can touch a connection only while there is no connection row. */
+function ownerlessConnectionFilter(column: string): string {
+  return `NOT EXISTS (SELECT 1 FROM (SELECT connector_instance_id AS registered_id FROM connector_instances) AS registered WHERE registered_id = ${column})`;
+}
+
+function postgresSemanticMaintenanceFilter(scope: SemanticMaintenanceScope, parameterIndex: number) {
+  if (isOwnerlessMaintenance(scope)) {
+    return { sql: `${ownerlessConnectionFilter("connector_instance_id")} AND $${parameterIndex}::text IS NULL`, param: null };
+  }
+  return postgresPersonConnectionFilter(requirePersonScope(scope), parameterIndex);
 }
 
 /**
@@ -422,18 +447,23 @@ function sqlitePersonClause(scope: PersonScope, column = "connector_instance_id"
  * Mirrors the SQLite and PostgreSQL connection filters (a connection with no
  * owner on record stays visible; a missing connection id has no rows to hide).
  */
-async function connectionVisibleToPerson(
-  scope: PersonScope,
+export async function connectionVisibleToPerson(
+  scope: SemanticMaintenanceScope,
   connectorInstanceId: string | null,
   client?: PostgresTransactionClient
 ): Promise<boolean> {
   if (!connectorInstanceId) {
-    return true;
+    return !isOwnerlessMaintenance(scope);
   }
   if (isPostgresStorageBackend()) {
-    const filter = postgresPersonConnectionFilter(scope, 2, "$1::text");
+    const filter = isOwnerlessMaintenance(scope)
+      ? { sql: ownerlessConnectionFilter("$1"), params: [connectorInstanceId] }
+      : {
+          sql: postgresPersonConnectionFilter(requirePersonScope(scope), 2, "$1::text").sql,
+          params: [connectorInstanceId, requirePersonScope(scope).personId],
+        };
     const sql = `SELECT 1 AS visible WHERE ${filter.sql}`;
-    const params = [connectorInstanceId, filter.param];
+    const params = filter.params;
     const { rows } = client ? await client.query(sql, params) : await postgresQuery(sql, params);
     return rows.length > 0;
   }
@@ -441,10 +471,10 @@ async function connectionVisibleToPerson(
 }
 
 /** The SQLite form of `connectionVisibleToPerson`, for code that runs inside a synchronous transaction. */
-function sqliteConnectionVisibleToPerson(scope: PersonScope, connectorInstanceId: string): boolean {
-  const filter = sqlitePersonConnectionFilter(scope, "?");
+export function sqliteConnectionVisibleToPerson(scope: SemanticMaintenanceScope, connectorInstanceId: string): boolean {
+  const filter = sqlitePersonClause(scope, "?");
   // REVIEWED-DYNAMIC: a one-row visibility probe whose shape comes from the shared connection filter.
-  for (const _row of iterateDynamicSqlAcknowledged(`SELECT 1 AS visible WHERE ${filter.sql}`, [
+  for (const _row of iterateDynamicSqlAcknowledged(`SELECT 1 AS visible WHERE 1 = 1${filter.sql}`, [
     connectorInstanceId,
     ...filter.binds,
   ])) {
@@ -460,8 +490,8 @@ function requireSystemScope(scope: SystemScope): void {
 }
 
 /** The binds of `searchSemantic*Upsert` and `searchSemanticRowidInsert`: the row, then the guard on its connection. */
-function guardedInsertBinds(row: readonly BindValue[], connectorInstanceId: string, scope: PersonScope): BindValue[] {
-  return [...row, connectorInstanceId, requirePersonScope(scope).personId];
+function guardedInsertBinds(row: readonly BindValue[], connectorInstanceId: string, scope: SemanticMaintenanceScope): BindValue[] {
+  return [...row, connectorInstanceId, semanticMaintenancePersonId(scope)];
 }
 
 interface SemanticVectorCacheEntry {
@@ -518,7 +548,7 @@ function* iterateDynamicSqlAcknowledged<R extends SemanticDbRow = SemanticDbRow>
  * that a cleanup may still need to remove.
  */
 export async function hasSemanticIndexState(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorInstanceId,
     stream,
@@ -527,7 +557,7 @@ export async function hasSemanticIndexState(
     stream: string;
   }
 ): Promise<boolean> {
-  const { personId } = requirePersonScope(scope);
+  const personId = semanticMaintenancePersonId(scope);
   const scopePrefix = `[${JSON.stringify(stream)},`;
   const escapedPrefix = scopePrefix.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
   const scopePattern = `${escapedPrefix}%`;
@@ -539,7 +569,7 @@ export async function hasSemanticIndexState(
         (await postgresGetSemanticProgress({ connectorInstanceId, stream }))
     );
     if (metadataExists) return true;
-    const personFilter = postgresPersonConnectionFilter(scope, 3);
+    const personFilter = postgresSemanticMaintenanceFilter(scope, 3);
     const { rows } = await postgresQuery<{ exists: boolean }>(
       `SELECT EXISTS (
          SELECT 1 FROM semantic_search_blob
@@ -555,18 +585,18 @@ export async function hasSemanticIndexState(
       getOne(referenceQueries.searchSemanticProgressGetByStream, [connectorInstanceId, stream, personId])
   );
   if (metadataExists) return true;
-  const personFilter = sqlitePersonConnectionFilter(scope);
+  const personFilter = sqlitePersonClause(scope);
   return Boolean(
     getDb()
       .prepare(
         `SELECT EXISTS (
          SELECT 1 FROM semantic_search_blob
           WHERE connector_instance_id = ? AND scope_key LIKE ? ESCAPE '\\'
-            AND ${personFilter.sql}
+            ${personFilter.sql}
          UNION ALL
          SELECT 1 FROM semantic_search_rowid
           WHERE connector_instance_id = ? AND scope_key LIKE ? ESCAPE '\\'
-            AND ${personFilter.sql}
+            ${personFilter.sql}
        ) AS present`
       )
       .get<{ present: number }>(
@@ -1540,7 +1570,7 @@ function makeBlobFlatIndex({
 
   return {
     deleteByConnectorStream(
-      scope: PersonScope,
+      scope: SemanticMaintenanceScope,
       {
         connectorId,
         connectorInstanceId = null,
@@ -1564,7 +1594,7 @@ function makeBlobFlatIndex({
       );
     },
     deleteRecord(
-      scope: PersonScope,
+      scope: SemanticMaintenanceScope,
       {
         connectorId,
         connectorInstanceId,
@@ -1594,7 +1624,7 @@ function makeBlobFlatIndex({
         recordKey,
         streamPrefix,
         streamUpper,
-        requirePersonScope(scope).personId,
+        semanticMaintenancePersonId(scope),
       ]);
     },
     kind: "blob-flat",
@@ -1676,7 +1706,7 @@ function makeBlobFlatIndex({
       );
     },
     upsert(
-      scope: PersonScope,
+      scope: SemanticMaintenanceScope,
       { connectorId, connectorInstanceId, scopeKey, recordKey, vector, inputIdentity }: SemanticIndexEntry
     ): void {
       const buf = Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
@@ -1689,7 +1719,7 @@ function makeBlobFlatIndex({
         )
       );
     },
-    upsertMany(scope: PersonScope, entries: SemanticIndexEntry[]): void {
+    upsertMany(scope: SemanticMaintenanceScope, entries: SemanticIndexEntry[]): void {
       if (entries.length === 0) {
         return;
       }
@@ -1778,7 +1808,7 @@ function makeSqliteVecIndex({
   }
   ensureTable();
 
-  function upsertOne(scope: PersonScope, entry: SemanticIndexEntry): void {
+  function upsertOne(scope: SemanticMaintenanceScope, entry: SemanticIndexEntry): void {
     const { connectorId, connectorInstanceId, scopeKey, recordKey, vector, inputIdentity } = entry;
     const buf = Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
     transaction(() => {
@@ -1789,7 +1819,7 @@ function makeSqliteVecIndex({
         connectorInstanceId,
         scopeKey,
         recordKey,
-        ...person.binds,
+        semanticMaintenancePersonId(scope),
       ]);
       const vectorRow = existing
         ? getDb()
@@ -1816,7 +1846,7 @@ function makeSqliteVecIndex({
             connectorInstanceId,
             scopeKey,
             recordKey,
-            ...person.binds,
+            semanticMaintenancePersonId(scope),
           ]);
         }
         const info = execDynamicSqlAcknowledged(
@@ -1848,7 +1878,7 @@ function makeSqliteVecIndex({
 
   // Every connection of the connector that is the person's, not every connection.
   function deleteRecordAcrossInstances(
-    scope: PersonScope,
+    scope: SemanticMaintenanceScope,
     {
       connectorId,
       recordKey,
@@ -1886,7 +1916,7 @@ function makeSqliteVecIndex({
           row.connector_instance_id,
           row.scope_key,
           recordKey,
-          ...person.binds,
+          semanticMaintenancePersonId(scope),
         ]);
         cursorRowid = Number(row.rowid);
       }
@@ -1897,7 +1927,7 @@ function makeSqliteVecIndex({
   }
 
   function deleteRecordForInstance(
-    scope: PersonScope,
+    scope: SemanticMaintenanceScope,
     {
       connectorId,
       connectorInstanceId,
@@ -1910,7 +1940,7 @@ function makeSqliteVecIndex({
       streamPrefix: string;
     }
   ): void {
-    const { personId } = requirePersonScope(scope);
+    const personId = semanticMaintenancePersonId(scope);
     let cursorRowid = 0;
     for (;;) {
       const page = getMany(
@@ -2217,35 +2247,26 @@ async function readSemanticConnectionOwnerRow(connectorInstanceId: string): Prom
 }
 
 /**
- * The subject that owns no connection. A scope for it reaches only the
- * connections that have no `connector_instances` row (provider-native records
- * keyed by the default-account id, D6): the person filters drop every row whose
- * connection names a different owner, and no connection names this one.
- */
-const OWNERLESS_CONNECTION_SUBJECT = "ownerless-connection-index";
-
-/**
  * The scope index work acts under when no request carries one (an ingest's
  * deferred repair, a delete of a whole stream, a reconcile): the person the
  * connection's own row names, read under the install-wide scope the caller
  * holds. A connection with no row takes the explicit ownerless entry instead
  * (D6): a scope that no owned connection's rows are visible to or writable
  * through, never the install's default owner. Work a request starts is no
- * longer the request (D5), so the maker is reached through
- * `detachFromRequest`. A request that acts for its own person passes that
- * person's scope instead and never calls this.
+ * longer the request (D5). Approved callers detach at their maintenance
+ * hand-off. Request operations pass the authenticated person's scope.
  */
 export async function resolveSemanticConnectionScope(
   system: SystemScope,
   connectorInstanceId: string
-): Promise<PersonScope> {
-  requireSystemScope(system);
+): Promise<SemanticMaintenanceScope> {
+  requireServerWorkScope(system);
   const owner = await readSemanticConnectionOwnerRow(connectorInstanceId);
-  return detachFromRequest(() => personScopeForConnectionOwner(system, owner ?? OWNERLESS_CONNECTION_SUBJECT));
+  return owner === null ? OWNERLESS_SEMANTIC_MAINTENANCE : personScopeForConnectionOwner(system, owner);
 }
 
 export async function semanticIndexUpsert(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2351,7 +2372,7 @@ function semanticRetainedBatches(
  * harden-connector-instance-write-fence-transaction-native.
  */
 export async function computeSemanticEntries(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2371,7 +2392,7 @@ export async function computeSemanticEntries(
     generation?: number;
   }
 ): Promise<ComputedSemanticEntries | null> {
-  requirePersonScope(scope);
+  semanticMaintenancePersonId(scope);
   if (!backend) {
     return null;
   }
@@ -2472,7 +2493,7 @@ export async function computeSemanticEntries(
  * version-gated transaction both this and the lexical equivalent write into.
  */
 export async function applySemanticEntriesWithClient(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   client: PostgresTransactionClient,
   {
     connectorId,
@@ -2488,7 +2509,7 @@ export async function applySemanticEntriesWithClient(
     computed: ComputedSemanticEntries;
   }
 ): Promise<void> {
-  requirePersonScope(scope);
+  semanticMaintenancePersonId(scope);
   // The PostgreSQL index writers take no scope yet: a connection that is another person's is not written.
   if (!(await connectionVisibleToPerson(scope, connectorInstanceId, client))) {
     return;
@@ -2554,11 +2575,11 @@ export async function applySemanticEntriesWithClient(
 
 /** Postgres client-scoped semantic delete — see `applySemanticEntriesWithClient`'s header. */
 export async function applySemanticDeleteWithClient(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   client: PostgresTransactionClient,
   { connectorInstanceId, stream, recordKey }: { connectorInstanceId: string; stream: string; recordKey: string }
 ): Promise<void> {
-  requirePersonScope(scope);
+  semanticMaintenancePersonId(scope);
   if (!backend) {
     return;
   }
@@ -2576,7 +2597,7 @@ export async function applySemanticDeleteWithClient(
  * independently version-gated.
  */
 export function applySemanticEntriesSync(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2591,7 +2612,7 @@ export function applySemanticEntriesSync(
     computed: ComputedSemanticEntries;
   }
 ): void {
-  requirePersonScope(scope);
+  if (!sqliteConnectionVisibleToPerson(scope, connectorInstanceId)) return;
   assertSemanticRepairBackend(computed);
   assertConnectorManifestStreamSubsetSync(connectorId, computed.publicationManifest);
   const index = ensureVectorIndex();
@@ -2669,7 +2690,7 @@ export function applySemanticEntriesSync(
 
 /** SQLite synchronous semantic delete — see `applySemanticEntriesSync`'s header. */
 export function applySemanticDeleteSync(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2682,7 +2703,7 @@ export function applySemanticDeleteSync(
     recordKey: string;
   }
 ): void {
-  requirePersonScope(scope);
+  semanticMaintenancePersonId(scope);
   if (!backend) {
     return;
   }
@@ -2694,7 +2715,7 @@ export function applySemanticDeleteSync(
 }
 
 export async function semanticIndexDelete(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2707,14 +2728,14 @@ export async function semanticIndexDelete(
     recordKey: string;
   }
 ): Promise<void> {
-  requirePersonScope(scope);
+  semanticMaintenancePersonId(scope);
   if (!backend) {
     return;
   }
   if (isPostgresStorageBackend()) {
-    if (await connectionVisibleToPerson(scope, connectorInstanceId)) {
-      await postgresSemanticIndexDelete({ connectorId, connectorInstanceId, recordKey, stream });
-    }
+    await withPostgresTransaction(async (client) => {
+      await applySemanticDeleteWithClient(scope, client, { connectorInstanceId, recordKey, stream });
+    }, { lockConnectorInstanceId: connectorInstanceId });
     return;
   }
   const index = ensureVectorIndex();
@@ -2725,7 +2746,7 @@ export async function semanticIndexDelete(
 }
 
 export async function semanticIndexDeleteByConnectorStream(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2736,26 +2757,29 @@ export async function semanticIndexDeleteByConnectorStream(
     stream: string;
   }
 ): Promise<void> {
-  const person = sqlitePersonClause(requirePersonScope(scope));
+  const person = sqlitePersonClause(scope);
   if (!backend) {
     return;
   }
   if (isPostgresStorageBackend()) {
-    if (await connectionVisibleToPerson(scope, connectorInstanceId)) {
-      await postgresSemanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    }
+    await withPostgresTransaction(async (client) => {
+      if (!(await connectionVisibleToPerson(scope, connectorInstanceId, client))) return;
+      await postgresSemanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream }, client);
+    }, { lockConnectorInstanceId: connectorInstanceId });
     return;
   }
   const index = ensureVectorIndex();
   if (!index) {
     return;
   }
-  await index.deleteByConnectorStream(scope, { connectorId, connectorInstanceId, stream });
-  execDynamicSqlAcknowledged(
-    `DELETE FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?${person.sql}`,
-    [connectorInstanceId, stream, ...person.binds]
-  );
-  deleteBackfillProgress(scope, { connectorId, connectorInstanceId, stream });
+  transaction(() => {
+    index.deleteByConnectorStream(scope, { connectorId, connectorInstanceId, stream });
+    execDynamicSqlAcknowledged(
+      `DELETE FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?${person.sql}`,
+      [connectorInstanceId, stream, ...person.binds]
+    );
+    deleteBackfillProgress(scope, { connectorId, connectorInstanceId, stream });
+  });
 }
 
 // ─── Drift-detect + backfill ───────────────────────────────────────────────
@@ -2921,7 +2945,7 @@ function liveEntriesOnly(
 }
 
 async function rebuildSemanticIndexForStream(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -2950,7 +2974,7 @@ async function rebuildSemanticIndexForStream(
     physicalVecInventory: Vec0PhysicalInventory | null;
   }
 ): Promise<number> {
-  const { personId } = requirePersonScope(scope);
+  const personId = semanticMaintenancePersonId(scope);
   const usePostgres = isPostgresStorageBackend();
   const index = usePostgres ? null : ensureVectorIndex();
   if (!((usePostgres || index) && backend)) {
@@ -3054,6 +3078,7 @@ async function rebuildSemanticIndexForStream(
               async (client) => {
                 await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
                 assertSemanticRepairBackend(repairScope);
+                if (!(await connectionVisibleToPerson(scope, connectorInstanceId, client))) return;
                 await postgresSemanticIndexInsertManyGuarded({
                   connectorId,
                   connectorInstanceId,
@@ -3105,7 +3130,7 @@ async function rebuildSemanticIndexForStream(
 }
 
 function upsertBackfillProgress(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId,
@@ -3144,7 +3169,7 @@ function upsertBackfillProgress(
 }
 
 function deleteBackfillProgress(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   {
     connectorId,
     connectorInstanceId = null,
@@ -3157,7 +3182,7 @@ function deleteBackfillProgress(
 ): void {
   const person = sqlitePersonClause(scope);
   if (!connectorInstanceId) {
-    exec(referenceQueries.searchSemanticProgressDeleteByStream, [connectorId, stream, ...person.binds]);
+    exec(referenceQueries.searchSemanticProgressDeleteByStream, [connectorId, stream, semanticMaintenancePersonId(scope)]);
     return;
   }
   execDynamicSqlAcknowledged(
@@ -3240,7 +3265,7 @@ async function assertSemanticBackfillManifestCurrent(
 
 interface SemanticBackfillContext {
   /** The connection owner this backfill acts for: every statement it runs is narrowed to this person. */
-  person: PersonScope;
+  person: SemanticMaintenanceScope;
   frozenBackend: SemanticEmbeddingBackend;
   connectorId: string;
   currentIdentity: SemanticBackfillIdentity;
@@ -3260,7 +3285,7 @@ const SEMANTIC_REPAIR_PAGE = 500;
 
 type SemanticRepairScope = {
   /** The connection owner this repair acts for: every statement it runs is narrowed to this person. */
-  person: PersonScope;
+  person: SemanticMaintenanceScope;
   connectorId: string;
   connectorInstanceId: string;
   stream: string;
@@ -3561,7 +3586,7 @@ async function hasUntrustedSemanticScopeKey(scope: SemanticRepairScope): Promise
   const table = scope.vectorIndex?.kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
   let afterScopeKey: string | null = null;
   let afterRecordKey: string | null = null;
-  const pgPerson = postgresPersonConnectionFilter(scope.person, 5);
+  const pgPerson = postgresSemanticMaintenanceFilter(scope.person, 5);
   const person = sqlitePersonClause(scope.person);
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
@@ -3623,6 +3648,8 @@ function currentPhysicalVecCandidate(
       }
     | undefined;
   if (!vector) return null;
+  if (isOwnerlessMaintenance(scope.person) &&
+      !sqliteConnectionVisibleToPerson(scope.person, vector.connector_instance_id)) return null;
   const person = sqlitePersonClause(scope.person);
   const sidecar = getDb()
     .prepare(
@@ -3814,6 +3841,7 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
               await assertConnectorManifestStreamSubsetWithClient(client, scope.connectorId, scope.manifest);
             }
             assertSemanticRepairBackend(scope);
+            if (!(await connectionVisibleToPerson(scope.person, scope.connectorInstanceId, client))) return;
             const current = await semanticCandidatesPage(scope, after, client);
             await postgresSemanticDeleteCandidatesWithClient(
               client,
@@ -3910,7 +3938,7 @@ async function pruneRemovedSemanticStream({
         async (client) => {
           await assertConnectorManifestStreamAbsentWithClient(client, connectorId, stream);
           assertCurrentStorageGeneration(generation);
-          const personFilter = postgresPersonConnectionFilter(person, 3);
+          const personFilter = postgresSemanticMaintenanceFilter(person, 3);
           await client.query(
             `DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2 AND ${personFilter.sql}`,
             [connectorInstanceId, stream, personFilter.param]
@@ -3955,7 +3983,7 @@ async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promis
         })) as unknown as SemanticDbRow[])
       : getMany(
           referenceQueries.searchSemanticRecordsPageNonDeleted,
-          [scope.connectorInstanceId, scope.stream, afterId, scope.person.personId],
+          [scope.connectorInstanceId, scope.stream, afterId, semanticMaintenancePersonId(scope.person)],
           { limit: pageLimit }
         ).rows;
     if (rows.length === 0) break;
@@ -4086,10 +4114,10 @@ async function inspectSemanticBackfillInstance({
   const { connectorId, currentIdentity, currentMetric, currentModel, log, person, usePostgres, vectorIndex } = context;
   const metaRow = usePostgres
     ? await postgresGetSemanticMeta({ connectorInstanceId, stream })
-    : getOne(referenceQueries.searchSemanticMetaGetByStream, [connectorInstanceId, stream, person.personId]);
+    : getOne(referenceQueries.searchSemanticMetaGetByStream, [connectorInstanceId, stream, semanticMaintenancePersonId(person)]);
   const progressRow = usePostgres
     ? await postgresGetSemanticProgress({ connectorInstanceId, stream })
-    : getOne(referenceQueries.searchSemanticProgressGetByStream, [connectorInstanceId, stream, person.personId]);
+    : getOne(referenceQueries.searchSemanticProgressGetByStream, [connectorInstanceId, stream, semanticMaintenancePersonId(person)]);
   if (!metaRow && !progressRow) {
     const canonical = usePostgres
       ? await postgresSemanticRecordsPage({
@@ -4098,7 +4126,7 @@ async function inspectSemanticBackfillInstance({
           lastId: 0,
           limit: 1,
         })
-      : getMany(referenceQueries.searchSemanticRecordsPageNonDeleted, [connectorInstanceId, stream, 0, person.personId], {
+      : getMany(referenceQueries.searchSemanticRecordsPageNonDeleted, [connectorInstanceId, stream, 0, semanticMaintenancePersonId(person)], {
           limit: 1,
         }).rows;
     if (canonical.length === 0) {
@@ -4212,7 +4240,10 @@ async function inspectSemanticBackfillInstance({
     } else if (progressRow) {
       assertCurrentStorageGeneration(context.generation);
       if (usePostgres) {
-        await postgresDeleteSemanticProgress({ connectorInstanceId, stream });
+        await withPostgresBulkTransaction(async (client) => {
+          if (!(await connectionVisibleToPerson(person, connectorInstanceId, client))) return;
+          await postgresDeleteSemanticProgress({ connectorInstanceId, stream }, client);
+        }, { lockConnectorInstanceId: connectorInstanceId });
       } else {
         deleteBackfillProgress(person, { connectorId, connectorInstanceId, stream });
       }
@@ -4242,12 +4273,15 @@ async function rebuildSemanticBackfillInstance({
   await semanticRepairPhase("before-progress-upsert", { connectorInstanceId, stream });
   assertCurrentStorageGeneration(context.generation);
   if (usePostgres) {
-    await postgresUpsertSemanticProgress({
-      connectorId,
-      connectorInstanceId,
-      ...currentIdentity,
-      stream,
-    });
+    await withPostgresBulkTransaction(async (client) => {
+      if (!(await connectionVisibleToPerson(person, connectorInstanceId, client))) return;
+      await postgresUpsertSemanticProgress({
+        connectorId,
+        connectorInstanceId,
+        ...currentIdentity,
+        stream,
+      }, client);
+    }, { lockConnectorInstanceId: connectorInstanceId });
   } else {
     upsertBackfillProgress(person, {
       connectorId,
@@ -4259,7 +4293,7 @@ async function rebuildSemanticBackfillInstance({
   const recordsToScan = usePostgres
     ? await postgresCountSemanticRecords({ connectorInstanceId, stream })
     : Number(
-        getOne(referenceQueries.searchSemanticRecordsCountNonDeleted, [connectorInstanceId, stream, person.personId])
+        getOne(referenceQueries.searchSemanticRecordsCountNonDeleted, [connectorInstanceId, stream, semanticMaintenancePersonId(person)])
           ?.n || 0
       );
   const rebuildingJob = updateBackfillJob(progressJob, {
@@ -4314,6 +4348,7 @@ async function rebuildSemanticBackfillInstance({
         async (client) => {
           await assertConnectorManifestStreamSubsetWithClient(client, connectorId, context.manifest);
           assertSemanticRepairBackend(scope);
+          if (!(await connectionVisibleToPerson(person, connectorInstanceId, client))) return;
           await postgresUpsertSemanticMetaWithClient(client, {
             connectorId,
             connectorInstanceId,
@@ -4323,7 +4358,7 @@ async function rebuildSemanticBackfillInstance({
             modelId: currentModel,
             stream,
           });
-          const personFilter = postgresPersonConnectionFilter(person, 3);
+          const personFilter = postgresSemanticMaintenanceFilter(person, 3);
           await client.query(
             `DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2 AND ${personFilter.sql}`,
             [connectorInstanceId, stream, personFilter.param]
@@ -4400,7 +4435,7 @@ async function deleteSemanticNonParticipatingStream({
           async (client) => {
             await assertConnectorManifestStreamSubsetWithClient(client, connectorId, context.manifest);
             assertSemanticRepairBackend(scope);
-            const personFilter = postgresPersonConnectionFilter(person, 3);
+            const personFilter = postgresSemanticMaintenanceFilter(person, 3);
             await client.query(
               `DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2 AND ${personFilter.sql}`,
               [connectorInstanceId, stream, personFilter.param]
@@ -4581,6 +4616,7 @@ async function backfillSemanticIndexForConnectorInstance(
   // The sweep found this connection install-wide; the work on it acts for the
   // person its own row names, or the ownerless entry when it has no row (D6).
   const person = await resolveSemanticConnectionScope(system, fencedConnectorInstanceId);
+  if (!(await connectionVisibleToPerson(person, fencedConnectorInstanceId))) return;
   activeBackfillCount += 1;
   const participatingStreams = manifest.streams.filter((mStream: SemanticManifestStream) => {
     const declaredFields = [...new Set(mStream.query?.search?.semantic_fields ?? [])];

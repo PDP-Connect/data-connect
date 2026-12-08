@@ -910,16 +910,16 @@ export async function postgresSemanticIndexDeleteByConnectorStream({
   connectorId,
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
   stream,
-}: ConnectorStreamScope) {
-  await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
+}: ConnectorStreamScope, client: PostgresTransactionClient) {
+  await client.query("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
     connectorInstanceId,
     semanticScopeLikePattern(stream),
   ]);
-  await postgresQuery("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
+  await client.query("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
   ]);
-  await postgresQuery(
+  await client.query(
     "DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2",
     [connectorInstanceId, stream]
   );
@@ -1484,8 +1484,8 @@ export async function postgresUpsertSemanticProgress({
   distanceMetric: string;
   fieldsFingerprint: string;
   modelId: string;
-}) {
-  await postgresQuery(
+}, client: PostgresTransactionClient) {
+  await client.query(
     `INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
@@ -1511,8 +1511,8 @@ export async function postgresUpsertSemanticProgress({
 export async function postgresDeleteSemanticProgress({
   connectorInstanceId,
   stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
-  await postgresQuery(
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>, client: PostgresTransactionClient) {
+  await client.query(
     "DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2",
     [connectorInstanceId, stream]
   );

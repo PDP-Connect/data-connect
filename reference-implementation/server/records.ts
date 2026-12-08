@@ -11,7 +11,7 @@ import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admiss
 import { getDb } from "./db.ts";
 import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
-import type { ComputedSemanticEntries } from "./search-semantic.ts";
+import type { ComputedSemanticEntries, SemanticMaintenanceScope } from "./search-semantic.ts";
 
 // Optional post-commit hook for outbound client event subscriptions. The
 // hook is invoked after a `record_changes` row has been durably committed
@@ -86,7 +86,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { detachFromRequest, type PersonScope, requirePersonScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -198,7 +198,7 @@ async function lexicalIndexDeleteByConnectorStream(args: RecordIndexStreamIdenti
 }
 
 /** The person a connection's own row names, for index work that no request's person drives. */
-async function connectionOwnerIndexScope(connectorInstanceId: string): Promise<PersonScope> {
+async function connectionOwnerIndexScope(connectorInstanceId: string): Promise<SemanticMaintenanceScope> {
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
   return semanticModule.resolveSemanticConnectionScope(
     systemScope("act for the owner of a connection when its search index is maintained"),
@@ -207,14 +207,13 @@ async function connectionOwnerIndexScope(connectorInstanceId: string): Promise<P
 }
 
 /** The person a connection's own row names, for a background sweep that holds the install-wide scope. */
-async function semanticOwnerScopeUnder(system: SystemScope, connectorInstanceId: string): Promise<PersonScope> {
+async function semanticOwnerScopeUnder(system: SystemScope, connectorInstanceId: string): Promise<SemanticMaintenanceScope> {
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
   return semanticModule.resolveSemanticConnectionScope(system, connectorInstanceId);
 }
 
 /** Drops one stream's semantic index rows, as the person the caller already acts for. */
-async function semanticIndexDeleteByConnectorStream(scope: PersonScope, args: RecordIndexStreamIdentity): Promise<void> {
-  requirePersonScope(scope);
+async function semanticIndexDeleteByConnectorStream(scope: SemanticMaintenanceScope, args: RecordIndexStreamIdentity): Promise<void> {
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
   await semanticModule.semanticIndexDeleteByConnectorStream(scope, args);
 }
@@ -1829,7 +1828,7 @@ export async function ingestRecords(
       const scheduledGeneration = currentStorageGeneration();
       enqueueConnectorInstanceIndexWork(
         coordinationInstanceId,
-        () => runDeferredRecordIndexes(storageTarget, batch, scheduledGeneration),
+        () => detachFromRequest(() => runDeferredRecordIndexes(storageTarget, batch, scheduledGeneration)),
         fenceReleasedPromise
       ).catch(() => {
         // runDeferredRecordIndexes already catches every per-record
@@ -2561,7 +2560,7 @@ async function ingestSqliteRecord(
  * stale one.
  */
 export async function maintainRecordIndexes(
-  scope: PersonScope,
+  scope: SemanticMaintenanceScope,
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   expectedVersion: number,
@@ -2586,9 +2585,11 @@ export async function maintainRecordIndexesForConnectionOwner(
   options: RecordIngestOptions = {},
   generation: number = currentStorageGeneration()
 ): Promise<void> {
-  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
-  const scope = await connectionOwnerIndexScope(connectorInstanceId);
-  return await maintainRecordIndexes(scope, storageTarget, record, expectedVersion, options, generation);
+  return detachFromRequest(async () => {
+    const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
+    const scope = await connectionOwnerIndexScope(connectorInstanceId);
+    await maintainRecordIndexes(scope, storageTarget, record, expectedVersion, options, generation);
+  });
 }
 
 /**
@@ -2868,7 +2869,7 @@ function isRecordStillCurrent(
  * no-ops — a newer writer's own publish is authoritative.
  */
 async function maintainRecordIndexesWithinPermit(
-  semanticScope: PersonScope,
+  semanticScope: SemanticMaintenanceScope,
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   expectedVersion: number,
@@ -2883,7 +2884,6 @@ async function maintainRecordIndexesWithinPermit(
 
   const lexicalModule = await import(LEXICAL_INDEX_MODULE);
   const semanticModule = await import(SEMANTIC_INDEX_MODULE);
-  requirePersonScope(semanticScope);
 
   let computedLexical: ComputedLexicalFields | null = null;
   let computedSemantic: ComputedSemanticEntries | null = null;
@@ -2955,6 +2955,7 @@ async function maintainRecordIndexesWithinPermit(
     return withPostgresTransaction(
       async (client) => {
         assertCurrentStorageGeneration(generation);
+        if (!(await semanticModule.connectionVisibleToPerson(semanticScope, connectorInstanceId, client))) return;
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
         const current = await client.query<{ version: string | number; deleted: boolean }>(
@@ -2996,6 +2997,7 @@ async function maintainRecordIndexesWithinPermit(
 
   assertCurrentStorageGeneration(generation);
   return writeTransaction(() => {
+    if (!semanticModule.sqliteConnectionVisibleToPerson(semanticScope, connectorInstanceId)) return;
     const current = getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
       connectorInstanceId,
       stream,

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 
 import { registerConnector } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
-import { type PersonScope, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject, runAsRequest, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   deleteAllRecords,
@@ -442,10 +442,15 @@ eachBackend("connection with no row: indexed for one person's install, and its s
     assert.ok((await vectorCount(CIN_NONE)) > 0, "its record is still indexed");
 
     const system = systemScope("test: resolve the scope for a connection with and without a row");
+    await assert.rejects(
+      runAsRequest(() => resolveSemanticConnectionScope(system, CIN_NONE)),
+      /a request cannot start install-wide maintenance/
+    );
     const ownerless = await resolveSemanticConnectionScope(system, CIN_NONE);
-    assert.notEqual(ownerless.personId, PERSON_A);
-    assert.notEqual(ownerless.personId, PERSON_B);
-    assert.equal((await resolveSemanticConnectionScope(system, CIN_A)).personId, PERSON_A, "an owned connection keeps its owner");
+    assert.equal(ownerless.kind, "system");
+    const owned = await resolveSemanticConnectionScope(system, CIN_A);
+    assert.equal(owned.kind, "person");
+    assert.equal(owned.personId, PERSON_A, "an owned connection keeps its owner");
 
     // The ownerless scope reads and writes only the rowless connection.
     const aBefore = await vectorCount(CIN_A);
@@ -458,6 +463,7 @@ eachBackend("connection with no row: indexed for one person's install, and its s
       recordKey: "intruder",
       stream: STREAM,
     });
+    assert.equal(await vectorCount(CIN_A), aBefore, "ownerless maintenance cannot insert into an owned index");
     await semanticIndexDeleteByConnectorStream(ownerless, {
       connectorId: CONNECTOR_ID,
       connectorInstanceId: CIN_A,
