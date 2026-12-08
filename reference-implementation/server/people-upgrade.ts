@@ -380,6 +380,7 @@ export async function runFirstInviteCheck(
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
 				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
 			}
+			// TODO(#1353): this is a typed name; once people.name_source lands, set name_source = 'typed' with it so a sign-in service does not replace it.
 			if (options.displayName) tx.exec("UPDATE people SET name = ? WHERE subject_id = ?", [options.displayName, admin.subjectId]);
 			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			if (ownership.passed) {
@@ -419,6 +420,7 @@ export async function runFirstInviteCheck(
 			]);
 		}
 		if (options.displayName) {
+			// TODO(#1353): same as above: set name_source = 'typed' with this name once the column exists.
 			await tx.exec("UPDATE people SET name = ? WHERE subject_id = ?", [options.displayName, admin.subjectId]);
 		}
 		await checkpoint("name_saved");
