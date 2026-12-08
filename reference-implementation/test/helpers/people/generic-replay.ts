@@ -759,7 +759,8 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 		expected: ({ person, request }) => hourlyBuckets(person.subject, request),
 		// The undated count is bounded and, on PostgreSQL, absent until its index is built; the chart is the rest.
 		seen: (body) => {
-			const { undated_count: _undated, ...chart } = body as Record<string, unknown>;
+			const chart = { ...(body as Record<string, unknown>) };
+			delete chart.undated_count;
 			return chart;
 		},
 	},
