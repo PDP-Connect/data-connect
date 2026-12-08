@@ -140,7 +140,7 @@ test("PostgreSQL: an update keeps the last count, marks the recount, and the rep
 			3,
 			"the last count stays until the new one is ready",
 		);
-		assert.equal(during.total_records_state, "known");
+		assert.equal(during.total_records_state, "stale");
 		assert.equal(typeof during.recount_pending_since, "string");
 
 		const markedMs = Date.parse(String(during.recount_pending_since));

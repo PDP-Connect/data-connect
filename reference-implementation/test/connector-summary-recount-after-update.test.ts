@@ -157,14 +157,18 @@ test("an update keeps the last count and marks the recount as pending", () =>
 			3,
 			"the last count stays until the new one is ready",
 		);
-		assert.equal(during.total_records_state, "known");
+		assert.equal(
+			during.total_records_state,
+			"stale",
+			"the kept count is marked as waiting for its recount",
+		);
 		assert.deepEqual(
 			during.stream_records?.map((entry) => [
 				entry.stream,
 				entry.record_count,
 				entry.count_state,
 			]),
-			[["messages", 3, "known"]],
+			[["messages", 3, "stale"]],
 		);
 		assert.equal(
 			typeof during.recount_pending_since,
