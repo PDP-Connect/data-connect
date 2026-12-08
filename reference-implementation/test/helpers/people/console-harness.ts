@@ -45,6 +45,7 @@ const SHIM_SOURCES: Record<string, string> = {
     export function redirect(to) { const e = new Error("NEXT_REDIRECT:" + to); e.digest = "NEXT_REDIRECT"; throw e; }
     export function unstable_rethrow(error) { if (error?.digest === "NEXT_REDIRECT") throw error; }
   `,
+	"next/cache": `export function revalidatePath() {} export function revalidateTag() {}`,
 	react: `export function cache(fn) { return fn; }`,
 	"server-only": "",
 };
