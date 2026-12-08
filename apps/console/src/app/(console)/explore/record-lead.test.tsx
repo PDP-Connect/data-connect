@@ -25,7 +25,7 @@ const noLookups = { listConnectorManifests: async () => [manifestOf("slack")] } 
 test("a shown Slack bot row with no text shows its time, then a grey 'No text', and reads no children", async () => {
   const [entry] = await presentTimelineRecords([slackMessage("m1", { attachment_count: 1 })], [slackSource], noLookups);
   assert.equal(entry!.hasOwnContent, false);
-  const html = renderToStaticMarkup(React.createElement(RecordRow, { entry: entry!, now: NOW, zone: 0 }));
+  const html = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: entry!, now: NOW, zone: 0 }));
   assert.match(html, /class="rr-g-record-second text-muted-foreground"[^>]*>No text</);
   const list = renderToStaticMarkup(React.createElement(StreamRecordRow, {
     connectionDisplayName: "Slack", displayAt: "2026-12-05T10:00:00Z", href: "/x", lead: recordLead({ hasOwnContent: false }), now: NOW, preview: undefined, stream: "messages", zone: 0,

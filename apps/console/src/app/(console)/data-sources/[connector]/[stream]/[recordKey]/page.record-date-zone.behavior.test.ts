@@ -17,14 +17,15 @@ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", 
 // Today is 5 December (New York is on UTC-5, saved as -300); the record is from June (UTC-4).
 const ZONE = "America/New_York";
 mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, {
-  namedExports: { readPersonOffset: async () => -300, readPersonZone: async () => ZONE },
+  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => -300, readPersonZone: async () => ZONE },
 });
 
 // 04:30 UTC on 15 June is 00:30 on the 15th in New York (UTC-4), and 23:30 on the 14th at today's offset (UTC-5).
 const INSTANT = "2026-06-15T04:30:00.000Z";
 const NOW = Date.parse("2026-12-05T12:00:00.000Z");
-const IN_ZONE = "Jun 15, 2026";
-const AT_TODAYS_OFFSET = "Jun 14, 2026";
+// The current year is left out of a date; a record page reads the date with its time of day.
+const IN_ZONE = "Jun 15";
+const AT_TODAYS_OFFSET = "Jun 14";
 
 const streams = [
   {
@@ -68,7 +69,7 @@ test("the header date, a date field and a part row read the same day, in the per
 
 test("a record date is the same text on the server and after hydration: the zone is an input, the browser's zone is not read", async () => {
   const { RecordDate } = await import("../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx");
-  const read = (zone: string | number) => renderToStaticMarkup(React.createElement(RecordDate, { value: INSTANT, zone }));
-  assert.equal(read(ZONE), IN_ZONE);
-  assert.equal(read(-300), AT_TODAYS_OFFSET, "a saved offset still reads at that offset when no named zone is known");
+  const read = (zone: string | number) => renderToStaticMarkup(React.createElement(RecordDate, { language: "en-US", now: NOW, value: INSTANT, zone }));
+  assert.equal(read(ZONE), `${IN_ZONE}, 12:30 AM`);
+  assert.equal(read(-300), `${AT_TODAYS_OFFSET}, 11:30 PM`, "a saved offset still reads at that offset when no named zone is known");
 });

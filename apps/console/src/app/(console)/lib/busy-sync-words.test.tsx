@@ -137,7 +137,7 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
   // Every row below is the source's newest run unless a test says otherwise.
   const armed: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_a", name: "Northwind", retryArmed: true };
   const html = (rows: SyncEntry[], sources: HistorySource[]) =>
-    renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources }));
+    renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows, sources }));
   const scheduled = html([entry("scheduled", "run_a")], [armed]);
   assert.match(scheduled, /Paused: DataConnect was busy\./);
   const byPerson = html([entry("manual", "run_a")], [armed]);
@@ -175,7 +175,7 @@ test("an old failed row stays Stopped when a newer sync succeeded and a schedule
   // The source's newest run is the successful one; the schedule is armed now.
   const source: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_new", name: "Northwind", retryArmed: true };
   const rows = [row("run_new", "finished"), row("run_old", "failed")];
-  const list = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources: [source] }));
+  const list = renderToStaticMarkup(createElement(HistoryRuns, { language: "en-US", offset: 0, rows, sources: [source] }));
   assert.match(list, /Stopped: DataConnect was busy\./);
   assert.doesNotMatch(list, /Paused/);
   const day = renderToStaticMarkup(
