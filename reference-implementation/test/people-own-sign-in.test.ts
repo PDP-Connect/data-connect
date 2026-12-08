@@ -248,8 +248,8 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 		});
 		assert.equal(response.status, 200);
 		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
-		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown };
-		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope"]);
+		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; sessionRef?: unknown };
+		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope", "sessionRef"]);
 		assert.equal(account.object, "owner_account");
 		assert.equal(account.name, name);
 		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);
@@ -257,14 +257,15 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 		const csrfCookie = response.headers.getSetCookie()
 			.find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
 		assert.ok(csrfCookie, "the account form and cookie use the same CSRF pair");
-		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope };
+		assert.ok(typeof account.sessionRef === "string" && account.sessionRef.length > 0);
+		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope, sessionRef: account.sessionRef };
 	}
 
 	const admin = await readAccount(a, "Admin");
-	const { csrfCookie, token, preferencesScope } = await readAccount(b, "B");
+	const { csrfCookie, token, preferencesScope, sessionRef } = await readAccount(b, "B");
 	assert.notEqual(preferencesScope, admin.preferencesScope, "each person has a separate browser preferences scope");
 	const signOut = await fetch(`${world.asUrl}/owner/logout`, {
-		body: new URLSearchParams({ _csrf: token }),
+		body: new URLSearchParams({ _csrf: token, session_ref: sessionRef }),
 		headers: { Accept: "text/html", Cookie: `${b}; ${csrfCookie}` },
 		method: "POST",
 		redirect: "manual",

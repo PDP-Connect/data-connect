@@ -9671,20 +9671,23 @@ const postgresGrantPackageStore: GrantPackageStore = {
       if (!owner.rows[0]) {
         return;
       }
-      await lockAccessRows(client, { packageIds: [packageId], personKey: owner.rows[0].subject_id });
+      const subject = owner.rows[0].subject_id;
+      await lockAccessRows(client, { packageIds: [packageId], personKey: subject });
       await client.query(
-        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-        [revokedAt, packageId]
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND subject_id = $3 AND status = 'active'",
+        [revokedAt, packageId, subject]
       );
       crashPoint("package-revoke:in-cascade");
-      await client.query("UPDATE tokens SET revoked = TRUE WHERE package_id = $1", [packageId]);
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE package_id = $1 AND subject_id = $2", [packageId, subject]);
       await client.query(
-        "UPDATE grant_package_members SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-        [revokedAt, packageId]
+        `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
+          WHERE package_id = $2 AND status = 'active'
+            AND EXISTS (SELECT 1 FROM grant_packages WHERE package_id = $2 AND subject_id = $3)`,
+        [revokedAt, packageId, subject]
       );
       await client.query(
-        "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-        [revokedAt, packageId]
+        "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND subject_id = $3 AND status = 'active'",
+        [revokedAt, packageId, subject]
       );
     }),
 };
@@ -11732,49 +11735,129 @@ async function authorizationCodeBindingSupportsRefresh(
   return members.length > 0 && members.every((member) => member.grant_access_mode === "continuous");
 }
 
+interface OAuthCodeExchangeActivityRow extends DbRow {
+  readonly binding_status: string | null;
+  readonly grant_expires_at: string | null;
+  readonly token_expires_at: string | null;
+}
+
+/** An absent row means the exact issued token and current authorization did not match. */
+export function requireActiveOAuthCodeExchangeBinding(row: OAuthCodeExchangeActivityRow | null | undefined): void {
+  if (
+    row?.binding_status !== "active" ||
+    !tokenExpiryIsActive(row.token_expires_at) ||
+    !tokenExpiryIsActive(row.grant_expires_at)
+  ) {
+    throw buildOAuthAuthorizationCodeError("invalid_grant", "Issued grant token is no longer active");
+  }
+}
+
+const OAUTH_CODE_EXCHANGE_ACTIVITY_SQL = `
+  SELECT t.expires_at AS token_expires_at, g.expires_at AS grant_expires_at,
+         COALESCE(g.status, gp.status) AS binding_status
+    FROM tokens t
+    LEFT JOIN grants g ON g.grant_id = t.grant_id AND g.subject_id = t.subject_id AND g.client_id = t.client_id
+    LEFT JOIN grant_packages gp
+      ON gp.package_id = t.package_id AND gp.subject_id = t.subject_id AND gp.client_id = t.client_id
+   WHERE t.token_id = $1 AND t.subject_id = $2 AND t.client_id = $3 AND t.token_kind = $4
+     AND COALESCE(t.grant_id, t.package_id) = $5 AND t.revoked = FALSE
+     AND ((t.token_kind = 'client' AND t.package_id IS NULL AND g.grant_id IS NOT NULL)
+       OR (t.token_kind = 'mcp_package' AND t.grant_id IS NULL AND gp.package_id IS NOT NULL))
+     AND NOT EXISTS (
+       SELECT 1 FROM people p
+        WHERE p.subject_id = t.subject_id AND (p.removed_at IS NOT NULL OR p.paused_at IS NOT NULL)
+     )
+     AND (t.refresh_family_id IS NULL OR EXISTS (
+       SELECT 1 FROM oauth_refresh_tokens r
+        WHERE r.family_id = t.refresh_family_id AND r.subject_id = t.subject_id AND r.client_id = t.client_id
+          AND r.status = 'active'
+     ))`;
+const SQLITE_OAUTH_CODE_EXCHANGE_ACTIVITY_SQL = OAUTH_CODE_EXCHANGE_ACTIVITY_SQL.replace(/\$[1-5]/gu, "?");
+/** Match an issued code to its persisted access-token binding, including the grant/package kind. */
+const OAUTH_CODE_TOKEN_BINDING_SQL = `
+  c.token_id = t.token_id AND c.client_id = t.client_id
+  AND ((t.token_kind = 'client' AND c.grant_id = t.grant_id AND c.package_id IS NULL AND t.package_id IS NULL)
+    OR (t.token_kind = 'mcp_package' AND c.package_id = t.package_id AND c.grant_id IS NULL AND t.grant_id IS NULL))`;
+
+const OAUTH_CODE_EXCHANGE_CANDIDATE_SQL = `
+  SELECT t.subject_id
+    FROM oauth_authorization_codes c
+    JOIN tokens t ON ${OAUTH_CODE_TOKEN_BINDING_SQL}
+   WHERE c.code = $1 AND t.token_id = $2 AND t.client_id = $3 AND t.token_kind = $4
+     AND COALESCE(t.grant_id, t.package_id) = $5
+     AND c.status = 'issued' AND c.consumed_at IS NULL`;
+
+const OAUTH_CODE_EXCHANGE_CONSUME_SQL = `
+  UPDATE oauth_authorization_codes AS c
+     SET status = 'consumed', consumed_at = $1
+   WHERE c.code = $2 AND c.status = 'issued' AND c.consumed_at IS NULL
+     AND EXISTS (
+       SELECT 1 FROM tokens t
+        WHERE t.token_id = $3 AND t.subject_id = $4 AND t.client_id = $5
+          AND ${OAUTH_CODE_TOKEN_BINDING_SQL}
+     )`;
+const SQLITE_OAUTH_CODE_EXCHANGE_CANDIDATE_SQL = OAUTH_CODE_EXCHANGE_CANDIDATE_SQL.replace(/\$[1-5]/gu, "?");
+const SQLITE_OAUTH_CODE_EXCHANGE_CONSUME_SQL = OAUTH_CODE_EXCHANGE_CONSUME_SQL.replace(/\$[1-5]/gu, "?");
+
+interface OAuthCodeExchangeCandidate extends DbRow { readonly subject_id: string | null }
+
+
 async function consumeOAuthAuthorizationCodeAtomically({
+  clientId,
   code,
   consumedAt,
+  grantId,
+  packageId,
   refresh,
   tokenId,
 }: {
+  clientId: string;
   code: string;
   consumedAt: string;
+  grantId: string | null;
+  packageId: string | null;
   refresh: PreparedInitialOAuthRefreshToken | null;
   tokenId: string;
 }): Promise<void> {
+  const bindingId = packageId ?? grantId;
+  if (!isNonEmptyString(bindingId) || (packageId !== null && grantId !== null)) {
+    throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is missing its grant binding");
+  }
+  const tokenKind = packageId ? "mcp_package" : "client";
+  const candidateParams = [code, tokenId, clientId, tokenKind, bindingId];
+  const requireExchangeSubject = (candidate: OAuthCodeExchangeCandidate | undefined): string => {
+    const subjectId = candidate?.subject_id;
+    if (!isNonEmptyString(subjectId) || (refresh && (
+      refresh.subjectId !== subjectId || refresh.clientId !== clientId
+      || (refresh.grantId ?? null) !== grantId || (refresh.packageId ?? null) !== packageId
+    ))) {
+      throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code has no matching issued access token");
+    }
+    return subjectId;
+  };
   if (isPostgresStorageBackend()) {
     await withPostgresTransaction(async (client) => {
-      // A first refresh family is a new writer of this grant's (or package's) refresh rows, so it takes their keys
-      // before any row lock (`server/access-keys.ts`) and looks at the binding under them: a removal that committed
-      // first leaves the grant revoked and no family is made; one that comes after waits for this transaction and
-      // then sees the family.
+      // A plain read identifies the access keys; do not lock a row before
+      // taking those keys. The locked activity read and conditional consume
+      // revalidate the binding inside this same transaction.
+      const candidate = await client.query<OAuthCodeExchangeCandidate>(OAUTH_CODE_EXCHANGE_CANDIDATE_SQL, candidateParams);
+      const subjectId = requireExchangeSubject(candidate.rows[0]);
+      // Also lock the token: a direct token-only revoke does not necessarily take those keys.
       const keyQuery: AccessKeyQuery = async (sql, params) => (await client.query(sql, params)).rows;
-      if (refresh) {
-        await lockPackageKeys(keyQuery, refresh.subjectId, refresh.packageId ? [refresh.packageId] : []);
-        await lockGrantKeys(keyQuery, refresh.grantId ? [refresh.grantId] : []);
-      }
-      const consumed = await client.query(
-        `UPDATE oauth_authorization_codes
-            SET status = 'consumed', consumed_at = $1
-          WHERE code = $2 AND status = 'issued' AND consumed_at IS NULL`,
-        [consumedAt, code]
+      await lockPackageKeys(keyQuery, subjectId, packageId ? [packageId] : []);
+      await lockGrantKeys(keyQuery, grantId ? [grantId] : []);
+      const activity = await client.query<OAuthCodeExchangeActivityRow>(
+        `${OAUTH_CODE_EXCHANGE_ACTIVITY_SQL} FOR UPDATE OF t`,
+        [tokenId, subjectId, clientId, tokenKind, bindingId]
       );
+      requireActiveOAuthCodeExchangeBinding(activity.rows[0]);
+      const consumed = await client.query(OAUTH_CODE_EXCHANGE_CONSUME_SQL, [consumedAt, code, tokenId, subjectId, clientId]);
       if (consumed.rowCount !== 1) {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
       }
       crashPoint("oauth-exchange:after-consume-update");
       if (!refresh) {
         return;
-      }
-      const bindingStatus = await client.query<{ status: string }>(
-        refresh.packageId
-          ? "SELECT status FROM grant_packages WHERE package_id = $1 AND subject_id = $2"
-          : "SELECT status FROM grants WHERE grant_id = $1 AND subject_id = $2",
-        [refresh.packageId ?? refresh.grantId, refresh.subjectId]
-      );
-      if (!bindingStatus.rows[0] || bindingStatus.rows[0].status === "revoked") {
-        throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code grant was revoked");
       }
       const accessTokenExpiresAt = refreshAccessTokenExpiresAt(refresh.createdAt, refresh.expiresAt);
       await client.query(
@@ -11789,7 +11872,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
           refresh.clientId,
           refresh.grantId ?? null,
           refresh.packageId ?? null,
-          refresh.subjectId,
+          subjectId,
           refresh.createdAt,
           refresh.expiresAt,
         ]
@@ -11797,8 +11880,8 @@ async function consumeOAuthAuthorizationCodeAtomically({
       const linked = await client.query(
         `UPDATE tokens
             SET refresh_family_id = $1, expires_at = $2
-          WHERE token_id = $3 AND refresh_family_id IS NULL`,
-        [refresh.familyId, accessTokenExpiresAt, tokenId]
+          WHERE token_id = $3 AND subject_id = $4 AND revoked = FALSE AND refresh_family_id IS NULL`,
+        [refresh.familyId, accessTokenExpiresAt, tokenId, subjectId]
       );
       if (linked.rowCount !== 1) {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code access token linkage failed");
@@ -11808,7 +11891,14 @@ async function consumeOAuthAuthorizationCodeAtomically({
   }
 
   writeTransaction(() => {
-    const consumed = exec(referenceQueries.authOauthAuthorizationCodesConsumeCode, [consumedAt, code]);
+    const db = getDb();
+    const candidate = db.prepare(SQLITE_OAUTH_CODE_EXCHANGE_CANDIDATE_SQL).get<OAuthCodeExchangeCandidate>(...candidateParams);
+    const subjectId = requireExchangeSubject(candidate);
+    const activity = db.prepare(SQLITE_OAUTH_CODE_EXCHANGE_ACTIVITY_SQL).get<OAuthCodeExchangeActivityRow>(
+      tokenId, subjectId, clientId, tokenKind, bindingId
+    );
+    requireActiveOAuthCodeExchangeBinding(activity);
+    const consumed = db.prepare(SQLITE_OAUTH_CODE_EXCHANGE_CONSUME_SQL).run(consumedAt, code, tokenId, subjectId, clientId);
     if (!consumed.changes) {
       throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
     }
@@ -11827,7 +11917,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
         packageId: refresh.packageId,
         parentGeneration: null,
         refreshTokenHash: refresh.refreshTokenHash,
-        subjectId: refresh.subjectId,
+        subjectId,
       });
       const linked = exec(referenceQueries.authTokensLinkRefreshFamily, [
         refresh.familyId,
@@ -11851,7 +11941,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
       grantId: refresh.grantId,
       parentGeneration: null,
       refreshTokenHash: refresh.refreshTokenHash,
-      subjectId: refresh.subjectId,
+      subjectId,
     });
     const linked = exec(referenceQueries.authTokensLinkRefreshFamily, [
       refresh.familyId,
@@ -11930,8 +12020,11 @@ export async function exchangeOAuthAuthorizationCode({
       ? prepareOAuthRefreshTokenForAuthorizationCode(row, normalized.clientId, tokenInfo)
       : null;
   await consumeOAuthAuthorizationCodeAtomically({
+    clientId: normalized.clientId,
     code: normalized.code,
     consumedAt: nowIso(),
+    grantId: row.grant_id,
+    packageId: row.package_id,
     refresh,
     tokenId: row.token_id,
   });
@@ -14130,14 +14223,15 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
       if (!owner.rows[0]) {
         return;
       }
-      await lockAccessRows(client, { grantIds: [grantId], personKey: owner.rows[0].subject_id });
+      const subject = owner.rows[0].subject_id;
+      await lockAccessRows(client, { grantIds: [grantId], personKey: subject });
       await client.query(
-        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
-        [nowIso(), grantId]
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
+        [nowIso(), grantId, subject]
       );
       crashPoint("grant-revoke:in-cascade");
-      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1", [grantId]);
-      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1", [grantId]);
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
+      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
     });
     return;
   }
