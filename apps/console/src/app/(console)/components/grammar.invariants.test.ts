@@ -276,6 +276,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
   // One filled button each: the page's own primary (People: Invite someone; How people sign in: Save or Turn on; Invite: the step's continue).
   "(console)/settings/people/page.tsx": [0, 0, 0, 0, 1],
+  "(console)/settings/people/before-invite/page.tsx": [0, 0, 0, 0, 1],
   "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 0, 1],
   "invite/page.tsx": [0, 0, 0, 0, 1],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
