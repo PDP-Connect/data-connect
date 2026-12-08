@@ -3,11 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
-import { Button, buttonClass } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";
@@ -149,42 +148,31 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
         </p>
       ) : null}
       {message ? <p role="alert">{message}</p> : null}
-      <div>
+      {/* The actions are rows, as everywhere in the console: the page draws no button of its own. */}
+      <RowGroup>
         {passed ? (
-          <Link className={buttonClass({ tone: "filled" })} href={INVITE_DIALOG_PATH} prefetch={false}>
-            Invite someone
-          </Link>
+          <Row href={INVITE_DIALOG_PATH} label="invite" name="Invite someone" prefetch={false} />
         ) : result?.kind === "failed" && result.claimOffered ? (
           <>
-            <Button disabled={pending} onClick={claim} type="button">
-              {pending ? "Assigning…" : "Make them mine"}
-            </Button>{" "}
-            {/* Stays after a failed check: fix a name, press Enter or this button, and the server checks again. */}
-            <Button disabled={pending} tone="outlined" type="submit">
-              {pending ? "Checking…" : "Check again"}
-            </Button>
+            <Row disabled={pending} label="claim" name={pending ? "Assigning…" : "Make them mine"} onClick={claim} />
+            {/* Stays after a failed check: fix a name, press Enter or this row, and the server checks again. */}
+            <Row disabled={pending} label="check" name={pending ? "Checking…" : "Check again"} submit />
           </>
         ) : (
           <>
-            {result?.kind === "failed" ? (
-              <Button disabled tone="outlined" type="button">
-                Invite someone
-              </Button>
-            ) : null}{" "}
-            <Button disabled={pending} type="submit">
-              {pending ? "Checking…" : result?.kind === "failed" ? "Check again" : "Check"}
-            </Button>
+            {result?.kind === "failed" ? <Row disabled label="invite" name="Invite someone" onClick={() => undefined} /> : null}
+            <Row disabled={pending} label="check" name={pending ? "Checking…" : result?.kind === "failed" ? "Check again" : "Check"} submit />
           </>
         )}
-      </div>
+      </RowGroup>
     </form>
   ) : (
     <div className="rr-g-stack">
       <h2 className={styles.heading}>Set a password</h2>
       <p>Choose your own password before inviting someone.</p>
-      <div>
-        <Button onClick={setPassword}>Set a password</Button>
-      </div>
+      <RowGroup>
+        <Row label="set-password" name="Set a password" onClick={setPassword} />
+      </RowGroup>
       {message ? <p role="alert">{message}</p> : null}
     </div>
   );
