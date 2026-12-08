@@ -110,6 +110,21 @@ const UNAVAILABLE_AUTHORIZATION = {
     "Isolated requester metadata and trust control. Data Connect verifies a client only from the metadata document served at the client's own https client_id, which this sandboxed run cannot host, and its server reads no operator-registered names or trust.",
 } as const;
 
+/**
+ * Whose state the acceptance of a source's declaration is in Data Connect: public. A grant request is checked against
+ * the declaration when the client pushes it, before any pending consent exists: initiateGrant retains the source's
+ * declaration snapshot (reference-implementation/server/auth.ts:1191-1196 builds it with createRetainedCoreConsentSnapshot,
+ * which resolves the selection against the declaration and fails with source.authorization_details_invalid) at
+ * auth.ts:6046, before createPendingConsent at auth.ts:6057, and the PAR route answers that failure
+ * invalid_authorization_details (reference-implementation/server/routes/as-par.ts:95-105). The declaration is the
+ * server's connector manifest, the same for every owner. Lines are at the commit the suite.env pin assesses.
+ */
+export const DATA_CONNECT_DECLARATION_ACCEPTANCE: NonNullable<AuthorizationFamily["declarationAcceptance"]> = {
+  scope: "public",
+  source:
+    "Data Connect code at 59a3fb480e: reference-implementation/server/auth.ts:1191-1196 and 6046 (the declaration snapshot is retained, and the request checked against it, when the grant is initiated, before the pending consent at 6057) and reference-implementation/server/routes/as-par.ts:95-105 (a declaration failure is answered invalid_authorization_details); the declaration is the server's connector manifest, not per-owner state",
+};
+
 export const DATA_CONNECT_LIMITS = [
   "The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password).",
   "Resource reads go through a local relay that maps the cast's instance handles to the handles the product assigned, and the product's origin to the relay's. Evidence shows the aliased handles.",
@@ -989,6 +1004,7 @@ export class DataConnectFamilies {
       authorizationEntry: "direct",
       limits: [AUTHORIZATION_MEMORY_LIMIT.startsWith("In-process") ? "" : "", ...DATA_CONNECT_LIMITS].filter(Boolean),
       client: { id: first, redirectUri: CALLBACK },
+      declarationAcceptance: DATA_CONNECT_DECLARATION_ACCEPTANCE,
       otherClient: { id: second, redirectUri: CALLBACK },
       metadataUrl,
       introspect: this.introspect,

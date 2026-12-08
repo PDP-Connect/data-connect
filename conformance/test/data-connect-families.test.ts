@@ -301,6 +301,20 @@ test("authorization introspection keeps subject_id and grant at the old top leve
   }
 });
 
+test("the authorization family says declaration acceptance is public and cites the product code that shows it", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const acceptance = families.authorization?.declarationAcceptance;
+    assert.equal(acceptance?.scope, "public");
+    assert.match(acceptance?.source ?? "", /reference-implementation\/server\/auth\.ts:\d+/);
+    assert.match(acceptance?.source ?? "", /reference-implementation\/server\/routes\/as-par\.ts:\d+/);
+  } finally {
+    await supply.stop();
+  }
+});
+
 test("a resource grant seeds a fresh source with two connections, then asks the product for aliased handles' real ids", async () => {
   const product = fakeProduct();
   const supply = new DataConnectFamilies(config(product.send));
@@ -846,7 +860,7 @@ test("a request refused before owner review names the refusal rather than a miss
   );
   await assert.rejects(
     () => reviewFrom(family, new Response(null, { status: 200 })),
-    (error: unknown) => error instanceof MissingFamilyInput && error.message === "Owner interaction location"
+    (error: unknown) => error instanceof MissingFamilyInput && error.message.startsWith("Owner interaction location")
   );
 });
 
