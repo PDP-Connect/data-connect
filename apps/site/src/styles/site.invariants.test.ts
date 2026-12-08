@@ -30,9 +30,15 @@ function walk(dir: string): string[] {
   });
 }
 
+/** site-tokens.css, plus one tokens.css per opening design while the designs are compared; the chosen
+    design's values move into site-tokens.css and the designs folder is deleted. */
+function isTokensFile(path: string): boolean {
+  return path === TOKENS_FILE || /^app\/designs\/[^/]+\/tokens\.css$/.test(path);
+}
+
 function siteFiles(extensions: RegExp): string[] {
   return walk(SRC).filter(
-    (path) => extensions.test(path) && !/\.test\./.test(path) && relative(SRC, path) !== TOKENS_FILE
+    (path) => extensions.test(path) && !/\.test\./.test(path) && !isTokensFile(relative(SRC, path))
   );
 }
 

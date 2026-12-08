@@ -9,6 +9,8 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "export",
+  // One build directory per concurrent run (SITE_DIST_DIR), so parallel dev servers do not collide.
+  distDir: process.env.SITE_DIST_DIR || ".next",
   images: { unoptimized: true },
   devIndicators: false,
   reactStrictMode: true,
