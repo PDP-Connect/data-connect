@@ -100,6 +100,34 @@ test(
   })
 );
 
+test(
+  "owner display pending rows use the same logical count across grants before the limit",
+  withTempDb(async () => {
+    const connectorId = "fixture_distinct_pending";
+    const ownerSubjectId = "fixture_distinct_pending_owner";
+    const now = "2026-07-29T12:00:00.000Z";
+    const gaps = createSqliteConnectorDetailGapStore();
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
+    const { connectorInstanceId } = createSqliteConnectorInstanceStore().ensureDefaultAccountConnection({ connectorId, ownerSubjectId, now });
+    const common = { connectorId, connectorInstanceId, now, reason: "other", stream: "messages" };
+    const scope = personScopeFromOwnerSession({}, ownerSubjectId);
+    assert.ok(await gaps.upsertPendingGap({ ...common, gapId: "fixture_a0", grantId: "fixture_grant_a", recordKey: "one" }));
+    assert.ok(await gaps.upsertPendingGap({ ...common, gapId: "fixture_a1", grantId: "fixture_grant_b", recordKey: "one" }));
+    const selection = { connectorId, connectorInstanceId, limit: 2 };
+    const count = async () => (await gaps.countOpenGapsByStreamForConnectorInstanceIds(scope, [connectorInstanceId])).get(connectorInstanceId);
+    assert.deepEqual((await count())?.map(({ stream, status, count }) => [stream, status, count]), [["messages", "pending", 1]]);
+    assert.deepEqual((await gaps.listOwnerDisplayPendingGaps(scope, selection)).map(row => row.record_key), ["one"]);
+    assert.ok(await gaps.upsertPendingGap({ ...common, gapId: "fixture_z0", grantId: "fixture_grant_a", recordKey: "two" }));
+    assert.deepEqual((await count())?.map(({ stream, status, count }) => [stream, status, count]), [["messages", "pending", 2]]);
+    const displayed = await gaps.listOwnerDisplayPendingGaps(scope, selection);
+    assert.deepEqual(displayed.map(row => row.gap_id), ["fixture_a0", "fixture_z0"], "duplicate rows cannot consume the display limit");
+    const capped = await gaps.listOwnerDisplayPendingGaps(scope, { ...selection, limit: 1 });
+    assert.deepEqual(capped.map(row => [row.gap_id, row.display_waiting_count]), [["fixture_a0", 2]], "witness counts the same read before limiting");
+    assert.equal((await gaps.listPendingGaps(selection)).length, 2, "recovery still has its original bound");
+    assert.deepEqual((await gaps.listPendingGaps({ ...selection, limit: 3 })).map(row => row.gap_id), ["fixture_a0", "fixture_a1", "fixture_z0"]);
+  })
+);
+
 type DetailGapStoreForTest = ReturnType<typeof createSqliteConnectorDetailGapStore>;
 // `DetailGap` is a module-private interface in the source store — redeclared
 // here structurally via the store's own narrowed return type so this file

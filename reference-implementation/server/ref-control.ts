@@ -693,6 +693,7 @@ export interface ConnectorRunSummary {
 }
 
 export interface PendingDetailGapSummary {
+  readonly display_waiting_count?: number;
   /**
    * Recovery-attempt count for the gap (`connector_detail_gaps.attempt_count`).
    * `rowToGap` returns it; the source-pressure backlog rollup reads it as the
@@ -742,6 +743,7 @@ interface TerminalGapStreamEvidence {
 
 interface DetailGapProjection {
   readonly gaps: readonly PendingDetailGapSummary[];
+  readonly distinctWaitingGaps?: readonly PendingDetailGapSummary[] | null;
   /**
    * Per stream, the reason on its latest pending retryable gap, read straight
    * from the store (not from `gaps`, which is the recovery list: it omits a gap
@@ -814,6 +816,10 @@ export interface ConnectorDetailGapStoreLike {
     limit?: number;
     now?: string;
   }) => Promise<readonly PendingDetailGapSummary[]> | readonly PendingDetailGapSummary[];
+  listOwnerDisplayPendingGaps?: (
+    scope: PersonScope,
+    options: { connectorId: string; connectorInstanceId: string; limit: number }
+  ) => Promise<readonly PendingDetailGapSummary[]>;
   listPendingGapsByConnectorInstanceIds?: (
     connectorInstanceIds: readonly string[],
     options?: { limit?: number; now?: string }
@@ -2086,16 +2092,23 @@ async function getConnectorDetailGapProjection(
         store.listPendingGaps({ connectorId, includeNonRetryable: true, limit: DETAIL_GAP_PROJECTION_LIMIT })
       );
     }
+    const scope = connectorInstanceId && ownerSubjectId
+      ? personScopeFromCheckedSubject(ownerSubjectId, "read_authority")
+      : null;
+    const distinctWaitingGaps = scope && connectorInstanceId && store.listOwnerDisplayPendingGaps
+      ? await store.listOwnerDisplayPendingGaps(scope, { connectorId, connectorInstanceId, limit: DETAIL_GAP_PROJECTION_LIMIT }).catch(() => null)
+      : null;
     return {
       gaps,
+      distinctWaitingGaps,
       latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
-      openGapCounts: connectorInstanceId && ownerSubjectId
-        ? await getOpenGapCounts(store, personScopeFromCheckedSubject(ownerSubjectId, "read_authority"), connectorInstanceId)
+      openGapCounts: connectorInstanceId && scope
+        ? await getOpenGapCounts(store, scope, connectorInstanceId)
         : null,
       unreliable: false,
     };
@@ -3782,6 +3795,8 @@ export interface CollectionReportEntry {
    * evidence its row holds. The owner's day is cut by the reader. Rows read are bounded, so this can understate.
    */
   readonly waiting_items?: readonly WaitingItem[];
+  /** The owner-scoped distinct projection covers the exact pending count for this kind. */
+  readonly waiting_items_complete?: true;
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -4460,6 +4475,7 @@ export function projectCollectionReport(input: {
    */
   readonly requiredCoverageEvidenceAuthoritative?: boolean;
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
+  readonly distinctWaitingGaps?: readonly PendingDetailGapSummary[] | null;
   readonly pendingDetailGapsReadLimit?: number | null;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
@@ -4510,6 +4526,10 @@ export function projectCollectionReport(input: {
       : input.unfillableAccountedByStream ?? null,
   });
   const pendingDetails = pendingGapDetailsByStream(input.pendingDetailGaps ?? []);
+  const distinctWaitingDetails = input.distinctWaitingGaps
+    ? pendingGapDetailsByStream(input.distinctWaitingGaps)
+    : null;
+  const distinctWaitingTotals = new Map((input.distinctWaitingGaps ?? []).map(row => [row.stream, row.display_waiting_count]));
   const pendingReadLimit = input.pendingDetailGapsReadLimit ?? null;
   const pendingReadHitLimit = pendingReadLimit !== null && pendingReadLimit > 0 && (input.pendingDetailGaps ?? []).length >= pendingReadLimit;
   return report.map(entry => {
@@ -4523,6 +4543,10 @@ export function projectCollectionReport(input: {
         ? { ...entry, detail_gap_retry: "exhausted" as const }
         : entry;
     const pending = pendingDetails.get(entry.stream);
+    const waiting = distinctWaitingDetails ? distinctWaitingDetails.get(entry.stream)?.waiting : pending?.waiting;
+    const waitingComplete = distinctWaitingDetails !== null && waiting !== undefined &&
+      distinctWaitingTotals.get(entry.stream) === waiting.length && exact?.pending === waiting.length && withRetry.pending_detail_gaps === waiting.length &&
+      !withRetry.pending_detail_gaps_is_floor;
     const terminalPermanent = evidence?.permanentItems ?? 0;
     const pendingPermanent = pending?.permanent.length ?? 0;
     const permanent = exact !== undefined ? exact?.permanentItems ?? 0 : terminalPermanent + pendingPermanent;
@@ -4535,7 +4559,8 @@ export function projectCollectionReport(input: {
       ...(setAside > 0 ? { set_aside_items: setAside } : {}),
       ...(permanent > 0 ? { permanent_items: permanent, permanent_reasons: permanentReasons } : {}),
       ...(permanent > 0 && permanentIsFloor ? { permanent_items_is_floor: true } : {}),
-      ...(pending && pending.waiting.length > 0 ? { waiting_items: pending.waiting } : {}),
+      ...(waiting && waiting.length > 0 ? { waiting_items: waiting } : {}),
+      ...(waitingComplete ? { waiting_items_complete: true as const } : {}),
     };
   });
 }
@@ -7177,6 +7202,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     terminalDetailGapsByStream: detailGaps.terminalByStream,
     terminalGapEvidence: detailGaps.terminalGapEvidence,
     openGapCounts: detailGaps.openGapCounts,
+    distinctWaitingGaps: "distinctWaitingGaps" in detailGaps ? detailGaps.distinctWaitingGaps ?? null : null,
   });
   const collectionReport = terminalCoverage
     ? baseCollectionReport.map((entry) => {

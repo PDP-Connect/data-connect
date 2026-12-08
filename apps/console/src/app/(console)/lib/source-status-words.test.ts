@@ -1330,8 +1330,8 @@ const wait = (first_failed_at: string, tried: boolean | null, last_attempt_at: s
 function gmailCase(tried: boolean, bodiesSince = "2026-09-05T08:00:00.000Z"): RefConnectorSummary {
   return finishedSource("Gmail", [
     gapEntry("attachments", "terminal_gap", { permanent_items: 3, set_aside_items: 3, permanent_reasons: [{ reason: null, count: 3 }] }),
-    gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", tried)] }),
-    gapEntry("message_bodies", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(bodiesSince, tried)] }),
+    gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", tried)] }),
+    gapEntry("message_bodies", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait(bodiesSince, tried)] }),
   ], GMAIL_COUNTS);
 }
 const detailAt = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail", zone: number | string = 0, now = NOW, said?: ReadonlySet<string>) => gapDetailSentences(value, { now, language: "en-GB", serviceName: name, streams: shippedStreams(manifest), zone, ...(said ? { said } : {}) });
@@ -1367,7 +1367,7 @@ test("a tried item still failing after more than 30 days says since when, and is
 });
 
 test("the 30-day line is crossed only after 30 days, and 'still tries' needs a try within them", () => {
-  const stale = (first: string, last: string | null, tried: boolean | null = true) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(first, tried, last)] })], GMAIL_COUNTS);
+  const stale = (first: string, last: string | null, tried: boolean | null = true) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait(first, tried, last)] })], GMAIL_COUNTS);
   // NOW is 2026-11-24T12:00Z: 30 days back is 2026-10-25T12:00Z.
   assert.deepEqual(detailWords(stale("2026-10-25T12:00:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message is still being tried."], "exactly 30 days is not more than 30");
   assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25 Oct. DataConnect still tries now and then."]);
@@ -1376,13 +1376,13 @@ test("the 30-day line is crossed only after 30 days, and 'still tries' needs a t
 });
 
 test("a row with no try evidence is not called never tried or tried", () => {
-  const unknown = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], GMAIL_COUNTS);
+  const unknown = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], GMAIL_COUNTS);
   assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17 Nov."]);
 });
 
 test("never-tried items are one sentence per kind: one day, several days, or no dates when the rows read do not cover the count", () => {
   const kind = (rows: ReturnType<typeof wait>[], pending = rows.length, extra: Entry = {}) =>
-    finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
+    finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items_complete: true, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
   assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17 Nov."]);
   assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17 Nov."]);
   const week = Array.from({ length: 7 }, (_, index) => wait(`2026-11-${String(10 + index).padStart(2, "0")}T12:00:00.000Z`, false));
@@ -1392,7 +1392,7 @@ test("never-tried items are one sentence per kind: one day, several days, or no 
 });
 
 test("waiting days are the owner's days, not UTC days", () => {
-  const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
+  const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items_complete: true, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
   assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31 Oct."]);
   assert.deepEqual(gapDetailSentences(early, { now: NOW, language: "en-US", serviceName: "Gmail", streams: shippedStreams("gmail"), zone: 0 }), ["2 messages were not copied on Oct 31."]);
   assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30 Oct and 31 Oct."], "07:15Z is the evening before at UTC-8");
@@ -1404,7 +1404,7 @@ test("Up to date is never said while anything is still waiting", () => {
     owner_state: healthyState,
     rendered_verdict: verdict("Healthy"),
     connection_health: health({ lateness: { state: "on_time" } }),
-    collection_report: [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: pending ? [wait("2026-11-17T09:12:00.000Z", false)] : [] })],
+    collection_report: [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items_complete: true, waiting_items: pending ? [wait("2026-11-17T09:12:00.000Z", false)] : [] })],
     stream_records: records({ messages: 500_000 }),
   });
   assert.match(sourceAnswer(healthy(0), { now: NOW }).sentence.text, /^Up to date/, "control: a source with nothing waiting can say it");
@@ -1476,9 +1476,9 @@ test("no gap fact makes no Details sentence", () => {
 });
 
 test("Details dates use the source page's date helper, with the year only when it is not this year", () => {
-  const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
+  const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
   assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sept 2025."]);
-  const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
+  const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
   assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sept."]);
 });
 
@@ -1494,7 +1494,7 @@ test("a count noun is the display helper's singular, without Your and lower-case
 });
 
 test("waiting items are grouped by what is known of each before any word is chosen", () => {
-  const entry = (rows: ReturnType<typeof wait>[]) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: rows.length, waiting_items: rows })], { ...GMAIL_COUNTS, messages: 500_000 });
+  const entry = (rows: ReturnType<typeof wait>[]) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: rows.length, waiting_items_complete: true, waiting_items: rows })], { ...GMAIL_COUNTS, messages: 500_000 });
   // One of two old items was tried lately: only that one carries "still tries"; the other says since when, without the promise.
   assert.deepEqual(
     detailWords(entry([wait("2026-09-01T00:00:00.000Z", true, "2026-11-20T00:00:00.000Z"), wait("2026-09-02T00:00:00.000Z", true, "2026-10-01T00:00:00.000Z")])),
@@ -1509,11 +1509,11 @@ test("waiting items are grouped by what is known of each before any word is chos
 
 test("a kind said once on the main line is not repeated in Details, and is worded in Details when another status wins", () => {
   // Gmail: 30 attachments held, 1 waiting. The main line says "1 of your 31 attachments is not copied yet."
-  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
+  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   const main = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
   assert.match(main.words, /^1 of your 31 attachments is not copied yet\./);
   assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17 Nov."], "the date is new; the count is not said again as a count alone");
-  const undated = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("not a time", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
+  const undated = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("not a time", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.match(sourceAnswer(undated, { now: NOW, streams: shippedStreams("gmail") }).words, /^1 of your 31 attachments is not copied yet\./);
   assert.deepEqual(detailWords(undated), [], "no reason, no date, no split: nothing new, so nothing repeated");
   // Another status won the main line, so it never said the count: Details carries it, with its date.
@@ -1522,12 +1522,12 @@ test("a kind said once on the main line is not repeated in Details, and is worde
   const lost = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: 1, permanent_reasons: [{ reason: "not_found", count: 1 }] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.deepEqual(detailWords(lost), ["1 attachment could not be copied. Gmail no longer has it."]);
   // The split between waiting and lost is new too.
-  const split = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, permanent_items: 1, permanent_reasons: [{ reason: null, count: 1 }], waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
+  const split = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, permanent_items: 1, permanent_reasons: [{ reason: null, count: 1 }], waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.equal(detailWords(split).length, 2);
 });
 
 test("a small backlog the person cannot act on never says more than when it last synced, whichever status path it takes", () => {
-  const entries = [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 2, detail_gap_retry: "pending", waiting_items: [wait("2026-11-17T09:12:00.000Z", null), wait("2026-11-17T09:13:00.000Z", null)] })];
+  const entries = [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 2, detail_gap_retry: "pending", waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null), wait("2026-11-17T09:13:00.000Z", null)] })];
   const retrying = { ...healthyState, resolver: "system_degraded" as const };
   const arming = { schedule: { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-25T12:00:00.000Z" } as RefConnectorSummary["schedule"] };
   for (const label of ["Missing optional data", "Some records stuck", "Missing data"] as const) {
@@ -1547,3 +1547,22 @@ test("a receipt's tally of one attempt is never a share's denominator", () => {
   assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).words.startsWith("Not copied"), false);
 });
 
+
+test("duplicate waiting evidence without a distinct coverage proof cannot overstate missing items", () => {
+  const duplicate = wait("2026-11-17T09:12:00.000Z", true, "2026-11-20T09:12:00.000Z");
+  for (const count of [1, 2]) {
+    const value = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", {
+      pending_detail_gaps: count, waiting_items: [duplicate, duplicate],
+    })], { ...GMAIL_COUNTS, messages: 500_000 });
+    assert.deepEqual(detailWords(value), [count === 1 ? "1 message was not copied." : "2 messages were not copied."]);
+  }
+});
+
+test("the Not copied list uses in-sentence phrases and the shared serial comma", () => {
+  const kinds = ["attachments", "message_bodies", "messages"];
+  const value = finishedSource("Gmail", kinds.map(kind => gapEntry(kind, "terminal_gap", { collected: 0, permanent_items: 1 })), {
+    attachments: 0, message_bodies: 0, messages: 0,
+  });
+  assert.match(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).sentence.text,
+    /^Not copied: your attachments, the text of your emails, and your messages\./);
+});

@@ -626,6 +626,7 @@ export interface RefCollectionReportEntry {
    * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
    */
   waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];
+  waiting_items_complete?: true;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */

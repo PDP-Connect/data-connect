@@ -154,8 +154,8 @@ export function gapDetailSentences(
     const staleLines: Said[] = [];
     if (waiting > 0 && entry.pending_detail_gaps_is_floor !== true) {
       const rows = entry.waiting_items ?? [];
-      if (rows.length < waiting) {
-        // The rows read do not cover every waiting item, so they cannot say how many were tried or on which days.
+      if (entry.waiting_items_complete !== true || rows.length !== waiting) {
+        // Legacy or bounded rows cannot prove every distinct item is represented.
         neutralLines.push({ at: "", line: { adds: false, text: `${n(waiting)} ${noun(waiting)} ${waiting === 1 ? "was" : "were"} not copied.` } });
       } else {
         const unknownEvidence: string[] = [];

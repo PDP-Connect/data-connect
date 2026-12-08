@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { recordCountLabel } from "./record-count-label.ts";
+import { joinHuman } from "./join-human.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
@@ -11,7 +12,7 @@ import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
-import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
+import { midSentenceKind, sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
@@ -550,11 +551,6 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
-/** "Friends", "Friends and Games", "Friends, Games and Level". */
-function joinNames(names: readonly string[]): string {
-  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
 function serviceNameOf(source: RefConnectorSummary): string {
   return stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
 }
@@ -569,7 +565,7 @@ function notCopiedSentences(source: RefConnectorSummary, options: SourceStatusOp
   const service = { displayName: serviceNameOf(source) };
   const words = { streams: options.streams, serviceName: service.displayName };
   return [
-    ...(whole.length > 0 ? [`Not copied: ${joinNames(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []),
+    ...(whole.length > 0 ? [`Not copied: ${joinHuman(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []),
     ...share.map(item => shareSentence(item, words)),
   ];
 }
@@ -596,7 +592,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   const asksForPerson = known?.needsPerson === true && known.action === "Sign in again";
   const service = { displayName: serviceNameOf(source) };
   const lines = asksForPerson
-    ? allGapKinds(source).length > 0 ? [`Not copied: ${joinNames(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []
+    ? allGapKinds(source).length > 0 ? [`Not copied: ${joinHuman(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []
     : notCopiedSentences(source, options);
   if (lines.length === 0) {
     return null;
@@ -627,12 +623,13 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
     )) {
       return null;
     }
+    const service = { displayName: serviceNameOf(source) };
     const nouns = exhausted.map(({ stream }) => {
       const label = options.streams?.find(entry => entry.name === stream)?.display?.label;
       const noun = label?.trim().replace(POSSESSIVE_LABEL_PREFIX, "") ?? "";
-      return noun.charAt(0).toLowerCase() + noun.slice(1);
+      return midSentenceKind(noun, service) ?? "";
     });
-    const noun = nouns.every(Boolean) ? joinNames([...new Set(nouns)]) : "items";
+    const noun = nouns.every(Boolean) ? joinHuman([...new Set(nouns)]) : "items";
     const words = `Some older ${noun} could not be copied.`;
     return {
       row: 16, words, tone: "plain", problem: true,

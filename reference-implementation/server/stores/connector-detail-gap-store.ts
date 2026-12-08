@@ -11,6 +11,7 @@ interface DetailGap {
   created_at: string;
   detail_locator: unknown;
   discovered_run_id: string | null;
+  display_waiting_count?: number;
   gap_id: string;
   grant_id: string | null;
   last_attempt_at: string | null;
@@ -54,6 +55,7 @@ interface DetailGapRow {
   created_at: string;
   detail_locator_json: string | null;
   discovered_run_id: string | null;
+  display_waiting_count?: number | string;
   gap_id: string;
   grant_id: string | null;
   last_attempt_at: string | null;
@@ -1800,6 +1802,13 @@ export function createSqliteConnectorDetailGapStore() {
     },
 
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    listOwnerDisplayPendingGaps(
+      scope: PersonScope,
+      input: { connectorId: string; connectorInstanceId: string; limit: number }
+    ): Promise<DetailGap[]> {
+      return this.listPendingGaps({ ...input, includeNonRetryable: true, ownerDisplayScope: scope });
+    },
+
     async listPendingGaps(
       options: {
         connectorId: string;
@@ -1810,11 +1819,14 @@ export function createSqliteConnectorDetailGapStore() {
         connectorInstanceId?: string | null;
         /** Read-only inspection: also list explicit-false (permanent) rows. Never feeds a claim. */
         includeNonRetryable?: boolean;
+        /** Owner-only display read; recovery continues to see every actionable row. */
+        ownerDisplayScope?: PersonScope;
       } = { connectorId: "" }
     ): Promise<DetailGap[]> {
       const { connectorId, grantId = null, streams = null, limit = 100, now = nowIso() } = options;
       const scope = normalizePendingGapScope(options, connectorId, grantId, streams, limit, now);
       const streamPlaceholders = optionalSqlPlaceholders(scope.streamList);
+      const owner = options.ownerDisplayScope ? requirePersonScope(options.ownerDisplayScope).personId : undefined;
       // REVIEWED-DYNAMIC: bounded pending-gap recovery selection over the
       // store-owned table. The order rotates with age: newer zero-attempt
       // work stays near the front, but older eligible rows gain priority over
@@ -1824,31 +1836,46 @@ export function createSqliteConnectorDetailGapStore() {
       const rows = [
         ...iterateDynamicSqlAcknowledged<DetailGapRow>(
           `
-        SELECT * FROM connector_detail_gaps
+        SELECT *${owner !== undefined ? ", SUM(CASE WHEN retryable = 0 THEN 0 ELSE 1 END) OVER (PARTITION BY stream) AS display_waiting_count" : ""}
+        FROM ${owner !== undefined ? `(SELECT connector_detail_gaps.*, ROW_NUMBER() OVER (
+             PARTITION BY connector_instance_id, stream, CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END
+             ORDER BY updated_at DESC, gap_id
+           ) AS item_rank
+           FROM connector_detail_gaps
+           WHERE connector_instance_id = ? AND status = 'pending'
+             AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = ?)
+             AND substr(stream, 1, 16) NOT IN ('local-collector/', 'local_collector/')
+             AND ifnull(CASE WHEN json_valid(detail_locator_json) THEN json_extract(detail_locator_json, '$.kind') END, '') <> 'local_collector_gap'
+         ) AS ranked` : "connector_detail_gaps"}
         WHERE connector_instance_id = ?
           AND connector_id = ?
           AND (? IS NULL OR grant_id = ?)
           AND status = 'pending'
+          ${owner !== undefined ? "AND item_rank = 1" : ""}
           AND (? = 1 OR retryable IS NULL OR retryable <> 0)
-          AND (next_attempt_after IS NULL OR next_attempt_after <= ? OR retryable = 0)
+          ${owner === undefined ? "AND (next_attempt_after IS NULL OR next_attempt_after <= ? OR retryable = 0)" : ""}
           ${streamPlaceholders ? `AND stream IN (${streamPlaceholders})` : ""}
         ORDER BY ${pendingGapOrderBySql(false)}
         LIMIT ?
       `,
           [
+            ...(owner !== undefined ? [scope.connectorInstanceId, owner] : []),
             scope.connectorInstanceId,
             scope.connectorId,
             scope.grantId,
             scope.grantId,
             scope.includeNonRetryable ? 1 : 0,
-            scope.eligibleAt,
+            ...(owner === undefined ? [scope.eligibleAt] : []),
             ...(scope.streamList ?? []),
             scope.eligibleAt,
             scope.limit,
           ]
         ),
       ];
-      return rows.map((row) => rowToGap(row) as DetailGap);
+      return rows.map((row) => owner === undefined ? rowToGap(row) as DetailGap : {
+        ...(rowToGap(row) as DetailGap),
+        display_waiting_count: Number(row.display_waiting_count),
+      });
     },
 
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
@@ -2599,6 +2626,13 @@ export function createPostgresConnectorDetailGapStore() {
       return result.rows[0] ? rowToGap(result.rows[0]) : null;
     },
 
+    listOwnerDisplayPendingGaps(
+      scope: PersonScope,
+      input: { connectorId: string; connectorInstanceId: string; limit: number }
+    ): Promise<DetailGap[]> {
+      return this.listPendingGaps({ ...input, includeNonRetryable: true, ownerDisplayScope: scope });
+    },
+
     async listPendingGaps(
       options: {
         connectorId: string;
@@ -2609,6 +2643,8 @@ export function createPostgresConnectorDetailGapStore() {
         connectorInstanceId?: string | null;
         /** Read-only inspection: also list explicit-false (permanent) rows. Never feeds a claim. */
         includeNonRetryable?: boolean;
+        /** Owner-only display read; recovery continues to see every actionable row. */
+        ownerDisplayScope?: PersonScope;
       } = { connectorId: "" }
     ): Promise<DetailGap[]> {
       const { connectorId, grantId = null, streams = null, limit = 100, now = nowIso() } = options;
@@ -2616,15 +2652,27 @@ export function createPostgresConnectorDetailGapStore() {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         nonEmptyString(options?.connectorInstanceId) || defaultConnectorInstanceId(connectorId);
       const eligibleAt = nonEmptyString(now) || nowIso();
+      const owner = options.ownerDisplayScope ? requirePersonScope(options.ownerDisplayScope).personId : undefined;
       const result = await postgresQuery<DetailGapRow>(
         `
-        SELECT * FROM connector_detail_gaps
+        SELECT *${owner !== undefined ? ", SUM(CASE WHEN retryable = 0 THEN 0 ELSE 1 END) OVER (PARTITION BY stream) AS display_waiting_count" : ""}
+        FROM ${owner !== undefined ? `(SELECT connector_detail_gaps.*, ROW_NUMBER() OVER (
+             PARTITION BY connector_instance_id, stream, CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END
+             ORDER BY updated_at DESC, gap_id
+           ) AS item_rank
+           FROM connector_detail_gaps
+           WHERE connector_instance_id = $1 AND status = 'pending'
+             AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = $8)
+             AND left(stream, 16) NOT IN ('local-collector/', 'local_collector/')
+             AND COALESCE(detail_locator_json->>'kind', '') <> 'local_collector_gap'
+         ) AS ranked` : "connector_detail_gaps"}
         WHERE connector_instance_id = $1
           AND connector_id = $2
           AND ($3::text IS NULL OR grant_id = $3)
           AND status = 'pending'
+          ${owner !== undefined ? "AND item_rank = 1" : ""}
           AND ($7::boolean OR retryable IS NULL OR retryable <> 0)
-          AND (next_attempt_after IS NULL OR next_attempt_after <= $4 OR retryable = 0)
+          ${owner === undefined ? "AND (next_attempt_after IS NULL OR next_attempt_after <= $4 OR retryable = 0)" : ""}
           AND ($5::text[] IS NULL OR stream = ANY($5::text[]))
         ORDER BY ${pendingGapOrderBySql(true)}
         LIMIT $6
@@ -2637,9 +2685,13 @@ export function createPostgresConnectorDetailGapStore() {
           Array.isArray(streams) && streams.length ? streams : null,
           Math.max(1, Math.min(limit, 500)),
           options.includeNonRetryable === true,
+          ...(owner !== undefined ? [owner] : []),
         ]
       );
-      return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+      return (result.rows as DetailGapRow[]).map((row) => owner === undefined ? rowToGap(row) as DetailGap : {
+        ...(rowToGap(row) as DetailGap),
+        display_waiting_count: Number(row.display_waiting_count),
+      });
     },
 
     async latestPendingGapReasonsByStream(
