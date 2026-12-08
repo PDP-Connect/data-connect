@@ -16,14 +16,20 @@ export async function AddAnotherAccount({
   connectorKey: string;
   deadlineMs?: number;
 }) {
-  const read = await readServerData(withinDeadline(readAddSourceCatalog({ withAccounts: false }), deadlineMs));
+  const read = await readServerData(withinDeadline(readAddSourceCatalog({ withAccounts: false, preferKept: true }), deadlineMs));
   if (!read.available) return <p role="alert">Could not check whether another account can be added. <TryAgain /></p>;
   const catalog = read.data;
   if (!catalog) {
     return null;
   }
   const entry = findCatalogEntry(catalog, connectorKey);
-  if (!(entry && isConnectableEntry(entry, catalog.lifecycleFor(entry), catalog.catalogTransientlyUnavailable))) {
+  const lifecycle = entry ? catalog.lifecycleFor(entry) : null;
+  // A kept list may be out of date, so it cannot say that a source that is not installed can be added. An installed
+  // source adds an account with the package it already has: nothing is downloaded, so the kept list is enough.
+  if (catalog.catalogNotFresh && !lifecycle?.installed) {
+    return <p role="status">Could not confirm whether another account can be added. <TryAgain /></p>;
+  }
+  if (!(entry && isConnectableEntry(entry, lifecycle, catalog.catalogTransientlyUnavailable))) {
     return null;
   }
   return (
