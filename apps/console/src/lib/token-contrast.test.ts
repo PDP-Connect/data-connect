@@ -82,13 +82,10 @@ const PAIRS: readonly Pair[] = [
   pair("destructive-foreground", "destructive"),
   pair("human-foreground", "human"),
   pair("muted-foreground", "muted"),
-  pair("on-primary-emphasis", "primary-emphasis"),
-  pair("on-primary-emphasis-soft", "primary-emphasis"),
-  pair("on-primary-emphasis-label", "primary-emphasis"),
   // Secondary text on every opaque surface.
   ...["background", "card", "popover", "secondary", "sidebar"].flatMap((surface) => [pair("muted-foreground", surface), pair("foreground-faint", surface)]),
   // Status, callout and authorship chips: text over its own see-through fill.
-  ...["success", "progress", "warning", "danger", "neutral", "disabled"].map((kind) => pair(`status-${kind}-fg`, `status-${kind}-bg`, PAGE_SURFACES)),
+  ...["success", "progress", "warning", "danger", "neutral"].map((kind) => pair(`status-${kind}-fg`, `status-${kind}-bg`, PAGE_SURFACES)),
   pair("callout-info-fg", "callout-info-bg", PAGE_SURFACES),
   pair("callout-warning-fg", "callout-warning-bg", PAGE_SURFACES),
   ...["protocol", "manifest", "client"].map((kind) => pair(`authorship-${kind}-fg`, `authorship-${kind}-wash`, PAGE_SURFACES)),
@@ -121,26 +118,14 @@ function measure(theme: Theme, pairs: readonly Pair[] = PAIRS): PairResult[] {
 }
 
 /**
- * Pairs below AA 4.5:1 that people read today, none recoloured by the step that
- * added this test, each with the ratio it has now (rounded down to 0.01). A
- * pair listed here may not get worse: a ratio under its floor fails the test.
- * A new failure fails the test, and so does a fix: when a colour is moved,
- * delete its line here in the same change.
+ * Pairs below AA 4.5:1 that people read, each with the ratio it has now
+ * (rounded down to 0.01). None today: the strong-accent fill (primary-emphasis)
+ * with its three label colours and the disabled chip colours were removed
+ * instead of recoloured, because no stylesheet or component drew any of them.
+ * A new failure fails the test. A pair listed here may not get worse than its
+ * floor, and when its colour is fixed its line is deleted in the same change.
  */
-const BELOW_AA_FLOOR: Readonly<Record<string, number>> = {
-  "dark: on-primary-emphasis on primary-emphasis": 3.25,
-  "dark: on-primary-emphasis-label on primary-emphasis": 1.0,
-  "dark: on-primary-emphasis-soft on primary-emphasis": 1.82,
-  "light: on-primary-emphasis-label on primary-emphasis": 2.64,
-};
-
-/** The disabled chip is exempt from the WCAG text rule (1.4.3 excludes inactive components); its pairs are only measured, never compared. */
-const DISABLED_EXEMPT: readonly string[] = [
-  "dark: status-disabled-fg on status-disabled-bg over background",
-  "dark: status-disabled-fg on status-disabled-bg over card",
-  "light: status-disabled-fg on status-disabled-bg over background",
-  "light: status-disabled-fg on status-disabled-bg over card",
-];
+const BELOW_AA_FLOOR: Readonly<Record<string, number>> = {};
 
 test("oklch ratio: black on white is 21:1 and #777 on white is 4.48:1 (the known WCAG values)", () => {
   assert.equal(contrastRatio(parseColor("oklch(0 0 0)"), parseColor("oklch(1 0 0)")), 21);
@@ -159,7 +144,7 @@ test("tokens: every pair resolves to a real colour in both themes (a renamed tok
   for (const theme of ["light", "dark"] as const) assert.ok(measure(theme).length >= PAIRS.length);
 });
 
-const belowAa = () => (["light", "dark"] as const).flatMap((theme) => measure(theme)).filter((result) => result.ratio < AA_TEXT && !DISABLED_EXEMPT.includes(result.id));
+const belowAa = () => (["light", "dark"] as const).flatMap((theme) => measure(theme)).filter((result) => result.ratio < AA_TEXT);
 
 test("tokens: the text-on-background pairs below AA 4.5:1 are exactly the listed ones", () => {
   const failing = belowAa();
@@ -178,7 +163,3 @@ test("tokens: a listed below-AA pair does not get worse than its floor", () => {
   );
 });
 
-test("tokens: every exempt disabled pair still exists", () => {
-  const ids = new Set((["light", "dark"] as const).flatMap((theme) => measure(theme)).map((result) => result.id));
-  assert.deepEqual(DISABLED_EXEMPT.filter((id) => !ids.has(id)), []);
-});
