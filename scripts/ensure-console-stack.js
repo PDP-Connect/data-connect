@@ -15,6 +15,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
@@ -25,9 +26,11 @@ import { isMainModule } from "./is-main-module.js"
 import {
   KEEP_GENERATIONS,
   collectOldStageGenerations,
+  REUSE_STAGED_STACKS_ENV,
   findProcessesUsingDirectory,
   installStageGeneration,
   publishStageGeneration,
+  reuseStagedStacksRequested,
 } from "./stage-generations.js"
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -262,6 +265,107 @@ function hashFile(filePath) {
   return `sha256:${createHash("sha256").update(readFileSync(filePath)).digest("hex")}`
 }
 
+// Everything the Console build and its staging read. It is deliberately wider
+// than the Console's own tree (the bundle imports reference-implementation and
+// packages sources), so an unlisted input can only cause a rebuild, never a
+// stale reuse. Build output (.next, dist) and installed dependencies are left
+// out: they derive from these sources and the lockfile.
+const INPUT_ROOTS = ["apps/console", "reference-implementation", "packages"]
+const INPUT_FILES = [
+  "package.json",
+  "package-lock.json",
+  "scripts/ensure-console-stack.js",
+  "scripts/check-staged-console-connectors.mjs",
+  "scripts/stage-generations.js",
+  "scripts/parent-lifeline.mjs",
+  "scripts/is-main-module.js",
+]
+const SKIPPED_INPUT_DIRECTORIES = new Set(["node_modules", ".next", "dist", ".turbo"])
+// Gitignored files the build itself writes into the source tree. Hashing one
+// would make the stage's recorded inputs differ from the tree the build leaves
+// behind, so no later run could ever match.
+const GENERATED_INPUT_FILES = new Set(["apps/console/next-env.d.ts"])
+
+function inputFiles(root, directory = root, files = []) {
+  for (const entry of readdirSync(directory, { withFileTypes: true }).sort(
+    (left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0
+  )) {
+    if (SKIPPED_INPUT_DIRECTORIES.has(entry.name)) continue
+    const absolutePath = join(directory, entry.name)
+    let stats
+    try {
+      stats = statSync(absolutePath)
+    } catch {
+      continue
+    }
+    if (stats.isDirectory()) inputFiles(root, absolutePath, files)
+    else if (stats.isFile()) files.push(absolutePath)
+  }
+  return files
+}
+
+/**
+ * Content hash of what the Console build reads: the sources above, the host
+ * Node version, and the build-time environment Next can inline (NEXT_* and
+ * PDPP_*, minus the reuse switch itself). Two equal hashes mean the same
+ * inputs; the hash says nothing about the output, which is verified apart.
+ */
+export function consoleInputHash(projectRoot, env = process.env) {
+  const root = resolve(projectRoot)
+  const hash = createHash("sha256")
+  const absolutePaths = [
+    ...INPUT_FILES.map((file) => join(root, file)).filter((file) =>
+      existsSync(file)
+    ),
+    ...INPUT_ROOTS.map((directory) => join(root, directory)).flatMap(
+      (directory) => (existsSync(directory) ? inputFiles(directory) : [])
+    ),
+  ].sort()
+  for (const absolutePath of absolutePaths) {
+    const relativePath = toPosixPath(absolutePath.slice(root.length)).replace(/^\//, "")
+    if (GENERATED_INPUT_FILES.has(relativePath)) continue
+    hash.update(`/${relativePath}`)
+    hash.update("\0")
+    hash.update(createHash("sha256").update(readFileSync(absolutePath)).digest("hex"))
+    hash.update("\n")
+  }
+  hash.update(`node ${process.version}\n`)
+  for (const name of Object.keys(env).sort()) {
+    if (name === REUSE_STAGED_STACKS_ENV) continue
+    if (name === "NODE_ENV" || /^(NEXT_|PDPP_)/.test(name)) {
+      hash.update(`env ${name}=${env[name]}\n`)
+    }
+  }
+  return hash.digest("hex")
+}
+
+/** True when `directory` holds exactly the files `hashes` names, byte for byte. */
+function stagedTreeMatchesHashes(directory, hashes) {
+  const expectedPaths = Object.keys(hashes).sort()
+  // walkFiles orders each directory by name, which is not a global sort of the
+  // full paths ("a-b/x" follows "a/x" there but precedes it as a string), so
+  // sort the walked paths the same way as the manifest's before comparing.
+  const existingFiles = walkFiles(directory)
+    .filter((file) => file.relativePath !== "manifest.json")
+    .sort((left, right) =>
+      left.relativePath < right.relativePath
+        ? -1
+        : left.relativePath > right.relativePath
+          ? 1
+          : 0
+    )
+  if (
+    existingFiles.length !== expectedPaths.length ||
+    existingFiles.some((file, index) => file.relativePath !== expectedPaths[index])
+  ) {
+    return false
+  }
+  return existingFiles.every(
+    (file) => hashes[file.relativePath] === hashFile(file.absolutePath)
+  )
+}
+
 export function writeLauncher(stageDirectory, serverRelativePath) {
   const launcher = `#!/usr/bin/env node
 // Copyright The PDP-Connect Contributors
@@ -318,7 +422,7 @@ child.once("exit", (code, signal) => {
   copyFileSync(PARENT_LIFELINE_SOURCE, join(stageDirectory, "parent-lifeline.mjs"))
 }
 
-function writeManifest(stageDirectory, profile, serverRelativePath) {
+function writeManifest(stageDirectory, profile, serverRelativePath, inputsHash) {
   const hashes = {}
   for (const file of walkFiles(stageDirectory)) {
     if (file.relativePath === "manifest.json") continue
@@ -329,6 +433,7 @@ function writeManifest(stageDirectory, profile, serverRelativePath) {
     profile,
     launcher: "launch.mjs",
     server: toPosixPath(serverRelativePath),
+    inputs: { sha256: inputsHash },
     runtimeEnv: [...CONSOLE_RUNTIME_ENV],
     hashes,
   }
@@ -364,19 +469,9 @@ function matchesConsoleGeneration(existingDirectory, candidateDirectory) {
       "utf8",
     )
     if (readFileSync(manifestPath, "utf8") !== candidateManifest) return false
-    const hashes = JSON.parse(candidateManifest).hashes
-    const expectedPaths = Object.keys(hashes).sort()
-    const existingFiles = walkFiles(existingDirectory).filter(
-      (file) => file.relativePath !== "manifest.json",
-    )
-    if (
-      existingFiles.length !== expectedPaths.length ||
-      existingFiles.some((file, index) => file.relativePath !== expectedPaths[index])
-    ) {
-      return false
-    }
-    return existingFiles.every(
-      (file) => hashes[file.relativePath] === hashFile(file.absolutePath),
+    return stagedTreeMatchesHashes(
+      existingDirectory,
+      JSON.parse(candidateManifest).hashes,
     )
   } catch {
     return false
@@ -412,84 +507,20 @@ export function collectOldGenerations(targetParent, keep = KEEP_GENERATIONS) {
   return collectOldStageGenerations(targetParent, CONSOLE_STAGE_NAME, keep)
 }
 
-export function stageConsoleStack({
-  projectRoot = PROJECT_ROOT,
-  profile = DEFAULT_PROFILE,
-  build = true,
-  spawn = spawnSync,
-  env = process.env,
-} = {}) {
-  const root = resolve(projectRoot)
-  const validatedProfile = validateProfile(profile)
-  if (build) {
-    runConsoleBuild({ projectRoot: root, spawn, env })
-  }
-
-  const consoleDirectory = join(root, "apps", "console")
-  const standaloneDirectory = join(consoleDirectory, ".next", "standalone")
-  const staticDirectory = join(consoleDirectory, ".next", "static")
-  const publicDirectory = join(consoleDirectory, "public")
-  requireDirectory(standaloneDirectory, "Next standalone output")
-  requireDirectory(staticDirectory, "Next static output")
-  requireDirectory(publicDirectory, "console public output")
-
-  const serverRelativePath = findServer(standaloneDirectory)
-  const runtimeRelativeDirectory = dirname(serverRelativePath)
-  const targetDirectory = join(
-    root,
-    ...STAGE_DIRECTORY.slice(0, 2),
-    validatedProfile,
-    ...STAGE_DIRECTORY.slice(2)
-  )
-  const targetParent = dirname(targetDirectory)
-  mkdirSync(targetParent, { recursive: true })
-  const temporaryDirectory = mkdtempSync(join(targetParent, ".console-stage-"))
-
-  try {
-    cpSync(standaloneDirectory, temporaryDirectory, { recursive: true })
-    const stagedRuntimeDirectory = join(
-      temporaryDirectory,
-      runtimeRelativeDirectory
-    )
-    cpSync(staticDirectory, join(stagedRuntimeDirectory, ".next", "static"), {
-      recursive: true,
-    })
-    cpSync(publicDirectory, join(stagedRuntimeDirectory, "public"), {
-      recursive: true,
-    })
-    stageConnectorManifestsPackage(root, stagedRuntimeDirectory)
-    stageSimpleIconsPackage(root, stagedRuntimeDirectory)
-    writeLauncher(temporaryDirectory, serverRelativePath)
-    writeManifest(temporaryDirectory, validatedProfile, serverRelativePath)
-
-    // Install this build at its deterministic immutable generation path.
-    // If that path already exists, reuse it only after verifying its manifest
-    // and every file hash; never remove and recreate a possibly live tree.
-    const generationDirectory = join(
-      targetParent,
-      `${CONSOLE_STAGE_NAME}-${readGenerationId(temporaryDirectory)}`
-    )
-    installStageGeneration(
-      generationDirectory,
-      temporaryDirectory,
-      matchesConsoleGeneration,
-    )
-    publishGeneration(targetDirectory, generationDirectory)
-    collectOldGenerations(targetParent, KEEP_GENERATIONS)
-  } catch (error) {
-    rmSync(temporaryDirectory, { force: true, recursive: true })
-    throw error
-  }
-
-  // Post-stage assertion: a staged console with an empty or missing
-  // manifest catalog is the worst failure mode (a silent empty Add-source
-  // list that only surfaces as a 500 once the console is already running).
-  // Verify against the final targetDirectory, not the pre-rename temp copy,
-  // so this also catches a corrupted rename on filesystems with non-atomic
-  // directory replace semantics.
+/**
+ * Checks that the stage the build is about to ship is whole: the connector
+ * catalog is non-empty and the bundle resolves its connector modules.
+ *
+ * A staged console with an empty or missing manifest catalog is the worst
+ * failure mode (a silent empty Add-source list that only surfaces as a 500
+ * once the console is already running). Verify against the final
+ * targetDirectory, not the pre-rename temp copy, so this also catches a
+ * corrupted rename on filesystems with non-atomic directory replace semantics.
+ */
+function assertStagedConsole(targetDirectory, serverRelativePath) {
   const stagedManifestsDirectory = join(
     targetDirectory,
-    runtimeRelativeDirectory,
+    dirname(serverRelativePath),
     CONNECTOR_MANIFEST_PACKAGE,
     "manifests"
   )
@@ -512,10 +543,139 @@ export function stageConsoleStack({
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error))
   }
+}
+
+/**
+ * The server path of the stage at `targetDirectory` when it was built from
+ * exactly `inputsHash` and every staged file still matches its recorded hash;
+ * otherwise null, and the caller builds.
+ */
+function currentStagedServer(targetDirectory, profile, inputsHash) {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(join(targetDirectory, "manifest.json"), "utf8")
+    )
+    if (
+      manifest.schemaVersion !== 1 ||
+      manifest.profile !== profile ||
+      manifest.inputs?.sha256 !== inputsHash ||
+      typeof manifest.server !== "string" ||
+      !manifest.hashes ||
+      !stagedTreeMatchesHashes(targetDirectory, manifest.hashes)
+    ) {
+      return null
+    }
+    return manifest.server
+  } catch {
+    return null
+  }
+}
+
+export function stageConsoleStack({
+  projectRoot = PROJECT_ROOT,
+  profile = DEFAULT_PROFILE,
+  build = true,
+  reuseCurrent = false,
+  spawn = spawnSync,
+  env = process.env,
+} = {}) {
+  const root = resolve(projectRoot)
+  const validatedProfile = validateProfile(profile)
+  const inputsHash = consoleInputHash(root, env)
+  const targetDirectory = join(
+    root,
+    ...STAGE_DIRECTORY.slice(0, 2),
+    validatedProfile,
+    ...STAGE_DIRECTORY.slice(2)
+  )
+  if (reuseCurrent) {
+    const reusedServer = currentStagedServer(
+      targetDirectory,
+      validatedProfile,
+      inputsHash
+    )
+    if (reusedServer) {
+      assertStagedConsole(targetDirectory, reusedServer)
+      return {
+        manifestPath: join(targetDirectory, "manifest.json"),
+        profile: validatedProfile,
+        reused: true,
+        serverPath: join(targetDirectory, reusedServer),
+        stageDirectory: targetDirectory,
+      }
+    }
+    // The caller (the release workflow) smoke-tested and verified this stage
+    // earlier in the same job. Building a new one here would ship a Console
+    // that no check has seen, so stop instead.
+    fail(
+      `staged console at ${targetDirectory} no longer matches the generation checked earlier in this job; refusing to rebuild it. Unset ${REUSE_STAGED_STACKS_ENV} to rebuild.`
+    )
+  }
+  if (build) {
+    runConsoleBuild({ projectRoot: root, spawn, env })
+  }
+
+  const consoleDirectory = join(root, "apps", "console")
+  const standaloneDirectory = join(consoleDirectory, ".next", "standalone")
+  const staticDirectory = join(consoleDirectory, ".next", "static")
+  const publicDirectory = join(consoleDirectory, "public")
+  requireDirectory(standaloneDirectory, "Next standalone output")
+  requireDirectory(staticDirectory, "Next static output")
+  requireDirectory(publicDirectory, "console public output")
+
+  const serverRelativePath = findServer(standaloneDirectory)
+  const runtimeRelativeDirectory = dirname(serverRelativePath)
+  const targetParent = dirname(targetDirectory)
+  mkdirSync(targetParent, { recursive: true })
+  const temporaryDirectory = mkdtempSync(join(targetParent, ".console-stage-"))
+
+  try {
+    cpSync(standaloneDirectory, temporaryDirectory, { recursive: true })
+    const stagedRuntimeDirectory = join(
+      temporaryDirectory,
+      runtimeRelativeDirectory
+    )
+    cpSync(staticDirectory, join(stagedRuntimeDirectory, ".next", "static"), {
+      recursive: true,
+    })
+    cpSync(publicDirectory, join(stagedRuntimeDirectory, "public"), {
+      recursive: true,
+    })
+    stageConnectorManifestsPackage(root, stagedRuntimeDirectory)
+    stageSimpleIconsPackage(root, stagedRuntimeDirectory)
+    writeLauncher(temporaryDirectory, serverRelativePath)
+    writeManifest(
+      temporaryDirectory,
+      validatedProfile,
+      serverRelativePath,
+      inputsHash
+    )
+
+    // Install this build at its deterministic immutable generation path.
+    // If that path already exists, reuse it only after verifying its manifest
+    // and every file hash; never remove and recreate a possibly live tree.
+    const generationDirectory = join(
+      targetParent,
+      `${CONSOLE_STAGE_NAME}-${readGenerationId(temporaryDirectory)}`
+    )
+    installStageGeneration(
+      generationDirectory,
+      temporaryDirectory,
+      matchesConsoleGeneration,
+    )
+    publishGeneration(targetDirectory, generationDirectory)
+    collectOldGenerations(targetParent, KEEP_GENERATIONS)
+  } catch (error) {
+    rmSync(temporaryDirectory, { force: true, recursive: true })
+    throw error
+  }
+
+  assertStagedConsole(targetDirectory, serverRelativePath)
 
   return {
     manifestPath: join(targetDirectory, "manifest.json"),
     profile: validatedProfile,
+    reused: false,
     serverPath: join(targetDirectory, serverRelativePath),
     stageDirectory: targetDirectory,
   }
@@ -523,8 +683,13 @@ export function stageConsoleStack({
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   const { profile } = parseArgs(process.argv.slice(2))
-  const result = stageConsoleStack({ profile })
+  const result = stageConsoleStack({
+    profile,
+    reuseCurrent: reuseStagedStacksRequested(),
+  })
   console.log(
-    `[ensure-console-stack] staged console at ${result.stageDirectory}`
+    result.reused
+      ? `[ensure-console-stack] staged console is current: ${result.stageDirectory}`
+      : `[ensure-console-stack] staged console at ${result.stageDirectory}`
   )
 }
