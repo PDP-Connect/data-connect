@@ -132,7 +132,7 @@ export const updateFailureDetails = {
     checks: true,
   },
   release_changed: {
-    note: "A different version became the newest while this page was open. Nothing changed. Reload this page to see it.",
+    note: "A different version became the newest while this page was open. Nothing changed.",
     retry: false,
     checks: false,
   },
