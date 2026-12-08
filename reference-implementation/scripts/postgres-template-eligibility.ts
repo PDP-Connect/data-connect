@@ -195,6 +195,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
   "test/record-field-window-substrate.test.ts",
+  "test/record-live-counts.test.ts",
   "test/record-rejection-store.test.ts",
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",

@@ -33,7 +33,9 @@ on:
     branches-ignore: [testeng/integration]
   merge_group: {}
   push:
-    branches: [main, integration/unified-stack]
+    # integration is the full backstop for PRs that ran only affected tests;
+    # a newer integration push cancels an older one, and its run covers both.
+    branches: [main, integration, integration/unified-stack]
   workflow_dispatch: {}
 
 concurrency:
@@ -88,7 +90,7 @@ jobs:
 
       - name: Read full-ci override for opted-in PRs
         id: full-ci
-        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected'
+        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
         env:
           EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -152,7 +154,7 @@ jobs:
 
       - name: Select affected PR files
         id: affected
-        if: steps.changes.outputs.reference_impacting == 'true' && steps.has-content.outputs.has_content == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && steps.full-ci.outputs.full == 'false'
+        if: steps.changes.outputs.reference_impacting == 'true' && steps.has-content.outputs.has_content == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |

@@ -56,7 +56,9 @@ import {
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
+import { systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
@@ -4579,6 +4581,7 @@ async function bootstrapPostgresSchemaOnce({
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
     await ensurePostgresConnectorSummarySourceRevisionPrimitive(client);
+    await installPostgresRecordLiveCounts(systemScope("record live count triggers"), client);
     await enforcePostgresBloatControlAutovacuumPolicy(client);
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {
