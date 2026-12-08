@@ -6,6 +6,7 @@ import { statfs } from "node:fs/promises";
 import pg from "pg";
 import type { SystemScope } from "./person-scope.ts";
 import { POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK } from "./postgres-storage.ts";
+import { CHILD_KEY_INDEX_DDL, CHILD_KEY_INDEX_NAME, POSTGRES_CHILD_KEY_EXPRESSION, postgresChildKeyIndexDdl } from "./records-child-key-index.ts";
 import {
 	type DeclaredRelationKeyIndex,
 	declaredRelationKeyIndexes,
@@ -118,11 +119,22 @@ const APPLICATION_NAME = "pdpp_relation_key_index_build";
 const CANCEL_RETRY_MS = 1000;
 const STOP_DEADLINE_MS = 5000;
 
+const childKeyIndex: DeclaredRelationKeyIndex = { name: CHILD_KEY_INDEX_NAME, field: "(record_key collate C)" };
+
+function indexSampleExpression(index: DeclaredRelationKeyIndex): string {
+	return index.name === CHILD_KEY_INDEX_NAME
+		? `(${POSTGRES_CHILD_KEY_EXPRESSION})`
+		: postgresRecordJsonTextExpression(index.field);
+}
+
 export function createRelationKeyIndexSql(
 	index: DeclaredRelationKeyIndex,
 	{ concurrently }: { concurrently: boolean },
 ): string {
-	const expression = postgresRecordJsonTextExpression(index.field);
+	if (index.name === CHILD_KEY_INDEX_NAME) {
+		return concurrently ? CHILD_KEY_INDEX_DDL : CHILD_KEY_INDEX_DDL.replace(" CONCURRENTLY IF NOT EXISTS", "");
+	}
+	const expression = indexSampleExpression(index);
 	return `CREATE INDEX ${concurrently ? "CONCURRENTLY " : ""}${index.name} ON records (connector_instance_id, stream, ${expression}) WHERE ${expression} IS NOT NULL`;
 }
 
@@ -347,7 +359,7 @@ async function proveNoRowCarriesFields(
 		rowsEstimate,
 	});
 	const columns = indexes.map((index, position) => ({
-		expression: postgresRecordJsonTextExpression(index.field),
+		expression: indexSampleExpression(index),
 		index,
 		position,
 	}));
@@ -442,7 +454,7 @@ export async function readRelationKeyIndexSpaceEstimates(
 		// The default stands.
 	}
 	const columns = indexes.map((index, position) => ({
-		expression: postgresRecordJsonTextExpression(index.field),
+		expression: indexSampleExpression(index),
 		index,
 		position,
 	}));
@@ -563,11 +575,13 @@ export interface RelationKeyIndexSession {
 /** The installed connectors' declared indexes, read from the catalog table. */
 export async function readDeclaredRelationKeyIndexes(
 	session: RelationKeyIndexSession,
+	includeChildKeyIndex = false,
 ): Promise<DeclaredRelationKeyIndex[]> {
 	const { rows } = await session.query<{ manifest: string }>(
 		"SELECT manifest::text AS manifest FROM connectors ORDER BY connector_id",
 	);
-	return declaredRelationKeyIndexes(parseCatalogManifests(rows));
+	const declared = declaredRelationKeyIndexes(parseCatalogManifests(rows));
+	return includeChildKeyIndex ? [...declared, childKeyIndex] : declared;
 }
 
 /**
@@ -709,6 +723,8 @@ async function statfsFreeBytes(dataDir: string): Promise<number | null> {
 export interface RelationKeyIndexBuildOptions {
 	/** Build when true; report only when false (the command's default). */
 	apply: boolean;
+	/** Include the fixed child-key range index in background maintenance. */
+	includeChildKeyIndex?: boolean;
 	/**
 	 * Where free space is measured: any path on the database's data volume. Default: `PDPP_PG_DISK_PATH`, else the
 	 * server's `data_directory` setting. A process that cannot see that volume cannot measure it, and then skips.
@@ -995,6 +1011,7 @@ async function buildOne({
 	lockTimeoutMs,
 	log,
 	pid,
+	scope,
 	signal,
 }: {
 	cancel: RunBoundedCancel | undefined;
@@ -1006,6 +1023,7 @@ async function buildOne({
 	lockTimeoutMs: number;
 	log: (line: string) => void;
 	pid: number;
+	scope: SystemScope;
 	signal: AbortSignal | undefined;
 }): Promise<BuildOutcome> {
 	const failed = await runBounded({
@@ -1015,7 +1033,9 @@ async function buildOne({
 		deadlineMs,
 		pid,
 		signal,
-		sql: createRelationKeyIndexSql(index, { concurrently: true }),
+		sql: index.name === CHILD_KEY_INDEX_NAME
+			? postgresChildKeyIndexDdl(scope)
+			: createRelationKeyIndexSql(index, { concurrently: true }),
 	});
 	if (failed.retired) {
 		// A cancel request may still be on its way: nothing more runs on this connection. A partial index is left for the
@@ -1151,7 +1171,7 @@ export async function buildPostgresRelationKeyIndexes(
 		await client
 			.query("SET client_connection_check_interval = '5s'")
 			.catch(() => undefined);
-		const declared = await readDeclaredRelationKeyIndexes(session);
+		const declared = await readDeclaredRelationKeyIndexes(session, options.includeChildKeyIndex);
 		result.declared = declared;
 		const lock = await client.query(
 			"SELECT pg_try_advisory_lock($1, $2) AS locked",
@@ -1374,6 +1394,7 @@ export async function buildPostgresRelationKeyIndexes(
 					lockTimeoutMs: options.lockTimeoutMs,
 					log,
 					pid,
+					scope: options.scope,
 					signal: options.signal,
 				});
 			} catch (error) {
@@ -1493,6 +1514,7 @@ export interface RelationKeyIndexMaintainer {
  */
 export function createPostgresRelationKeyIndexMaintainer({
 	databaseUrl,
+	includeChildKeyIndex,
 	listDeclared,
 	log,
 	lockTimeoutMs = BACKGROUND_LOCK_TIMEOUT_MS,
@@ -1506,6 +1528,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 }: {
 	build?: typeof buildPostgresRelationKeyIndexes;
 	databaseUrl: string;
+	includeChildKeyIndex?: boolean;
 	/** The declared indexes now, read cheaply (through the pool). */
 	listDeclared: () => Promise<readonly DeclaredRelationKeyIndex[]>;
 	lockTimeoutMs?: number;
@@ -1695,6 +1718,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 			try {
 				const result = await build({
 					apply: true,
+					...(includeChildKeyIndex ? { includeChildKeyIndex } : {}),
 					databaseUrl,
 					lockTimeoutMs,
 					log: prefix,

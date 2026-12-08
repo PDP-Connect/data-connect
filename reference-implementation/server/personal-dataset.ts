@@ -204,7 +204,7 @@ export function personalDatasetReads(
     buildRecordVersionStatsEnvelope: (params, context) => buildRecordVersionStatsEnvelope(params, {
       ...context,
       getProjection: retained,
-      listGroundTruthStreams: (filters) => listRecordVersionGroundTruthStreams({ ...filters, subjectId }),
+      listGroundTruthStreams: (filters) => listRecordVersionGroundTruthStreams(scope, filters),
       listStreams,
     }),
     getDatasetSummaryProjection: projection,

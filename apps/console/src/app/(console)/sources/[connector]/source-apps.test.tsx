@@ -10,7 +10,7 @@ import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { AppAccessList } from "../../apps/app-access-list.tsx";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 
 const grant = (id: string, issued: string): Registration["sources"][number] => ({
   source: { kind: "connector", id: "gmail", connector_id: "gmail", connection_id: "mail" },
@@ -38,7 +38,7 @@ const registration = (clientId: string, patch: Partial<Registration> = {}): Regi
 });
 const render = async (registrations: Registration[]) => {
   const { SourceAppsList } = await import("./source-apps.tsx");
-  return renderToStaticMarkup(React.createElement(SourceAppsList, { apps: groupGrantAccessByApp(registrations), connectionId: "mail" }));
+  return renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps: groupGrantAccessByApp(registrations), connectionId: "mail" }));
 };
 const rows = (html: string) => html.match(/href="\/apps\//g)?.length ?? 0;
 const claude = (path: string, name: string, patch: Partial<Registration> = {}) =>
@@ -94,8 +94,8 @@ test("the data source page previews the three most recent apps and links to the 
   ];
   const apps = groupGrantAccessByApp(inventory).filter((app) => app.state === "reading");
   const { SourceAppsList } = await import("./source-apps.tsx");
-  const source = new JSDOM(renderToStaticMarkup(React.createElement(SourceAppsList, { apps, connectionId: "mail" }))).window.document;
-  const list = new JSDOM(renderToStaticMarkup(React.createElement(AppAccessList, { apps, now: Date.parse("2026-12-05T00:00:00Z") }))).window.document;
+  const source = new JSDOM(renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps, connectionId: "mail" }))).window.document;
+  const list = new JSDOM(renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", apps, now: Date.parse("2026-12-05T00:00:00Z") }))).window.document;
   const read = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.textContent);
   const hrefs = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.getAttribute("href"));
   // The source page previews only the first three apps; the Apps page lists all four.

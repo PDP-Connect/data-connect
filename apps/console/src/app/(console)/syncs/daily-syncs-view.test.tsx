@@ -22,7 +22,7 @@ test("healthy now does not hide yesterday's failed check", () => {
   const { base, model } = fixture();
   const older = { ...base, currentProblem: false, day: "2026-08-13", failed: 1, last_outcome: "failed" as const, missing: undefined };
   assert.equal(syncDayProblem(older), true, "a past failure is a problem even when the source is healthy now");
-  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { offset: 0, onlyProblems: true, rows: [older], sources: model.sources }));
+  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { language: "en-US", offset: 0, onlyProblems: true, rows: [older], sources: model.sources }));
   assert.match(html, /Failed/, "Only problems still lists the older failed day");
   const clean = { ...older, failed: 0, stopped: 0, interrupted: 0, could_not_start: 0, last_outcome: "finished" as const };
   assert.equal(syncDayProblem(clean), false);
@@ -42,7 +42,7 @@ test("history repair label matches its destination", () => {
   assert.equal(answer.action?.label, "Sign in again");
   const row = { ...base, currentState: "Now: Venmo asked for a new sign-in.", failed: 1, last_outcome: "failed" as const };
   const sources = model.sources.map((entry) => (entry.id === row.connection_id ? { ...entry, currentAnswer: answer } : entry));
-  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { expand: true, offset: 0, rows: [row], sources }));
+  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { language: "en-US", expand: true, offset: 0, rows: [row], sources }));
   // The link opens the data source's page, so it says so; it does not promise the step itself.
   assert.doesNotMatch(html, />Sign in again</);
   assert.match(html, /Open source to sign in again</);
@@ -51,7 +51,7 @@ test("history repair label matches its destination", () => {
 test("large counts in the fold use separators", () => {
   const { base, model } = fixture();
   const rows = Array.from({ length: 1204 }, (_, index) => ({ ...base, connection_id: `conn-${index}`, day: "2026-08-13", failed: 0, interrupted: 0, last_outcome: "finished" as const, missing: undefined, stopped: 0, could_not_start: 0, currentProblem: false }));
-  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { offset: 0, rows, sources: model.sources }));
+  const html = renderToStaticMarkup(createElement(SyncHistoryDays, { language: "en-US", offset: 0, rows, sources: model.sources }));
   assert.match(html, /1,204 data sources checked/);
 });
 
@@ -59,14 +59,14 @@ test("large counts in the fold use separators", () => {
 // round-5.md retains the shared empty shape.
 test("empty history offers adding a data source", async () => {
   const {DailySyncsView}=await import("./daily-syncs-view.tsx");
-  const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0}));
+  const html=renderToStaticMarkup(createElement(DailySyncsView,{ language: "en-US",rows:[],sources:[],offset:0}));
   assert.match(html,/Nothing has synced yet/); assert.match(html,/href="\/data-sources\/add"/);
 });
 
 test("history data source filter uses the console popover instead of a native select", async () => {
   const {DailySyncsView}=await import("./daily-syncs-view.tsx");
   const {base, model}=fixture();
-  const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0,params:{only_problems:"true",date:"2026-11-28"}}));
+  const html=renderToStaticMarkup(createElement(DailySyncsView,{ language: "en-US",rows:[base],sources:model.sources,offset:0,params:{only_problems:"true",date:"2026-11-28"}}));
   assert.doesNotMatch(html, /<select/);
   assert.match(html, /aria-haspopup="dialog"/);
   assert.match(html, /name="connection_id"/);
@@ -75,12 +75,12 @@ test("history data source filter uses the console popover instead of a native se
 test("history still shows when running syncs could not be read, with one line saying so", async () => {
   const {DailySyncsView}=await import("./daily-syncs-view.tsx");
   const {base, model}=fixture();
-  const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0,nowUnread:true}));
+  const html=renderToStaticMarkup(createElement(DailySyncsView,{ language: "en-US",rows:[base],sources:model.sources,offset:0,nowUnread:true}));
   assert.match(html,/Couldn’t check for running syncs\./);
   assert.match(html,/href="\/sync-history"[^>]*>Reload</);
   assert.doesNotMatch(html,/Couldn’t load sync history/);
-  const empty=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0,nowUnread:true}));
+  const empty=renderToStaticMarkup(createElement(DailySyncsView,{ language: "en-US",rows:[],sources:[],offset:0,nowUnread:true}));
   assert.doesNotMatch(empty,/Nothing has synced yet/,"an unread running list cannot claim nothing has synced");
-  const read=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0}));
+  const read=renderToStaticMarkup(createElement(DailySyncsView,{ language: "en-US",rows:[base],sources:model.sources,offset:0}));
   assert.doesNotMatch(read,/Couldn’t check for running syncs/);
 });

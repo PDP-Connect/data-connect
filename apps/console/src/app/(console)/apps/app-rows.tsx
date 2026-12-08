@@ -52,9 +52,9 @@ export function appSecondLine(
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
+  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
 ): ListRowData {
-  const { clock, demo, now, stopped = false, presentation } = options;
+  const { clock, demo, language = "en-US", now, stopped = false, presentation } = options;
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   if (app.localSignIns && app.state === "reading" && !stopped) {
     const count = appActiveConnections(app).length;
@@ -70,7 +70,7 @@ export function appRowData(
     appOriginLine(app),
     appLastReadPhrase(grouped ?? app, now),
     sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
-    grouped ? "" : appAccessEndingSoon(app, clock, now),
+    grouped ? "" : appAccessEndingSoon(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`

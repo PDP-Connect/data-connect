@@ -33,7 +33,7 @@ const releasedRoute: RouteDisplayInput = {
   state: "released", routeState: "released", cleanup: { state: "confirmed" },
   verification: { status: "unverified", vantage: "this-device", observedAt: "2026-11-18T07:11:04.000Z" },
 };
-const utc = { locale: "en-US", timeZone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
+const utc = { language: "en-US", zone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
 
 test("the proof line says how long ago it was checked and never shows an expiry notice", () => {
   const line = proofLine(staleRoute, Date.parse("2026-11-18T07:08:43.857Z"));
@@ -68,9 +68,9 @@ test("the one lifetime is the server's expiry, formatted local; nothing is compu
   assert.equal(expiryLine({ ...session, expiresAt: { known: true, value: "2026-11-19T15:05:00Z" } }, utc), "Turns off at Nov 19, 3:05 PM");
   // Unknown expiry: a session says it is temporary and gives no number; a lasting route says nothing.
   const unknown = { ...session, expiresAt: { known: false as const, reason: "not-observed" } };
-  assert.equal(expiryLine(unknown), "Temporary address; it may turn off or change");
-  assert.equal(expiryLine({ ...unknown, handle: { kind: "external" } }), null);
-  assert.doesNotMatch(String(expiryLine(unknown)), /\d/);
+  assert.equal(expiryLine(unknown, utc), "Temporary address; it may turn off or change");
+  assert.equal(expiryLine({ ...unknown, handle: { kind: "external" } }, utc), null);
+  assert.doesNotMatch(String(expiryLine(unknown, utc)), /\d/);
 });
 
 test("a route that ended at its expiry says when", () => {
@@ -118,8 +118,8 @@ test("a lost route, a failed re-check and an unrenewed stale proof need the owne
   assert.equal(routeAttention(staleRoute, base), null);
   assert.equal(routeAttention(staleRoute, { ...base, lifecycleReason: "agent-exited", acknowledged: true }), null);
   assert.equal(routeHeadline(staleRoute, "verified", false, "lost"), "Needs your action");
-  assert.match(attentionSentence("lost", staleRoute, "Tunnel service"), /^Your address stopped working\. Tunnel service closed the connection\. Turn it on again/);
-  assert.match(attentionSentence("recheck-failed", staleRoute, "Tunnel service"), /^We can't confirm the address still works\. Turn it on again/);
+  assert.match(attentionSentence("lost", staleRoute, "Tunnel service", utc), /^Your address stopped working\. Tunnel service closed the connection\. Turn it on again/);
+  assert.match(attentionSentence("recheck-failed", staleRoute, "Tunnel service", utc), /^We can't confirm the address still works\. Turn it on again/);
 });
 
 test("a route the host could not confirm closed needs the owner and offers Turn off, not Turning off", () => {
@@ -144,7 +144,7 @@ test("a route the host could not confirm closed needs the owner and offers Turn 
       `${state}: a confirmed close needs nothing`
     );
   }
-  assert.match(attentionSentence("cleanup-unconfirmed", unconfirmed, "Tunnel service"), /^We couldn't confirm your address closed\. It may still work\. Turn it off/);
+  assert.match(attentionSentence("cleanup-unconfirmed", unconfirmed, "Tunnel service", utc), /^We couldn't confirm your address closed\. It may still work\. Turn it off/);
 });
 
 test("an address past its end time with a proof no longer verified needs the owner; a skewed clock alone does not", () => {
@@ -157,7 +157,7 @@ test("an address past its end time with a proof no longer verified needs the own
 
 test("a released route with confirmed cleanup reads Off, not unknown", () => {
   assert.equal(routeHeadline(releasedRoute, "unknown", false), "Off");
-  assert.equal(routeSentence(releasedRoute, "Off"), "Your address no longer works.");
+  assert.equal(routeSentence(releasedRoute, "Off", utc), "Your address no longer works.");
 });
 
 test("unconfirmed cleanup on an ended route does not depend on a matching lifecycle", () => {
@@ -168,8 +168,8 @@ test("unconfirmed cleanup on an ended route does not depend on a matching lifecy
     };
     const headline = routeHeadline(route, null, false);
     assert.equal(headline, "Needs your action");
-    assert.equal(routeSentence(route, headline), "We couldn't confirm your address closed. It may still work.");
-    assert.match(routeSentence(route, "Off") ?? "", /couldn't confirm/);
+    assert.equal(routeSentence(route, headline, utc), "We couldn't confirm your address closed. It may still work.");
+    assert.match(routeSentence(route, "Off", utc) ?? "", /couldn't confirm/);
   }
 });
 
@@ -188,7 +188,7 @@ test("a route whose tunnel died shows Needs your action with Turn on again, neve
   const attention = routeAttention(diedRoute, { ...base, lifecyclePhase: "inactive" });
   assert.equal(attention, "lost");
   assert.equal(routeHeadline(diedRoute, "inactive", false, attention), "Needs your action");
-  assert.match(attentionSentence("lost", diedRoute, "Temporary address"), /stopped working/);
+  assert.match(attentionSentence("lost", diedRoute, "Temporary address", utc), /stopped working/);
 });
 
 test("an owner's confirmed stop is Off, and a route with no stop information is not guessed at", () => {

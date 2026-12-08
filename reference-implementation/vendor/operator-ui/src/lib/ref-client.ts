@@ -81,6 +81,8 @@ export interface ListResponse<T> {
  * human label via `connector_id` against the connector registry.
  */
 export interface ExploreTimelineRecord {
+  /** Optional display text projected by the server from a declared child stream. */
+  child_line?: string;
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   connector_id: string;
   /** Connection INSTANCE id (e.g. "cin_..."). Use for per-connection API reads. */

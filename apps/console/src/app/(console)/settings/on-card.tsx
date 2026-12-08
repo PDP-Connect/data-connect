@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import { Button } from "../components/button.tsx";
 import type { Inventory } from "./prepare-remote-access.ts";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { plain } from "./plain-text.ts";
 import { expiryLine, expiryTime, proofLine, type RouteDisplayInput } from "./route-display.ts";
 
@@ -172,7 +173,8 @@ export function OnCard({
 }) {
   const facts = route.facts ?? [];
   const end = expiryTime(route);
-  const ends = expiryLine(route);
+  const dates = usePersonDate();
+  const ends = expiryLine(route, { ...dates, now });
   const cost = shortCost(facts);
   const readers = trafficReaders(facts);
   const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}` : null;
