@@ -103,7 +103,7 @@ import {
   type RecoveryStallObservation,
   summarizeRecoveryAdmissionDiagnostics,
 } from "../runtime/recovery-decision.ts";
-import type { RenderedVerdict, ScheduleEvidence } from "../runtime/rendered-verdict.ts";
+import { type RenderedVerdict, type ScheduleEvidence, verdictPillIdentity } from "../runtime/rendered-verdict.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import {
   classifyTerminalSetupDisposition,
@@ -1185,11 +1185,6 @@ export interface ConnectorSummary {
   /** Shared terminal setup disposition for a draft, or null otherwise. */
   readonly terminal_setup_disposition: SetupTerminalDisposition | null;
   readonly total_records: number;
-  /**
-   * Set while the counts are being recounted after a manifest update: the time the recount was marked. The last
-   * counts stay in `total_records` and `stream_records` meanwhile. Null when no recount is pending.
-   */
-  readonly recount_pending_since?: string | null;
   /**
    * Orthogonal state for `total_records`, the same `count_state` contract
    * `StreamRecordSummary` already applies per-stream (Sol P1.3): when the
@@ -7578,7 +7573,6 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     record_snapshot: evidence
       ? evidence.record_snapshot
       : { as_of: null, reason_code: "summary_evidence_unavailable", state: "unobserved" },
-    recount_pending_since: evidence?.recount_pending_since ?? null,
     refresh_policy: refreshPolicy,
     rendered_verdict: renderedVerdict,
     retained_bytes: retainedBytes,
@@ -7737,7 +7731,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
       ...verdict,
       channel: "calm",
       forward_statement: "This source is archived. Its records are kept and stay searchable.",
-      pill: { label: "Archived", tone: "grey" },
+      pill: { ...verdictPillIdentity("archived"), tone: "grey" },
       progress: { ...verdict.progress, headline: "Collection has finished for this source." },
       required_actions: [],
     };
@@ -7763,7 +7757,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
         ...verdict,
         channel: "calm",
         forward_statement: `This setup attempt expired while waiting for you to finish signing in. No records were collected.${reportedAddendum}${restartAddendum} Start a fresh attempt when you're ready.`,
-        pill: { label: "Expired while waiting for you", tone: "grey" },
+        pill: { ...verdictPillIdentity("setup_expired"), tone: "grey" },
         progress: { ...verdict.progress, headline: "This connection attempt expired before you finished signing in." },
         required_actions: [],
       };
@@ -7772,7 +7766,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
       ...verdict,
       channel: "calm",
       forward_statement: `Setup never finished for this source. No records were collected.${reportedAddendum}${restartAddendum}`,
-      pill: { label: "Setup never completed", tone: "grey" },
+      pill: { ...verdictPillIdentity("setup_incomplete"), tone: "grey" },
       progress: { ...verdict.progress, headline: "This connection attempt did not finish." },
       required_actions: [],
     };
@@ -8776,8 +8770,6 @@ export interface ConnectorSummaryEvidenceRow {
     readonly reason_code: string | null;
   };
   readonly manifest_generation?: number;
-  /** When a manifest publication marked the counts for a recount that has not finished; null when none is pending. */
-  readonly recount_pending_since?: string | null;
   /**
    * Raw stored record-source checkpoint (`version_counter` as of the repair).
    * Typed `unknown` for the same reason as `stream_latest_facts`: consumers go

@@ -36,7 +36,7 @@ export function SchedulesView({
       />
 
       {needsHumanCount > 0 && (
-        <div className="pdpp-caption mb-6 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
+        <div className="pdpp-caption mb-6 rounded border border-callout-warning-border bg-callout-warning-bg px-4 py-3 text-callout-warning-fg">
           <strong>
             {needsHumanCount} connection{needsHumanCount === 1 ? "" : "s"} need human attention.
           </strong>{" "}

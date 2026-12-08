@@ -1116,14 +1116,14 @@ test("the Details sentence names a kind as its heading does, keeping the service
 test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const base = buildRecoveryDemoModel(16, false);
-  const count = (total: number | null, state: "known" | "stale" | "unobserved") => {
-    const model = { ...base, source: { ...base.source, stream_records: [], total_records: total as number, total_records_state: state } };
+  const count = (total: number, state: "known" | "stale" | "unobserved") => {
+    const model = { ...base, source: { ...base.source, stream_records: [], total_records: total, total_records_state: state } };
     const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     return doc.querySelector(".rr-g-page__count")?.textContent ?? null;
   };
   assert.equal(count(3, "stale"), "3 records (being recounted)");
   assert.equal(count(1, "stale"), "1 record (being recounted)");
   assert.equal(count(3, "known"), "3 records");
-  assert.equal(count(null, "stale"), null, "a stale count with no kept number shows no count");
+  assert.equal(count(0, "stale"), "0 records (being recounted)", "a kept zero is still a kept number");
   assert.equal(count(0, "unobserved"), null, "a count never observed shows no count");
 });

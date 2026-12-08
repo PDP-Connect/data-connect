@@ -98,7 +98,6 @@ export interface ConnectorMaintenanceSweepOptions {
       | "consent_challenges"
       | "device_silence"
       | "evidence"
-      | "recount_overdue"
       | "record_derived_repair"
       | "record_live_counts"
       | "run_history_backfill"
@@ -112,11 +111,6 @@ export interface ConnectorMaintenanceSweepOptions {
     readonly cause: "ttl_expired";
     readonly connectionIds: readonly string[];
   }) => void;
-  /**
-   * Logs record counts whose recount after an update stayed pending too long. Injectable for tests; the server
-   * wires one that logs. Absent, the sweep checks nothing.
-   */
-  readonly recountOverdue?: { readonly run: (nowMs: number) => Promise<void> };
   readonly runEvidenceSweep: (args: {
     readonly afterId?: string | null;
     readonly firstTranche?: "walk" | "acceleration";
@@ -486,72 +480,78 @@ function getDefaultRunHistoryBackfillStage(): ResumableRunHistoryBackfillStage {
 
 export async function runConnectorMaintenanceSweep(options: ConnectorMaintenanceSweepOptions): Promise<void> {
   const { onPhaseError, nowIso = () => new Date().toISOString() } = options;
-  type Phase = Parameters<NonNullable<ConnectorMaintenanceSweepOptions["onPhaseError"]>>[0];
-  // Every phase starts inside its own `.then`, so a synchronous throw while it is being started is that phase's
-  // error and never stops the phases after it from starting.
-  const phase = (name: Phase, run: () => unknown): Promise<void> =>
-    Promise.resolve()
-      .then(run)
-      .then(
-        () => undefined,
-        (err) => {
-          onPhaseError?.(name, err);
-        }
-      );
 
   await Promise.all([
-    phase("search_snapshots", () => pruneExpiredSearchSnapshots(nowIso())),
-    phase("shells", async () => {
-      const connectionIds = await retireExpiredBrowserEnrollmentShellsForMaintenance(nowIso(), null);
-      if (connectionIds.length > 0) {
-        options.onShellsRetired?.({ cause: "ttl_expired", connectionIds });
-      }
+    pruneExpiredSearchSnapshots(nowIso()).catch((err) => {
+      onPhaseError?.("search_snapshots", err);
     }),
-    phase("attention", () => getDefaultConnectorAttentionStore().expireAllDueAttention({ now: nowIso() })),
+    retireExpiredBrowserEnrollmentShellsForMaintenance(nowIso(), null)
+      .then((connectionIds) => {
+        if (connectionIds.length > 0) {
+          options.onShellsRetired?.({ cause: "ttl_expired", connectionIds });
+        }
+      })
+      .catch((err) => {
+        onPhaseError?.("shells", err);
+      }),
+    Promise.resolve(getDefaultConnectorAttentionStore().expireAllDueAttention({ now: nowIso() })).catch((err) => {
+      onPhaseError?.("attention", err);
+    }),
     // A sign-in the owner abandoned is never read or decided again, so only
     // this sweep ever marks it expired.
-    phase("consent_challenges", () =>
-      createConsentChallengeStore().expireDue(Date.parse(nowIso()), options.consentChallengeExpiryLimit ?? 100)
-    ),
-    phase("device_silence", async () => {
-      const result = await (options.deviceSilenceStage ?? getDefaultDeviceSilenceStage()).run({ nowIso: nowIso() });
-      // Only a non-empty transition list is worth reporting. Calling the
-      // callback on every tick with an empty list would push the "did
-      // anything change" decision onto each consumer, and the whole point of
-      // computing the edge here is that no consumer has to.
-      if (result.opened.length > 0) {
-        await options.onDeviceSilenceOpened?.(result);
-      }
-    }),
-    phase("evidence", () =>
-      options.runEvidenceSweep({
+    createConsentChallengeStore()
+      .expireDue(Date.parse(nowIso()), options.consentChallengeExpiryLimit ?? 100)
+      .catch((err) => {
+        onPhaseError?.("consent_challenges", err);
+      }),
+    (options.deviceSilenceStage ?? getDefaultDeviceSilenceStage())
+      .run({ nowIso: nowIso() })
+      .then(async (result) => {
+        // Only a non-empty transition list is worth reporting. Calling the
+        // callback on every tick with an empty list would push the "did
+        // anything change" decision onto each consumer, and the whole point of
+        // computing the edge here is that no consumer has to.
+        if (result.opened.length > 0) {
+          await options.onDeviceSilenceOpened?.(result);
+        }
+      })
+      .catch((err) => {
+        onPhaseError?.("device_silence", err);
+      }),
+    options
+      .runEvidenceSweep({
         maxDurationMs: options.evidenceSweepMaxDurationMs ?? 2000,
         pageSize: options.evidenceSweepPageSize ?? 25,
       })
-    ),
-    phase("run_history_backfill", () =>
-      (options.runHistoryBackfillStage ?? getDefaultRunHistoryBackfillStage()).run({
+      .catch((err) => {
+        onPhaseError?.("evidence", err);
+      }),
+    (options.runHistoryBackfillStage ?? getDefaultRunHistoryBackfillStage())
+      .run({
         ...(typeof options.runHistoryBackfillBatchSize === "number"
           ? { batchSize: options.runHistoryBackfillBatchSize }
           : {}),
         maxDurationMs: options.runHistoryBackfillMaxDurationMs ?? 2000,
       })
-    ),
-    phase("recount_overdue", () => options.recountOverdue?.run(Date.parse(nowIso()))),
-    phase("search_index_dirty", () =>
-      runSearchIndexDirtyReconcileRound({
-        maxDurationMs: options.searchIndexDirtyReconcileMaxDurationMs ?? 2000,
-        pageSize: options.searchIndexDirtyReconcilePageSize ?? 25,
-      })
-    ),
+      .catch((err) => {
+        onPhaseError?.("run_history_backfill", err);
+      }),
+    runSearchIndexDirtyReconcileRound({
+      maxDurationMs: options.searchIndexDirtyReconcileMaxDurationMs ?? 2000,
+      pageSize: options.searchIndexDirtyReconcilePageSize ?? 25,
+    }).catch((err) => {
+      onPhaseError?.("search_index_dirty", err);
+    }),
     // Resumes record-column repairs a manifest publication queued (for
     // example after the server stopped mid-repair), one bounded slice a tick.
-    phase("record_derived_repair", () =>
-      runRecordDerivedRepairRound({ maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000 })
-    ),
+    runRecordDerivedRepairRound({ maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000 }).catch((err) => {
+      onPhaseError?.("record_derived_repair", err);
+    }),
     // Seeds live record counts for connections that have none trusted yet.
-    phase("record_live_counts", () =>
-      runRecordLiveCountSeedRound({ maxDurationMs: options.recordLiveCountSeedMaxDurationMs ?? 2000, nowIso })
+    runRecordLiveCountSeedRound({ maxDurationMs: options.recordLiveCountSeedMaxDurationMs ?? 2000, nowIso }).catch(
+      (err) => {
+        onPhaseError?.("record_live_counts", err);
+      }
     ),
   ]);
 }
