@@ -53,7 +53,7 @@ import {
   runAction,
   staleReviewCodes,
 } from "./prepare-remote-access.ts";
-import { wayList } from "./choose-way.ts";
+import { lastingWayToSetUp, wayList } from "./choose-way.ts";
 import { OriginForm, isOriginInput } from "./origin-form.tsx";
 import { type AbandonDeps, confirmAbandon, type SetupStarted, startSetup } from "./setup-attempt.ts";
 import { browserPendingAbandons } from "./pending-abandons.ts";
@@ -617,7 +617,7 @@ export function RemoteAccessSetting({
   const wayBlocked = pinned !== null && (!way || wayUnusable(way, capabilities, blocks));
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
-  const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName) : null;
+  const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName, scope) : null;
   const wayLabel = way ? serviceName(way.providerId) : undefined;
   // The selected way's card title, as the Turn on card's caption reads it.
   const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
@@ -1482,7 +1482,7 @@ export function RemoteAccessSetting({
             {unsupportedPlatform !== null || platformUnknown ? <PlatformNotice platform={unsupportedPlatform} /> : <>
             <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
             {inventory && assistantReach === "internet" && !recommended && pinned === null ? (
-              <p className="rr-g-text-body" role="status">{stableAddressNeeded(assistantName ?? "Your assistant")}</p>
+              <p className="rr-g-text-body" role="status">{stableAddressNeeded(assistantName ?? "Your assistant", lastingWayToSetUp(inventory, capabilities, { blocks, home, assistant: assistantName }))}</p>
             ) : null}
             {inventory ? <WaysList assistant={assistantName} assistantReach={assistantReach} home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
             {/* The selected way's one action, or the reason it has none. Nothing else may sit here empty. */}
@@ -1669,6 +1669,12 @@ export function RemoteAccessSetting({
                 )}
               />
               <p>Cleanup: <ValueReading value={route.cleanup.state} /></p>
+              {/* The cleanup advice is for support only: the card's own sentence says what to do. */}
+              {route.cleanup.nextAction ? (
+                <p className="whitespace-pre-wrap break-words">
+                  {`Cleanup advice: ${plain(route.cleanup.nextAction.label)}${route.cleanup.nextAction.supportCode ? ` (support code: ${route.cleanup.nextAction.supportCode})` : ""}`}
+                </p>
+              ) : null}
               <p>
                 Lifecycle: {phase ?? "none"} · route{" "}
                 {route.routeState}
@@ -1687,16 +1693,6 @@ export function RemoteAccessSetting({
             </>
           );
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
-          const extras = (
-            <>
-              {route.cleanup.nextAction ? (
-                <p className="pdpp-caption whitespace-pre-wrap break-words">
-                  {plain(route.cleanup.nextAction.label)}
-                  {route.cleanup.nextAction.supportCode ? <> (support code: {route.cleanup.nextAction.supportCode})</> : null}
-                </p>
-              ) : null}
-            </>
-          );
           if (headline === "On" && route.cleanup.state !== "confirmed") {
             // The way the route runs through, from the provider that created it — never the way
             // the catalog happens to select now.
@@ -1719,7 +1715,6 @@ export function RemoteAccessSetting({
                 synthetic={state.evidenceSource === "synthetic"}
                 way={onWay}
               >
-                {extras}
                 <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(routeProvider.providerId) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
@@ -1745,7 +1740,6 @@ export function RemoteAccessSetting({
             {headline === "Turning on" && route.cleanup.state !== "unconfirmed" ? <p className="rr-g-text-body text-muted-foreground" role="status">{CHECKING_LINE}</p> : null}
             <p className="pdpp-caption break-words">Your address: {route.origin ?? "Not available yet"}</p>
             {cardProof ? <p className="pdpp-caption">{cardProof}</p> : null}
-            {extras}
             {route.cleanup.state !== "confirmed" || attention ? <div className="flex flex-wrap gap-3">
               {turnOnAgainShown ? (
                 <Button tone="filled" disabled={busy} onClick={() => requestStop(route, true)} type="button">

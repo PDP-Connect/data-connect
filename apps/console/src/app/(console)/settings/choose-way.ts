@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { isQuickTest, WAY_TEXT } from "./way-text.ts";
+import { isQuickTest, serviceName, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -201,4 +201,19 @@ export function wayList(
     featured: rows.filter((row) => FEATURED_IDS.includes(row.providerId)),
     more: rows.filter((row) => !FEATURED_IDS.includes(row.providerId)),
   };
+}
+
+/**
+ * For an assistant on the internet: the name of the first way in the list that keeps its address and is
+ * not ready yet, or null when the list has none. The way's data as the console receives it does not say
+ * whether its address stays the same, so a way that is not a quick test counts as keeping it.
+ */
+export function lastingWayToSetUp(
+  inventory: Inventory,
+  capabilities: Capabilities,
+  options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
+): string | null {
+  const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
+  const row = [...featured, ...more].find((item) => !isQuickTest(item.providerId) && !item.usable);
+  return row ? serviceName(row.providerId) : null;
 }
