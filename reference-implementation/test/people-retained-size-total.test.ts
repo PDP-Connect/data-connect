@@ -41,12 +41,14 @@ async function seedConnection(dialect: Dialect, connectorInstanceId: string, own
 interface StoredSize {
   computed_at: string | null;
   dirty: number | string;
+  generation: number | string;
+  measured_generation: number | string;
   current_record_json_bytes: number | string;
   measured_at: string | null;
   measured_bytes: number | string | null;
 }
 async function storedSize(dialect: Dialect, id: string): Promise<StoredSize | undefined> {
-  const select = "SELECT computed_at, dirty, current_record_json_bytes, measured_at, measured_bytes FROM retained_size_connection WHERE connector_instance_id = ";
+  const select = "SELECT computed_at, dirty, generation, measured_generation, current_record_json_bytes, measured_at, measured_bytes FROM retained_size_connection WHERE connector_instance_id = ";
   return dialect === "postgres"
     ? (await postgresQuery<StoredSize>(select + "$1", [id])).rows[0]
     : getDb().prepare(select + "?").get<StoredSize>(id);
@@ -236,6 +238,76 @@ async function blobOwnerMarker(dialect: Dialect) {
   await check("after a reconcile");
 }
 
+async function streamTotal(dialect: Dialect, id: string): Promise<number> {
+  const sql = "SELECT COALESCE(SUM(current_record_json_bytes + record_history_json_bytes + blob_bytes + record_rejection_payload_bytes), 0) AS total FROM retained_size_stream WHERE connector_instance_id = ";
+  const row = dialect === "postgres"
+    ? (await postgresQuery<{ total: number | string }>(sql + "$1", [id])).rows[0]
+    : getDb().prepare(sql + "?").get<{ total: number | string }>(id);
+  return Number(row?.total ?? 0);
+}
+
+/**
+ * Pass A chose its streams, then a write created a new stream (dirty, with a partial figure). Pass B refreshed that
+ * stream but stopped before publishing the connection, so the stream is clean and the connection's generation did
+ * not move. Pass A then reaches its publish: its sums are old and must not be stamped as the measurement.
+ */
+async function overlappingPasses(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_o", "owner_session");
+  const streamDelta = (stream: string, bytes: number) => ({
+    connectorInstanceId: "cin_o", connectorId: CONNECTOR_ID, stream, currentRecordJsonBytesDelta: bytes,
+  });
+  const reconcileAll = async () => {
+    for (let pass = 0; pass < 6; pass += 1) {
+      if (!(await reconcilePersonalRetainedSize(scope, {})).residual) return;
+    }
+  };
+  await seedConnection(dialect, "cin_o", "person_o");
+  const write = (stream: string, key: string) => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_o" }, {
+    stream, key, data: { id: key, value: `payload for ${key}`.repeat(4) }, emitted_at: NOW,
+  });
+  assert.equal((await write("items", "first")).accepted, true);
+  await reconcileAll();
+  const before = Number((await listPeopleRetainedBytes()).get("person_o"));
+  assert.ok(before > 0);
+
+  // A dirty stream for pass A to pick (it is what holds pass A in its stream phase).
+  await applyRetainedSizeRecordDelta(streamDelta("pending", 5));
+  let wrote = false;
+  let ranB = false;
+  const passB = () => reconcilePersonalRetainedSize(scope, {
+    beforePublish: ({ kind }) => {
+      if (kind === "connection") throw new Error("pass B stops before it publishes the connection");
+    },
+  });
+  await reconcilePersonalRetainedSize(scope, {
+    beforePublish: async ({ kind }) => {
+      if (kind === "stream" && !wrote) {
+        wrote = true;
+        // A new stream, after pass A chose its streams: dirty, with a partial figure.
+        assert.equal((await write("late", "late-row")).accepted, true);
+        await applyRetainedSizeRecordDelta(streamDelta("late", 7));
+      }
+      if (kind === "connection" && !ranB) {
+        ranB = true;
+        await assert.rejects(passB(), /pass B stops/u);
+      }
+    },
+  });
+  assert.ok(wrote && ranB, "the interleaving ran");
+
+  // The stored measurement either misses (and stays eligible) or equals what the clean streams add up to.
+  const row = await storedSize(dialect, "cin_o");
+  const truth = await streamTotal(dialect, "cin_o");
+  if (row && String(row.measured_generation) === String(row.generation)) {
+    assert.equal(Number(row.measured_bytes), truth, "a measurement stamped current must be the streams' current sum");
+  }
+  await reconcileAll();
+  const after = Number((await listPeopleRetainedBytes()).get("person_o"));
+  assert.equal(after, await streamTotal(dialect, "cin_o"), "People ends at the new sum");
+  assert.ok(after > before);
+}
+
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
   initDb(":memory:");
   try {
@@ -267,6 +339,7 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
 for (const [name, body] of [
   ["a normal reconcile publishes a full measurement", normalPath],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
+  ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
 ] as const) {
   test(`${name} (SQLite)`, async () => {
     initDb(":memory:");
