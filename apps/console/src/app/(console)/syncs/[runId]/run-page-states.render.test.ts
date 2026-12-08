@@ -118,6 +118,9 @@ mock.module(new URL("../../components/connector-mark.tsx", import.meta.url).href
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
   namedExports: { ReferenceServerUnreachableError },
 });
+mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },
+});
 mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
     getRunStatus: async () => runStatus,
