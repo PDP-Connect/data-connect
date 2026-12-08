@@ -9,7 +9,7 @@
  * what a user would see and no second cascade lives here.
  *
  * The browser is the Google Chrome installed on the machine (GitHub's hosted
- * runners include it, so the `test client and console` CI job runs these tests
+ * runners include it, so the `test console part N` CI jobs run these tests
  * without an install step; elsewhere install it, or run
  * `npx playwright-core install chrome`). It is not the Chromium the e2e tier
  * downloads: that would need an install step in the console CI job. When no
