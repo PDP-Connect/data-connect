@@ -1,13 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-export const TIME_NOT_AVAILABLE = "Time not available";
-export type PersonZone = string | number;
-export type PersonTimeValue = string | number | null | undefined;
+import { startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-calendar.ts";
+import { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
 
-const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/u;
-const UTC_DAY = 86_400_000;
+export { readStoredTime, type PersonTimeValue, type ReadTime } from "./read-stored-time.ts";
+
+export const TIME_NOT_AVAILABLE = "Time not available";
+/** A named zone or a fixed offset in minutes east of UTC. */
+export type PersonZone = string | number;
+
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 const formatters = new Map<string, Intl.DateTimeFormat>();
+const dayParts = { day: "2-digit", month: "2-digit", year: "numeric" } as const;
 
 function dateFormatter(language: string, timeZone: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = JSON.stringify([language, timeZone, options]);
@@ -21,59 +27,150 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
 
 /** A date with no time of day, e.g. "2026-12-01". */
 export function isCalendarDay(at: PersonTimeValue): at is string {
-  return typeof at === "string" && CALENDAR_DAY.test(at);
+  return readStoredTime(at).kind === "calendar-day";
 }
 
-/** Parse an instant, not a wall time that Date.parse would interpret differently on server and browser. */
+/** Return epoch milliseconds. Calendar days retain the historical UTC day key for callers doing calendar math. */
 export function personInstant(at: PersonTimeValue): number | null {
-  if (at == null) return null;
-  if (typeof at === "string" && !CALENDAR_DAY.test(at)
-      && !/(?:[tT ]\d{2}:\d{2}.*(?:[zZ]|[+-]\d{2}:?\d{2})|\b(?:UTC|GMT))$/u.test(at)) return null;
-  const ms = new Date(at).getTime();
-  if (!Number.isFinite(ms)) return null;
-  if (typeof at === "string" && CALENDAR_DAY.test(at) && new Date(ms).toISOString().slice(0, 10) !== at) return null;
-  return ms;
+  const read = readStoredTime(at);
+  if (read.kind === "instant") return read.ms;
+  return read.kind === "calendar-day" ? read.dayMs : null;
 }
 
-function personDay(at: string | number, ms: number, zone: PersonZone): string {
-  if (typeof at === "string" && CALENDAR_DAY.test(at)) return at;
-  if (typeof zone === "number") return new Date(ms + zone * 60_000).toISOString().slice(0, 10);
-  const parts = dateFormatter("en-CA", zone, { day: "2-digit", month: "2-digit", year: "numeric" }).formatToParts(ms);
-  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value;
-  return [value("year"), value("month"), value("day")].join("-");
+export function isCivilDateTime(at: PersonTimeValue): boolean {
+  return readStoredTime(at).kind === "wall-time";
+}
+
+export function isValidPersonZone(zone: PersonZone): boolean {
+  if (typeof zone === "number") return zone >= -12 * 60 && zone <= 14 * 60;
+  try {
+    dateFormatter("en-CA", zone, dayParts);
+    return true;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return false;
+  }
+}
+
+function instantFrame(ms: number, zone: PersonZone): { ms: number; timeZone: string } | null {
+  if (!isValidPersonZone(zone)) return null;
+  const date = new Date(typeof zone === "number" ? ms + zone * MINUTE_MS : ms).getTime();
+  if (!Number.isFinite(date)) return null;
+  return { ms: date, timeZone: typeof zone === "number" ? "UTC" : zone };
+}
+
+function instantDay(ms: number, zone: PersonZone): string | undefined {
+  const frame = instantFrame(ms, zone);
+  if (!frame) return undefined;
+  if (frame.timeZone === "UTC") return new Date(frame.ms).toISOString().split("T")[0];
+  const parts = dateFormatter("en-CA", frame.timeZone, dayParts).formatToParts(frame.ms);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value ?? "";
+  return [part("year").padStart(4, "0"), part("month"), part("day")].join("-");
+}
+
+/** The written day, or the local day of an instant in the person's zone. */
+export function dayOfReadTime(read: ReadTime, zone: PersonZone): string | undefined {
+  if (read.kind === "unreadable") return undefined;
+  return read.kind === "instant" ? instantDay(read.ms, zone) : read.day;
+}
+
+/** A civil day key and its half-open instant range, in the same viewer zone. */
+export function personDayWindow(at: PersonTimeValue, zone: PersonZone): { day: string; bounds: () => [startMs: number, endMs: number] } | null {
+  const day = dayOfReadTime(readStoredTime(at), zone);
+  if (!day || !isValidPersonZone(zone)) return null;
+  return {
+    day,
+    bounds: () => {
+      if (typeof zone === "string") return [startOfZoneDayMs(day, zone), startOfNextZoneDayMs(day, zone)];
+      const start = Date.parse(day) - zone * MINUTE_MS;
+      return [start, start + DAY_MS];
+    },
+  };
 }
 
 /** Count civil-day boundaries instead of 24-hour intervals, including daylight-saving changes. */
-export function personDayDistance(at: string | number, instant: number, now: number, zone: PersonZone): number {
-  const utcDay = (day: string) => Date.parse(day);
-  return (utcDay(personDay(now, now, zone)) - utcDay(personDay(at, instant, zone))) / UTC_DAY;
+export function readTimeDayDistance(read: ReadTime, now: number, zone: PersonZone): number {
+  const today = instantDay(now, zone);
+  const day = dayOfReadTime(read, zone);
+  return today && day ? (Date.parse(today) - Date.parse(day)) / DAY_MS : NaN;
 }
 
-/** In this locale: abbreviated month + day, plus the year when it differs from the person's current year. */
+/** The instant argument is retained for compatibility. The read value supplies the instant or written day. */
+export function personDayDistance(at: string | number, _instant: number, now: number, zone: PersonZone): number {
+  return readTimeDayDistance(readStoredTime(at), now, zone);
+}
+
+function formatDay(dayMs: number, language: string, withYear: boolean): string {
+  return dateFormatter(language, "UTC", {
+    day: "numeric", month: "short", year: withYear ? "numeric" : undefined,
+  }).format(dayMs);
+}
+
+/** In this locale: abbreviated month + day, plus the year when it differs from the person's current year,
+ *  or when that year is unavailable. A written wall time or calendar day needs neither zone nor clock. */
 export function personDate(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
-  const ms = personInstant(at);
-  if (at == null || ms === null) return TIME_NOT_AVAILABLE;
-  const day = personDay(at, ms, zone);
-  const year = day.slice(0, 4) === personDay(now, now, zone).slice(0, 4) ? undefined : "numeric";
-  return dateFormatter(language, "UTC", { day: "numeric", month: "short", year }).format(Date.parse(day + "T12:00:00Z"));
+  return formatReadDate(readStoredTime(at), zone, language, now);
 }
 
-/** The locale's short time, e.g. “1:00 PM”. */
+export function formatReadDate(read: ReadTime, zone: PersonZone, language: string, now: number): string {
+  if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
+  const current = instantDay(now, zone);
+  if (read.kind !== "instant") return formatDay(read.dayMs, language, read.day.split("-")[0] !== current?.split("-")[0]);
+  const day = instantDay(read.ms, zone);
+  return day && current
+    ? formatDay(Date.parse(day), language, day.split("-")[0] !== current.split("-")[0])
+    : TIME_NOT_AVAILABLE;
+}
+
+/** A civil date with the year forced on or off, so both ends of a range can read alike. */
+export function personDateWithYear(day: string, language: string, withYear: boolean): string {
+  const read = readStoredTime(day);
+  return read.kind === "calendar-day" ? formatDay(read.dayMs, language, withYear) : TIME_NOT_AVAILABLE;
+}
+
+/** A civil day heading, e.g. “Sunday, December 6”, with a year only outside the current year. */
+export function personDayHeading(day: string, language: string, currentYear: string): string {
+  const read = readStoredTime(day);
+  return formatReadDayHeading(read, language, currentYear);
+}
+
+export function formatReadDayHeading(read: ReadTime, language: string, currentYear: string): string {
+  if (read.kind !== "calendar-day") return TIME_NOT_AVAILABLE;
+  return dateFormatter(language, "UTC", {
+    day: "numeric", month: "long", weekday: "long", year: read.day.slice(0, 4) === currentYear ? undefined : "numeric",
+  }).format(read.dayMs);
+}
+
+function clockFrame(read: Extract<ReadTime, { kind: "wall-time" | "instant" }>, zone: PersonZone) {
+  return read.kind === "wall-time" ? { ms: read.wallMs, timeZone: "UTC" } : instantFrame(read.ms, zone);
+}
+
+/** The locale's short time, e.g. “1:00 PM”. A calendar day has no clock words. */
 export function personTime(at: PersonTimeValue, zone: PersonZone, language: string): string {
-  const ms = personInstant(at);
-  if (ms === null) return TIME_NOT_AVAILABLE;
-  const options = { hour: "numeric", minute: "2-digit" } as const;
-  return typeof zone === "number" ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
-    : dateFormatter(language, zone, options).format(ms);
+  return formatReadTime(readStoredTime(at), zone, language);
 }
 
-/** A date with no time of day is written as a date. */
+export function formatReadTime(read: ReadTime, zone: PersonZone, language: string, hour: "numeric" | "2-digit" = "numeric"): string {
+  if (read.kind === "calendar-day") return "";
+  if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
+  const frame = clockFrame(read, zone);
+  return frame ? dateFormatter(language, frame.timeZone, { hour, minute: "2-digit" }).format(frame.ms) : TIME_NOT_AVAILABLE;
+}
+
+/** A date with no time of day is written as a date. A wall time needs neither zone nor clock. */
 export function personDateTime(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
-  const ms = personInstant(at);
-  if (at == null || ms === null) return TIME_NOT_AVAILABLE;
-  if (typeof at === "string" && CALENDAR_DAY.test(at)) return personDate(at, zone, language, now);
-  const year = personDay(ms, ms, zone).slice(0, 4) === personDay(now, now, zone).slice(0, 4) ? undefined : "numeric";
-  const options = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year } as const;
-  return typeof zone === "number" ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
-    : dateFormatter(language, zone, options).format(ms);
+  return formatReadDateTime(readStoredTime(at), zone, language, now);
+}
+
+export function formatReadDateTime(read: ReadTime, zone: PersonZone, language: string, now: number): string {
+  if (read.kind === "calendar-day") return formatReadDate(read, zone, language, now);
+  if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
+  const frame = clockFrame(read, zone);
+  const current = instantDay(now, zone);
+  if (!frame || (read.kind === "instant" && !current)) return TIME_NOT_AVAILABLE;
+  const day = dayOfReadTime(read, zone);
+  const year = day?.slice(0, 4) === current?.slice(0, 4) ? undefined : "numeric";
+  return dateFormatter(language, frame.timeZone, {
+    day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year,
+  }).format(frame.ms);
 }

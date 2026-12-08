@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type {AppReadEntry} from "../../lib/ref-client.ts";
-import {clockLabel} from "../../history/day-cut.ts";
+import {clockLabel, type PersonZone} from "../../history/day-cut.ts";
 import {historyKindName,sourceName,type HistorySource} from "../../history/source-names.ts";
 import {readSentence,refusalReason} from "./read-sentence.ts";
 /** Consecutive reads with the same meaning stay together; records are response totals. */
@@ -17,9 +17,9 @@ export function groupReadLines(rows: AppReadEntry[]): AppReadEntry[] {
   }
   return lines;
 }
-export function ReadDayRows({rows,sources,offset=0,complete=true}:{rows:AppReadEntry[];sources:HistorySource[];offset?:number;complete?:boolean}) {
+export function ReadDayRows({rows,sources,offset=0,zone=offset,complete=true}:{rows:AppReadEntry[];sources:HistorySource[];offset?:number;zone?:PersonZone;complete?:boolean}) {
   return <ul className="divide-y divide-border">{groupReadLines(rows).map(row=><li className="flex items-start justify-between gap-4 py-4" key={row.id}>
     <div className="min-w-0"><p>{readSentence(complete ? row : {...row,records:null},row.source_id ? sourceName(sources,row.connection_id ?? row.source_id,row.source_id) : null,historyKindName(sources,row.connection_id ?? row.source_id,row.record_kind))}{complete && (row.occurrences ?? 1)>1 ? ` · ${row.occurrences?.toLocaleString("en-US")} times` : ""}{row.refused ? " · refused" : ""}</p>{row.refused ? <p className="rr-g-text-small text-muted-foreground">{refusalReason(row.reason) ?? "The app must correct its request before trying again."}</p> : null}</div>
-    <span className="rr-g-text-small shrink-0 text-muted-foreground">{clockLabel(row.at,offset)}</span>
+    <span className="rr-g-text-small shrink-0 text-muted-foreground">{clockLabel(row.at,zone)}</span>
   </li>)}</ul>;
 }

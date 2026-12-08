@@ -104,6 +104,20 @@ async function check(backend: "sqlite" | "postgres") {
       VALUES (?, ?, 'grant.issued', ?, ?, 'test', 'cross_day', 'client', 'app', 'owner', 'grant', 'g', 'succeeded', 'app', 'connector', ?, '{}', '1')`, [id,seq,at,at,source]);
   }
   const range = {first:"1970-01-01",last:"2026-11-30",offset:0};
+  await write(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,
+    actor_type,actor_id,subject_id,object_type,object_id,status,client_id,source_kind,source_id,data_json,version)
+    VALUES ('fall_read', 1999, 'disclosure.served', ?, ?, 'test', 'fall_read',
+      'client', 'app', 'owner', 'query', 'q', 'succeeded', 'app', 'connector', 'calendar', ?, '1')`,
+    ["2026-11-01T07:30:00.000Z", "2026-11-01T07:30:00.000Z", JSON.stringify({query_shape:"record_list"})]);
+  const fall = { first:"2026-11-01", last:"2026-11-01", offset:-480, time_zone:"America/Los_Angeles", client_ids:["app"] };
+  const fallDays = await readAppHistory("owner", {...fall, days:1}, backend);
+  if (fallDays.mode !== "days") throw Error("mode");
+  assert.equal(fallDays.data[0]?.day, "2026-11-01");
+  assert.equal(fallDays.data[0]?.reads, 1);
+  const fallDetail = await readAppHistory("owner", {...fall, day:"2026-11-01"}, backend);
+  if (fallDetail.mode !== "reads") throw Error("mode");
+  assert.deepEqual(fallDetail.data.map(row=>row.id), ["fall_read"]);
+
   const full = await readAppHistory("owner",range,backend);
   if (full.mode !== "days") throw Error("mode");
   const queryCalls: {sql:string; values:unknown[]}[] = [];
