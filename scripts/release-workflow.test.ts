@@ -753,6 +753,173 @@ describe("release workflow", () => {
     )
   })
 
+  it("reuses installed dependency trees, saving them only on integration pushes", () => {
+    const workflow = readReleaseWorkflow()
+    const { on } = load(workflow) as ReleaseWorkflow
+    const stepNames = [
+      "Name the installed dependency cache",
+      "Restore installed dependencies",
+      "Verify restored dependencies",
+      "Restore dependency download caches",
+      "Install frontend dependencies",
+      "Finish restored frontend dependencies",
+      "Install playwright-runner dependencies",
+      "Install personal-server dependencies",
+      "Install PDPP runtime dependencies",
+      "Save installed dependencies",
+      "Build playwright-runner",
+      "Test and build personal-server",
+    ]
+    const steps = Object.fromEntries(
+      stepNames.map(name => [name, readWorkflowStep(workflow, name)])
+    )
+    const at = (name: string) => workflow.indexOf(`      - name: ${name}\n`)
+    const valid = "steps.installed-dependencies-verify.outputs.valid"
+
+    // Order: restore and verify before any install; every install before the
+    // save; the save before anything builds or tests in those trees.
+    const order = stepNames.map(at)
+    expect(order.every(index => index > -1)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(at("Setup Node.js")).toBeLessThan(order[0] ?? -1)
+
+    // The workflow runs the verify script; a change to it starts the build.
+    expect(on.pull_request.paths).toContain(
+      "scripts/verify-installed-dependencies.mjs"
+    )
+    expect(steps["Verify restored dependencies"]).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs"
+    )
+
+    // Restore on pull requests and integration pushes; a release or a manual
+    // run installs. The key is exact (no restore-keys) and names the platform,
+    // Node version, every lockfile an install reads, and the connector lock.
+    const restore = steps["Restore installed dependencies"]
+    expect(restore).toContain("uses: actions/cache/restore@")
+    expect(restore).toContain(
+      "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
+    )
+    expect(restore).not.toContain("restore-keys")
+    expect(restore).toContain(
+      "installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+    )
+    for (const input of [
+      "package-lock.json",
+      "playwright-runner/package-lock.json",
+      "personal-server/package-lock.json",
+      "pdpp-runtime/package-lock.json",
+      "connectors/lock.json",
+    ]) {
+      expect(restore, input).toContain(`'${input}'`)
+    }
+    expect(steps["Name the installed dependency cache"]).toContain(
+      "process.versions.node"
+    )
+    expect(steps["Name the installed dependency cache"]).toContain(
+      "process.arch"
+    )
+
+    // Save: integration pushes only, on a miss, as installed.
+    const save = steps["Save installed dependencies"]
+    expect(save).toContain("uses: actions/cache/save@")
+    expect(save).toContain("if: github.event_name == 'push' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(save).toContain("key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}")
+    expect(on.push.branches).toEqual(["integration"])
+    expect(workflow).not.toMatch(/uses: actions\/cache@/)
+
+    // The cached paths are the trees npm ci leaves, the stamp the PDPP runtime
+    // script reads, and every nested node_modules the root lockfile lists.
+    const printed = execFileSync(
+      process.execPath,
+      ["scripts/verify-installed-dependencies.mjs", "--print-cache-paths"],
+      { encoding: "utf8" }
+    )
+      .trim()
+      .split("\n")
+    for (const path of [
+      "node_modules",
+      "playwright-runner/node_modules",
+      "personal-server/node_modules",
+      "pdpp-runtime/node_modules",
+      "pdpp-runtime/.install-stamp",
+    ]) {
+      expect(printed, path).toContain(path)
+    }
+    const lock = JSON.parse(
+      readFileSync(resolve(process.cwd(), "package-lock.json"), "utf8")
+    ) as { packages: Record<string, unknown> }
+    const nested = new Set(
+      Object.keys(lock.packages).flatMap(key => {
+        const match = /^(.+?)\/node_modules\//.exec(key)
+        return match && !key.startsWith("node_modules/")
+          ? [`${match[1]}/node_modules`]
+          : []
+      })
+    )
+    expect(nested.size).toBeGreaterThan(0)
+    for (const path of nested) expect(printed, path).toContain(path)
+    // Nothing tracked is cached: only node_modules, the stamp and connector
+    // directories that postinstall writes.
+    for (const path of printed) {
+      expect(path, path).toMatch(
+        /(^|\/)node_modules$|\.install-stamp$|^connectors\/[a-z0-9][a-z0-9/-]*$/
+      )
+    }
+
+    // A miss, or a restore the verifier rejects, runs the same commands.
+    for (const [name, command] of [
+      ["Install frontend dependencies", "run: npm ci"],
+      ["Install playwright-runner dependencies", "run: npm ci"],
+      ["Install personal-server dependencies", "run: npm ci"],
+    ] as const) {
+      expect(steps[name], name).toContain(`if: ${valid} != 'true'`)
+      expect(steps[name], name).toContain(command)
+    }
+    expect(steps["Install playwright-runner dependencies"]).toContain(
+      "working-directory: playwright-runner"
+    )
+    expect(steps["Install personal-server dependencies"]).toContain(
+      "working-directory: personal-server"
+    )
+    // A hit still does what npm ci does besides unpacking.
+    const finish = steps["Finish restored frontend dependencies"]
+    expect(finish).toContain(`if: ${valid} == 'true'`)
+    expect(finish).toContain("npm run prepare --workspaces --if-present")
+    expect(finish).toContain("npm run postinstall")
+    // The PDPP runtime script checks its own stamp, so it runs every time.
+    expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
+
+    // Tests and builds run on every path.
+    const testAndBuild = steps["Test and build personal-server"]
+    expect(testAndBuild).not.toContain("if:")
+    expect(testAndBuild).toContain("npm run test:security")
+    expect(testAndBuild).toContain("npm run build")
+    expect(steps["Build playwright-runner"]).not.toContain("if:")
+    expect(steps["Build playwright-runner"]).toContain("--require-browser")
+
+    // The download cache is skipped when a tree was restored, and replaced by
+    // the tree on macOS and Windows. Linux keeps saving it: the reference test
+    // lanes read the same key. A run that restored a tree never saves it.
+    expect(steps["Restore dependency download caches"]).toContain(
+      `npm-downloads: \${{ ${valid} != 'true' }}`
+    )
+    const saveDownloads = readWorkflowStep(
+      workflow,
+      "Save dependency download caches"
+    )
+    expect(saveDownloads).toContain(
+      `npm-downloads: \${{ matrix.os_family == 'linux' && ${valid} != 'true' }}`
+    )
+    const cacheAction = readFileSync(
+      resolve(process.cwd(), ".github/actions/dependency-download-cache/action.yml"),
+      "utf8"
+    )
+    expect(cacheAction).toContain("if: inputs.npm-downloads != 'false'")
+    expect(cacheAction).toContain(
+      "inputs.save == 'true' && inputs.npm-downloads != 'false' && steps.npm-cache.outputs.cache-hit != 'true'"
+    )
+  })
+
   it("puts Windows Cargo and npm caches on a Dev Drive", () => {
     const workflow = readReleaseWorkflow()
     const devDrive = readWorkflowStep(workflow, "Setup Windows Dev Drive")
