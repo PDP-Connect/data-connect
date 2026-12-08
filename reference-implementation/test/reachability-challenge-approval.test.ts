@@ -318,6 +318,8 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
     // the served target: a result read before anything the test does next stays in flight.
     targetGate: null as Promise<void> | null,
     statusReads: 0,
+    // Answers for the next status reads, in order; then `current`.
+    statusQueue: [] as FakeRoute[],
     failWatch: (() => {}) as (error: Error) => void,
     endWatch: () => {},
     // Delivers a regular state notification on the live watch, as the library does on a change.
@@ -326,6 +328,8 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
   const api = {
     routeStatus: async () => {
       library.statusReads++
+      const queued = library.statusQueue.shift()
+      if (queued) return queued
       if (library.statusError) throw library.statusError
       return library.current
     },
@@ -344,6 +348,10 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
         yield { schemaVersion: 1, sequence: sequence++, type: "changed" as const, route: next }
       }
     })(),
+    // The owner's re-review learns that this route's proof can no longer be refreshed.
+    reviewRouteConsent: async () => {
+      throw Object.assign(new Error("proof refresh unsupported"), { code: "proof_refresh_unsupported" })
+    },
   }
   const service = new ReachabilityService(api as never, {
     identity: { instanceId: "fixture-instance", bootId: "fixture-boot" },
@@ -472,6 +480,32 @@ test("after a check returns a failed proof, a watch notification of the older ve
   await service.check(fresh.handle.id, fresh.handle.generation)
   assert.deepEqual(service.publishedOrigins(), [origin], "a passing check after the failure restores it")
   assert.equal(ownerLabel(), "Verified")
+})
+
+test("a re-review that finds proof refresh unsupported withdraws the address from discovery too", async (t) => {
+  const { fresh, origin, ownerLabel, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  await assert.rejects(service.reviewRuntime(fresh.handle.id, fresh.handle.generation), { code: "proof_refresh_unsupported" })
+  assert.deepEqual(service.publishedOrigins(), [], "discovery stops naming an address the owner is told is stop-only")
+  assert.notEqual(ownerLabel(), "Verified")
+})
+
+test("a background refresh and an owner recheck that overlap end with the later observation: a pass then a failure is not proven", async (t) => {
+  const { fresh, library, ownerLabel, service } = await heldRouteService(t)
+  const failed: FakeRoute = { ...fresh, published: null, verification: { ...fresh.verification, status: "unverified" } }
+  library.statusQueue = [fresh, failed]
+  let release = () => {}
+  library.targetGate = new Promise<void>(resolve => { release = resolve })
+  // Both start together, as the refresh loop and the owner's Check now button can.
+  const refresh = service.check(fresh.handle.id, fresh.handle.generation)
+  const recheck = service.check(fresh.handle.id, fresh.handle.generation)
+  await new Promise(resolve => setImmediate(resolve))
+  release()
+  await refresh
+  const answer = await recheck
+  assert.deepEqual(service.publishedOrigins(), [], "the failure observed last stands")
+  assert.notEqual(ownerLabel(), "Verified")
+  assert.equal(service.presentation(answer).label, "Unpublished", "the recheck's own answer is the failure")
 })
 
 test("a check that returns an expired proof after the watch was lost keeps the address withdrawn and the reason", async (t) => {

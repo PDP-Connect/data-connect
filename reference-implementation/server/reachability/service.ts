@@ -169,6 +169,8 @@ export class ReachabilityService {
   //   "not proven" and bumps the generation, so a proof still in flight from before cannot land.
   // - Watcher events and cached rows never make a route proven.
   private readonly proofs = new Map<string, { generation: number; proven: Route | null }>();
+  // The check running for each exact handle, settled either way; see `check`.
+  private readonly checks = new Map<string, Promise<void>>();
   private recoveryPending: boolean;
   private recoveryTimedOut = false;
   private recoveryRun: Promise<{ closed: number; reproved: number; failed: number }> | null = null;
@@ -1373,7 +1375,26 @@ export class ReachabilityService {
       }
     }
   }
-  async check(id: string, generation: number): Promise<Route> {
+  // One check at a time per route. A background refresh and an owner's recheck never overlap: a
+  // caller that arrives while a check runs waits for it, then runs its own, so every answer is a
+  // fresh observation, recorded in the order the observations were taken.
+  check(id: string, generation: number): Promise<Route> {
+    let key: string;
+    try {
+      key = handleKey(this.route(id, generation).handle);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const running = this.checks.get(key);
+    const next = running ? running.then(() => this.checkOnce(id, generation)) : this.checkOnce(id, generation);
+    const settled = next.then(() => undefined, () => undefined);
+    this.checks.set(key, settled);
+    void settled.then(() => {
+      if (this.checks.get(key) === settled) this.checks.delete(key);
+    });
+    return next;
+  }
+  private async checkOnce(id: string, generation: number): Promise<Route> {
     const route = this.route(id, generation);
     this.transition({ type: "check" });
     const epoch = this.lifecycle.epoch;
@@ -1383,9 +1404,12 @@ export class ReachabilityService {
     try {
       const current = await this.api.routeStatus({ handle: route.handle, home: this.host.query.home });
       await this.observeServedTarget();
-      // A stop, a consent change or another check that settled while this one
-      // waited has moved the lifecycle on, so this proof no longer applies.
-      if (epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking") {
+      // The outcome goes into the proof record before any answer is composed. A stop or a consent
+      // change that moved the lifecycle on while this check waited means a passing result no
+      // longer applies; a failing one still withdraws the route.
+      const moved = epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking";
+      if (moved) {
+        if (!proofFresh(current, Date.now())) this.withdrawProof(route.handle);
         return this.route(id, generation);
       }
       // If the route was withdrawn while this check waited, what it saw predates the loss: it is
@@ -1460,6 +1484,7 @@ export class ReachabilityService {
       if ((error as { code?: string }).code === "proof_refresh_unsupported") {
         this.reasons.set(id, "proof_refresh_unsupported");
         this.transition({ type: "proof-refresh-unsupported" });
+        this.withdrawProof(route.handle);
         this.routes.set(id, { ...route, actions: ["stop"], published: null });
       }
       throw error;
