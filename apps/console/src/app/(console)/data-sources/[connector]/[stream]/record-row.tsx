@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { parseTimestampValue, type RecordPreview } from "@pdpp/display";
+import type { RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
-import { exploreRecordMoment, exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
+import { declaredRecordDateTime } from "../../../explore/record-calendar-day.ts";
 import type { PersonZone } from "../../../history/day-cut.ts";
 
 /**
@@ -37,10 +38,7 @@ export function StreamRecordRow({
   zone: PersonZone;
 }) {
   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
-  const eventAt = parseTimestampValue(preview?.eventAt);
-  const eventTime = eventAt?.kind === "instant"
-    ? { dateTime: eventAt.dateTime, label: exploreRecordMoment(eventAt.dateTime, now, zone, language) }
-    : undefined;
+  const eventTime = declaredRecordDateTime(preview?.eventAt, zone, language);
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (
     <Row

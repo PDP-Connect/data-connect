@@ -162,7 +162,7 @@ test("ordinary WhatsApp rows use sent time rather than import time", () => {
   const zone = "America/Chicago";
   const displayAt = "2026-12-07T01:00:00Z";
   const rows = [
-    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", now, preview, stream, zone })),
+    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", language: "en-GB", now, preview, stream, zone })),
     renderToStaticMarkup(React.createElement(RecordRow, { language: "en-GB", entry: { connectionId: "cin_whatsapp", connectorId: "whatsapp", connectionDisplayName: "WhatsApp", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "msg-1", stream }, now, zone })),
   ];
   for (const row of rows) {
