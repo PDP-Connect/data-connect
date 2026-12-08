@@ -7,8 +7,8 @@ name: reference-implementation postgres
 # per-PR check because it takes far longer than the PR gate. It also runs on
 # every PR into `integration` or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
-# (a merge that breaks it is seen on the merge commit), and on PRs that change
-# the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
+# (a merge that breaks it is seen on the merge commit), on the batch PR from
+# `integration` into `main`, and on PRs that change the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox

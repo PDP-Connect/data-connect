@@ -2,13 +2,14 @@
 # Copyright The PDP-Connect Contributors
 # SPDX-License-Identifier: Apache-2.0
 # Decides whether the PostgreSQL lane runs and prints run=true or run=false.
-# Usage: postgres-lane-gate.sh EVENT BASE_REF
+# Usage: postgres-lane-gate.sh EVENT BASE_REF [HEAD_REF]
 # Run from the checkout of the pull request's merge commit; the changed paths are
 # its diff from the first parent. With POSTGRES_LANE_GATE_PATHS=stdin it reads
 # the changed paths from standard input instead (for the test).
 # Schedule, manual and push runs always run the lane. A pull request runs it when
-# its base is integration or a design/set1-on-integration-* branch, or when it
-# changes one of the lane's inputs below, whatever its base.
+# its base is integration or a design/set1-on-integration-* branch, when it is
+# the batch PR from integration into main, or when it changes one of the lane's
+# inputs below, whatever its base.
 set -euo pipefail
 event="$1"
 base="$2"

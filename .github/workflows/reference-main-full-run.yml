@@ -1,0 +1,75 @@
+# A PR into integration may run only its affected reference tests
+# (RI_PR_TEST_MODE=affected). If it is then retargeted to main, no new run
+# starts and its partial results would stay on the PR. This check passes only
+# when a full memory reference run (its `reference-implementation gate` job,
+# which affected runs skip) passed on the PR's head commit. It waits for a run
+# in progress; with none, it asks for a close and reopen, which starts a full
+# run because PRs into main never use affected mode.
+name: reference full run before main
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+
+concurrency:
+  group: reference-main-full-run-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  full-run:
+    name: full reference run before main
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for a passing full reference run on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MODE: ${{ vars.RI_PR_TEST_MODE }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" != affected ]]; then
+            echo "Affected mode is off, so every reference run on this PR is full."
+            exit 0
+          fi
+          deadline=$((SECONDS + 85 * 60))
+          while true; do
+            pending=0
+            failed=0
+            while read -r id status; do
+              [[ -n "$id" ]] || continue
+              if [[ "$status" != completed ]]; then
+                pending=1
+                continue
+              fi
+              gate=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "reference-implementation gate") | .conclusion][0] // ""')
+              if [[ "$gate" == success ]]; then
+                echo "Full reference run $id passed on $HEAD_SHA."
+                exit 0
+              fi
+              [[ "$gate" == failure ]] && failed=1
+            done < <(gh api "repos/$GH_REPO/actions/workflows/reference-implementation.yml/runs?head_sha=$HEAD_SHA&per_page=50" \
+              --jq '.workflow_runs[] | "\(.id) \(.status)"')
+            # The reference run for this event may not exist yet; give it 5 minutes to appear.
+            if (( pending == 0 && SECONDS > 300 )); then
+              if (( failed == 1 )); then
+                echo "::error::The full reference run failed on this commit."
+              else
+                echo "::error::This commit has only affected-test results. Close and reopen the PR to run the full reference suite."
+              fi
+              exit 1
+            fi
+            if (( SECONDS > deadline )); then
+              echo "::error::Timed out waiting for the reference run on this commit."
+              exit 1
+            fi
+            sleep 60
+          done
