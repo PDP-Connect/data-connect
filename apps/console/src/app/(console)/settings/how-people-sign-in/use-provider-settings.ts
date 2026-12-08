@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { TOO_MANY_ATTEMPTS } from "../provider-words.ts";
 
 const slot = z.object({
   issuer: z.string(),
@@ -73,7 +74,7 @@ async function within<T>(
 const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_admin_required", "Sign in as an admin to test the sign-in service."],
   ["provider_existing_proof_required", "Confirm your current sign-in before testing the new settings."],
-  ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],
+  ["provider_password_rate_limited", TOO_MANY_ATTEMPTS],
   ["stale_provider_config", "The provider settings changed. Reload the page and test again."],
   ["provider_discovery_failed", "The provider’s address didn’t answer. Check the address and try again."],
   ["provider_busy", "The sign-in service is busy. Try again in a moment."],
@@ -108,7 +109,7 @@ const turnOffProblems: ReadonlyMap<string, string> = new Map([
   ["provider_only_people", dependentTurnOffRefusal],
   ["stale", "The sign-in settings changed. Reload the page and try again."],
   ["provider_link_password_required", "That password didn’t match. Try again."],
-  ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],
+  ["provider_password_rate_limited", TOO_MANY_ATTEMPTS],
 ]);
 
 function savedFields(config: Config): Fields {
