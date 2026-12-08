@@ -270,13 +270,17 @@ jobs:
           echo "node=$(node -p process.versions.node)-$(node -p process.arch)" >> "$GITHUB_OUTPUT"
           node scripts/verify-installed-dependencies.mjs --print-cache-paths
 
+      # A restore that errors (for example a tar failure on Windows links) must
+      # not fail the job: it leaves cache-hit unset, the verify step is skipped
+      # and the full `npm ci` path runs, which starts from a clean tree.
       - name: Restore installed dependencies
         id: installed-dependencies
         if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
-          key: installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+          key: installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
 
       - name: Verify restored dependencies
         id: installed-dependencies-verify
@@ -366,7 +370,8 @@ jobs:
       # Save the trees as installed, before any build or test touches them:
       # the personal-server build replaces symlinks in its node_modules.
       - name: Save installed dependencies
-        if: github.event_name == 'push' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
+        # Pull requests never build Intel macOS, so nothing would restore its tree.
+        if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}

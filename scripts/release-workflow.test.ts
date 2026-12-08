@@ -800,6 +800,10 @@ describe("release workflow", () => {
       "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
+    // A restore error falls back to a full install instead of failing the job.
+    expect(restore).toContain("continue-on-error: true")
+    // The onnxruntime install switch changes which binaries npm ci fetches.
+    expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(
       "installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
     )
@@ -822,7 +826,7 @@ describe("release workflow", () => {
     // Save: integration pushes only, on a miss, as installed.
     const save = steps["Save installed dependencies"]
     expect(save).toContain("uses: actions/cache/save@")
-    expect(save).toContain("if: github.event_name == 'push' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(save).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
     expect(save).toContain("key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}")
     expect(on.push.branches).toEqual(["integration"])
     expect(workflow).not.toMatch(/uses: actions\/cache@/)
