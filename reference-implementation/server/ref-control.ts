@@ -13,6 +13,7 @@
 // not depend on the response shape.
 
 import { labelsForConnectionBindings } from "./account-labels.ts";
+import { withConnectorKnowledge } from "./connector-knowledge.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
@@ -2421,8 +2422,10 @@ export async function listRegisteredConnectorManifests(): Promise<{
       continue;
     }
     // Enrollment can write a catalog placeholder before a connector is installed.
+    // This list draws the owner's pages, so it carries DataConnect's own
+    // knowledge of the connector. The stored declaration is not changed.
     if (manifest.streams.length > 0) {
-      data.push(manifest);
+      data.push(withConnectorKnowledge(manifest));
     }
   }
   return { data, unreadable_connector_ids: unreadableConnectorIds };

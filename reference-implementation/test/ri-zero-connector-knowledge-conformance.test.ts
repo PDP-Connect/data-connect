@@ -161,7 +161,7 @@ test("falsifiability: the scanner detects a synthetic hardcoded-identity violati
   }
 });
 
-test("falsifiability: the rename-migration exemption covers one file and one rule", () => {
+test("falsifiability: each named connector identity data exemption covers only its own file and rule", () => {
   const dir = mkdtempSync(join(tmpdir(), "ri-zero-knowledge-falsifiability-"));
   try {
     const file = join(dir, "synthetic-migration.ts");
@@ -177,15 +177,20 @@ test("falsifiability: the rename-migration exemption covers one file and one rul
       elsewhere.some((v) => v.rule === "hardcoded-connector-identity-literal"),
       "an identity literal in any other file must still be flagged"
     );
-    const exempt = scanFile(file, "reference-implementation/server/connector-id-rename-migration.ts", keys, repoRoot);
-    assert.ok(
-      !exempt.some((v) => v.rule === "hardcoded-connector-identity-literal"),
-      "the rename migration is exempt from the identity-literal rule"
-    );
-    assert.ok(
-      exempt.some((v) => v.rule === "hardcoded-provider-endpoint-url"),
-      "the exemption must not silence any other rule in that file"
-    );
+    for (const exemptPath of [
+      "reference-implementation/server/connector-id-rename-migration.ts",
+      "reference-implementation/server/connector-knowledge.ts",
+    ]) {
+      const exempt = scanFile(file, exemptPath, keys, repoRoot);
+      assert.ok(
+        !exempt.some((v) => v.rule === "hardcoded-connector-identity-literal"),
+        `${exemptPath} is exempt from the identity-literal rule`
+      );
+      assert.ok(
+        exempt.some((v) => v.rule === "hardcoded-provider-endpoint-url"),
+        "the exemption must not silence any other rule in that file"
+      );
+    }
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

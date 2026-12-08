@@ -202,6 +202,8 @@ export interface ConnectorManifestLike {
       readonly accepted_file_names?: readonly string[] | null;
       readonly acquisition_methods?: readonly ManualUploadAcquisitionMethodLike[] | null;
       readonly description?: string | null;
+      /** Detected file format -> the words the owner sees for it. */
+      readonly file_format_labels?: Readonly<Record<string, string>> | null;
       readonly help_text?: string | null;
       readonly help_url?: string | null;
       readonly import_dir_env_var?: string | null;
@@ -229,6 +231,7 @@ export interface ManualUploadSetup {
   readonly acceptedFileNames: readonly string[];
   readonly acquisitionMethods: readonly ManualUploadAcquisitionMethod[];
   readonly description: string | null;
+  readonly fileFormatLabels: Readonly<Record<string, string>>;
   readonly helpText: string | null;
   readonly helpUrl: string | null;
   readonly importDirEnvVar: string | null;
@@ -491,6 +494,12 @@ export function manualUploadSetupFromManifest(
     acceptedFileNames,
     acquisitionMethods,
     description: cleanString(meta?.description),
+    fileFormatLabels: Object.fromEntries(
+      Object.entries(meta?.file_format_labels ?? {}).flatMap(([format, label]) => {
+        const text = cleanString(label);
+        return text ? [[format, text]] : [];
+      })
+    ),
     helpText: cleanString(meta?.help_text),
     helpUrl: cleanString(meta?.help_url),
     importDirEnvVar: cleanString(meta?.import_dir_env_var),

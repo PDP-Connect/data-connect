@@ -133,7 +133,9 @@ test("consent preserves shipped stream display labels, scope details, and field 
       assert.ok(stream, `${entry.file}: ${declaration.name}`);
       if (declaration.display?.label) {
         displayedStreams += 1;
-        assert.deepEqual(rows[0]?.streams.find((candidate) => candidate.name === declaration.name)?.display, declaration.display);
+        // The picker adds DataConnect's own knowledge (connector-knowledge.ts) and nothing else.
+        const { hide_from_owner_records: _knowledge, ...shown } = (rows[0]?.streams.find((candidate) => candidate.name === declaration.name)?.display ?? {}) as Record<string, unknown>;
+        assert.deepEqual(shown, declaration.display);
         assert.equal(stream.label, declaration.display.label.trim());
       }
       if (declaration.display?.detail) assert.equal(stream.sentence, declaration.display.detail.trim());

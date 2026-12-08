@@ -449,6 +449,8 @@ function lineTextAt(source: string, index: number): string {
  * migration, not in an extension of this one.
  */
 const RENAME_MIGRATION_FILES = new Set(["reference-implementation/server/connector-id-rename-migration.ts"]);
+// This single presentation-data home may index its fallback values by connector.
+const CONNECTOR_KNOWLEDGE_FILE = "reference-implementation/server/connector-knowledge.ts";
 
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]*_(CLIENT_ID|CLIENT_SECRET|REFRESH_TOKEN|API_KEY|ACCESS_TOKEN|PASSWORD)$/;
 const ABSOLUTE_URL_HOST_RE = /^https?:\/\/([^/\s:]+)/;
@@ -528,7 +530,7 @@ export function scanFile(
   const isSharedLibraryFile = relPath.startsWith(`${SHARED_LIBRARY_REPORTED_PATH_PREFIX}/`);
   violations.push(
     ...scanFileIdentity(absPath, relPath, connectorKeys, validationKinds, isSharedLibraryFile)
-      .filter((v) => !(RENAME_MIGRATION_FILES.has(relPath) && v.rule === "hardcoded-connector-identity-literal"))
+      .filter((v) => !((RENAME_MIGRATION_FILES.has(relPath) || relPath === CONNECTOR_KNOWLEDGE_FILE) && v.rule === "hardcoded-connector-identity-literal"))
       .map((v) => ({
         file: v.file,
         line: v.line,

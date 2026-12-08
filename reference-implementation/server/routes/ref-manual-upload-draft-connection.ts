@@ -22,6 +22,7 @@ import {
   validateManualUploadArtifactFromFileByKind,
 } from "../polyfill-connectors-runtime.ts";
 import { getCurrentBootEpoch } from "../../lib/spine.ts";
+import { withConnectorKnowledge } from "../connector-knowledge.ts";
 import {
   type ConnectorManifestLike,
   displayNameForConnector,
@@ -1293,7 +1294,9 @@ function mountGetSetup(app: AppLike, ctx: MountRefManualUploadDraftConnectionCon
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
       try {
-        const manifest = await resolveManualUploadConnectorManifest(ctx, connectorId);
+        // This answer draws the owner's import page, so it reads the
+        // declaration with DataConnect's own knowledge of the connector.
+        const manifest = withConnectorKnowledge(await resolveManualUploadConnectorManifest(ctx, connectorId));
         const setup = manualUploadSetupFromManifest(manifest);
         if (!setup?.importDirEnvVar) {
           ctx.pdppError(
@@ -1317,6 +1320,7 @@ function mountGetSetup(app: AppLike, ctx: MountRefManualUploadDraftConnectionCon
           connector_id: connectorId,
           description: setup.description,
           display_name: displayNameForConnector(connectorId, manifest),
+          file_format_labels: setup.fileFormatLabels,
           service_name: serviceNameFromManifest(manifest),
           help_text: setup.helpText,
           help_url: setup.helpUrl,

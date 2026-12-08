@@ -16,6 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { withConnectorKnowledge } from "../connector-knowledge.ts";
 import {
   connectionAccountLabels,
   approvalAppName,
@@ -1021,10 +1022,14 @@ async function buildConnectorPickerRows(
   ownerSubjectId: string,
   caps: ConsentPickerCapabilities
 ): Promise<HostedMcpPickerRow[]> {
-  const manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
-  if (!manifest) {
+  const registered = await caps.getConnectorManifest(connectorId).catch(() => null);
+  if (!registered) {
     return [];
   }
+  // The picker draws a page for the owner, so it reads the declaration with
+  // DataConnect's own knowledge of the connector. The grant itself is not
+  // checked against this copy.
+  const manifest = withConnectorKnowledge(registered);
   const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
   const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorMetaToken);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
@@ -1176,6 +1181,7 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
       }
     }
     if (!manifest) return null;
+    manifest = withConnectorKnowledge(manifest);
 
     if (manifest.connector_id) displayConnectorId = caps.canonicalConnectorKey(manifest.connector_id) || manifest.connector_id;
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);

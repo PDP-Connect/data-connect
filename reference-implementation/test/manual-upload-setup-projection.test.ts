@@ -47,6 +47,7 @@ test("manualUploadSetupFromManifest: minimal manual_or_upload yields normalized 
       acceptedFileNames: [],
       acquisitionMethods: [],
       description: null,
+      fileFormatLabels: {},
       helpText: null,
       helpUrl: null,
       importDirEnvVar: null,
