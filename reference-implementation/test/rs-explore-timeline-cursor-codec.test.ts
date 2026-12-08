@@ -47,6 +47,7 @@ test("composite cursor: round-trips every field (desc default omits direction on
     ],
     snapshotAt: "2026-06-01T00:00:00.000Z",
     snapshotSeq: 12_345,
+    placementMode: "placed",
     version: 5,
   };
   const decoded = decodeCompositeCursor(encodeCompositeCursor(payload));
@@ -74,6 +75,7 @@ test('composite cursor: direction "asc" survives the round trip', () => {
       partitions: [],
       snapshotAt: "2026-06-01T00:00:00.000Z",
       snapshotSeq: 1,
+      placementMode: "placed",
       version: 5,
     })
   );
@@ -88,6 +90,7 @@ test('composite cursor: an unknown direction value decays to "desc"', () => {
       partitions: [],
       snapshotAt: "t",
       snapshotSeq: 1,
+      placementMode: "placed",
       version: 5,
     })
   );
@@ -105,6 +108,7 @@ test("composite cursor: non-string keyset fields coerce to null (not left as-is)
       ],
       snapshotAt: "t",
       snapshotSeq: 1,
+      placementMode: "placed",
       version: 5,
     })
   );
@@ -159,6 +163,7 @@ test("composite cursor: a partition with a bad shape is rejected (with its index
     ],
     snapshotAt: "t",
     snapshotSeq: 1,
+    placementMode: "placed",
     version: 5,
   });
   assert.throws(
@@ -199,6 +204,7 @@ test("upcoming cursor: round-trips every field including connectorType", () => {
     ],
     snapshotAt: "2026-06-01T00:00:00.000Z",
     snapshotSeq: 99,
+    placementMode: "placed",
     version: 2,
   };
   const decoded = decodeUpcomingCursor(encodeUpcomingCursor(payload));
@@ -215,6 +221,7 @@ test("upcoming cursor: version mismatch is rejected (independent of composite ve
           partitions: [],
           snapshotAt: "t",
           snapshotSeq: 1,
+          placementMode: "placed",
           version: 5,
         })
       ),
@@ -230,6 +237,7 @@ test("upcoming cursor: a partition missing connectorType is an invalid shape", (
     partitions: [{ connectorId: "c", stream: "s" }], // connectorType absent
     snapshotAt: "t",
     snapshotSeq: 1,
+    placementMode: "placed",
     version: 2,
   });
   assert.throws(
@@ -249,6 +257,7 @@ test("upcoming cursor: non-string keyset fields coerce to null", () => {
       partitions: [{ connectorId: "c", connectorType: "ct", lastSemanticTime: 5, stream: "s" }],
       snapshotAt: "t",
       snapshotSeq: 1,
+      placementMode: "placed",
       version: 2,
     })
   );
@@ -265,4 +274,12 @@ test("upcoming cursor: each missing/mistyped top-level field is rejected", () =>
   assert.throws(() => decodeUpcomingCursor(b64url({ ...base, snapshotAt: 1 })), InvalidCompositeCursorError);
   assert.throws(() => decodeUpcomingCursor(b64url({ ...base, nowCeiling: 1 })), InvalidCompositeCursorError);
   assert.throws(() => decodeUpcomingCursor(b64url({ ...base, partitions: "nope" })), InvalidCompositeCursorError);
+});
+
+test("cursors that do not say how their positions are ordered are rejected", () => {
+  const composite = { nowCeiling: "t", partitions: [], snapshotAt: "t", snapshotSeq: 1, version: 5 };
+  assert.throws(() => decodeCompositeCursor(Buffer.from(JSON.stringify(composite), "utf8").toString("base64url")), InvalidCompositeCursorError);
+  assert.throws(() => decodeCompositeCursor(Buffer.from(JSON.stringify({ ...composite, placementMode: "x" }), "utf8").toString("base64url")), InvalidCompositeCursorError);
+  const upcoming = { nowCeiling: "t", partitions: [], snapshotAt: "t", snapshotSeq: 1, version: 2 };
+  assert.throws(() => decodeUpcomingCursor(Buffer.from(JSON.stringify(upcoming), "utf8").toString("base64url")), InvalidCompositeCursorError);
 });

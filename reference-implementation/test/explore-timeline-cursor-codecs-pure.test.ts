@@ -44,6 +44,7 @@ const validComposite = {
   ],
   snapshotAt: "2024-01-01T00:00:00.000Z",
   snapshotSeq: 100,
+  placementMode: "placed" as const,
   version: 5 as const,
 };
 
@@ -121,6 +122,7 @@ const validUpcoming = {
   ],
   snapshotAt: "2024-01-01T00:00:00.000Z",
   snapshotSeq: 5,
+  placementMode: "placed" as const,
   version: UPCOMING_CURSOR_VERSION,
 };
 

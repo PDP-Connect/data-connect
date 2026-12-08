@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
-import { executeExploreTimeline } from "../operations/rs-explore-timeline/index.ts";
+import { executeExploreTimeline, executeExploreUpcoming } from "../operations/rs-explore-timeline/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { buildPostgresExploreRecordBucketsDeps, buildPostgresExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
@@ -51,16 +51,23 @@ test("PostgreSQL: Explore reads use the older key until the placement index is v
              VALUES ('source', 'conn', 'plain', $1, $1, '{}'::jsonb, $2, '', $3)`, [key, emittedAt, firstCopiedAt]);
         await insert("A", "2026-11-01T00:00:00.000Z", "2026-11-05T00:00:00.000Z");
         await insert("B", "2026-11-03T00:00:00.000Z", "2026-11-02T00:00:00.000Z");
+        // Two upcoming rows (after NOW), for the same reversal.
+        await insert("F1", "2026-12-20T00:00:00.000Z", "2026-12-25T00:00:00.000Z");
+        await insert("F2", "2026-12-22T00:00:00.000Z", "2026-12-21T00:00:00.000Z");
 
         const timeline = buildPostgresExploreTimelineDeps(person);
         const buckets = buildPostgresExploreRecordBucketsDeps(person);
         const input = { connectionIds: ["conn"], streams: ["plain"] };
+        const captured: { params: unknown[]; sql: string }[] = [];
         const read = async () => {
           const sent: string[] = [];
           const pool = getPostgresPool();
           const originalQuery = pool.query.bind(pool);
           (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
-            if (typeof args[0] === "string") sent.push(args[0]);
+            if (typeof args[0] === "string") {
+              sent.push(args[0]);
+              captured.push({ params: Array.isArray(args[1]) ? args[1] : [], sql: args[0] });
+            }
             return (originalQuery as (...a: unknown[]) => unknown)(...args);
           };
           try {
@@ -93,6 +100,146 @@ test("PostgreSQL: Explore reads use the older key until the placement index is v
         assert.deepEqual(after.chart.buckets.filter((bucket) => bucket.count > 0).map((bucket) => bucket.start), ["2026-11-02T00:00:00.000Z", "2026-11-05T00:00:00.000Z"]);
         assert.equal(after.chart.undated_count, 0);
         assert.ok(after.sql.some((sql) => sql.includes("first_copied_at")), "the reads use the placement key");
+      } finally {
+        await closePostgresStorage();
+        closeDb();
+      }
+    }
+  );
+});
+
+interface PlanNode {
+  readonly "Node Type": string;
+  readonly "Relation Name"?: string;
+  readonly "Index Cond"?: string;
+  readonly Plans?: readonly PlanNode[];
+}
+
+function planNodes(node: PlanNode): PlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(planNodes)];
+}
+
+test("PostgreSQL: a cursor opened before the placement index is valid is refused after it, and the reads of one operation share one mode", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
+  timeout: 120_000,
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase(
+    { closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl, databaseName: `pdpp_placement_cursor_${Date.now().toString(36)}` },
+    async (databaseUrl) => {
+      initDb(":memory:");
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      try {
+        await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES ('source', $1::jsonb)", [JSON.stringify({ streams: [{ name: "plain" }] })]);
+        await postgresQuery(
+          `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
+           VALUES ('conn', $1, 'source', 'Source', 'account', 'conn', $2, $2)`, [person.personId, stamp]);
+        const insert = (key: string, emittedAt: string, firstCopiedAt: string) =>
+          postgresQuery(
+            `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, first_copied_at)
+             VALUES ('source', 'conn', 'plain', $1, $1, '{}'::jsonb, $2, '', $3)`, [key, emittedAt, firstCopiedAt]);
+        for (const [key, emitted, copied] of [
+          ["A", "2026-11-01T00:00:00.000Z", "2026-11-05T00:00:00.000Z"],
+          ["B", "2026-11-03T00:00:00.000Z", "2026-11-02T00:00:00.000Z"],
+          ["F1", "2026-12-20T00:00:00.000Z", "2026-12-25T00:00:00.000Z"],
+          ["F2", "2026-12-22T00:00:00.000Z", "2026-12-21T00:00:00.000Z"],
+        ] as const) {
+          // biome-ignore lint/performance/noAwaitInLoops: four ordered fixture rows.
+          await insert(key, emitted, copied);
+        }
+        const input = { connectionIds: ["conn"], limit: 1, streams: ["plain"], upcomingLimit: 1 };
+        const deps = () => {
+          const base = buildPostgresExploreTimelineDeps(person);
+          const modes: (string | undefined)[] = [];
+          let modeReads = 0;
+          return {
+            deps: {
+              ...base,
+              countNewSinceSnapshot: (i: Parameters<typeof base.countNewSinceSnapshot>[0]) => { modes.push(i.placementMode); return base.countNewSinceSnapshot(i); },
+              fetchPartitionPage: (i: Parameters<typeof base.fetchPartitionPage>[0]) => { modes.push(i.placementMode); return base.fetchPartitionPage(i); },
+              fetchUpcoming: (i: Parameters<NonNullable<typeof base.fetchUpcoming>>[0]) => { modes.push(i.placementMode); return (base.fetchUpcoming as NonNullable<typeof base.fetchUpcoming>)(i); },
+              now: () => NOW,
+              placementMode: async () => { modeReads += 1; return (base.placementMode as NonNullable<typeof base.placementMode>)(); },
+            },
+            modeReads: () => modeReads,
+            modes,
+          };
+        };
+        const refused = (promise: Promise<unknown>) =>
+          assert.rejects(promise, (error: Error & { code?: string }) => error.code === "invalid_cursor" && /Reload the page/.test(error.message));
+
+        // Opened before the index: both cursors are in the older ordering, and every read of the operation says so.
+        forgetPostgresReadIndexValidity();
+        const first = deps();
+        const page1 = await executeExploreTimeline(input, first.deps);
+        assert.deepEqual(page1.data.map((r) => r.record_key), ["B"]);
+        assert.deepEqual(page1.upcoming.map((r) => r.record_key), ["F1"], "soonest by emitted_at");
+        assert.ok(page1.next_cursor && page1.upcoming_next_cursor);
+        assert.equal(first.modeReads(), 1, "the mode is resolved once per operation");
+        assert.ok(first.modes.length >= 3 && first.modes.every((mode) => mode === "emitted"), `every read of the operation uses one mode: ${first.modes.join(",")}`);
+
+        // Still before the index: both cursors resume.
+        forgetPostgresReadIndexValidity();
+        const page2 = await executeExploreTimeline({ ...input, cursor: page1.next_cursor }, deps().deps);
+        assert.deepEqual(page2.data.map((r) => r.record_key), ["A"]);
+        const more = await executeExploreUpcoming({ limit: 1, upcomingCursor: page1.upcoming_next_cursor }, deps().deps);
+        assert.deepEqual(more.upcoming.map((r) => r.record_key), ["F2"]);
+
+        // Pre-index plans (P2): the bucket read and the new-since count use an index, not a scan of records.
+        const captured: { params: unknown[]; sql: string }[] = [];
+        const pool = getPostgresPool();
+        const originalQuery = pool.query.bind(pool);
+        (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+          if (typeof args[0] === "string") captured.push({ params: Array.isArray(args[1]) ? args[1] : [], sql: args[0] });
+          return (originalQuery as (...a: unknown[]) => unknown)(...args);
+        };
+        try {
+          forgetPostgresReadIndexValidity();
+          await executeExploreRecordBuckets({ connectionIds: ["conn"], granularity: "day", now: NOW, streams: ["plain"] }, buildPostgresExploreRecordBucketsDeps(person));
+          await buildPostgresExploreTimelineDeps(person).countNewSinceSnapshot({ connectionIds: ["conn"], placementMode: "emitted", snapshotSeq: 0, streams: ["plain"] });
+        } finally {
+          (pool as unknown as { query: unknown }).query = originalQuery;
+        }
+        const bucketRead = captured.find((q) => /bucketed/.test(q.sql));
+        const countRead = captured.find((q) => /LIMIT 1001/.test(q.sql));
+        assert.ok(bucketRead && countRead, "both reads were observed");
+        await postgresQuery("ANALYZE records");
+        for (const [name, read] of [["buckets", bucketRead], ["count", countRead]] as const) {
+          const client = await getPostgresPool().connect();
+          try {
+            await client.query("BEGIN");
+            // An index must be usable: with sequential scans made unattractive, the plan still must not scan `records`.
+            await client.query("SET LOCAL enable_seqscan = off");
+            const plan = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(`EXPLAIN (FORMAT JSON) ${read.sql}`, read.params);
+            await client.query("ROLLBACK");
+            const onRecords = planNodes(plan.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode).filter((node) => node["Relation Name"] === "records");
+            assert.ok(onRecords.length > 0, `${name}: the plan reads records`);
+            for (const node of onRecords) {
+              assert.notEqual(node["Node Type"], "Seq Scan", `${name}: no scan of records before the placement index`);
+              assert.match(node["Index Cond"] ?? "", /connector_instance_id/, `${name}: the index range is bounded by the connection`);
+            }
+          } finally {
+            client.release();
+          }
+        }
+
+        // After the index is valid, a cursor opened before it is refused with a reload message (never a silent page).
+        await runPostgresRunHistoryIndexMaintenance();
+        forgetPostgresReadIndexValidity();
+        await refused(executeExploreTimeline({ ...input, cursor: page1.next_cursor }, deps().deps));
+        await refused(executeExploreUpcoming({ limit: 1, upcomingCursor: page1.upcoming_next_cursor }, deps().deps));
+        // A cursor opened after it resumes, and is refused by the older ordering's operations.
+        const fresh = deps();
+        const placed1 = await executeExploreTimeline(input, fresh.deps);
+        assert.deepEqual(placed1.data.map((r) => r.record_key), ["A"], "newest by first copy");
+        assert.deepEqual(placed1.upcoming.map((r) => r.record_key), ["F2"], "soonest by first copy");
+        assert.ok(placed1.next_cursor && placed1.upcoming_next_cursor);
+        assert.equal(fresh.modeReads(), 1);
+        assert.ok(fresh.modes.every((mode) => mode === "placed"));
+        const placed2 = await executeExploreTimeline({ ...input, cursor: placed1.next_cursor }, deps().deps);
+        assert.deepEqual(placed2.data.map((r) => r.record_key), ["B"]);
+        const placedMore = await executeExploreUpcoming({ limit: 1, upcomingCursor: placed1.upcoming_next_cursor }, deps().deps);
+        assert.deepEqual(placedMore.upcoming.map((r) => r.record_key), ["F1"]);
       } finally {
         await closePostgresStorage();
         closeDb();

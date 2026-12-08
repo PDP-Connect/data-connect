@@ -132,7 +132,17 @@ export interface PartitionCursorPosition {
  *   v5: placement now falls back to immutable first copy, not last write. Old
  *       cursor ordering is incompatible; require a fresh snapshot.
  */
+/**
+ * How a read places a record. "placed": by event time, else first-copy time (the placement index). "emitted": by event
+ * time, else last write (the older key), used on PostgreSQL until the placement index is built. One operation uses one
+ * mode for every read it makes, and a cursor carries the mode its positions are in; a cursor read in the other mode is
+ * rejected as invalid_cursor, because its positions are keys of another ordering.
+ */
+export type PlacementMode = "placed" | "emitted";
+
 export interface CompositeCursorPayload {
+  /** The placement mode the positions below are in. */
+  readonly placementMode: PlacementMode;
   /**
    * The PINNED scan direction for this traversal. "asc" = oldest-first
    * (`order=oldest`), "desc" = newest-first (default browse). Carried so every
@@ -221,6 +231,8 @@ export interface ExploreTimelineRecord {
  * Input for a per-partition keyset page fetch.
  */
 export interface PartitionPageInput {
+  /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
+  readonly placementMode?: PlacementMode;
   /** Fetch records strictly before this position (null = start from snapshot). */
   readonly afterPosition: PartitionCursorPosition | null;
   readonly connectorId: string;
@@ -292,6 +304,8 @@ export interface PartitionPageResult {
  * Input for counting records ingested after the snapshot anchor.
  */
 export interface CountNewSinceSnapshotInput {
+  /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
+  readonly placementMode?: PlacementMode;
   /** Optional connection-instance scope for filtered owner timelines. */
   readonly connectionIds?: readonly string[];
   readonly excludeConnectionIds?: readonly string[];
@@ -402,6 +416,11 @@ export interface ExploreTimelineOutput {
 }
 
 export interface ExploreTimelineDependencies {
+  /**
+   * The placement mode this operation reads in, resolved once at its start. Absent = "placed". PostgreSQL answers
+   * "emitted" until idx_pg_records_placement_time is valid.
+   */
+  placementMode?: () => Promise<PlacementMode>;
   projectParentFacts?: (entries: readonly ExploreTimelineRecord[], snapshotSeq: number) => Promise<readonly ExploreTimelineRecord[]>;
   /**
    * Count records with `id > snapshotSeq` across all visible partitions.
@@ -484,6 +503,8 @@ export interface ExploreTimelineDependencies {
 
 /** Input for the separate future/upcoming projection. */
 export interface UpcomingFetchInput {
+  /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
+  readonly placementMode?: PlacementMode;
   /**
    * Per-partition ASC seek positions from a prior upcoming page (the upcoming
    * composite cursor). Null/omitted = first upcoming page (start each partition
@@ -563,6 +584,40 @@ export class InvalidCompositeCursorError extends Error {
   override readonly name = "InvalidCompositeCursorError";
 }
 
+function decodePlacementMode(value: unknown, kind: string): PlacementMode {
+  if (value !== "placed" && value !== "emitted") {
+    throw new InvalidCompositeCursorError(`${kind} cursor payload does not say how its positions are ordered.`);
+  }
+  return value;
+}
+
+/** The typed error for a cursor whose ordering differs from the one this operation reads in. */
+function placementModeMismatch(): Error & { code: string } {
+  const typed = new Error(
+    "Explore finished preparing its date index since this page was opened, so its position no longer applies. Reload the page to continue."
+  ) as Error & { code: string };
+  typed.code = "invalid_cursor";
+  return typed;
+}
+
+/** Resolve the placement mode once and pin it into every read the operation makes. */
+async function pinPlacementMode(
+  deps: ExploreTimelineDependencies
+): Promise<{ readonly deps: ExploreTimelineDependencies; readonly placementMode: PlacementMode }> {
+  const placementMode = deps.placementMode ? await deps.placementMode() : "placed";
+  return {
+    deps: {
+      ...deps,
+      countNewSinceSnapshot: (input) => deps.countNewSinceSnapshot({ ...input, placementMode }),
+      fetchPartitionPage: (input) => deps.fetchPartitionPage({ ...input, placementMode }),
+      ...(deps.fetchUpcoming
+        ? { fetchUpcoming: (input: UpcomingFetchInput, options?: { readonly onInFlightChange?: (inFlight: number) => void }) => (deps.fetchUpcoming as NonNullable<typeof deps.fetchUpcoming>)({ ...input, placementMode }, options) }
+        : {}),
+    },
+    placementMode,
+  };
+}
+
 export function encodeCompositeCursor(payload: CompositeCursorPayload): string {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
@@ -620,6 +675,7 @@ export function decodeCompositeCursor(cursor: string): CompositeCursorPayload {
     direction,
     nowCeiling: obj.nowCeiling as string,
     partitions,
+    placementMode: decodePlacementMode(obj.placementMode, "Composite"),
     snapshotAt: obj.snapshotAt as string,
     snapshotSeq: obj.snapshotSeq as number,
     version: CURSOR_VERSION,
@@ -660,6 +716,8 @@ export interface UpcomingPartitionPosition {
 }
 
 export interface UpcomingCursorPayload {
+  /** The placement mode the positions below are in. */
+  readonly placementMode: PlacementMode;
   /** Same pinned past/future boundary as the main feed (include semantic time > this). */
   readonly nowCeiling: string;
   /**
@@ -730,6 +788,7 @@ export function decodeUpcomingCursor(cursor: string): UpcomingCursorPayload {
   return {
     nowCeiling: obj.nowCeiling as string,
     partitions,
+    placementMode: decodePlacementMode(obj.placementMode, "Upcoming"),
     snapshotAt: obj.snapshotAt as string,
     snapshotSeq: obj.snapshotSeq as number,
     version: UPCOMING_CURSOR_VERSION,
@@ -917,8 +976,9 @@ async function refillBucket(
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export async function executeExploreTimeline(
   input: ExploreTimelineInput,
-  deps: ExploreTimelineDependencies
+  unpinnedDeps: ExploreTimelineDependencies
 ): Promise<ExploreTimelineOutput> {
+  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps);
   const limit = normalizeLimit(input.limit ?? null);
   // The page-1 upcoming head has its own (larger) limit so the bounded future set is
   // revealed on first expand; falls back to the feed limit when not supplied.
@@ -976,6 +1036,10 @@ export async function executeExploreTimeline(
         throw typed;
       }
       throw err;
+    }
+    // A rewind discards the positions, so only a resume that keeps them needs the same ordering.
+    if (!rewindToFirstPage && decoded.placementMode !== placementMode) {
+      throw placementModeMismatch();
     }
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     snapshotSeq = decoded.snapshotSeq;
@@ -1182,6 +1246,7 @@ export async function executeExploreTimeline(
     }
     const blob = encodeCompositeCursor({
       nowCeiling,
+      placementMode,
       snapshotAt,
       snapshotSeq,
       version: CURSOR_VERSION,
@@ -1226,7 +1291,7 @@ export async function executeExploreTimeline(
 
   const upcomingNextCursor = await buildUpcomingNextCursor(
     upcomingResult,
-    { nowCeiling, snapshotAt, snapshotSeq },
+    { nowCeiling, placementMode, snapshotAt, snapshotSeq },
     deps
   );
 
@@ -1261,7 +1326,7 @@ export async function executeExploreTimeline(
  */
 async function buildUpcomingNextCursor(
   result: UpcomingFetchResult,
-  anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string },
+  anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string; placementMode: PlacementMode },
   deps: ExploreTimelineDependencies
 ): Promise<string | null> {
   if (!result.hasMore || result.nextPositions.length === 0) {
@@ -1270,6 +1335,7 @@ async function buildUpcomingNextCursor(
   const blob = encodeUpcomingCursor({
     nowCeiling: anchor.nowCeiling,
     partitions: result.nextPositions,
+    placementMode: anchor.placementMode,
     snapshotAt: anchor.snapshotAt,
     snapshotSeq: anchor.snapshotSeq,
     version: UPCOMING_CURSOR_VERSION,
@@ -1291,7 +1357,7 @@ async function buildUpcomingNextCursor(
  */
 export async function executeExploreUpcoming(
   input: { readonly upcomingCursor: string; readonly limit?: number | null },
-  deps: ExploreTimelineDependencies
+  unpinnedDeps: ExploreTimelineDependencies
 ): Promise<{
   readonly object: "list";
   readonly upcoming: readonly ExploreTimelineRecord[];
@@ -1299,6 +1365,7 @@ export async function executeExploreUpcoming(
   readonly upcoming_has_more: boolean;
   readonly snapshot_at: string;
 }> {
+  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps);
   if (!deps.fetchUpcoming) {
     // Legacy dep without the future projection: nothing to page.
     return {
@@ -1325,6 +1392,9 @@ export async function executeExploreUpcoming(
     upcomingBlob = loaded;
   }
   const cursor = decodeUpcomingCursor(upcomingBlob);
+  if (cursor.placementMode !== placementMode) {
+    throw placementModeMismatch();
+  }
   const limit = normalizeLimit(input.limit);
   // Resume only the partitions the cursor still carries (the rest were exhausted on
   // an earlier page). Each partition seeks strictly after its own carried position.
@@ -1343,7 +1413,7 @@ export async function executeExploreUpcoming(
   });
   const nextCursor = await buildUpcomingNextCursor(
     result,
-    { nowCeiling: cursor.nowCeiling, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
+    { nowCeiling: cursor.nowCeiling, placementMode, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
     deps
   );
   const upcoming = result.rows.map(partitionRowToRecord);

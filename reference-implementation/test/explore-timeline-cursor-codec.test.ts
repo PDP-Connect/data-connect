@@ -54,6 +54,7 @@ interface WellFormedCompositePayload {
   }>;
   snapshotAt: string;
   snapshotSeq: number;
+  placementMode: "placed" | "emitted";
   version: 5;
 }
 
@@ -71,6 +72,7 @@ function compositePayload(overrides: Partial<WellFormedCompositePayload> = {}): 
     ],
     snapshotAt: "2026-07-01T00:00:00.000Z",
     snapshotSeq: 100,
+    placementMode: "placed",
     version: COMPOSITE_VERSION,
     ...overrides,
   };
@@ -87,6 +89,7 @@ interface WellFormedUpcomingPayload {
   }>;
   snapshotAt: string;
   snapshotSeq: number;
+  placementMode: "placed" | "emitted";
   version: 2;
 }
 
@@ -104,6 +107,7 @@ function upcomingPayload(overrides: Partial<WellFormedUpcomingPayload> = {}): We
     ],
     snapshotAt: "2026-07-01T00:00:00.000Z",
     snapshotSeq: 200,
+    placementMode: "placed",
     version: UPCOMING_CURSOR_VERSION,
     ...overrides,
   };

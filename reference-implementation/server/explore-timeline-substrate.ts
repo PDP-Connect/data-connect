@@ -44,6 +44,7 @@ import type {
   PartitionPageInput,
   PartitionPageResult,
   PartitionRow,
+  PlacementMode,
   UpcomingFetchInput,
   UpcomingFetchResult,
   UpcomingPartitionPosition,
@@ -88,9 +89,22 @@ const EXPLORE_PLACEMENT_SQL = "COALESCE(NULLIF(semantic_time, ''), first_copied_
 // idx_pg_records_semantic_time serves, so the first start after an upgrade does not scan `records` while that index builds.
 const EXPLORE_PLACEMENT_FALLBACK_SQL = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
 
-/** The placement expression for a PostgreSQL read: by first-copy time once its index is valid, else the older key. */
+/**
+ * How PostgreSQL reads place records right now: by first-copy time once its index is valid, else by the older key. An
+ * operation asks once (ExploreTimelineDependencies.placementMode) and pins the answer into every read and cursor.
+ */
+async function postgresPlacementMode(): Promise<PlacementMode> {
+  return (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) ? "placed" : "emitted";
+}
+
+/** The placement expression of a mode. The one place a mode becomes SQL. */
+function placementSqlFor(mode: PlacementMode | undefined): string {
+  return mode === "emitted" ? EXPLORE_PLACEMENT_FALLBACK_SQL : EXPLORE_PLACEMENT_SQL;
+}
+
+/** For a read that is one statement (record buckets): the expression of the mode as it is now. */
 async function postgresPlacementSql(): Promise<string> {
-  return (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) ? EXPLORE_PLACEMENT_SQL : EXPLORE_PLACEMENT_FALLBACK_SQL;
+  return placementSqlFor(await postgresPlacementMode());
 }
 // Retain cursor blobs for a generous browsing session. A handle older than this
 // is treated as expired; the owner simply reloads to anchor a fresh snapshot.
@@ -1136,7 +1150,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const direction = partitionPageDirection(input);
 
   // Order by declared event time or first-copy time; snapshot membership is still the ingest id.
-  const semExpr = await postgresPlacementSql();
+  const semExpr = placementSqlFor(input.placementMode);
 
   // Snapshot stability via ingest sequence: id <= snapshotSeq excludes rows
   // ingested after the snapshot, including backfilled rows with old emitted_at.
@@ -1200,7 +1214,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 }
 
 async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): Promise<number> {
-  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${await postgresPlacementSql()} IS NOT NULL`];
+  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${placementSqlFor(input.placementMode)} IS NOT NULL`];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, person, input);
   let join = "";
@@ -1264,7 +1278,7 @@ async function postgresFetchUpcoming(
   options: { readonly onInFlightChange?: (inFlight: number) => void } = {},
   browseStream: AsyncTimelineBrowseStream = () => Promise.resolve(undefined)
 ): Promise<UpcomingFetchResult> {
-  const semExpr = await postgresPlacementSql();
+  const semExpr = placementSqlFor(input.placementMode);
   const computeTotal = input.computeTotal !== false;
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
 
@@ -1423,6 +1437,7 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
     fetchUpcoming: (input, options) => postgresFetchUpcoming(input, person, options, browseStream),
     listPartitions: (filter) => postgresListPartitions(person, filter, store),
     loadCursorBlob: postgresLoadCursorBlob,
+    placementMode: postgresPlacementMode,
     saveCursorBlob: postgresSaveCursorBlob,
   };
 }
