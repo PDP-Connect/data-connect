@@ -848,14 +848,19 @@ function verifyMacArtifacts(
   bundleRoot,
   expectedArch,
   verifyCodeSignature,
-  verifyReferenceStacks
+  verifyReferenceStacks,
+  skipDmg = false
 ) {
   const sourceApps = findAppBundles(join(bundleRoot, "macos"))
-  const dmgArtifacts = listArtifacts(join(bundleRoot, "dmg"), name =>
-    name.endsWith(".dmg")
-  )
-  if (sourceApps.length !== 1 || dmgArtifacts.length !== 1) {
-    fail("Expected exactly one macOS app and one DMG artifact")
+  const dmgArtifacts = skipDmg
+    ? []
+    : listArtifacts(join(bundleRoot, "dmg"), name => name.endsWith(".dmg"))
+  if (sourceApps.length !== 1 || (!skipDmg && dmgArtifacts.length !== 1)) {
+    fail(
+      skipDmg
+        ? "Expected exactly one macOS app"
+        : "Expected exactly one macOS app and one DMG artifact"
+    )
   }
   verifyMacApp(
     sourceApps[0],
@@ -864,6 +869,8 @@ function verifyMacArtifacts(
     verifyCodeSignature,
     verifyReferenceStacks
   )
+  // Pull-request builds do not create a DMG; the app itself is the artifact.
+  if (skipDmg) return
 
   const mountRoot = mkdtempSync(
     join(process.env.RUNNER_TEMP || tmpdir(), "dataconnect-dmg-")
@@ -899,28 +906,44 @@ function listArtifacts(directory, matcher) {
     .map(filename => join(directory, filename))
 }
 
-function verifyLinuxArtifacts(bundleRoot, verifyReferenceStacks) {
-  const debArtifacts = listArtifacts(join(bundleRoot, "deb"), name =>
-    name.endsWith(".deb")
-  )
-  const appImageArtifacts = listArtifacts(join(bundleRoot, "appimage"), name =>
-    name.endsWith(".AppImage")
-  )
-  if (debArtifacts.length !== 1 || appImageArtifacts.length !== 1) {
-    fail("Expected exactly one .deb and one .AppImage artifact")
-  }
-  const debEntries = listDebEntries(debArtifacts[0])
-  assertPackagedRuntime(debEntries, basename(debArtifacts[0]))
-  assertPackagedNode(debEntries, basename(debArtifacts[0]), "linux")
-  assertPackagedBrowser(debEntries, basename(debArtifacts[0]), "linux")
+function verifyDebArtifact(deb, verifyReferenceStacks) {
+  const debEntries = listDebEntries(deb)
+  assertPackagedRuntime(debEntries, basename(deb))
+  assertPackagedNode(debEntries, basename(deb), "linux")
+  assertPackagedBrowser(debEntries, basename(deb), "linux")
   if (verifyReferenceStacks) {
-    const debRoot = extractDebArtifact(debArtifacts[0])
+    const debRoot = extractDebArtifact(deb)
     try {
-      assertPackagedReferenceStacks(debRoot, basename(debArtifacts[0]))
+      assertPackagedReferenceStacks(debRoot, basename(deb))
     } finally {
       rmSync(debRoot, { recursive: true, force: true })
     }
   }
+}
+
+function verifyLinuxArtifacts(
+  bundleRoot,
+  verifyReferenceStacks,
+  skipDeb = false
+) {
+  const debArtifacts = skipDeb
+    ? []
+    : listArtifacts(join(bundleRoot, "deb"), name => name.endsWith(".deb"))
+  const appImageArtifacts = listArtifacts(join(bundleRoot, "appimage"), name =>
+    name.endsWith(".AppImage")
+  )
+  if (
+    appImageArtifacts.length !== 1 ||
+    (!skipDeb && debArtifacts.length !== 1)
+  ) {
+    fail(
+      skipDeb
+        ? "Expected exactly one .AppImage artifact"
+        : "Expected exactly one .deb and one .AppImage artifact"
+    )
+  }
+  // Pull-request builds bundle the AppImage only.
+  if (!skipDeb) verifyDebArtifact(debArtifacts[0], verifyReferenceStacks)
 
   const appImageRoot = extractAppImage(appImageArtifacts[0])
   try {
@@ -969,6 +992,8 @@ export function parseArgs(argv) {
     platform: "",
     verifyCodeSignature: false,
     verifyReferenceStacks: false,
+    skipDmg: false,
+    skipDeb: false,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
@@ -980,11 +1005,17 @@ export function parseArgs(argv) {
       args.verifyCodeSignature = true
     else if (token === "--verify-reference-stacks")
       args.verifyReferenceStacks = true
+    else if (token === "--skip-dmg") args.skipDmg = true
+    else if (token === "--skip-deb") args.skipDeb = true
     else fail(`Unknown argument: ${token}`)
   }
+  if (args.skipDmg && args.platform !== "macos")
+    fail("--skip-dmg applies to --platform macos only")
+  if (args.skipDeb && args.platform !== "linux")
+    fail("--skip-deb applies to --platform linux only")
   if (!args.bundleRoot || !args.platform) {
     fail(
-      "Usage: --bundle-root <path> --platform <macos|linux|windows> [--expected-arch <arm64|x86_64>] [--verify-code-signature] [--verify-reference-stacks]"
+      "Usage: --bundle-root <path> --platform <macos|linux|windows> [--expected-arch <arm64|x86_64>] [--verify-code-signature] [--verify-reference-stacks] [--skip-dmg|--skip-deb]"
     )
   }
   if (
@@ -1003,16 +1034,19 @@ async function main() {
     platform,
     verifyCodeSignature,
     verifyReferenceStacks,
+    skipDmg,
+    skipDeb,
   } = parseArgs(process.argv.slice(2))
   if (platform === "macos") {
     verifyMacArtifacts(
       resolve(bundleRoot),
       expectedArch,
       verifyCodeSignature,
-      verifyReferenceStacks
+      verifyReferenceStacks,
+      skipDmg
     )
   } else if (platform === "linux")
-    verifyLinuxArtifacts(resolve(bundleRoot), verifyReferenceStacks)
+    verifyLinuxArtifacts(resolve(bundleRoot), verifyReferenceStacks, skipDeb)
   else if (platform === "windows")
     await verifyWindowsArtifacts(resolve(bundleRoot), verifyReferenceStacks)
   else fail(`Unsupported platform: ${platform}`)
