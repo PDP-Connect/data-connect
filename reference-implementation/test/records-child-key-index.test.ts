@@ -113,7 +113,7 @@ if (!configuredPostgresTestUrl) {
     const args = ["one", child.stream, "parent", 40003, "message_id", "owner"];
     const run = await client.query(`EXPLAIN (COSTS OFF) ${query}`, args);
     const plan = run.rows.map((row) => row["QUERY PLAN"]).join("\n");
-    assert.match(plan, /Index Scan using records_child_key_idx/);
+    assert.match(plan, /(?:Bitmap Index Scan on|Index Scan using|Index Only Scan using) records_child_key_idx/);
     assert.match(plan, /Index Cond:.*connector_instance_id.*stream.*record_key.*>=.*record_key.*</);
     assert.doesNotMatch(plan, /Seq Scan on records/);
     assert.deepEqual((await client.query(query, args)).rows.map((r) => r.record_key), ["parent:1"]);
