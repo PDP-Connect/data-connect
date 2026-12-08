@@ -134,7 +134,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
       # Restore the installed trees (keyed on the lockfiles) and install only on a miss, as
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
@@ -154,6 +154,10 @@ jobs:
             e2e/node_modules
             ~/.cache/ms-playwright
           key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
+
+      - name: Restore npm downloads and connector release archives
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
