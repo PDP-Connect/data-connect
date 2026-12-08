@@ -22,8 +22,13 @@
  *   file; sit in a function that takes a `SystemScope` (declared
  *   install-wide by its caller).
  * - scopeMakers: calls of the scope makers (`personScopeFrom*`,
- *   `systemScope`), so each new place that decides whose data a call reads
+ *   `ownPersonScope`, `systemScope`), so each new place that decides whose data a call reads
  *   is reviewed.
+ * - serverWorkOwnerScopes: calls of `personScopeForConnectionOwner` (work the
+ *   server starts on its own acts as a connection's owner) and of
+ *   `detachFromRequest` (work a request starts that no longer counts as the
+ *   request). These are the one way to act as a person without a request
+ *   from that person, so they are counted apart and each is reviewed.
  *
  * Known limits of a syntax scan: a parameter whose type is a named interface
  * is not opened (only inline types are); SQL assembled from several literals
@@ -41,12 +46,13 @@ import ts from "typescript";
 import { BY_CONNECTION, BY_OWNER_COLUMN } from "../../server/person-scope-tables.ts";
 
 export const RI_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const SCANNED_DIRECTORIES = ["server", "lib"];
+const SCANNED_DIRECTORIES = ["server", "lib", "runtime"];
 const SCOPE_MODULE = "server/person-scope.ts";
 
 export interface PersonScopeListing {
   readonly rawSubjectParameters: Record<string, number>;
   readonly scopeMakers: Record<string, number>;
+  readonly serverWorkOwnerScopes: Record<string, number>;
   readonly unscopedPersonalSql: Record<string, number>;
 }
 
@@ -54,7 +60,8 @@ const SUBJECT_NAME = /^(?:owner_?subject_?id|subject_?id|data_?owner_?subject_?i
 const SCOPE_TYPE = /\b(?:PersonScope|StorageScope|SystemScope)\b/;
 const STRINGISH_TYPE = /^(?:string|String)(?:\s*\|\s*(?:null|undefined|string))*$/;
 const PERSON_FILTER_HELPERS = new Set(["sqlitePersonConnectionFilter", "postgresPersonConnectionFilter"]);
-const SCOPE_MAKERS = /^(?:personScopeFrom[A-Z]\w*|systemScope)$/;
+const SCOPE_MAKERS = /^(?:personScopeFrom[A-Z]\w*|ownPersonScope|systemScope)$/;
+const SERVER_WORK_OWNER_SCOPES = /^(?:personScopeFor[A-Z]\w*|detachFromRequest)$/;
 // A statement, not a fragment: a predicate or subquery is judged as part of the statement it is put in.
 const STATEMENT_START = /^\s*(?:WITH|SELECT|INSERT|UPDATE|DELETE)\b/i;
 
@@ -298,6 +305,29 @@ function parameterViolations(fn: ts.FunctionLikeDeclaration): number {
   return count;
 }
 
+/**
+ * A use of a maker by name: a call, a call through a namespace (`scopes.systemScope(...)`),
+ * a renamed import (`import { systemScope as s }`, counted where it is renamed) or a
+ * reference passed on (`const make = systemScope`). A plain import, an export list and the
+ * maker's own declaration are not uses.
+ */
+function isMakerReference(node: ts.Node): node is ts.Identifier {
+  if (!ts.isIdentifier(node)) {
+    return false;
+  }
+  const parent = node.parent;
+  if (ts.isImportSpecifier(parent)) {
+    return parent.propertyName === node;
+  }
+  if (ts.isExportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) {
+    return false;
+  }
+  if ((ts.isFunctionDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)) && parent.name === node) {
+    return false;
+  }
+  return true;
+}
+
 function bump(listing: Record<string, number>, key: string, by = 1): void {
   if (by > 0) {
     listing[key] = (listing[key] ?? 0) + by;
@@ -309,6 +339,7 @@ export function scanTypeScript(file: string, source: string): PersonScopeListing
   const rawSubjectParameters: Record<string, number> = {};
   const unscopedPersonalSql: Record<string, number> = {};
   const scopeMakers: Record<string, number> = {};
+  const serverWorkOwnerScopes: Record<string, number> = {};
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const appliers = personFilterFunctions(sourceFile);
   // The scope module is where a checked credential becomes a person: it is the one place a raw id is taken.
@@ -326,13 +357,18 @@ export function scanTypeScript(file: string, source: string): PersonScopeListing
         bump(unscopedPersonalSql, `${file}#${enclosingPath(node)}`);
       }
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && SCOPE_MAKERS.test(node.expression.text)) {
-      bump(scopeMakers, `${file}#${enclosingPath(node)}`);
+    if (isMakerReference(node)) {
+      if (SCOPE_MAKERS.test(node.text)) {
+        bump(scopeMakers, `${file}#${enclosingPath(node)}`);
+      }
+      if (SERVER_WORK_OWNER_SCOPES.test(node.text)) {
+        bump(serverWorkOwnerScopes, `${file}#${enclosingPath(node)}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  return { rawSubjectParameters, scopeMakers, unscopedPersonalSql };
+  return { rawSubjectParameters, scopeMakers, serverWorkOwnerScopes, unscopedPersonalSql };
 }
 
 function sqlComments(source: string): string {
@@ -343,6 +379,7 @@ export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
   const rawSubjectParameters: Record<string, number> = {};
   const unscopedPersonalSql: Record<string, number> = {};
   const scopeMakers: Record<string, number> = {};
+  const serverWorkOwnerScopes: Record<string, number> = {};
   for (const directory of SCANNED_DIRECTORIES) {
     for (const path of sourceFiles(join(root, directory)).sort()) {
       const file = relative(root, path).split("\\").join("/");
@@ -363,9 +400,12 @@ export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
       for (const [key, value] of Object.entries(listing.scopeMakers)) {
         bump(scopeMakers, key, value);
       }
+      for (const [key, value] of Object.entries(listing.serverWorkOwnerScopes)) {
+        bump(serverWorkOwnerScopes, key, value);
+      }
     }
   }
-  return { rawSubjectParameters, scopeMakers, unscopedPersonalSql };
+  return { rawSubjectParameters, scopeMakers, serverWorkOwnerScopes, unscopedPersonalSql };
 }
 
 export function totals(listing: PersonScopeListing): Record<keyof PersonScopeListing, number> {
@@ -373,6 +413,7 @@ export function totals(listing: PersonScopeListing): Record<keyof PersonScopeLis
   return {
     rawSubjectParameters: sum(listing.rawSubjectParameters),
     scopeMakers: sum(listing.scopeMakers),
+    serverWorkOwnerScopes: sum(listing.serverWorkOwnerScopes),
     unscopedPersonalSql: sum(listing.unscopedPersonalSql),
   };
 }
@@ -387,6 +428,7 @@ export function baselineJson(listing: PersonScopeListing): string {
     {
       rawSubjectParameters: sorted(listing.rawSubjectParameters),
       scopeMakers: sorted(listing.scopeMakers),
+      serverWorkOwnerScopes: sorted(listing.serverWorkOwnerScopes),
       unscopedPersonalSql: sorted(listing.unscopedPersonalSql),
     },
     null,

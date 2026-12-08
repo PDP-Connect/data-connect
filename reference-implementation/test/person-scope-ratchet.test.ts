@@ -55,7 +55,7 @@ function grown(current: Record<string, number>, allowed: Record<string, number>)
 
 test("no store gains a raw subject id, an optional scope, unscoped personal SQL or a new scope maker", () => {
   const current = scanPersonScope();
-  for (const category of ["rawSubjectParameters", "unscopedPersonalSql", "scopeMakers"] as const) {
+  for (const category of ["rawSubjectParameters", "unscopedPersonalSql", "scopeMakers", "serverWorkOwnerScopes"] as const) {
     assert.deepEqual(
       grown(current[category], baseline[category]),
       [],
@@ -66,7 +66,7 @@ test("no store gains a raw subject id, an optional scope, unscoped personal SQL 
 
 test("the listing is exact: a converted store removes its lines", () => {
   const current = scanPersonScope();
-  for (const category of ["rawSubjectParameters", "unscopedPersonalSql", "scopeMakers"] as const) {
+  for (const category of ["rawSubjectParameters", "unscopedPersonalSql", "scopeMakers", "serverWorkOwnerScopes"] as const) {
     const shrunk = Object.entries(baseline[category])
       .filter(([key, count]) => (current[category][key] ?? 0) < count)
       .map(([key, count]) => `${key}: ${count} -> ${current[category][key] ?? 0}`);
@@ -132,12 +132,32 @@ test("the scan lists every call of a scope maker", () => {
   const listing = scanTypeScript(
     "server/x.ts",
     `function route(req) { return read(personScopeFromOwnerSession(req, null)); }
-     function job() { return sweep(systemScope("nightly sweep")); }`
+     function job() { return sweep(systemScope("nightly sweep")); }
+     function owner(row) { return personScopeForConnectionOwner(systemScope("scheduled syncs"), row.owner); }
+     function mine(req) { return read(ownPersonScope(req)); }
+     function queued(req) { detachFromRequest(() => repair()); }
+     function viaNamespace() { return scopes.systemScope("nightly sweep"); }
+     function passedOn() { const make = personScopeForConnectionOwner; return make; }`
   );
   assert.deepEqual(listing.scopeMakers, {
     "server/x.ts#job": 1,
+    "server/x.ts#mine": 1,
+    "server/x.ts#owner": 1,
     "server/x.ts#route": 1,
+    "server/x.ts#viaNamespace": 1,
   });
+  assert.deepEqual(listing.serverWorkOwnerScopes, {
+    "server/x.ts#owner": 1,
+    "server/x.ts#passedOn": 1,
+    "server/x.ts#queued": 1,
+  });
+  const renamed = scanTypeScript(
+    "server/y.ts",
+    `import { personScopeForConnectionOwner as asOwner, systemScope } from "./person-scope.ts";
+     export function sweep(row) { return asOwner(systemScope("scheduled syncs"), row.owner); }`
+  );
+  assert.deepEqual(renamed.serverWorkOwnerScopes, { "server/y.ts#(module)": 1 });
+  assert.deepEqual(renamed.scopeMakers, { "server/y.ts#sweep": 1 });
 });
 
 const CLASSES = {
