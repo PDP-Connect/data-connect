@@ -46,7 +46,7 @@ import ts from "typescript";
 import { BY_CONNECTION, BY_OWNER_COLUMN } from "../../server/person-scope-tables.ts";
 
 export const RI_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const SCANNED_DIRECTORIES = ["server", "lib"];
+const SCANNED_DIRECTORIES = ["server", "lib", "runtime"];
 const SCOPE_MODULE = "server/person-scope.ts";
 
 export interface PersonScopeListing {
@@ -305,6 +305,29 @@ function parameterViolations(fn: ts.FunctionLikeDeclaration): number {
   return count;
 }
 
+/**
+ * A use of a maker by name: a call, a call through a namespace (`scopes.systemScope(...)`),
+ * a renamed import (`import { systemScope as s }`, counted where it is renamed) or a
+ * reference passed on (`const make = systemScope`). A plain import, an export list and the
+ * maker's own declaration are not uses.
+ */
+function isMakerReference(node: ts.Node): node is ts.Identifier {
+  if (!ts.isIdentifier(node)) {
+    return false;
+  }
+  const parent = node.parent;
+  if (ts.isImportSpecifier(parent)) {
+    return parent.propertyName === node;
+  }
+  if (ts.isExportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) {
+    return false;
+  }
+  if ((ts.isFunctionDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)) && parent.name === node) {
+    return false;
+  }
+  return true;
+}
+
 function bump(listing: Record<string, number>, key: string, by = 1): void {
   if (by > 0) {
     listing[key] = (listing[key] ?? 0) + by;
@@ -334,11 +357,13 @@ export function scanTypeScript(file: string, source: string): PersonScopeListing
         bump(unscopedPersonalSql, `${file}#${enclosingPath(node)}`);
       }
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && SCOPE_MAKERS.test(node.expression.text)) {
-      bump(scopeMakers, `${file}#${enclosingPath(node)}`);
-    }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && SERVER_WORK_OWNER_SCOPES.test(node.expression.text)) {
-      bump(serverWorkOwnerScopes, `${file}#${enclosingPath(node)}`);
+    if (isMakerReference(node)) {
+      if (SCOPE_MAKERS.test(node.text)) {
+        bump(scopeMakers, `${file}#${enclosingPath(node)}`);
+      }
+      if (SERVER_WORK_OWNER_SCOPES.test(node.text)) {
+        bump(serverWorkOwnerScopes, `${file}#${enclosingPath(node)}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
