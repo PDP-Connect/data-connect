@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { type PersonScope, sqlitePersonConnectionFilter } from "./person-scope.ts";
+
 /** A grouped `COUNT(*) AS n` row from an index-count query. */
 export interface CountRow {
   n?: number | string | null;
@@ -29,12 +31,15 @@ export function sqliteFieldPathCte(
 }
 
 export function sqliteCountIndexableTextValues({
+  scope,
   connectorInstanceId,
   stream,
   declaredFields,
   jsonPathForField,
   iterateDynamicSql,
 }: {
+  /** The person counting: another person's connection counts as zero. */
+  scope: PersonScope;
   connectorInstanceId: string;
   stream: string;
   declaredFields: readonly string[] | undefined;
@@ -45,6 +50,7 @@ export function sqliteCountIndexableTextValues({
   if (cte.fields.length === 0) {
     return 0;
   }
+  const person = sqlitePersonConnectionFilter(scope, "records.connector_instance_id");
   // REVIEWED-DYNAMIC: declared fields are bound as VALUES rows so one grouped
   // scan can replace a loop of per-field COUNT statements.
   const rows = iterateDynamicSql(
@@ -55,10 +61,11 @@ export function sqliteCountIndexableTextValues({
        ON records.connector_instance_id = ?
       AND records.stream = ?
       AND records.deleted = 0
+      AND ${person.sql}
       AND json_type(records.record_json, declared_fields.path) = 'text'
       AND length(json_extract(records.record_json, declared_fields.path)) > 0
      GROUP BY declared_fields.field_ordinal, declared_fields.field`,
-    [...cte.binds, connectorInstanceId, stream]
+    [...cte.binds, connectorInstanceId, stream, ...person.binds]
   );
   return sumCountRows(rows);
 }

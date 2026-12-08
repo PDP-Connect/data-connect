@@ -24,6 +24,7 @@ import {
 } from "../server/routes/ref-manual-upload-draft-connection.ts";
 import { createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { MANUAL_IMPORT_SET_TTL_MS } from "../server/stores/manual-import-set-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 
 const OWNER_PASSWORD = "manual-upload-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
@@ -1256,7 +1257,7 @@ test("a file that passed validation can be uploaded again after a failed sync", 
           .get(connectionId);
       assert.deepEqual({ ...batch() }, { status: "validated", accepted_count: 0 });
       assert.ok(firstDone.batch_id);
-      await cleanRetryableManualImportSets(join(tmp, "imports"));
+      await cleanRetryableManualImportSets(systemScope("test"), join(tmp, "imports"));
       assert.equal(existsSync(join(tmp, "imports", "_sets", firstDone.batch_id)), false);
 
       const preview = await validateUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
@@ -1418,7 +1419,7 @@ test("abandoned and rejected sets release their uploaded bytes", async () => {
     assert.ok(receipt.batch_id);
     const published = join(root, "_sets", receipt.batch_id);
     assert.ok(existsSync(published));
-    await cleanRetryableManualImportSets(root, new Date(Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000).toISOString());
+    await cleanRetryableManualImportSets(systemScope("test"), root, new Date(Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000).toISOString());
     assert.equal(existsSync(published), false);
   });
 });
@@ -1519,7 +1520,7 @@ test("Fitbit multipart publication is refused and a scores-only export stays ret
         "completed",
         emptySet.batch_id
       );
-      await cleanRetryableManualImportSets(join(tmp, "imports"));
+      await cleanRetryableManualImportSets(systemScope("test"), join(tmp, "imports"));
       assert.equal(existsSync(join(tmp, "imports", "_sets", emptySet.batch_id)), false);
       const preview = await validateUpload(asUrl, cookie, "fitbit", scores.name, scores.data);
       assert.equal(asBody(preview.body).next_step?.kind, "confirm_import");

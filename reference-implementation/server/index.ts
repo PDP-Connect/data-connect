@@ -6557,7 +6557,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller
           .awaitRun(options.runId)
-          .then(() => cleanRetryableManualImportSets(manualUploadBaseDirectory(opts.dbPath || DB_PATH)))
+          .then(() =>
+            cleanRetryableManualImportSets(
+              systemScope("remove the import sets a finished run no longer needs"),
+              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+            )
+          )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
       }
       return handle;
@@ -9241,7 +9246,7 @@ async function startServerOwned(
   // boot over it would take every VISIBLE record offline too. Runs here, with
   // the other boot reconciliations and before HTTP routes mount, so a restart
   // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(logger);
+  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -10521,7 +10526,10 @@ async function startServerOwned(
   }
   const manualImportCleanup = setInterval(
     () => {
-      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+      Promise.all([
+        cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
+        sweepManualUploadStaging(),
+      ]).catch((err) =>
         logger.warn({ err }, "manual upload cleanup failed")
       );
     },
