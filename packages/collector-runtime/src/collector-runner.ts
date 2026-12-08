@@ -2048,7 +2048,7 @@ function hasTerminalRecordForRun(outbox: LocalDeviceOutbox, config: CollectorRun
 
 function hasCheckpointWork(
   state: Readonly<Record<string, unknown>>,
-  terminalEvidence: TerminalEvidence | null,
+  terminalEvidence: TerminalEvidence | null
 ): boolean {
   return Object.keys(state).length !== 0 || Boolean(terminalEvidence);
 }
