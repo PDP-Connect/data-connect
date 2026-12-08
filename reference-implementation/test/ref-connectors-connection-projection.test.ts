@@ -2304,13 +2304,20 @@ test(
         interval_seconds: 7200,
       },
     ];
-    const directCalls = { getSchedule: 0 };
+    const byConnection = (connectorInstanceIds: readonly string[]) =>
+      new Map(
+        schedules
+          .filter((schedule) => connectorInstanceIds.includes(schedule.connector_instance_id))
+          .map((schedule) => [schedule.connector_instance_id, schedule])
+      );
+    const directCalls = { listSchedulesForConnections: 0 };
+    // The page's batch read fails, so each connection reads its own schedule.
     const directController = {
-      getSchedule(_connectorId: string, options?: { connectorInstanceId?: string }) {
-        directCalls.getSchedule += 1;
-        return Promise.resolve(
-          schedules.find((schedule) => schedule.connector_instance_id === options?.connectorInstanceId) ?? null
-        );
+      listSchedulesForConnections(connectorInstanceIds: readonly string[]) {
+        directCalls.listSchedulesForConnections += 1;
+        return connectorInstanceIds.length > 1
+          ? Promise.reject(new Error("the batch read is unavailable"))
+          : Promise.resolve(byConnection(connectorInstanceIds));
       },
     };
 
@@ -2318,23 +2325,17 @@ test(
     Date.prototype.toISOString = () => NOW;
     try {
       const before = await listConnectorSummaries(directController);
-      assert.equal(directCalls.getSchedule, 2, "before: one direct schedule read per connection");
+      assert.equal(
+        directCalls.listSchedulesForConnections,
+        3,
+        "before: the failed batch, then one direct schedule read per connection"
+      );
 
-      const batchedCalls = { getSchedule: 0, listSchedulesForConnections: 0 };
+      const batchedCalls = { listSchedulesForConnections: 0 };
       const batchedController = {
-        getSchedule() {
-          batchedCalls.getSchedule += 1;
-          return Promise.reject(new Error("the batched list projection must not call getSchedule"));
-        },
         listSchedulesForConnections(connectorInstanceIds: readonly string[]) {
           batchedCalls.listSchedulesForConnections += 1;
-          const result = new Map<string, (typeof schedules)[number]>();
-          for (const schedule of schedules) {
-            if (connectorInstanceIds.includes(schedule.connector_instance_id)) {
-              result.set(schedule.connector_instance_id, schedule);
-            }
-          }
-          return Promise.resolve(result);
+          return Promise.resolve(byConnection(connectorInstanceIds));
         },
       };
 
@@ -2343,7 +2344,7 @@ test(
       assert.deepEqual(after, before, "the batched schedule snapshot preserves every summary byte-for-byte");
       assert.deepEqual(
         batchedCalls,
-        { getSchedule: 0, listSchedulesForConnections: 1 },
+        { listSchedulesForConnections: 1 },
         "after: one existing list read replays schedule evidence for both connections (2 -> 1)"
       );
     } finally {

@@ -1553,7 +1553,7 @@ async function inspectConnectionInstall(store: ConnectorInstallStore, connectorI
 export async function resolveActiveInstallFirstConnectorPath(
   connectorId: string,
   manifest?: ConnectorManifest,
-  _options?: RunNowOptions,
+  _options?: unknown,
   localStore: LocalConnectorSourceStore = localConnectorSourceStore,
   installStore: ConnectorInstallStore = activeConnectorInstallStore
 ): Promise<string | null> {

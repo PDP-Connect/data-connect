@@ -840,10 +840,6 @@ export interface ConnectorDetailGapStoreLike {
   ) => Promise<readonly PendingDetailGapSummary[]> | readonly PendingDetailGapSummary[];
 }
 
-interface ScheduleLike {
-  getSchedule: (connectorId: string, options?: { readonly connectorInstanceId?: string }) => Promise<unknown>;
-}
-
 export interface ControllerLike {
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
   /** See `Controller.inspectConnectorImplementations` in runtime/controller.ts. */
@@ -851,15 +847,14 @@ export interface ControllerLike {
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
   ) => Promise<ReadonlyMap<string, ConnectorImplementationState>>;
   getBrowserSurfaceRuntimeManagement?: (connectorId: string) => BrowserSurfaceRuntimeManagement;
-  getSchedule?: (connectorId: string) => Promise<unknown>;
   /**
    * The controller's existing owner-wide schedule projection. When available,
    * the summaries list reads it once and replays each connection's unchanged
    * schedule object from the resulting instance-id index.
    */
-  listSchedules?: () => Promise<readonly unknown[]>;
+  listSchedules?: (scope: PersonScope) => Promise<readonly unknown[]>;
   /**
-   * Scoped batch equivalent of `getSchedule`: the same `scheduleToApi`
+   * Scoped batch equivalent of the controller's `getSchedule`: the same `scheduleToApi`
    * enrichment (runtime projection, refresh policy, schedule history), but
    * limited to a caller-supplied connection set instead of every owner's
    * schedules. This is what `loadConnectorSummaryProjectionDeps` uses so a
@@ -2774,20 +2769,15 @@ export async function listPublicCatalogConnectorIds(): Promise<string[]> {
 
 function getScheduleFrom(
   controller: ControllerLike | null | undefined,
-  connectorId: string,
-  options: { readonly connectorInstanceId?: string } = {}
+  connectorInstanceId: string
 ): Promise<unknown> {
   // The controller's `getSchedule` takes the reader's person scope, which the
   // summary readers do not carry yet. Until they do, read the one connection
   // through the batch reader the summary page already uses.
-  const connectorInstanceId = options.connectorInstanceId;
-  if (connectorInstanceId && typeof controller?.listSchedulesForConnections === "function") {
+  if (typeof controller?.listSchedulesForConnections === "function") {
     return Promise.resolve(controller.listSchedulesForConnections([connectorInstanceId])).then(
       (schedules) => schedules.get(connectorInstanceId) ?? null
     );
-  }
-  if (controller && typeof controller.getSchedule === "function") {
-    return (controller as ScheduleLike).getSchedule(connectorId, options);
   }
   return Promise.resolve(null);
 }
@@ -8042,7 +8032,7 @@ async function projectConnectorSummaryForInstance(
   if (localDeviceBacked) {
     schedulePromise = Promise.resolve(null);
   } else if (deps.schedulesByInstanceId === null) {
-    schedulePromise = getScheduleFrom(controller, connectorId, { connectorInstanceId });
+    schedulePromise = getScheduleFrom(controller, connectorInstanceId);
   } else {
     schedulePromise = Promise.resolve(deps.schedulesByInstanceId.get(connectorInstanceId) ?? null);
   }
