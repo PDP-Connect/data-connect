@@ -10012,7 +10012,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
+  // A damaged request admitted to the waiting surface is listed without a client or a preview.
   // Fixed text: nothing from the row is logged.
   const stored = readPendingConsentRequest(row.params_json);
   if (!stored) {
@@ -10139,7 +10139,7 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
   async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
     const [consentRows, deviceRows] = await Promise.all([
       Promise.all(consents.map(async (row) =>
-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound })) ? buildConsentApproval(row) : null
+        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null
       )),
       Promise.all(devices.map(async (row) => {
         if (!row.approval_id) {
@@ -10197,10 +10197,9 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
  * the device-flow credentials it contains.
  */
 export async function getPendingApprovalDetail(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<RefApprovalDetail | null> {
-  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
+  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
   if (consent) {
-    const personalScope = { allowUnbound, scope };
-    const pending = await getPendingConsent(consent.device_code, { personalScope });
+    const pending = await getPendingConsent(consent.device_code, { personalScope: { allowUnbound, scope, surface: "link" } });
     return pending ? buildLiveConsentApprovalDetail(consent, pending) : null;
   }
   return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, scope));
@@ -10213,7 +10212,7 @@ export async function getConsentRequestOutcome(approvalId: string, scope: Person
   clientId: string | null;
   refusedByOwner?: true;
 } | null> {
-  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
+  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
   if (!row) return null;
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;
