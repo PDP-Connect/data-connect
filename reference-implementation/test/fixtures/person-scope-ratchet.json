@@ -545,6 +545,7 @@
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
   "serverWorkOwnerScopes": {
+    "runtime/browser-surface/run-coordinator.ts#createBrowserSurfaceManager.acquireManagedBrowserSurfaceForRun": 1,
     "runtime/browser-surface/run-coordinator.ts#createBrowserSurfaceManager.promoteBrowserSurfaceLease": 1,
     "runtime/controller.ts#createController.resolveRunScopeForConnectorInstance": 1,
     "runtime/controller.ts#createController.runNowUnlocked": 1,
