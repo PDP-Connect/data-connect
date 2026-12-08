@@ -164,12 +164,24 @@ function enclosingPath(node: ts.Node): string {
   return names.length === 0 ? "(module)" : names.join(".");
 }
 
-/** Whether a function around the node takes a `SystemScope`: its caller declared the work install-wide. */
+/**
+ * Whether a function around the node takes a `SystemScope`: its caller declared the work install-wide.
+ * The parameter is required and typed exactly `SystemScope` (not optional, no default, no union). A
+ * function in between that takes a `PersonScope` acts for one person, so the node is not install-wide.
+ */
 function insideSystemScope(node: ts.Node): boolean {
   for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+    if (!isFunctionLike(current)) {
+      continue;
+    }
+    if (current.parameters.some((parameter) => parameter.type?.getText().includes("PersonScope"))) {
+      return false;
+    }
     if (
-      isFunctionLike(current) &&
-      current.parameters.some((parameter) => parameter.type?.getText().trim() === "SystemScope")
+      current.parameters.some(
+        (parameter) =>
+          parameter.type?.getText().trim() === "SystemScope" && !parameter.questionToken && !parameter.initializer
+      )
     ) {
       return true;
     }
@@ -410,10 +422,16 @@ export function scanRegistryUses(file: string, source: string): Record<string, {
     if (ts.isIdentifier(node) && node.text === "referenceQueries" && file !== REGISTRY_MODULE) {
       const parent = node.parent;
       const keyed = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+      // A renamed import or export (`referenceQueries as q`) hides its uses under another name.
+      // lib/db.ts takes the registry under another name only to export it as `referenceQueries` again.
+      const renamed =
+        (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) &&
+        parent.propertyName === node &&
+        parent.name.text !== "referenceQueries" &&
+        file !== "lib/db.ts";
       const named =
-        ts.isImportSpecifier(parent) ||
-        ts.isExportSpecifier(parent) ||
-        (ts.isVariableDeclaration(parent) && parent.name === node);
+        !renamed &&
+        (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || (ts.isVariableDeclaration(parent) && parent.name === node));
       if (!keyed && !named) {
         // `referenceQueries[key]`, or the registry handed on: any query may be used here.
         (uses[ANY_REGISTRY_KEY] ??= { installWide: 0, other: 0 }).other += 1;

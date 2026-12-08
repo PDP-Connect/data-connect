@@ -168,13 +168,29 @@ test("a SystemScope in a union exempts no SQL", () => {
   const listing = scanTypeScript(
     "server/x.ts",
     `function either(scope: PersonScope | SystemScope) { return db.prepare("SELECT * FROM grants").all(); }
-     function sweep(scope: SystemScope) { return db.prepare("SELECT * FROM grants").all(); }`
+     function maybe(scope?: SystemScope) { return db.prepare("SELECT * FROM grants").all(); }
+     function sweep(scope: SystemScope) {
+       forEachOwner((owner: PersonScope) => db.prepare("SELECT * FROM grants").all());
+       return db.prepare("SELECT * FROM grants").all();
+     }`
   );
-  assert.deepEqual(listing.unscopedPersonalSql, { "server/x.ts#either": 1 });
+  assert.deepEqual(listing.unscopedPersonalSql, {
+    "server/x.ts#either": 1,
+    "server/x.ts#maybe": 1,
+    "server/x.ts#sweep.forEachOwner(callback)": 1,
+  });
 });
 
 test("a registry query leaves the listing only when every use is install-wide", () => {
   assert.equal(registryKey("server/queries/auth/grants/list-active.sql"), "authGrantsListActive");
+  assert.equal(registryKey("server/queries/v2/web_push-list-2fa.sql"), "v2WebPushList2fa");
+  for (const handedOn of [
+    `import { referenceQueries as q } from "./queries/index.ts";`,
+    `function pick() { return referenceQueries["grantsAll"]; }`,
+    `const { grantsAll } = referenceQueries;`,
+  ]) {
+    assert.deepEqual(scanRegistryUses("server/x.ts", handedOn)["*"], { installWide: 0, other: 1 }, handedOn);
+  }
   assert.deepEqual(
     scanRegistryUses(
       "server/x.ts",
