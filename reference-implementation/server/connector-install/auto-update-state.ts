@@ -260,6 +260,7 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
         const failureReasons = new Set([
           "busy", "interrupted", "no_target", "registry", "release_changed",
           "source_collision", "source_identity", "unknown", "verification",
+          "not_started", "not_allowed", "timeout",
         ]);
         if (
           !Number.isSafeInteger(row.version) || row.version < 1 ||

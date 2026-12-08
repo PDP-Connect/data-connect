@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { DirectoryLockBusyError } from "./directory-lock.ts";
 import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, type ConnectorInstallService } from "./index.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./source-identity-refusal.ts";
 
@@ -9,7 +11,8 @@ export const MAX_MANUAL_UPDATE_ROWS = 100;
 
 export type ManualUpdateFailure =
   | "busy" | "interrupted" | "no_target" | "registry" | "release_changed"
-  | "source_collision" | "source_identity" | "unknown" | "verification";
+  | "source_collision" | "source_identity" | "unknown" | "verification"
+  | "timeout" | "not_started" | "not_allowed";
 
 export interface ManualUpdateTarget {
   readonly connector_id: string;
@@ -44,6 +47,7 @@ function failureReason(error: unknown): ManualUpdateFailure {
   if (message === "Connector has no verified update target.") return "no_target";
   if (message.includes("Another connector installation is in progress") || message.includes("Another connector catalog refresh is in progress")) return "busy";
   const { code } = error as Error & { code?: string };
+  if (code === "connector_install_timeout") return "timeout";
   if (code === SOURCE_IDENTITY_REFUSED) return "source_identity";
   if (code === SOURCE_IDENTITY_COLLISION) return "source_collision";
   if (
@@ -65,6 +69,9 @@ export function createManualUpdateBatchRunner(
   update: ConnectorInstallService["update"],
   changed: () => void,
   canContinue: (person: string) => Promise<boolean>,
+  lockWait: { readonly pause: () => Promise<unknown>; readonly attempts: number } = {
+    pause: () => delay(1000), attempts: 300,
+  },
 ) {
   let active: string | null = null;
 
@@ -75,7 +82,9 @@ export function createManualUpdateBatchRunner(
       if (!row.batch || row.batch.id === active || !row.batch.rows.some(pending)) return row;
       const interrupted: ManualUpdateBatch = {
         ...row.batch,
-        rows: row.batch.rows.map((item) => pending(item) ? { ...item, status: "failed", reason: "interrupted" } : item),
+        rows: row.batch.rows.map((item) => pending(item)
+          ? { ...item, status: "failed", reason: item.status === "updating" ? "interrupted" : "not_started" }
+          : item),
       };
       // biome-ignore lint/performance/noAwaitInLoops: Never publish or replay potentially committed work on restart.
       if (await store.compareAndWrite(row.version, interrupted)) return { batch: interrupted, version: row.version + 1 };
@@ -94,27 +103,40 @@ export function createManualUpdateBatchRunner(
     };
     try {
       for (const [index, row] of batch.rows.entries()) {
-        // biome-ignore lint/performance/noAwaitInLoops: Persist and complete each row before starting another.
-        if (!(await save(index, { ...row, status: "updating" }))) return;
         let result: ManualUpdateRow;
-        try {
-          // Batch authority cannot outlive an admin session as an older-version privilege.
-          // biome-ignore lint/performance/noAwaitInLoops: Revalidate the requesting person before every effect.
+        for (let attempt = 0; ; attempt++) {
+          // biome-ignore lint/performance/noAwaitInLoops: Revalidate before every effect, including after a wait.
           if (!(await canContinue(batch.person))) {
-            result = { ...row, status: "failed", reason: "interrupted" };
-            // biome-ignore lint/performance/noAwaitInLoops: Store the refusal before any later row.
-            if (!(await save(index, result))) return;
-            continue;
+            result = { ...row, status: "failed", reason: "not_allowed" };
+            break;
           }
-          // biome-ignore lint/performance/noAwaitInLoops: Connector swaps run strictly one at a time.
-          await update(row.connector_id, {
-            bulk: true,
-            currentVersionOnly: true,
-            ...(row.digest ? { expectDigest: row.digest } : {}),
-          });
-          result = { ...row, status: "done" };
-        } catch (error) {
-          result = { ...row, status: "failed", reason: failureReason(error) };
+          // biome-ignore lint/performance/noAwaitInLoops: Persist the intent before asking the installer to act.
+          if (!(await save(index, { ...row, status: "updating" }))) return;
+          try {
+            // biome-ignore lint/performance/noAwaitInLoops: Wait for this installer call before considering the next row.
+            await update(row.connector_id, {
+              bulk: true,
+              currentVersionOnly: true,
+              ...(row.digest ? { expectDigest: row.digest } : {}),
+            });
+            result = { ...row, status: "done" };
+            break;
+          } catch (error) {
+            // Only the exact install fence acquisition can be retried. A timeout or any later
+            // error may have changed the install, and must never replay that row automatically.
+            if (!(error instanceof DirectoryLockBusyError && error.lockName === ".connector-install.lock")) {
+              result = { ...row, status: "failed", reason: failureReason(error) };
+              break;
+            }
+            if (attempt >= lockWait.attempts) {
+              result = { ...row, status: "failed", reason: "busy" };
+              break;
+            }
+            // biome-ignore lint/performance/noAwaitInLoops: No update started; show this row back in the queue.
+            if (!(await save(index, { ...row, status: "waiting" }))) return;
+            // biome-ignore lint/performance/noAwaitInLoops: Yield until the guarded operation can settle and release.
+            await lockWait.pause();
+          }
         }
         if (result.status === "done") changed();
         // biome-ignore lint/performance/noAwaitInLoops: Next row cannot proceed until this result is durable.

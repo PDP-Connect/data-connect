@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
 import { createDbAutoUpdateStateStore } from "../server/connector-install/auto-update-state.ts";
 import type { ConnectorInstallRecord } from "../server/connector-install/index.ts";
 import { createManualUpdateBatchRunner, type ManualUpdateRow } from "../server/connector-install/update-batch.ts";
@@ -135,7 +136,7 @@ test("an owner can leave during Update all and find all three SQLite-backed resu
     assert.deepEqual(afterRestart?.rows, [
       { connector_id: "one", status: "done" },
       { connector_id: "two", status: "failed", reason: "interrupted" },
-      { connector_id: "three", status: "failed", reason: "interrupted" },
+      { connector_id: "three", status: "failed", reason: "not_started" },
     ]);
     assert.deepEqual((await store.read()).batch?.rows, afterRestart?.rows);
   } finally {
@@ -172,6 +173,55 @@ test("a second person neither sees nor joins another person's running Update all
   } finally {
     resume();
     await delay(20);
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("SQLite-backed Update all waits for a held install fence and finishes five rows serially", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-update-batch-lock-"));
+  closeDb();
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const store = createDbAutoUpdateStateStore().manualBatch;
+    assert.ok(store);
+    let held = true;
+    let concurrent = 0;
+    const completed: string[] = [];
+    const runner = createManualUpdateBatchRunner(store, async (id) => {
+      if (held) throw new DirectoryLockBusyError(".connector-install.lock", "Another connector installation is in progress.");
+      held = true;
+      concurrent++;
+      assert.equal(concurrent, 1);
+      await delay(0);
+      completed.push(id);
+      concurrent--;
+      held = false;
+      return {} as ConnectorInstallRecord;
+    }, () => {}, async () => true, {
+      attempts: 2,
+      pause: async () => {
+        const rows = (await store.read()).batch?.rows;
+        assert.deepEqual(rows?.map((row) => row.status), Array(5).fill("waiting"));
+        held = false;
+      },
+    });
+    const ids = ["one", "two", "three", "four", "five"];
+    await runner.start("synthetic-person", ids.map((connector_id) => ({ connector_id })));
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      // biome-ignore lint/performance/noAwaitInLoops: Observe each durable result before testing completion.
+      const batch = await runner.read("synthetic-person");
+      if (batch && batch.rows.every((row) => row.status === "done" || row.status === "failed")) {
+        assert.deepEqual(batch.rows.map((row) => row.status), Array(5).fill("done"));
+        break;
+      }
+      assert.ok(Date.now() < deadline, "the serial batch should complete");
+      // biome-ignore lint/performance/noAwaitInLoops: Yield to the batch.
+      await delay(5);
+    }
+    assert.deepEqual(completed, ids);
+  } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
   }

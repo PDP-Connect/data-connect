@@ -191,11 +191,13 @@ test("returning to Settings shows the running batch and all four row states with
   });
   const html = renderToStaticMarkup(createElement(PackageTable, { rows: activeRows, initialBatch }));
   assert.match(html, /Updates are running on the server/);
-  assert.match(html, /Waiting to update/);
-  assert.match(html, /Updating…/);
-  assert.match(html, /Updated Finished\./);
+  assert.match(html, />Waiting</);
+  assert.match(html, /<button[^>]*disabled[^>]*>Updating…<\/button>/);
+  assert.match(html, />Up to date</);
   assert.match(html, /Couldn(?:&#x27;|')t update Stopped\./);
-  assert.match(html, /The server stopped before this update finished\./);
+  assert.match(html, /DataConnect restarted while it was updating Stopped\./);
+  assert.match(html, /aria-label="Try again Stopped"/);
+  assert.doesNotMatch(html, /Nothing was changed\./);
   assert.match(html, /<button[^>]*disabled[^>]*aria-label="Update Queued"|<button[^>]*aria-label="Update Queued"[^>]*disabled/);
 });
 
@@ -218,4 +220,28 @@ test("a malformed progress reply is not mistaken for a completed or empty batch"
     object: "connector_update_batch",
     data: { id: "batch", rows: [{ connector_id: "chase", status: "future" }] },
   }), /status is unknown/);
+});
+
+test("finished Update all summarizes all-success or partial results without stale errors on current rows", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base);
+  const targetDigest = `sha256:${"a".repeat(64)}`;
+  const a = { ...base, targetDigest, upToDate: true, failedLine: "Old error must not leak" };
+  const b = { ...base, targetDigest, connectorId: "other", connectorKey: "other", displayName: "Other" };
+  const one = { connector_id: a.connectorId, digest: a.targetDigest, status: "done" };
+  const two = { connector_id: b.connectorId, digest: b.targetDigest, status: "done" };
+  const render = (batchRows: unknown[]) => {
+    const initialBatch = parseConnectorUpdateBatch({
+      object: "connector_update_batch", data: { id: "done", rows: batchRows },
+    });
+    return renderToStaticMarkup(createElement(PackageTable, { rows: [a, b], initialBatch }));
+  };
+  assert.match(render([one, two]), /All 2 data sources are up to date\./);
+  const html = render([{ ...one, status: "failed", reason: "unknown" }, { ...two, status: "failed", reason: "server" }]);
+  assert.match(html, /0 updated\. 2 couldn(?:&#x27;|')t update\./);
+  assert.doesNotMatch(html, /Old error must not leak|couldn(?:&#x27;|')t determine/);
+  assert.match(html, /The connection dropped while updating Other\./);
+  assert.match(html, /aria-label="Try again Other"/);
+  assert.match(render([one, { ...two, status: "failed", reason: "timeout" }]), /1 updated\. 1 couldn(?:&#x27;|')t update\./);
 });

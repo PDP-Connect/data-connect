@@ -5,11 +5,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type TransitionStartFunction, useEffect, useState, useTransition } from "react";
+import { type TransitionStartFunction, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "../../components/button.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
+import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
 import type { ConnectorUpdateBatch, ConnectorUpdateBatchRow, ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import {
@@ -39,14 +40,14 @@ function PackageRowView({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [uninstallFailed, setUninstallFailed] = useState(false);
-  const failure = result && !result.ok ? updateFailureDetails[result.reason]
-    : batchState?.status === "failed" ? batchFailureDetails(batchState.reason) : null;
-  const done = result?.ok || batchState?.status === "done";
+  const done = row.upToDate || result?.ok || batchState?.status === "done";
+  const failureReason = result && !result.ok ? result.reason : batchState?.status === "failed" ? batchState.reason : null;
+  const failure = !done && failureReason ? batchFailureDetails(failureReason, row.displayName) : null;
   const version = result?.ok ? result.version : done ? row.updateTo ?? row.version : packageVersionLine(row);
-  const progressLabel = batchState?.status === "waiting" ? "Waiting to update"
+  const progressLabel = batchState?.status === "waiting" ? "Waiting"
     : batchState?.status === "updating" ? "Updating…" : null;
   const versionAndState = [version, row.upToDate ? packagesCopy.upToDate : null, row.updatedLine].filter(Boolean).join(" · ") || version;
-  const updateLabel = failure ? packagesCopy.retryUpdate : "Update";
+  const updateLabel = failure ? "Try again" : "Update";
   const update = row.canUpdate && !done && (!failure || failure.retry) ? (
     <Button
       aria-label={`${updateLabel} ${row.displayName}`}
@@ -96,17 +97,17 @@ function PackageRowView({
         second={versionAndState}
       >
         {progressLabel ? <p role="status">{progressLabel}</p> : null}
-        {done ? <p role="status">{packagesCopy.updated(row.displayName)}</p> : null}
+        {done && !row.upToDate ? <p role="status">{packagesCopy.upToDate}</p> : null}
         {failure ? (
           <p role="alert">
             <StateMark tone="attention">{packagesCopy.updateFailed(row.displayName)}</StateMark>{" "}
             {failure.note} {failure.checks ? <Link className="rr-g-inline" href="/server-checks">{packagesCopy.serverChecks}</Link> : null}
           </p>
         ) : null}
-        {row.updateBlock ? <p>{row.updateBlock}</p> : null}
+        {row.updateBlock && !done ? <p>{row.updateBlock}</p> : null}
         {row.held && row.canUpdate && !done ? <p data-testid="held-update">{heldUpdateSentence(row.displayName, row.held)}</p> : null}
         {row.failedLine && !done ? <p data-testid="install-failed">{row.failedLine}</p> : null}
-        {row.skippedLine ? <p data-testid="skipped-update">{row.skippedLine}</p> : null}
+        {row.skippedLine && !done ? <p data-testid="skipped-update">{row.skippedLine}</p> : null}
         {open ? (
           <>
             {uninstall ? (
@@ -129,10 +130,18 @@ function PackageRowView({
 
 const updateResultKey = (row: PackageRow) => `${row.connectorKey}:${row.targetDigest ?? ""}`;
 
-const batchFailureDetails = (reason: Extract<ConnectorUpdateBatchRow, { status: "failed" }>["reason"]) =>
-  reason === "interrupted"
-    ? { note: "The server stopped before this update finished.", retry: true, checks: false }
-    : updateFailureDetails[reason];
+const batchFailureDetails = (reason: Extract<ConnectorUpdateBatchRow, { status: "failed" }>["reason"], name: string) => {
+  switch (reason) {
+    case "interrupted": return { note: `DataConnect restarted while it was updating ${name}.`, retry: true, checks: false };
+    case "not_started": return { note: "DataConnect restarted before this update began.", retry: true, checks: false };
+    case "not_allowed": return { note: "Sign in again, then try this update.", retry: true, checks: false };
+    case "server": return { note: `The connection dropped while updating ${name}.`, retry: true, checks: false };
+    case "timeout": return { note: "The update took too long. Check the installed version before trying again.", retry: true, checks: true };
+    case "busy": return { note: "This update waited for another operation to finish. Try again when that operation ends.", retry: true, checks: false };
+    case "unknown": return { note: "Check the installed version before trying again. The server couldn't confirm that the update finished.", retry: true, checks: true };
+    default: return updateFailureDetails[reason];
+  }
+};
 
 const batchRunning = (batch: ConnectorUpdateBatch | null | undefined) =>
   batch?.rows.some((row) => row.status === "waiting" || row.status === "updating") ?? false;
@@ -149,6 +158,7 @@ export function PackageTable({
   const [readUnavailable, setReadUnavailable] = useState(false);
   const [startMessage, setStartMessage] = useState<string | null>(null);
   const [pending, startAction] = useTransition();
+  const starting = useRef(false);
   const running = batchRunning(batch);
 
   useEffect(() => {
@@ -193,7 +203,7 @@ export function PackageTable({
     const state = stateFor(row);
     if (!canUpdateInBulk(row)) return false;
     if (result) return !result.ok && updateFailureDetails[result.reason].retry;
-    return !state || (state.status === "failed" && batchFailureDetails(state.reason).retry);
+    return !state || (state.status === "failed" && batchFailureDetails(state.reason, row.displayName).retry);
   });
 
   function updateOne(row: PackageRow) {
@@ -203,8 +213,8 @@ export function PackageTable({
         outcome = row.targetDigest
           ? await approveOfferedConnectorUpdate(row.connectorId, row.targetDigest)
           : await updateConnectorAction(row.connectorId);
-      } catch {
-        outcome = { ok: false, message: "", reason: "unknown" };
+      } catch (error) {
+        outcome = { ok: false, message: "", reason: connectorUpdateFailure(error) };
       }
       setResults((previous) => new Map(previous).set(updateResultKey(row), outcome));
       if (!outcome.ok && outcome.reason === "release_changed") router.refresh();
@@ -212,6 +222,8 @@ export function PackageTable({
   }
 
   function updateAll() {
+    if (starting.current || running || needsRead || pending) return;
+    starting.current = true;
     setStartMessage(null);
     startAction(async () => {
       try {
@@ -238,18 +250,30 @@ export function PackageTable({
         }
       } catch {
         setStartMessage("Couldn't confirm that updates started.");
+      } finally {
+        starting.current = false;
       }
       // A lost start response doesn't tell us whether the server accepted it. Read, don't submit again.
       setNeedsRead(true);
     });
   }
 
+  const updated = batch?.rows.filter((row) => row.status === "done").length ?? 0;
+  const failed = batch?.rows.filter((row) => row.status === "failed").length ?? 0;
+  const remaining = (batch?.rows.length ?? 0) - updated - failed;
+  const formatCount = new Intl.NumberFormat("en-US");
+  const summary = batch && !running && updated + failed > 0
+    ? failed === 0
+      ? `All ${formatCount.format(updated)} data sources are up to date.`
+      : `${formatCount.format(updated)} updated. ${formatCount.format(failed)} couldn't update.`
+    : null;
   return (
-    <RowGroup action={targets.length > 1 ? (
-      <Button tone="outlined" disabled={pending || running || needsRead} onClick={updateAll} type="button">Update all</Button>
+    <RowGroup action={running || targets.length > 1 ? (
+      <Button tone="outlined" disabled={pending || running || needsRead} onClick={updateAll} type="button">{running ? "Updating…" : "Update all"}</Button>
     ) : undefined}>
-      {running ? <p role="status">Updates are running on the server. You can leave this page.</p>
+      {running ? <p role="status">Updates are running on the server. You can leave this page. {formatCount.format(remaining)} left.</p>
         : pending ? <p role="status">Working…</p> : null}
+      {summary ? <p role="status">{summary}</p> : null}
       {startMessage && !running ? <p role="status">{startMessage}</p> : null}
       {readUnavailable ? <p role="status">Couldn't check update progress. Trying again…</p> : null}
       {rows.length === 0 ? (
@@ -265,7 +289,7 @@ export function PackageTable({
             return (
               <PackageRowView
                 key={row.connectorKey}
-                batchState={active || !result ? state : undefined}
+                batchState={active || state?.status === "done" || !result ? state : undefined}
                 onUpdate={updateOne}
                 pending={pending || running}
                 result={active ? undefined : result}

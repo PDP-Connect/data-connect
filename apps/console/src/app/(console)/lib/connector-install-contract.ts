@@ -25,7 +25,7 @@ export type ConnectorUpdateResult =
   | { ok: true; version: string }
   | { ok: false; message: string; reason: ConnectorUpdateFailure };
 
-export type ConnectorUpdateBatchFailure = ConnectorUpdateFailure | "interrupted";
+export type ConnectorUpdateBatchFailure = ConnectorUpdateFailure | "interrupted" | "not_started" | "not_allowed" | "timeout";
 
 export interface ConnectorUpdateBatchTarget {
   readonly connector_id: string;
@@ -349,6 +349,7 @@ function readBatchFailure(value: unknown): ConnectorUpdateBatchFailure {
   switch (value) {
     case "registry": case "server": case "busy": case "verification": case "no_target":
     case "release_changed": case "source_identity": case "source_collision": case "interrupted":
+    case "not_started": case "not_allowed": case "timeout":
       return value;
     default: return "unknown";
   }
