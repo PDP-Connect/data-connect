@@ -268,14 +268,7 @@ jobs:
       - name: Restore Console build cache
         id: console-cache
         if: matrix.shard == 0 || matrix.shard == 3
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Only Next's incremental compiler cache is portable. The .next
-          # build output is always recreated by the dependent shard.
-          path: apps/console/.next/cache
-          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
-          restore-keys: |
-            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
+        uses: ./.github/actions/console-build-cache
 
       # Only shards 0 and 3 contain tests that start the console's standalone
       # server. Their assignment is checked against test timings and setup cost.

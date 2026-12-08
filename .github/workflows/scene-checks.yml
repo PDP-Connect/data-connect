@@ -219,6 +219,9 @@ jobs:
             ~/.cache/ms-playwright
           key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
 
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
       # The workspace packages the server imports, then the production console build the
       # scenes serve. `doctor` also checks that the browser and the scene ports are there.
       - name: Build the workspace packages and the console
