@@ -458,7 +458,7 @@
 		},
 		"links-made-before-they-carried-a-client-keep-the-active-client-only-with-evidence": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "An install upgraded from before sign-in links recorded their client, after the household had already moved to another client: a link gets the active client only when its person depends on the sign-in service; every other link is left to be made again with the person's password, and with the service off none gets a client.",
+			"reason": "An install upgraded from before sign-in links recorded their client, after the household had already moved to another client: a link gets the active client only when its person has no password at all, which the old rule's own guard proves joined after the last move; every other link, including a password the sign-in page cannot use, is left to be made again, and with the service off none gets a client.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -476,13 +476,19 @@
 		},
 		"an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "An admin who joined through the sign-in service and was made admin has no sign-in name and no password; the server's reset command finds them by person id and gives them a sign-in name with a first password while the service is down, and refuses everyone else.",
+			"reason": "An admin who joined through the sign-in service and was made admin has no sign-in name and no password; the server's reset command finds them by person id and gives them a sign-in name with a first password while the service is down, refuses everyone else, and writes nothing when the person was demoted, paused or taken out between being chosen and the write.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
 		"unlinking-rechecks-the-live-session-inside-the-fence": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "Taking the sign-in service out of a person's own sign-in is refused when their session has ended, even when the sign-out lands after the route's checks and inside the write.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"every-place-that-asks-whether-a-link-counts-gives-the-same-answer": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The same stored sign-in link, made under the active client, under another client or before links carried a client, is read as linked by the settings page, sign-in, the known-subject check, the list of people who sign in with the service, the admin check and the person's own check, or by none of them.",
 			"slice": "S5",
 			"status": "green_guard"
 		}

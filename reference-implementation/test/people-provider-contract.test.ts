@@ -32,7 +32,7 @@ import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, po
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
+import { disableOidc, findOidcPersonSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore, type PeopleStore, type PersonRecord, setPersonAdmin } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -1107,7 +1107,9 @@ peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-
 	const owner = await people.findBySubject(ownerSubject);
 	assert.ok(owner);
 	const password = await createOwnerPasswordVerifier("a password for the upgrade test");
-	// Only the old rule's guard tells who joined after the last change: someone with no way in by password.
+	// The old rule's guard stopped a change of client only while someone had no password at all, so that alone says
+	// who joined after the last change. A password the sign-in page cannot use (no sign-in name) says nothing: the
+	// client could have been changed under such a person after they linked.
 	const ada = await people.createPerson({ isAdmin: false, name: "Ada", signInName: "ada", subjectId: "person_ada_upgrade", verifier: null });
 	const dee = await people.createPerson({ isAdmin: false, name: "Dee", signInName: null, subjectId: "person_dee_upgrade", verifier: password });
 	// A password and a name: they may well have linked under the client before this one.
@@ -1128,16 +1130,17 @@ peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-
 		await link("https://other.example.test", "bo-subject", bo.personId);
 	};
 
-	// The provider is on with the client it moved to. Whoever depends on it joined after that move, so their link
-	// is the new client's. Everyone with a password they can use may have linked before it: that is not known, so
-	// they link again, and the install's first admin, who signs in with the server's own password, does too.
+	// The provider is on with the client it moved to (the household changed client before the upgrade). Whoever has
+	// no password joined after that move, so their link is the new client's. Everyone with any password may have
+	// linked before it: that is not known, so they link again, and the install's first admin, who signs in with the
+	// server's own password, does too.
 	await sql(
 		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('active', 'upgrade-rev', 'https://id.example.test', 'client-now', 'Household')",
 	);
 	await oldShape();
 	await reopen();
 	assert.equal(await clientOf("ada-subject"), "client-now", "no password: joined after the last move");
-	assert.equal(await clientOf("dee-subject"), "client-now", "a password with no sign-in name cannot be used: the same");
+	assert.equal(await clientOf("dee-subject"), null, "a password the sign-in page cannot use proves nothing: the client may have changed under them");
 	assert.equal(await clientOf("mia-subject"), null, "could be the old client's");
 	assert.equal(await clientOf("owner-subject"), null);
 	assert.equal(await clientOf("bo-subject"), null, "a provider that is not the active one has no client to take");
@@ -1214,6 +1217,44 @@ peopleTest("a-link-from-an-older-client-is-replaced-when-the-person-links-again-
 	assert.equal((await world.providerSignIn("maya")).status, 303);
 })));
 
+peopleTest("every-place-that-asks-whether-a-link-counts-gives-the-same-answer", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const password = "a password for Maya";
+	// An admin, so that the reader meant for admins can be asked too.
+	const maya = await people.createPerson({
+		isAdmin: true, name: "Maya", signInName: "maya", subjectId: "person_maya_readers", verifier: await createOwnerPasswordVerifier(password),
+	});
+	const session = await signInAs(world.origin, "maya", password);
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const identity = { issuer: fixture.issuer, subject: "household-maya" };
+
+	// Each reader of "is this person linked to the active provider", asked about the same stored row.
+	const readers = async () => ({
+		"the settings page": ((await (await world.get("/owner/provider", session)).json()) as { linked?: boolean }).linked === true,
+		"sign-in finds the person": (await findOidcPersonSubject(identity, active.revision)) === maya.subjectId,
+		"the subject is known": await isOidcIdentityLinked(identity),
+		"the list of people who sign in with it": (await listActiveOidcSubjects(active.revision)).has(maya.subjectId),
+		"the admin check": await hasActiveOidcLink(active.revision, maya.subjectId),
+		"the person's own link": await isPersonLinkedToActiveOidc(active.revision, maya),
+	});
+	for (const [state, client, counts] of [
+		["made under the active client", fixture.clientId, true],
+		["made under another client", "an-older-client", false],
+		["made before links carried a client", null, false],
+	] as const) {
+		await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [identity.issuer, identity.subject, maya.personId, client]);
+		const answers = await readers();
+		assert.deepEqual(answers, Object.fromEntries(Object.keys(answers).map((reader) => [reader, counts])), state);
+		await sql("DELETE FROM people_oidc_identities WHERE person_id = ?", [maya.personId]);
+	}
+})));
+
 peopleTest("a-person-can-take-the-provider-out-only-while-their-password-works-at-the-sign-in-page", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { fixture, people } = world;
 	const sql = async (text: string, params: unknown[] = []) => {
@@ -1243,7 +1284,7 @@ peopleTest("a-person-can-take-the-provider-out-only-while-their-password-works-a
 peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { people } = world;
 	// What redeeming a provider invite really makes: a person with no sign-in name and no password. Promoting them needs neither.
-	await joinThroughProvider(world, "Jo", "maya");
+	const joSession = await joinThroughProvider(world, "Jo", "maya");
 	const jo = (await people.list()).find((person) => person.name === "Maya Rivera");
 	assert.ok(jo);
 	assert.equal(jo.signInName, null);
@@ -1270,7 +1311,39 @@ peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-
 	assert.equal(untouched?.hasVerifier, false);
 	assert.equal(untouched?.signInName, null);
 
+	// A household that demotes, pauses or takes the person out after the command chose them, before it writes, is not
+	// overridden: nothing is given to them and their session stays as it was. The store decides this in the write.
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	for (const [what, change, undo] of [
+		["demoted", "UPDATE people SET is_admin = 0 WHERE person_id = ?", "UPDATE people SET is_admin = 1 WHERE person_id = ?"],
+		["paused", "UPDATE people SET paused_at = 1 WHERE person_id = ?", "UPDATE people SET paused_at = NULL WHERE person_id = ?"],
+		["taken out", "UPDATE people SET removed_at = 1 WHERE person_id = ?", "UPDATE people SET removed_at = NULL WHERE person_id = ?"],
+	] as const) {
+		const changesBeforeWrite: typeof passwordStore = {
+			...passwordStore,
+			resetAdminCredential: async (write) => {
+				await sql(change, [jo.personId]);
+				return passwordStore.resetAdminCredential(write);
+			},
+		};
+		await assert.rejects(
+			resetAdminPassword({ installOwnerSubjectId: ownerSubject, newPassword: "a password that is never written", passwordStore: changesBeforeWrite, people, person: jo, newSignInName: "jo" }),
+			refusedWith("changed_meanwhile"),
+			what,
+		);
+		await sql(undo, [jo.personId]);
+		const after: PersonRecord | undefined = (await people.list()).find((person) => person.personId === jo.personId);
+		assert.equal(after?.hasVerifier, false, `${what}: no password was written`);
+		assert.equal(after?.signInName, null, `${what}: no name was written`);
+		assert.equal(await sessionIsLive(joSession), true, `${what}: their session was not ended`);
+	}
+
 	await reset({ person: jo, newSignInName: "Jo" });
+	assert.equal(await sessionIsLive(joSession), false, "the reset signs the admin's old sessions out");
 	assert.equal((await signIn("jo", "jo's first password, set on the server")).status, 302, "the admin signs in by name with the new password");
 	assert.equal((await signIn("jo", "jo has no other password")).status, 401);
 	assert.equal((await people.findBySignInName("kit"))?.hasVerifier, false, "nobody else was given a password");

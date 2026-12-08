@@ -167,6 +167,7 @@ const GREEN_GUARD_BASELINE = [
 	"turning-the-provider-off-and-on-with-a-new-client-makes-members-link-again-but-the-same-client-keeps-links",
 	"links-made-before-they-carried-a-client-keep-the-active-client-only-with-evidence",
 	"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone",
+	"every-place-that-asks-whether-a-link-counts-gives-the-same-answer",
 	"a-person-can-take-the-provider-out-only-while-their-password-works-at-the-sign-in-page",
 	"an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id",
 	"unlinking-rechecks-the-live-session-inside-the-fence",

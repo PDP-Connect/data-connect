@@ -16,7 +16,7 @@
  */
 
 import { createOwnerPasswordVerifier } from "./owner-password-verifier.ts";
-import { type OwnerPasswordVerifierStore, SignInNameTakenError } from "./stores/owner-password-verifier-store.ts";
+import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import { type PeopleStore, type PersonRecord, SIGN_IN_NAME_PATTERN } from "./stores/people-store.ts";
 
 type AdminResetRefusal =
@@ -25,7 +25,8 @@ type AdminResetRefusal =
 	| "sign_in_name_needed"
 	| "sign_in_name_invalid"
 	| "sign_in_name_taken"
-	| "already_named";
+	| "already_named"
+	| "changed_meanwhile";
 
 const REFUSALS: Record<AdminResetRefusal, string> = {
 	not_admin: "That person is not an admin. Only an admin's sign-in can be reset from the server.",
@@ -34,6 +35,7 @@ const REFUSALS: Record<AdminResetRefusal, string> = {
 	sign_in_name_invalid: "A sign-in name is 2 to 32 lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit.",
 	sign_in_name_taken: "That sign-in name is taken.",
 	already_named: "That person already has a sign-in name; a new one is only given to an admin who has none.",
+	changed_meanwhile: "That person is no longer an active admin, or their password changed, while the reset ran. Nothing was written.",
 };
 
 export class AdminResetRefusedError extends Error {
@@ -72,21 +74,20 @@ export async function resetAdminPassword(input: {
 	// which is the way back in while the provider is down. The install's first admin keeps the
 	// environment or desktop password as its authority, so it is never given a second one here.
 	const firstPassword = !person.hasVerifier && person.subjectId !== input.installOwnerSubjectId;
-	if (newSignInName !== undefined && !firstPassword) throw new AdminResetRefusedError("already_named");
-	// An admin with no password and no name is given both together. Without a name the password would be no use here.
-	if (firstPassword && person.signInName === null && newSignInName === undefined && (await input.people.count()) > 1) {
+	// An admin with no name is given one with the password. Once several people share the install the password
+	// page finds nobody without one, so a password alone would be no use.
+	if (person.signInName === null && newSignInName === undefined && (await input.people.count()) > 1) {
 		throw new AdminResetRefusedError("sign_in_name_needed");
 	}
-	const changed = await input.passwordStore.writeAndRevokeAccess(
-		await createOwnerPasswordVerifier(input.newPassword),
-		person.subjectId,
-		null,
-		undefined,
+	// The write checks again, in its own transaction, that the person is still an active admin: a household that
+	// demoted, paused or removed them since they were chosen is not overridden.
+	const written = await input.passwordStore.resetAdminCredential({
+		person,
+		verifier: await createOwnerPasswordVerifier(input.newPassword),
 		firstPassword,
-		firstPassword && person.signInName === null ? newSignInName : undefined,
-	).catch((error: unknown) => {
-		throw error instanceof SignInNameTakenError ? new AdminResetRefusedError("sign_in_name_taken") : error;
+		signInName: newSignInName,
 	});
-	if (!changed) throw new Error("The password could not be changed.");
+	if (written === "sign_in_name_taken") throw new AdminResetRefusedError("sign_in_name_taken");
+	if (written === "changed") throw new AdminResetRefusedError("changed_meanwhile");
 	return person;
 }

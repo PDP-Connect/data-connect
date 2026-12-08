@@ -6,7 +6,7 @@ import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
+import { ACTIVE_ADMIN, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
@@ -59,7 +59,7 @@ export async function applyServiceProfile(identity: OidcIdentity): Promise<void>
 	}
 }
 
-const activeAdmin = "is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL";
+const activeAdmin = ACTIVE_ADMIN;
 /** The client of the active configuration with the revision given as the next parameter. */
 const activeClientSql = "(SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?)";
 /**
