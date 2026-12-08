@@ -21,6 +21,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -216,4 +217,21 @@ test("PostgreSQL: a re-saved record keeps its first-copied place in Home and Exp
       }
     }
   );
+});
+
+test("the test clock for first-copy times is refused outside the test runner and in production", () => {
+  const { NODE_TEST_CONTEXT, NODE_ENV } = process.env;
+  try {
+    delete process.env.NODE_TEST_CONTEXT;
+    assert.throws(() => __setFirstCopyClockForTest((emittedAt) => emittedAt), /test runner only/);
+    process.env.NODE_TEST_CONTEXT = "child-v8";
+    process.env.NODE_ENV = "production";
+    assert.throws(() => __setFirstCopyClockForTest((emittedAt) => emittedAt), /test runner only/);
+  } finally {
+    if (NODE_TEST_CONTEXT === undefined) delete process.env.NODE_TEST_CONTEXT;
+    else process.env.NODE_TEST_CONTEXT = NODE_TEST_CONTEXT;
+    if (NODE_ENV === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = NODE_ENV;
+    __setFirstCopyClockForTest(null);
+  }
 });

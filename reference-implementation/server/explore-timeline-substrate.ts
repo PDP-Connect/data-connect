@@ -62,7 +62,7 @@ import {
   requirePersonScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { isPostgresReadIndexValid, isPostgresStorageBackend, PLACEMENT_MISSING_INDEX_NAME, postgresQuery } from "./postgres-storage.ts";
 
 // Wall-clock helper. Isolated so the cursor TTL has a single time source.
 function nowMs(): number {
@@ -1764,7 +1764,10 @@ async function postgresFetchExploreBucketRows(
     ORDER BY bucketed.bucket_start ASC
   `;
   const result = await postgresQuery(sql, params);
-  const undatedCount = await postgresCountUndated(input, person);
+  // The count is cheap only through its partial index. That index is built after the service starts listening, and
+  // the statement stops after cap + 1 matches, not after cap + 1 rows examined. Until the index is valid the buckets
+  // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.
+  const undatedCount = (await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME)) ? await postgresCountUndated(input, person) : null;
   return result.rows.map((row: unknown) => ({
     ...parseBucketRow(
       row as {

@@ -47221,9 +47221,12 @@
                       "const": "UTC"
                     },
                     "undated_count": {
-                      "description": "Records in scope that have no declared event time and no first-copied time, so they are in no bucket and in no day list. The count stops after 1,001: 1,001 means more than 1,000.",
+                      "description": "Records in scope that have no declared event time and no first-copied time, so they are in no bucket and in no day list. The count stops after 1,001: 1,001 means more than 1,000. null means the count is not known yet: on PostgreSQL it waits for the partial index that serves it, which is built after the service starts.",
                       "minimum": 0,
-                      "type": "integer"
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     }
                   },
                   "required": [

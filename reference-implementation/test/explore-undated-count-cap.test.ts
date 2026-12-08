@@ -16,7 +16,16 @@ import {
   UNDATED_COUNT_CAP,
 } from "../server/explore-timeline-substrate.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
-import { closePostgresStorage, EXPLORE_PLACEMENT_READ_INDEXES, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import {
+  closePostgresStorage,
+  forgetPostgresReadIndexValidity,
+  getPostgresPool,
+  initPostgresStorage,
+  isPostgresReadIndexValid,
+  PLACEMENT_MISSING_INDEX_NAME,
+  postgresQuery,
+  runPostgresRunHistoryIndexMaintenance,
+} from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -107,11 +116,31 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
         await seed("dated", 6000, stamp, false);
         await seed("gone", 5, null, true);
         await seed("undated", UNDATED_COUNT_CAP + 500, null, false);
-        // The index the after-listen maintenance builds.
-        for (const index of EXPLORE_PLACEMENT_READ_INDEXES) {
-          // biome-ignore lint/performance/noAwaitInLoops: two ordered statements in a fixture.
-          await postgresQuery(`CREATE INDEX IF NOT EXISTS ${index.name} ON ${index.table}(${index.columns})${index.where ? ` WHERE ${index.where}` : ""}`);
+        // Before the index exists (the window after an upgrade, while the service already listens), the buckets are
+        // returned without the count and no counting statement is sent.
+        forgetPostgresReadIndexValidity();
+        assert.equal(await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME), false, "the index is not built yet");
+        const sent: string[] = [];
+        const pool = getPostgresPool();
+        const originalQuery = pool.query.bind(pool);
+        (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+          if (typeof args[0] === "string") sent.push(args[0]);
+          return (originalQuery as (...a: unknown[]) => unknown)(...args);
+        };
+        try {
+          const early = await executeExploreRecordBuckets({ now: NOW }, buildPostgresExploreRecordBucketsDeps(person));
+          assert.equal(early.undated_count, null, "the count is not known before its index is valid");
+          assert.equal(early.extent.count, 6000, "the buckets are returned");
+          assert.ok(early.buckets.length > 0);
+          assert.ok(!sent.some((sql) => sql.includes(`LIMIT ${UNDATED_COUNT_CAP + 1}`)), "no counting statement was sent");
+        } finally {
+          (pool as unknown as { query: unknown }).query = originalQuery;
         }
+
+        // Build the indexes the way a start-up does, then the count is served.
+        await runPostgresRunHistoryIndexMaintenance();
+        forgetPostgresReadIndexValidity();
+        assert.equal(await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME), true, "the index is valid after the build");
         await postgresQuery("ANALYZE records");
 
         const result = await executeExploreRecordBuckets({ now: NOW }, buildPostgresExploreRecordBucketsDeps(person));

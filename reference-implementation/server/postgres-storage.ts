@@ -477,6 +477,9 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+/** The partial index of live records with no placement. `rs.explore.record_buckets` counts undated records only once it is valid. */
+export const PLACEMENT_MISSING_INDEX_NAME = "idx_pg_records_placement_missing";
+
 export const EXPLORE_PLACEMENT_READ_INDEXES = [
   {
     name: "idx_pg_records_placement_time",
@@ -487,7 +490,7 @@ export const EXPLORE_PLACEMENT_READ_INDEXES = [
   // Live records with no placement: the bounded undated count (UNDATED_COUNT_CAP) reads this index, never the table.
   // Expected plan: Limit -> Index Only Scan using idx_pg_records_placement_missing, ending at the cap + 1st row.
   {
-    name: "idx_pg_records_placement_missing",
+    name: PLACEMENT_MISSING_INDEX_NAME,
     table: "records",
     columns: "connector_instance_id, stream",
     where: "deleted = FALSE AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL",

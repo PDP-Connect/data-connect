@@ -52,7 +52,8 @@ export interface ExploreRecordBucketSparseRow {
   readonly bucketStart: string | null;
   readonly count: number;
   readonly extentCount: number;
-  readonly undatedCount?: number;
+  /** `null`: not known yet (the index the count reads is not built). */
+  readonly undatedCount?: number | null;
   readonly extentEnd: string | null;
   readonly extentStart: string | null;
   readonly granularity: ExploreRecordBucketGranularity;
@@ -86,9 +87,9 @@ export interface ExploreRecordBucketsOutput {
   readonly time_zone: string;
   /**
    * Eligible by source/kind/owner, but excluded from every date range because no placement is known. The count stops
-   * after 1,001 rows: 1,001 means "more than 1,000", so a large history never makes the read slow.
+   * after 1,001 rows: 1,001 means "more than 1,000", so a large history never makes the read slow. `null` means the count is not known yet: on PostgreSQL the count waits for the partial index that serves it, which is built after the service starts.
    */
-  readonly undated_count: number;
+  readonly undated_count: number | null;
 }
 
 export class InvalidExploreRecordBucketsRequestError extends Error {
@@ -318,6 +319,6 @@ export async function executeExploreRecordBuckets(
     granularity,
     object: "explore_record_buckets",
     time_zone: timeZone,
-    undated_count: Number(first?.undatedCount ?? 0),
+    undated_count: first?.undatedCount === null ? null : Number(first?.undatedCount ?? 0),
   };
 }
