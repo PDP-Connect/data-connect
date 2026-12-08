@@ -8,7 +8,8 @@ name: merge gate
 # If another workflow fails and a re-run fixes it, re-run this check too.
 
 on:
-  pull_request: {}
+  pull_request:
+    branches-ignore: [testeng/integration]
   merge_group: {}
 
 concurrency:
@@ -23,8 +24,9 @@ jobs:
   merge-gate:
     name: merge gate
     runs-on: ubuntu-latest
-    # Longer than the slowest workflow it waits for.
-    timeout-minutes: 90
+    # Longer than the slowest workflow it waits for; no longer than the merge
+    # queue's own check timeout (60 minutes by default).
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,4 +38,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          # Workflows that run on every pull request and merge-queue build (same
+          # triggers as this one). The gate waits until each has started.
+          MERGE_GATE_EXPECT: |
+            client-tests
+            package-verify
+            reference-implementation
+            reference-implementation postgres
+            scene-checks
+            SPDX headers
         run: node scripts/merge-gate.mjs

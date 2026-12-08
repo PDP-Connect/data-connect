@@ -60,6 +60,14 @@ describe("mergeGateVerdict", () => {
     expect(verdict).toEqual({ state: "pass", pending: [], failed: [] })
   })
 
+  it("waits for an expected workflow that has no run yet", () => {
+    const verdict = mergeGateVerdict([run(2, "client-tests", "completed", "success")], SELF, [
+      "client-tests",
+      "reference-implementation",
+    ])
+    expect(verdict).toEqual({ state: "pending", pending: ["reference-implementation (not started)"], failed: [] })
+  })
+
   it("ignores its own earlier runs", () => {
     const verdict = mergeGateVerdict(
       [run(SELF, "merge gate", "completed", "failure", 1), run(SELF, "merge gate", "in_progress", null, 2)],
