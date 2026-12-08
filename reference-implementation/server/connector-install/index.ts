@@ -2270,8 +2270,9 @@ export function createConnectorInstallService(options: {
       }
       if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);
       assertCatalogEntry(candidate, connectorId, candidate.digest);
-      // A bulk or open-ended update installs only what the classifier would install on its own, judged on the staged bytes.
-      const reviewFirst = !updateOptions?.unattended && (updateOptions?.bulk === true || updateOptions?.expectDigest === undefined);
+      // "Update all" installs only what the classifier would install on its own, judged on the staged bytes. A person who
+      // updates one release by name has seen it.
+      const reviewFirst = !updateOptions?.unattended && updateOptions?.bulk === true;
       return await installEntry(connectorId, candidate, false, undefined, { ...updateOptions, ...(reviewFirst ? { reviewFirst } : {}) });
     },
   };
