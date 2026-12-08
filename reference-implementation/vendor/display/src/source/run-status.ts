@@ -1,0 +1,76 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** Persisted scheduler terminal vocabulary (runtime/scheduler-domain-types.ts: RunStatus). */
+const DURABLE_TERMINAL = ["abandoned", "cancelled", "failed", "skipped", "succeeded"] as const;
+export type DurableRunTerminalStatus = (typeof DURABLE_TERMINAL)[number];
+
+/** The public connector summary's active statuses, not the raw history's "running". */
+const ACTIVE = ["pending", "started", "in_progress"] as const;
+const ACTIVE_OR_RAW = [...ACTIVE, "running"] as const;
+/** Compatibility spellings still recognized by source history and action satisfaction. */
+const WELL = ["succeeded", "success", "completed"] as const;
+const WITH_GAPS = ["succeeded_with_gaps"] as const;
+const FINISHED = [...WELL, ...WITH_GAPS] as const;
+/** Only these inputs may be promoted to "succeeded_with_gaps"; never promote twice. */
+const GAP_ELIGIBLE = [...WELL, "finished"] as const;
+const WAITING = ["waiting_for_input", "needs_input", "waiting_for_owner"] as const;
+const FAILED = ["failed", "error"] as const;
+const CANCELLED = ["cancelled", "canceled"] as const;
+const DETAIL_STOPPED = [...CANCELLED, "rejected"] as const;
+
+export const RUN_STATUS_VALUES: readonly string[] = [
+  ...new Set([
+    ...DURABLE_TERMINAL,
+    ...ACTIVE_OR_RAW,
+    ...FINISHED,
+    ...GAP_ELIGIBLE,
+    ...WAITING,
+    ...FAILED,
+    ...DETAIL_STOPPED,
+    "deferred",
+  ]),
+];
+
+export const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set(ACTIVE);
+export const ACTIVE_OR_RAW_RUN_STATUSES: ReadonlySet<string> = new Set(ACTIVE_OR_RAW);
+export const FINISHED_WELL_RUN_STATUSES: ReadonlySet<string> = new Set(WELL);
+export const FINISHED_WITH_GAPS_RUN_STATUSES: ReadonlySet<string> = new Set(WITH_GAPS);
+export const FINISHED_RUN_STATUSES: ReadonlySet<string> = new Set(FINISHED);
+export const GAP_ELIGIBLE_RUN_STATUSES: ReadonlySet<string> = new Set(GAP_ELIGIBLE);
+export const WAITING_FOR_PERSON_RUN_STATUSES: ReadonlySet<string> = new Set(WAITING);
+export const FAILED_RUN_STATUSES: ReadonlySet<string> = new Set(FAILED);
+export const CANCELLED_RUN_STATUSES: ReadonlySet<string> = new Set(CANCELLED);
+export const DETAIL_STOPPED_RUN_STATUSES: ReadonlySet<string> = new Set(DETAIL_STOPPED);
+
+type Value = string | null | undefined;
+export function isActiveRunStatus(value: Value): value is (typeof ACTIVE)[number] {
+  return typeof value === "string" && ACTIVE_RUN_STATUSES.has(value);
+}
+export function isActiveOrRawRunStatus(value: Value): value is (typeof ACTIVE_OR_RAW)[number] {
+  return typeof value === "string" && ACTIVE_OR_RAW_RUN_STATUSES.has(value);
+}
+export function isFinishedWellRunStatus(value: Value): value is (typeof WELL)[number] {
+  return typeof value === "string" && FINISHED_WELL_RUN_STATUSES.has(value);
+}
+export function isFinishedWithGapsRunStatus(value: Value): value is (typeof WITH_GAPS)[number] {
+  return typeof value === "string" && FINISHED_WITH_GAPS_RUN_STATUSES.has(value);
+}
+export function isFinishedRunStatus(value: Value): value is (typeof FINISHED)[number] {
+  return typeof value === "string" && FINISHED_RUN_STATUSES.has(value);
+}
+export function isGapEligibleRunStatus(value: Value): value is (typeof GAP_ELIGIBLE)[number] {
+  return typeof value === "string" && GAP_ELIGIBLE_RUN_STATUSES.has(value);
+}
+export function isWaitingForPersonRunStatus(value: Value): value is (typeof WAITING)[number] {
+  return typeof value === "string" && WAITING_FOR_PERSON_RUN_STATUSES.has(value);
+}
+export function isFailedRunStatus(value: Value): value is (typeof FAILED)[number] {
+  return typeof value === "string" && FAILED_RUN_STATUSES.has(value);
+}
+export function isCancelledRunStatus(value: Value): value is (typeof CANCELLED)[number] {
+  return typeof value === "string" && CANCELLED_RUN_STATUSES.has(value);
+}
+export function isDetailStoppedRunStatus(value: Value): value is (typeof DETAIL_STOPPED)[number] {
+  return typeof value === "string" && DETAIL_STOPPED_RUN_STATUSES.has(value);
+}

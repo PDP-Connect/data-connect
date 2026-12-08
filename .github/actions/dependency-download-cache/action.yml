@@ -4,6 +4,9 @@ inputs:
   save:
     description: Check for existing entries and save missing ones on a push.
     default: 'false'
+  npm-downloads:
+    description: Restore, check and save npm downloads. Pass false when an installed dependency tree was restored instead, so a push never saves an empty download cache.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -18,6 +21,7 @@ runs:
 
     - name: Check npm downloads
       id: npm-cache
+      if: inputs.npm-downloads != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.npm-settings.outputs.path }}
@@ -33,7 +37,7 @@ runs:
         lookup-only: ${{ inputs.save }}
 
     - name: Save npm downloads
-      if: github.event_name == 'push' && inputs.save == 'true' && steps.npm-cache.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && inputs.save == 'true' && inputs.npm-downloads != 'false' && steps.npm-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.npm-settings.outputs.path }}
