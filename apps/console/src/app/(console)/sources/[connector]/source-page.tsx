@@ -137,21 +137,13 @@ import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
+import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 
 
 
 function addSourceHrefForConnector(connectorId: string): string {
   return `/data-sources/add?source_q=${encodeURIComponent(connectorId)}`;
-}
-
-function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
-  return {
-    connectorKey: "claude-code",
-    currentVersion: "1.4.0",
-    otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
-    targetVersion: "1.5.0",
-  };
 }
 
 function canStartSyncFromSummary(source: RefConnectorSummary): boolean {
