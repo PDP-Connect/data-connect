@@ -233,6 +233,15 @@ const selectedTestsPath = optionalArgument("selected-tests")
 if (bound !== undefined && selectedTestsPath === undefined) {
   throw new Error("an attempt bound limits the tests each trial runs, so it needs --selected-tests")
 }
+// An empty selected-tests file cannot say whether nothing was requested or
+// everything requested was withheld; only the outcome can. Without it the
+// configuration would run its raw glob, which includes the withheld tests.
+if (selectedTestsPath !== undefined && optionalArgument("selection-outcome") === undefined) {
+  throw new Error(
+    "--selected-tests needs --selection-outcome: an empty list cannot say whether no test was " +
+      "requested or every requested test was withheld, and the runner would then fall back to its whole suite"
+  )
+}
 
 let intent = fullIntent
 if (selectedTestsPath !== undefined) {
@@ -256,6 +265,7 @@ if (selectedTestsPath !== undefined) {
   const withheld = new Set<string>()
   const withheldNestedRunner = new Set<string>()
   const withheldReadingMutated: string[] = []
+  const leftOutOfSample = new Set<string>()
   // A nested package's `test` script is read from disk here rather than guessed,
   // so the signal is the package's own declaration.
   const hasOwnTestScript = (packageJsonPath: string): boolean => {
@@ -341,7 +351,11 @@ if (selectedTestsPath !== undefined) {
     // the final filter below runs, and every mutant in it a false survivor.
     const sampleable = inventory.filter((test) => {
       const testSource = readModule(test)
-      return testSource === undefined || !readsMutatedSource(test, testSource, fullIntent.mutate)
+      if (testSource !== undefined && readsMutatedSource(test, testSource, fullIntent.mutate)) {
+        leftOutOfSample.add(test)
+        return false
+      }
+      return true
     })
     // An inventory that withholding emptied has nothing to sample, however large
     // the change is: sampling it would throw before any outcome is recorded, and
@@ -427,6 +441,11 @@ if (selectedTestsPath !== undefined) {
       `withheld from the mutation baseline, reads above the cohort root (itself or through a test helper it imports): ${[...withheld].join(", ")}\n`
     )
   }
+  if (leftOutOfSample.size > 0) {
+    process.stdout.write(
+      `left out of the bounded sample, asserts on the source text of a file this revision changes: ${[...leftOutOfSample].join(", ")}\n`
+    )
+  }
   if (withheldReadingMutated.length > 0) {
     process.stdout.write(
       `withheld from the mutation baseline, asserts on the source text of a mutated file: ${withheldReadingMutated.join(", ")}\n`
@@ -446,10 +465,7 @@ if (selectedTestsPath !== undefined) {
   // changed no test.
   const requested = requestedTests.length
   const outcome = notAttempted?.reason ?? classifySelection(requested, tests.length)
-  const outcomePath = optionalArgument("selection-outcome")
-  if (outcomePath !== undefined) {
-    writeFileSync(outcomePath, `${outcome}\n`)
-  }
+  writeFileSync(argument("selection-outcome"), `${outcome}\n`)
   if (outcome === "none_runnable") {
     process.stdout.write(
       `every selected test was withheld; the ${cohortName} cohort will not be run on its whole suite\n`

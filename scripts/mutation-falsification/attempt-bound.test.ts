@@ -322,7 +322,7 @@ describe("run-intent with an attempt bound", () => {
     return directory
   }
 
-  function runIntent(directory: string, boundArguments: string[]) {
+  function runIntent(directory: string, boundArguments: string[], omitOutcome = false) {
     const reports = join(directory, "reports/mutation/reference-implementation")
     mkdirSync(reports, { recursive: true })
     const base = git(directory, "rev-parse", "HEAD^").trim()
@@ -354,6 +354,9 @@ describe("run-intent with an attempt bound", () => {
         join(reports, "intent.json"),
         "--selected-tests",
         join(reports, "selected-tests.txt"),
+        ...(boundArguments.includes("--selection-outcome") || omitOutcome
+          ? []
+          : ["--selection-outcome", join(reports, "selection-outcome.txt")]),
         ...boundArguments,
       ],
       { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
@@ -449,7 +452,12 @@ describe("run-intent with an attempt bound", () => {
    * exercises `other.ts`, and -- when `escaping` -- `test/escapes.test.ts`, whose
    * helper reads above the cohort root, so only the helper's text shows it.
    */
-  function suiteRepository(options: { escaping: boolean; large: boolean; onlyEscaping?: boolean }): string {
+  function suiteRepository(options: {
+    escaping: boolean
+    large: boolean
+    onlyEscaping?: boolean
+    readsText?: boolean
+  }): string {
     const directory = mkdtempSync(join(workspace, "repo-"))
     git(directory, "init", "--quiet", ".")
     git(directory, "config", "user.email", "control@example.invalid")
@@ -474,6 +482,13 @@ describe("run-intent with an attempt bound", () => {
         directory,
         "reference-implementation/test/other.test.ts",
         'import { other } from "../server/other.ts"\nconsole.log(other)\n'
+      )
+    }
+    if (options.readsText) {
+      write(
+        directory,
+        "reference-implementation/test/reads-text.test.ts",
+        'import { readFileSync } from "node:fs"\nconsole.log(readFileSync("../server/other.ts", "utf8"))\n'
       )
     }
     if (options.escaping) {
@@ -540,6 +555,20 @@ describe("run-intent with an attempt bound", () => {
     expect(stdout).toContain("withheld from the mutation baseline, reads above the cohort root")
     expect(stdout).toContain("test/escapes.test.ts")
     expect(outcomeOf(directory)).toBe("selected")
+  })
+
+  it("names the tests left out of a bounded sample because they assert on a changed file's text", () => {
+    const directory = suiteRepository({ escaping: false, large: true, readsText: true })
+    const { stdout, intent, tests } = runIntent(directory, ["--max-changed-lines", "400", "--max-tests", "8"])
+    expect(intent.completeness).toMatchObject({ kind: "partial" })
+    expect(tests).not.toContain("test/reads-text.test.ts")
+    expect(stdout).toContain("left out of the bounded sample, asserts on the source text of a file this revision changes")
+    expect(stdout).toContain("test/reads-text.test.ts")
+  })
+
+  it("refuses --selected-tests without --selection-outcome", () => {
+    const directory = suiteRepository({ escaping: true, large: false })
+    expect(() => runIntent(directory, [], true)).toThrow(/--selected-tests needs --selection-outcome/)
   })
 
   it("says the selection was exhausted, not empty, when every test in the suite is withheld", () => {
