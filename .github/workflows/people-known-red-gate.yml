@@ -3,6 +3,10 @@ name: People known gaps
 on:
   pull_request:
 
+concurrency:
+  group: people-known-red-gate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

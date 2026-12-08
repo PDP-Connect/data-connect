@@ -44,10 +44,9 @@ on:
         default: "light,dark"
 
 concurrency:
-  # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
-  # A manual run is its own group: it neither cancels nor is cancelled by a CI run or another manual run.
-  group: ${{ github.event_name == 'workflow_dispatch' && format('scene-checks-manual-{0}', github.run_id) || format('scene-checks-{0}', github.ref == 'refs/heads/integration' && github.sha || github.ref) }}
-  cancel-in-progress: true
+  # Every push and manual run has its own group.
+  group: scene-checks-${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read

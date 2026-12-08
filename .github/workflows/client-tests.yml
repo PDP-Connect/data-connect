@@ -41,8 +41,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: client-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: client-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
@@ -71,6 +71,9 @@ jobs:
       - name: Install dependencies
         id: dependencies
         uses: ./.github/actions/reference-dependencies
+
+      - name: Prove reference job selection
+        run: npx --no-install vitest run scripts/reference-classifier.test.ts --reporter=verbose
 
       - name: Build workspace packages
         if: steps.dependencies.outputs.cache-hit == 'true'

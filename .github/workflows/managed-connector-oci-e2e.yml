@@ -90,6 +90,10 @@ on:
       - ".github/managed-connector-e2e-pin.json"
   workflow_dispatch:
 
+concurrency:
+  group: managed-connector-oci-e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

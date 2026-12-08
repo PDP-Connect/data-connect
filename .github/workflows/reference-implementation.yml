@@ -33,24 +33,13 @@ on:
     branches-ignore: [testeng/integration]
   merge_group: {}
   push:
-    # integration is the full backstop for PRs that ran only affected tests;
-    # a newer integration push cancels an older one, and its run covers both.
+    # integration is the full backstop for PRs that ran fewer tests.
     branches: [main, integration, integration/unified-stack]
   workflow_dispatch: {}
 
 concurrency:
-  # Keyed by ref for PRs and other branches, so a ref's runs supersede each other
-  # but never a sibling's. main and integration/unified-stack use sha keys, which
-  # give every push its own pass/fail record: a group holds at most one pending run, so
-  # a per-ref group would cancel a waiting run when the next merge arrives. On main,
-  # merge traffic is high enough for that to bite: over the 30 days to 2026-09-11 it
-  # took 48 first-parent commits (26 in
-  # the last 7), with 11 gaps under 25 minutes and 3 runs of three commits inside
-  # 22 minutes, against a suite that takes about 21. Per-sha groups let each push
-  # proceed in parallel rather than queueing; at that rate main reaches at most 3
-  # concurrent runs.
-  group: reference-implementation-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/integration/unified-stack') && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: reference-implementation-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   classify:
@@ -62,6 +51,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       reference_impacting: ${{ steps.changes.outputs.reference_impacting }}
+      scope: ${{ steps.changes.outputs.scope }}
       has_content: ${{ steps.has-content.outputs.has_content }}
       affected_files: ${{ steps.affected.outputs.files }}
     steps:
@@ -88,9 +78,9 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Read full-ci override for opted-in PRs
+      - name: Read full-ci override
         id: full-ci
-        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
         env:
           EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -115,46 +105,20 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           FULL_CI: ${{ steps.full-ci.outputs.full }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-
-          # Changed-file classification is a pull-request optimization: it keeps a
-          # docs-only PR from paying for a 20-minute suite. It is deliberately NOT
-          # applied to push, because a branch build answers a different question --
-          # "is main green at this commit" -- and that answer must not depend on
-          # which files the merge happened to touch. Path-filtering pushes would let
-          # main go unjudged after any unrelated merge, which is the blind spot this
-          # trigger exists to close.
-          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "merge_group" || "${FULL_CI:-}" == "true" ]]; then
-            echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
-            echo "Running full reference suite unconditionally."
-            exit 0
+          scope=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts) || scope=full
+          reference_impacting=true
+          if [[ "$scope" == console-only || "$scope" == other ]]; then
+            reference_impacting=false
           fi
-
-          if [[ -z "${BASE_SHA}" ]]; then
-            echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
-            echo "workflow_dispatch has no PR base; running full reference suite."
-            exit 0
-          fi
-
-          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$RUNNER_TEMP/reference-changed-files" ||
-             ! reference_impacting=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts < "$RUNNER_TEMP/reference-changed-files"); then
-            reference_impacting=true
-          fi
-          [[ "$reference_impacting" == true || "$reference_impacting" == false ]] || reference_impacting=true
-
-          echo "reference_impacting=${reference_impacting}" >> "$GITHUB_OUTPUT"
-          if [[ "${reference_impacting}" == "true" ]]; then
-            echo "Reference-impacting changes detected."
-          else
-            echo "No reference-impacting changes detected (or reference-implementation/ does not exist in this repo yet); required context will pass without heavy reference tests."
-          fi
+          printf 'scope=%s\nreference_impacting=%s\n' "$scope" "$reference_impacting" >> "$GITHUB_OUTPUT"
+          echo "Reference test scope: $scope"
 
       - name: Select affected PR files
         id: affected
-        if: steps.changes.outputs.reference_impacting == 'true' && steps.has-content.outputs.has_content == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
+        if: steps.changes.outputs.scope == 'reference' && steps.has-content.outputs.has_content == 'true' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -424,7 +388,7 @@ jobs:
   check-vendor-freshness:
     name: check polyfill-connectors tarball freshness
     needs: classify
-    if: needs.classify.outputs.has_content == 'true'
+    if: needs.classify.outputs.has_content == 'true' && needs.classify.outputs.scope != 'console-only'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -479,7 +443,7 @@ jobs:
       - test-reference-implementation
       - check-vendor-freshness
       - check-patchright-version
-    if: always() && needs.classify.outputs.affected_files == ''
+    if: always() && needs.classify.outputs.affected_files == '' && needs.classify.outputs.scope != 'console-only'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

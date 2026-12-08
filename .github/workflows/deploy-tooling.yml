@@ -53,8 +53,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: deploy-tooling-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: deploy-tooling-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read

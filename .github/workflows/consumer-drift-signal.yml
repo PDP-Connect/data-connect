@@ -64,6 +64,10 @@ on:
       - ".github/consumer-drift-signal-config.json"
       - ".github/scripts/cross-repo-integrity/check-pin-freshness.mjs"
 
+concurrency:
+  group: consumer-drift-signal-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

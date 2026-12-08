@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,8 +20,7 @@ export function isConsoleRiInput(path: string): boolean {
   return path.startsWith("apps/console/");
 }
 
-// Console sources that generate hosted-UI tokens. Other Console changes start no
-// reference run; in a PR that already runs it, they still select Console tests.
+// Console sources that generate hosted-UI tokens.
 const CONSOLE_TOKEN_INPUTS = new Set([
   "apps/console/src/styles/ink-carbon.css",
   "apps/console/src/styles/grammar-tokens.css",
@@ -29,6 +28,22 @@ const CONSOLE_TOKEN_INPUTS = new Set([
 
 export function isRiImpactPath(path: string): boolean {
   return path.startsWith("reference-implementation/") || forcesFullRi(path) || CONSOLE_TOKEN_INPUTS.has(path);
+}
+
+// Server tests inspect the Console source tree and exercise its routes. Limit
+// the fast path to audited presentation styles that those tests do not read.
+// In particular, hosted-ui-fonts.test.ts reads the consent stylesheet directly.
+const CONSOLE_ONLY_STYLES = new Set([
+  "apps/console/src/app/(console)/components/shell-account.module.css",
+  "apps/console/src/app/(console)/settings/people/people-roster.module.css",
+  "apps/console/src/app/invite/invite.module.css",
+]);
+
+function classifyPrPaths(changed: string[]): "console-only" | "full" | "reference" | "other" {
+  if (changed.length === 0 || changed.some(forcesFullRi)) return "full";
+  if (changed.every((path) => CONSOLE_ONLY_STYLES.has(path))) return "console-only";
+  if (changed.some(isConsoleRiInput)) return "full";
+  return changed.some(isRiImpactPath) ? "reference" : "other";
 }
 
 export const CONSOLE_DEPENDENT_TESTS = [
@@ -47,6 +62,16 @@ export function referencesConsoleBuild(source: string): boolean {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const changed = readFileSync(0, "utf8").split("\0");
-  process.stdout.write(changed.some(isRiImpactPath) ? "true\n" : "false\n");
+  // Compare the exact checkout tested by the jobs to its base parent. Disabling
+  // rename detection makes both paths count. NUL keeps unusual names intact.
+  const { EVENT_NAME, BASE_REF, FULL_CI } = process.env;
+  if (EVENT_NAME !== "pull_request" || FULL_CI === "true") {
+    process.stdout.write("full\n");
+    process.exit(0);
+  }
+  const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"], {
+    encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  const scope = classifyPrPaths(changed);
+  process.stdout.write((scope === "console-only" && BASE_REF === "main" ? "full" : scope) + "\n");
 }

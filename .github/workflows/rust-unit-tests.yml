@@ -38,8 +38,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: rust-unit-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: rust-unit-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read

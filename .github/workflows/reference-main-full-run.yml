@@ -1,10 +1,7 @@
-# A PR into integration may run only its affected reference tests
-# (RI_PR_TEST_MODE=affected). If it is then retargeted to main, no new run
-# starts and its partial results would stay on the PR. This check passes only
-# when the newest full memory reference run (its `reference-implementation gate`
-# job, which affected runs skip) passed on the PR's head commit. It waits for a run
-# in progress; with none, it asks for a close and reopen, which starts a full
-# run because PRs into main never use affected mode.
+# A PR into integration can run affected tests or skip the memory reference
+# lane for Console-only styles. Retargeting it to main does not start a new
+# run. Require a passing reference-implementation gate on this head, which
+# both shortcuts skip. Reopening the PR starts a run with the main-branch rules.
 name: reference full run before main
 
 on:
@@ -31,15 +28,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          MODE: ${{ vars.RI_PR_TEST_MODE }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          mode="${MODE,,}"
-          if [[ "$mode" != affected ]]; then
-            echo "Affected mode is off, so every reference run on this PR is full."
-            exit 0
-          fi
           # Retry GitHub API reads so a transient error is not taken as a verdict.
           api() {
             local attempt
@@ -79,7 +70,7 @@ jobs:
               case "$verdict" in
                 failure*) echo "::error::The newest full reference run (${verdict#* }) failed on this commit." ;;
                 cancelled*) echo "::error::The newest full reference run (${verdict#* }) was cancelled. Close and reopen the PR to run it again." ;;
-                *) echo "::error::This commit has only affected-test results. Close and reopen the PR to run the full reference suite." ;;
+                *) echo "::error::This commit has only partial reference results. Close and reopen the PR to run the full reference suite." ;;
               esac
               exit 1
             fi
