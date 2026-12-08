@@ -23,17 +23,17 @@ import {
 import { readAppReadingProjection } from "./app-history.ts";
 import {
   execNamedOn,
-  getMany,
   getOne,
   iterateDynamicSqlAcknowledged,
-  type Page,
   referenceQueries,
   decodeCursor as wrapperDecodeCursor,
+  encodeCursor as wrapperEncodeCursor,
 } from "./db.ts";
 import {
   deriveTokenAuditId,
   normalizeDeviceAuditFields,
   postgresEmitSpineEvent,
+  postgresGetInstanceRunTerminalEventForMaintenance,
   postgresGetRunRecordOutcomes,
   postgresGetLatestRunEvent,
   postgresGetRunLifecycleConnections,
@@ -46,6 +46,7 @@ import {
   postgresSearchSpine,
   type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
+import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 
 /**
  * Narrow shape of the `better-sqlite3` database the spine module actually
@@ -253,6 +254,7 @@ export interface SpineEventFilters {
 }
 
 export interface SpineCorrelationFilters {
+  readonly subjectId: string;
   readonly clientId?: string | null;
   readonly connectorInstanceId?: string | null;
   readonly cursor?: string | null;
@@ -760,22 +762,19 @@ function hydrateRows(rows: readonly SpineEventRow[]): SpineEventRecord[] {
 
 /**
  * Spine event list, paginated. The triple `(kind, id)` selects which
- * correlation column is queried; `opts.limit` and `opts.cursor` thread
- * through the bounded-statement wrapper. `cursor` is opaque (produced
- * by a prior call's `nextCursor`). Used by the public `_ref` timeline
- * routes and by the per-correlation summarizers.
+ * correlation column is queried. The query filters to the person before
+ * applying the page limit. `cursor` is opaque and comes from the previous page.
  *
  * The legacy `eventType` and bare-else (full-table) filters from the
  * pre-bounded `listSpineEvents` are intentionally not supported here:
  * neither had a non-test production caller, and both are unbounded
  * scans of the spine.
- *
- * The query lives in `server/queries/spine/list-events-by-{kind}-id.sql`
- * and is enforced by the registry's `LIMIT ?`-or-`@bounded_by` check.
+
  */
 export type SpineCorrelationKind = "trace" | "grant" | "run";
 
 export interface SpineEventPageOptions {
+  readonly subjectId: string;
   readonly cursor?: string | null;
   readonly limit: number;
 }
@@ -786,12 +785,6 @@ export interface SpineEventPage {
   readonly next_cursor: string | null;
   readonly truncated: boolean;
 }
-
-const PER_KIND_QUERY = {
-  grant: referenceQueries.spineListEventsByGrantId,
-  run: referenceQueries.spineListEventsByRunId,
-  trace: referenceQueries.spineListEventsByTraceId,
-} as const;
 
 function decodeEventSeqFromCursor(cursor: string | null | undefined): number {
   // First page: `event_seq > 0` returns every row (event_seq is assigned
@@ -834,15 +827,20 @@ export function listSpineEventsPage(
   }
 
   const cursorEventSeq = decodeEventSeqFromCursor(opts.cursor ?? null);
-  const query = PER_KIND_QUERY[kind];
-  const page: Page<Record<string, unknown>> = getMany(query, [id, cursorEventSeq], {
-    limit: opts.limit,
-  });
+  const scoped = [...iterateDynamicSqlAcknowledged<Record<string, unknown>>(
+    `SELECT * FROM spine_events
+      WHERE ${CORRELATION_COLUMN[kind]} = ? AND event_seq > ? AND ${spineOwnerPredicate("?")}
+      ORDER BY event_seq ASC LIMIT ?`,
+    [id, cursorEventSeq, opts.subjectId, opts.limit + 1]
+  )];
+  const rows = scoped.slice(0, opts.limit);
+  const tail = rows.at(-1);
+  const truncated = scoped.length > opts.limit;
   return {
-    events: hydrateRows(asSpineEventRows(page.rows)),
+    events: hydrateRows(asSpineEventRows(rows)),
     limit: opts.limit,
-    next_cursor: page.nextCursor,
-    truncated: page.truncated,
+    next_cursor: truncated && tail ? wrapperEncodeCursor({ k: Number(tail.event_seq), r: Number(tail.event_seq), v: 1 }) : null,
+    truncated,
   };
 }
 
@@ -908,22 +906,44 @@ function summarizeRunLifecycleRow(row: RunLifecycleEventRow | null | undefined):
   };
 }
 
+/**
+ * A run-keyed read for one person. `run_id` alone is not a unique identity, so
+ * the read is also narrowed to the connection the caller resolved (`null` only
+ * when no lifecycle event names one); the person filter is applied in the same
+ * statement, so another person's run is never found.
+ */
+function personScopedRunSql(sql: string, runIdColumn: "e.run_id" | "run_id", eventTable: "e" | "spine_events"): string {
+  const marker = `WHERE ${runIdColumn} = ?`;
+  if (!sql.includes(marker)) {
+    throw new Error("a run query lost its run id filter, so the person filter cannot be applied");
+  }
+  return sql.replace(marker, `${marker} AND ${spineOwnerPredicate("?", eventTable)}`);
+}
+
+function scopedRunEvent(
+  query: typeof referenceQueries.spineGetRunTerminalEvent,
+  runId: string,
+  subjectId: string,
+  connectionId: string | null,
+  connectionBindCount: number,
+  eventTable: "e" | "spine_events"
+): RunLifecycleEventRow | null {
+  const sql = personScopedRunSql(query.sql, eventTable === "e" ? "e.run_id" : "run_id", eventTable);
+  const binds = [runId, subjectId, ...Array.from({ length: connectionBindCount }, () => connectionId)];
+  return [...iterateDynamicSqlAcknowledged<RunLifecycleEventRow>(sql, binds)][0] ?? null;
+}
+
 async function fetchRunTerminalEventRow(
   runId: string,
+  subjectId: string,
   connectionId: string | null = null
 ): Promise<RunLifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
-  const row = isPostgresStorageBackend()
-    ? ((await postgresGetRunTerminalEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
-    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunTerminalEvent, [
-        runId,
-        connectionId,
-        connectionId,
-        connectionId,
-      ]);
-  return row ?? null;
+  return isPostgresStorageBackend()
+    ? await postgresGetRunTerminalEvent(runId, subjectId, connectionId)
+    : scopedRunEvent(referenceQueries.spineGetRunTerminalEvent, runId, subjectId, connectionId, 3, "e");
 }
 
 /**
@@ -935,12 +955,20 @@ async function fetchRunTerminalEventRow(
  * full event list and never depends on `limit`/`cursor`. Returns `null`
  * when the run has no terminal event (still active / in progress).
  */
-export async function getRunTerminalStatus(runId: string): Promise<RunTerminalStatus | null> {
-  const row = await fetchRunTerminalEventRow(runId);
+export async function getRunTerminalStatus(runId: string, subjectId: string): Promise<RunTerminalStatus | null> {
+  const row = await fetchRunTerminalEventRow(runId, subjectId);
   if (!row) {
     return null;
   }
   return RUN_TERMINAL_EVENT_TYPE_TO_STATUS[row.event_type] ?? null;
+}
+
+/** Instance-wide status for the controller to settle a run it dispatched. */
+export async function getInstanceRunTerminalStatusForMaintenance(runId: string): Promise<RunTerminalStatus | null> {
+  const row = isPostgresStorageBackend()
+    ? await postgresGetInstanceRunTerminalEventForMaintenance(runId)
+    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunTerminalEvent, [runId, null, null, null]);
+  return row ? RUN_TERMINAL_EVENT_TYPE_TO_STATUS[row.event_type] ?? null : null;
 }
 
 /**
@@ -951,9 +979,10 @@ export async function getRunTerminalStatus(runId: string): Promise<RunTerminalSt
  */
 export async function getRunTerminalEvent(
   runId: string,
+  subjectId: string,
   connectionId: string | null = null
 ): Promise<(RunLifecycleEventSummary & { readonly status: RunTerminalStatus }) | null> {
-  const summary = summarizeRunLifecycleRow(await fetchRunTerminalEventRow(runId, connectionId));
+  const summary = summarizeRunLifecycleRow(await fetchRunTerminalEventRow(runId, subjectId, connectionId));
   if (!summary) {
     return null;
   }
@@ -973,14 +1002,18 @@ export async function getRunTerminalEvent(
  */
 export async function getRunStartedEvent(
   runId: string,
+  subjectId: string,
   connectionId: string | null = null
 ): Promise<RunLifecycleEventSummary | null> {
   if (!runId) {
     return null;
   }
-  const row = isPostgresStorageBackend()
-    ? ((await postgresGetRunStartedEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
-    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunStartedEvent, [runId, connectionId, connectionId]);
+  let row: RunLifecycleEventRow | null | undefined;
+  if (isPostgresStorageBackend()) {
+    row = (await postgresGetRunStartedEvent(runId, subjectId, connectionId)) as RunLifecycleEventRow | null;
+  } else {
+    row = scopedRunEvent(referenceQueries.spineGetRunStartedEvent, runId, subjectId, connectionId, 2, "spine_events");
+  }
   return summarizeRunLifecycleRow(row);
 }
 
@@ -1092,15 +1125,15 @@ export interface RunKey {
   readonly runId: string;
 }
 
-export async function getRunRecordOutcomes({ connectionId, runId }: RunKey): Promise<RunRecordOutcomes> {
-  const row = isPostgresStorageBackend()
-    ? await postgresGetRunRecordOutcomes(runId, connectionId)
-    : getOne<RunRecordOutcomesRow>(referenceQueries.spineGetRunRecordOutcomes, [
-        runId,
-        connectionId,
-        connectionId,
-        connectionId,
-      ]);
+export async function getRunRecordOutcomes({ connectionId, runId }: RunKey, subjectId: string): Promise<RunRecordOutcomes> {
+  const query = referenceQueries.spineGetRunRecordOutcomes;
+  let row: RunRecordOutcomesRow | null | undefined;
+  if (isPostgresStorageBackend()) {
+    row = await postgresGetRunRecordOutcomes(runId, subjectId, connectionId);
+  } else {
+    const sql = personScopedRunSql(query.sql, "run_id", "spine_events");
+    [row] = iterateDynamicSqlAcknowledged<RunRecordOutcomesRow>(sql, [runId, subjectId, connectionId, connectionId, connectionId]);
+  }
   const unaccounted = row?.unaccounted_json ? (JSON.parse(row.unaccounted_json) as Record<string, number>) : {};
   return {
     rejected_in_batches: Number(row?.unreported_batches ?? 0) > 0 ? null : Number(row?.rejected_in_batches ?? 0),
@@ -1143,14 +1176,13 @@ const EVENT_ROW_ORDER_ASC = "(event_seq IS NULL), event_seq ASC, event_id ASC";
  * `ROW_NUMBER() OVER (PARTITION BY ...)` keeps the same per-id LIMIT
  * semantics a per-row `LIMIT ?` query would have.
  *
- * Exported for the run-history backfill stage
- * (server/stores/run-history-backfill-stage.ts) to fetch each candidate
- * run's event window before folding it with `summarizeEvents` — the SAME
- * batched fetch+hydrate this module's own run-summary readers use.
  */
-export function loadEventsForSummaries(
+const INSTANCE_MAINTENANCE = Symbol("instance spine maintenance");
+
+function loadEventsForSummaries(
   kind: SpineCorrelationKind,
-  ids: readonly string[]
+  ids: readonly string[],
+  subjectId: string | typeof INSTANCE_MAINTENANCE
 ): Map<string, SpineEventRecord[]> {
   const byId = new Map<string, SpineEventRecord[]>();
   if (ids.length === 0) {
@@ -1158,6 +1190,8 @@ export function loadEventsForSummaries(
   }
   const column = CORRELATION_COLUMN[kind];
   const placeholders = ids.map(() => "?").join(", ");
+  const ownerFilter = subjectId === INSTANCE_MAINTENANCE ? "" : `AND ${spineOwnerPredicate("?")}`;
+  const ownerBind = subjectId === INSTANCE_MAINTENANCE ? [] : [subjectId];
   // REVIEWED-DYNAMIC: IN-list cardinality is page-bounded by the caller
   // (aggregate rows already capped at `sqlLimit`, itself a small multiple
   // of clampLimit's ≤500 ceiling); `column` is drawn from the fixed
@@ -1173,11 +1207,11 @@ export function loadEventsForSummaries(
       `SELECT * FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_ASC}) AS rn
          FROM spine_events
-         WHERE ${column} IN (${placeholders})
+         WHERE ${column} IN (${placeholders}) ${ownerFilter}
        ) ranked
        WHERE rn <= ?
        ORDER BY ${column}, ${EVENT_ROW_ORDER_ASC}`,
-      [...ids, SUMMARY_EVENT_CAP]
+      [...ids, ...ownerBind, SUMMARY_EVENT_CAP]
     ),
   ];
   const grouped = new Map<string, Record<string, unknown>[]>();
@@ -1192,6 +1226,19 @@ export function loadEventsForSummaries(
     byId.set(id, hydrateRows(asSpineEventRows(idRows)));
   }
   return byId;
+}
+
+/** Instance-wide event windows for the run-history backfill worker. */
+export function loadRunEventsForBackfill(runIds: readonly string[]): Map<string, SpineEventRecord[]> {
+  return loadEventsForSummaries("run", runIds, INSTANCE_MAINTENANCE);
+}
+
+/** Fold terminal evidence already selected by the run-history backfill worker. */
+export function summarizeRunForBackfill(
+  events: readonly SpineEventRecord[],
+  connectorInstanceId: string | null
+): SpineSummary | null {
+  return summarizeEvents(events, { connectorInstanceId });
 }
 
 /**
@@ -1313,7 +1360,7 @@ function findLatestStatus(
 // A started run with no terminal event is only live if the controller still
 // has an active lease for its run_id. Without that lease, it is an orphaned
 // started run and must not keep the dashboard auto-polling indefinitely.
-function hasActiveRunLease(runId: string | null): boolean {
+function hasActiveRunLease(runId: string | null, scope: RunLeaseScope): boolean {
   if (!runId) {
     return false;
   }
@@ -1321,16 +1368,17 @@ function hasActiveRunLease(runId: string | null): boolean {
   if (!db) {
     return false;
   }
+  const { predicate, value } = runLeaseScopePredicate(scope, "?");
   for (const row of iterateDynamicSqlAcknowledged<{ readonly active?: number }>(
-    "SELECT 1 AS active FROM controller_active_runs WHERE run_id = ? LIMIT 1",
-    [runId]
+    `SELECT 1 AS active FROM controller_active_runs AS lease WHERE run_id = ? AND ${predicate} LIMIT 1`,
+    [runId, value]
   )) {
     return Boolean(row);
   }
   return false;
 }
 
-function pickSummaryStatus(events: readonly SpineEventRecord[]): string {
+function pickSummaryStatus(events: readonly SpineEventRecord[], scope: RunLeaseScope): string {
   const terminalStatus = findLatestStatus(events, (ev) => RUN_TERMINAL_EVENT_TYPES.has(ev.event_type));
   if (terminalStatus) {
     return terminalStatus;
@@ -1340,7 +1388,7 @@ function pickSummaryStatus(events: readonly SpineEventRecord[]): string {
   // list query uses the same rule. Without a lease nothing is running the run, so a run
   // that started, or whose last event still says in progress, is an orphan.
   const runId = pickFirstNonNull(events, "run_id") as string | null;
-  if (hasActiveRunLease(runId)) {
+  if (hasActiveRunLease(runId, scope)) {
     return "in_progress";
   }
   const latest = findLatestStatus(events, () => true);
@@ -1452,7 +1500,7 @@ function findFirstConnectionId(events: readonly SpineEventRecord[]): string | nu
 // (server/stores/run-history-backfill-stage.ts,
 // terminal-read-architecture-fable-0730.md §9/R9.2), which reuses this fold
 // UNCHANGED rather than re-deriving run status from spine events itself.
-export function summarizeEvents(events: readonly SpineEventRecord[]): SpineSummary | null {
+function summarizeEvents(events: readonly SpineEventRecord[], scope: RunLeaseScope): SpineSummary | null {
   if (events.length === 0) {
     return null;
   }
@@ -1463,7 +1511,7 @@ export function summarizeEvents(events: readonly SpineEventRecord[]): SpineSumma
     return null;
   }
   const kinds = Array.from(new Set(events.map((e) => e.event_type))).slice(0, 16);
-  const status = pickSummaryStatus(events);
+  const status = pickSummaryStatus(events, scope);
   const terminalFailure = events.find((e) => e.status === "failed" || e.status === "rejected");
   const inferredOrphanFailure =
     !terminalFailure && status === "failed" && events.some((e) => e.event_type === "run.started")
@@ -1678,7 +1726,7 @@ function clampLimit(raw: unknown): number {
  */
 export function listSpineCorrelations(
   key: SpineCorrelationKey | string,
-  filters: SpineCorrelationFilters = {}
+  filters: SpineCorrelationFilters
 ): Promise<SpineCorrelationPage> {
   if (isPostgresStorageBackend()) {
     return postgresListSpineCorrelations(key, filters) as Promise<SpineCorrelationPage>;
@@ -1687,18 +1735,18 @@ export function listSpineCorrelations(
 }
 
 /**
- * Return the bounded run-correlation candidate set for every connector in an
- * already-authorized connector-summary page.  The map is keyed by connector
+ * Return the person's bounded run candidates for each connector in the page.  The map is keyed by connector
  * id, never instance id: callers still perform the existing exact
  * connection/browser-profile match and singleton-active fallback themselves.
  */
 export function listRunSummariesByConnectorIds(
   connectorIds: readonly string[],
+  subjectId: string,
   status: string | null = null
 ): Promise<ReadonlyMap<string, readonly SpineSummary[]>> {
   const ids = [...new Set(connectorIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (isPostgresStorageBackend()) {
-    return postgresListRunSummariesByConnectorIds(ids, status) as Promise<ReadonlyMap<string, readonly SpineSummary[]>>;
+    return postgresListRunSummariesByConnectorIds(ids, subjectId, status) as Promise<ReadonlyMap<string, readonly SpineSummary[]>>;
   }
   const byConnector = new Map<string, SpineSummary[]>(ids.map((id) => [id, []]));
   if (ids.length === 0 || !(getDb() as SpineDatabase | undefined)) {
@@ -1711,6 +1759,7 @@ export function listRunSummariesByConnectorIds(
          SELECT source_id, run_id AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*) AS event_count
          FROM spine_events
          WHERE run_id IS NOT NULL AND source_kind = 'connector' AND source_id IN (${placeholders})
+           AND ${spineOwnerPredicate("?")}
          GROUP BY source_id, run_id
        ), ranked AS (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY last_at DESC, id ASC) AS rn
@@ -1723,15 +1772,16 @@ export function listRunSummariesByConnectorIds(
       // Mirrors listSpineCorrelationsSqlite's `limit * 4` candidate window
       // for a 64-row reader. Status is projected from hydrated events, so it
       // must filter this full bounded window before the 64-item page cap.
-      [...ids, 256]
+      [...ids, subjectId, 256]
     ),
   ];
   const eventsById = loadEventsForSummaries(
     "run",
-    rows.map((row) => row.id)
+    rows.map((row) => row.id),
+    subjectId
   );
   for (const row of rows) {
-    const summary = hydrateAggregateRow(row, "run", { sourceId: row.source_id, sourceKind: "connector" }, eventsById);
+    const summary = hydrateAggregateRow(row, "run", { sourceId: row.source_id, sourceKind: "connector", subjectId }, eventsById);
     if (summary && (status === null || summary.status === status)) {
       const bucket = byConnector.get(row.source_id);
       if (bucket && bucket.length < 64) {
@@ -1760,9 +1810,10 @@ function isExactInProgressRunList(column: string, filters: SpineCorrelationFilte
 }
 
 function inProgressRunPredicate(terminalTypePlaceholders: string): string {
+  const { predicate: leaseInScope } = runLeaseScopePredicate({ subjectId: "" }, "?");
   return `run_id IN (
     SELECT lease.run_id FROM controller_active_runs lease
-    WHERE NOT EXISTS (
+    WHERE ${leaseInScope} AND NOT EXISTS (
         SELECT 1 FROM spine_events terminal
         WHERE terminal.run_id = lease.run_id AND terminal.event_type IN (${terminalTypePlaceholders}) AND terminal.status <> 'unknown'))`;
 }
@@ -1778,8 +1829,8 @@ function buildCorrelationAggregateSql(
   filters: SpineCorrelationFilters,
   sqlLimit: number
 ): CorrelationAggregateSql {
-  const whereParts: string[] = [`${column} IS NOT NULL`];
-  const whereBinds: (string | number)[] = [];
+  const whereParts = [`${column} IS NOT NULL`, spineOwnerPredicate("?")];
+  const whereBinds: (string | number)[] = [filters.subjectId];
   const havingParts: string[] = [];
   const havingBinds: (string | number)[] = [];
 
@@ -1818,7 +1869,7 @@ function buildCorrelationAggregateSql(
   if (isExactInProgressRunList(column, filters)) {
     const terminalTypes = [...RUN_TERMINAL_EVENT_TYPES];
     whereParts.push(inProgressRunPredicate(terminalTypes.map(() => "?").join(", ")));
-    whereBinds.push(...terminalTypes);
+    whereBinds.push(filters.subjectId, ...terminalTypes);
   }
 
   const { lastAt: cursorLastAt, id: cursorId } = parseCursor(decodeCursor(filters.cursor));
@@ -1863,7 +1914,7 @@ function hydrateAggregateRow(
   if (events.length === 0) {
     return null;
   }
-  const s = summarizeEvents(events);
+  const s = summarizeEvents(events, { subjectId: filters.subjectId });
   if (!s) {
     return null;
   }
@@ -1988,7 +2039,8 @@ function listSpineCorrelationsSqlite(
   const correlationKind = CORRELATION_KIND_FOR_COLUMN[column];
   const eventsById = loadEventsForSummaries(
     correlationKind,
-    aggRows.map((row) => row.id)
+    aggRows.map((row) => row.id),
+    filters.subjectId
   );
   const summaries: SpineSummary[] = [];
   for (const aggRow of aggRows) {
@@ -2034,14 +2086,14 @@ interface SpineSearchBySecondaryRow {
  * request_id. Fuzzy matches use LIKE on each indexed column; we fetch at
  * most `limit + 1` distinct ids per column and summarize them page-scope.
  */
-export function searchSpine(query: unknown): Promise<SpineSearchResult> {
+export function searchSpine(query: unknown, subjectId: string): Promise<SpineSearchResult> {
   if (isPostgresStorageBackend()) {
-    return postgresSearchSpine(query) as Promise<SpineSearchResult>;
+    return postgresSearchSpine(query, subjectId) as Promise<SpineSearchResult>;
   }
-  return Promise.resolve(searchSpineSqlite(query));
+  return Promise.resolve(searchSpineSqlite(query, subjectId));
 }
 
-function searchSpineSqlite(query: unknown): SpineSearchResult {
+function searchSpineSqlite(query: unknown, subjectId: string): SpineSearchResult {
   const db = getDb() as SpineDatabase | undefined;
   const empty: SpineSearchResult = { exact: null, grants: [], runs: [], traces: [] };
   if (!db) {
@@ -2053,14 +2105,14 @@ function searchSpineSqlite(query: unknown): SpineSearchResult {
   }
 
   return {
-    exact: findExactMatch(q),
-    grants: summariesForLike("grant_id", q),
-    runs: summariesForLike("run_id", q),
-    traces: summariesForLike("trace_id", q),
+    exact: findExactMatch(q, subjectId),
+    grants: summariesForLike("grant_id", q, subjectId),
+    runs: summariesForLike("run_id", q, subjectId),
+    traces: summariesForLike("trace_id", q, subjectId),
   };
 }
 
-function findExactMatch(q: string): { kind: SpineCorrelationKey; id: string } | null {
+function findExactMatch(q: string, subjectId: string): { kind: SpineCorrelationKey; id: string } | null {
   const columns: readonly { column: "trace_id" | "grant_id" | "run_id"; kind: SpineCorrelationKey }[] = [
     { column: "trace_id", kind: "trace" },
     { column: "grant_id", kind: "grant" },
@@ -2068,17 +2120,19 @@ function findExactMatch(q: string): { kind: SpineCorrelationKey; id: string } | 
   ];
 
   for (const { column, kind } of columns) {
-    const row = getOne(EXACT_MATCH_QUERY[column], [q]);
-    if (row) {
+    const match = [...iterateDynamicSqlAcknowledged(
+      `SELECT 1 FROM spine_events WHERE ${column} = ? AND ${spineOwnerPredicate("?")} LIMIT 1`,
+      [q, subjectId]
+    )];
+    if (match.length) {
       return { id: q, kind };
     }
   }
-  // request_id is un-indexed but small-cardinality; the lookup is bounded.
-  const fallback = getOne<SpineSearchBySecondaryRow>(referenceQueries.spineSearchFindTraceIdByRequestId, [q]);
-  if (fallback?.trace_id) {
-    return { id: fallback.trace_id, kind: "trace" };
-  }
-  return null;
+  const [entry] = iterateDynamicSqlAcknowledged<SpineSearchBySecondaryRow>(
+    `SELECT trace_id FROM spine_events WHERE request_id = ? AND ${spineOwnerPredicate("?")} LIMIT 1`,
+    [q, subjectId]
+  );
+  return entry?.trace_id ? { id: entry.trace_id, kind: "trace" } : null;
 }
 
 interface SpineSearchLikeRow {
@@ -2086,27 +2140,20 @@ interface SpineSearchLikeRow {
   readonly last_at: string;
 }
 
-const EXACT_MATCH_QUERY = {
-  grant_id: referenceQueries.spineSearchFindGrantId,
-  run_id: referenceQueries.spineSearchFindRunId,
-  trace_id: referenceQueries.spineSearchFindTraceId,
-} as const;
-
-const LIKE_SUMMARY_QUERY = {
-  grant_id: referenceQueries.spineSearchListGrantSummariesByLike,
-  run_id: referenceQueries.spineSearchListRunSummariesByLike,
-  trace_id: referenceQueries.spineSearchListTraceSummariesByLike,
-} as const;
-
-function summariesForLike(column: "trace_id" | "grant_id" | "run_id", q: string): SpineSummary[] {
+function summariesForLike(column: "trace_id" | "grant_id" | "run_id", q: string, subjectId: string): SpineSummary[] {
   const like = `%${q}%`;
-  const page = getMany<Record<string, unknown>>(LIKE_SUMMARY_QUERY[column], [like], { limit: 10 });
-  const idRows = page.rows as unknown as SpineSearchLikeRow[];
+  const idRows = [...iterateDynamicSqlAcknowledged<SpineSearchLikeRow>(
+    `SELECT ${column} AS id, MAX(occurred_at) AS last_at
+       FROM spine_events WHERE ${column} LIKE ? AND ${spineOwnerPredicate("?")}
+      GROUP BY ${column} ORDER BY last_at DESC, id LIMIT 10`,
+    [like, subjectId]
+  )];
 
   const correlationKind = CORRELATION_KIND_FOR_COLUMN[column];
   const eventsById = loadEventsForSummaries(
     correlationKind,
-    idRows.map((row) => row.id)
+    idRows.map((row) => row.id),
+    subjectId
   );
   const out: SpineSummary[] = [];
   for (const { id } of idRows) {
@@ -2114,7 +2161,7 @@ function summariesForLike(column: "trace_id" | "grant_id" | "run_id", q: string)
     if (events.length === 0) {
       continue;
     }
-    const s = summarizeEvents(events);
+    const s = summarizeEvents(events, { subjectId });
     if (!s) {
       continue;
     }

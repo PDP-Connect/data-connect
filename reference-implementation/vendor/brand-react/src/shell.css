@@ -189,6 +189,16 @@ html:has(.rr-app) {
 .rr-side__spacer {
   flex: 1;
 }
+.rr-side__account {
+  flex: none;
+  padding: 8px 12px;
+}
+.rr-side__account--drawer {
+  padding: 8px 18px;
+}
+.rr-side__account:empty {
+  display: none;
+}
 .rr-side__foot {
   display: flex;
   flex-direction: column;
@@ -268,6 +278,10 @@ html:has(.rr-app) {
   gap: 8px;
   align-items: center;
   margin-left: auto;
+}
+.rr-head__account {
+  min-width: 0;
+  flex: 0 1 auto;
 }
 .rr-chrome-btn {
   display: inline-flex;

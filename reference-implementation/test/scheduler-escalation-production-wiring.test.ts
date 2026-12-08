@@ -28,6 +28,7 @@ import test from "node:test";
 
 import { closeDb, initDb } from "../server/db.ts";
 import { createReferenceSchedulerManager } from "../server/index.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { CONNECTOR_ID, deferred, drain, HANG_GUARD, INSTANCE_ID, OWNER } from "./helpers/scheduler-stop-harness.ts";
 import { seedBackgroundSafeConnection, seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
@@ -107,5 +108,83 @@ for (const { name, pushes, variant } of CASES) {
     await drain();
 
     assert.equal(pushesAttempted, pushes);
+  });
+}
+
+// Several people. Two people hold a connection to the same connector, each with a schedule. A schedule
+// runs as the person who holds its connection, and its alert goes to that person's subscriptions only,
+// never to the install owner the manager was built with.
+const DEFAULT_OWNER = "owner-default-not-a-person";
+const PERSON = { A: "person-a-scheduler", B: "person-b-scheduler" } as const;
+const CONNECTION = { A: "cin_chatgpt_person_a", B: "cin_chatgpt_person_b" } as const;
+
+for (const who of ["A", "B"] as const) {
+  test(`production scheduler wiring: a schedule on ${who}'s connection runs and alerts as ${who} alone`, HANG_GUARD, async (t) => {
+    initDb(":memory:");
+    const people = createPeopleStore();
+    for (const [id, subjectId] of Object.entries(PERSON)) {
+      await people.createPerson({ isAdmin: id === "A", name: `Person ${id}`, signInName: `person-${id.toLowerCase()}`, subjectId, verifier: null });
+    }
+    seedBackgroundSafeConnection(CONNECTOR_ID, CONNECTION.A, PERSON.A);
+    seedBackgroundSafeConnection(CONNECTOR_ID, CONNECTION.B, PERSON.B);
+    const store = getDefaultSchedulerStore();
+    await seedEnabledSchedule(store, CONNECTOR_ID, CONNECTION[who]);
+
+    const skipRecorded = deferred<void>();
+    const tokensFor: string[] = [];
+    const subscriptionsRead: string[] = [];
+    const noop = (): void => undefined;
+    const manager = createReferenceSchedulerManager({
+      connectorPathResolver: () => "/nonexistent/connector.mjs",
+      controller: {
+        getActiveRun: () => null,
+        isNeedsHuman: () => true,
+        issueRuntimeOwnerToken: (subjectId: string) => {
+          tokensFor.push(subjectId);
+          return Promise.resolve("owner-token");
+        },
+        markNeedsHuman: noop,
+      } as never,
+      logger: {
+        debug: noop,
+        error: noop,
+        info: (fields: { status?: string }, message?: string) => {
+          if (message === "scheduled connector run completed" && fields.status === "skipped") skipRecorded.resolve();
+        },
+        warn: noop,
+      } as never,
+      ownerSubjectId: DEFAULT_OWNER,
+      runtimeContext: {
+        referenceBaseUrl: null,
+        rsUrl: "http://localhost.invalid",
+        selfCallReferenceBaseUrl: null,
+        selfCallRsUrl: "http://localhost.invalid",
+      },
+      schedulerStore: store,
+      webPushConfig: {
+        enabled: true,
+        privateKey: "k",
+        publicKey: "p",
+        subject: "mailto:test@example.invalid",
+        unavailableReason: null,
+      },
+      webPushSubscriptionStore: {
+        listActiveRaw: (subjectId: string) => {
+          subscriptionsRead.push(subjectId);
+          return [];
+        },
+      } as never,
+    });
+    t.after(() => {
+      manager.stop();
+      closeDb();
+    });
+
+    await manager.start();
+    await skipRecorded.promise;
+    await drain();
+
+    assert.deepEqual([...new Set(tokensFor)], [PERSON[who]], `the run's token was issued for ${who} alone`);
+    assert.deepEqual([...new Set(subscriptionsRead)], [PERSON[who]], `the alert read ${who}'s subscriptions alone`);
   });
 }

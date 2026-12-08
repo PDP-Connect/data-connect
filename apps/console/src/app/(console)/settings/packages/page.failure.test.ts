@@ -23,6 +23,9 @@ mock.module(
     },
   }
 )
+mock.module(new URL("../owner-sessions-data.ts", import.meta.url).href, {
+  namedExports: { loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: true, sessions: [] }) },
+})
 mock.module(
   new URL("../../sources/add/add-source-catalog-read.ts", import.meta.url).href,
   {

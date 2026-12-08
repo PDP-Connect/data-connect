@@ -602,7 +602,10 @@ test("transaction-time parent package revoke rejects incremental package without
         approval_review_revision: review?.reviewRevision,
         approvedSourceIndexes: [0],
       }),
-    /parent_package_id .*inactive|no longer eligible|review/i
+    {
+      code: "invalid_request",
+      message: "parent_package_id is not an active package of this client and owner",
+    }
   );
   assert.deepEqual(await pendingStatus(deviceCode), { review: review?.reviewRevision ?? null, status: "pending" });
   assert.equal(await countRows("grant_packages"), packageCountBefore);
@@ -953,7 +956,7 @@ test("HTTP single consent must be reviewed before approve", async () => {
 test("HTTP single final approval derives custom subject from persisted review", async () => {
   const manifest = loadSpotifyManifest();
   const customSubjectId = "owner_custom_review_subject";
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  const server = (await startServer({ ownerAuthSubjectId: customSubjectId, asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const register = await fetch(`${asUrl}/connectors`, {
