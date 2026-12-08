@@ -1,4 +1,4 @@
-import { personDate as sharedDate, personDateTime as sharedDateTime, personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading, personTime as sharedTime } from "@pdpp/display/date-words";
+import { isCivilDateTime, personDate as sharedDate, personDateTime as sharedDateTime, personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading, personInstant, personTime as sharedTime } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { zoneDayOfMs } from "@pdpp/display/zone";
 // Copyright The PDP-Connect Contributors
@@ -53,7 +53,10 @@ const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
 export function personDay(at: string | number, zone: PersonZone): string {
   // A date written without a time is a calendar day already; it has no instant to move between zones.
   if (typeof at === "string" && CALENDAR_DAY.test(at)) return at;
-  const ms = typeof at === "number" ? at : Date.parse(at);
+  // A date and time with no zone is a written day; the day it names is the day it reads.
+  if (isCivilDateTime(at)) return (at as string).slice(0, 10);
+  const ms = typeof at === "number" ? at : personInstant(at);
+  if (ms === null) throw new RangeError(`"${at}" is not a time`);
   if (typeof zone === "number") {
     return new Date(ms + zone * 60_000).toISOString().slice(0, 10);
   }
@@ -95,20 +98,20 @@ export function dayLabel(day: string, offset: PersonZone, language: string, now 
 export function clockLabel(at: string, offset: number): string {
   return new Date(Date.parse(at) + offset * 60_000).toISOString().slice(11,16);
 }
-export function historyTime(at: string | null, offset: number, now = Date.now()): string {
+export function historyTime(at: string | null, offset: number, now = Date.now(), language = DEFAULT_LANGUAGE): string {
   if (!at) { return ""; }
-  if (personDay(at, offset) === personDay(now, offset)) {
-    const minutes = Math.max(0, Math.floor((now-Date.parse(at))/60_000));
-    return minutes < 60 ? relativeTime(at, { language: DEFAULT_LANGUAGE, now, zone: offset }) : clockLabel(at,offset);
+  const instant = personInstant(at);
+  if (instant !== null && personDay(at, offset) === personDay(now, offset) && now - instant < 60 * 60_000) {
+    return relativeTime(at, { language, now, zone: offset });
   }
   return clockLabel(at, offset);
 }
 /** A history time in the same locale and zone as other dates on the page. */
 export function personHistoryTime(at: string | null, zone: PersonZone, language: string, now = Date.now()): string {
   if (!at) return "";
-  if (personDay(at, zone) === personDay(now, zone)) {
-    const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-    if (minutes < 60) return relativeTime(at, { language, now, zone });
+  const instant = personInstant(at);
+  if (instant !== null && personDay(at, zone) === personDay(now, zone) && now - instant < 60 * 60_000) {
+    return relativeTime(at, { language, now, zone });
   }
   return personTime(at, zone, language);
 }

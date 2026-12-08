@@ -10,6 +10,7 @@ import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSync
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
@@ -118,11 +119,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** One form for "when" on every page: the relative phrase from the one helper ("10 days ago"; a date from 7 days), as the Recent syncs list uses. */
 function formatWhen(value: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): string | null {
   if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const now = options.now.getTime();
-  // A time ahead of this clock is clock skew; it reads as now.
-  return relativeTime(Math.min(date.getTime(), now), { language: options.language ?? DEFAULT_LANGUAGE, now, zone: options.zone ?? options.offset ?? -options.now.getTimezoneOffset() });
+  const phrase = relativeTime(value, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? -options.now.getTimezoneOffset() });
+  return phrase === TIME_NOT_AVAILABLE ? null : phrase;
 }
 
 function action(kind: SourceStatusActionKind, label: string, filled: boolean): SourceStatusAction {

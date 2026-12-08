@@ -113,7 +113,7 @@ export function HistoryRuns({
             outcome
           )
         }
-        time={historyTime(row.at, offset)}
+        time={historyTime(row.at, offset, undefined, language)}
         label="sync"
       />
     )
@@ -167,7 +167,7 @@ export function HistoryRuns({
                   mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
                   name={name}
                   second={second}
-                  time={historyTime(row.at, offset)}
+                  time={historyTime(row.at, offset, undefined, language)}
                   label="sync-summary"
                 />
               )

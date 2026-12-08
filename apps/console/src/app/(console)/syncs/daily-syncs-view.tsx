@@ -90,7 +90,7 @@ export function SyncHistoryDays({rows,sources,offset,language,demo,onlyProblems=
           mark={<ConnectorMark connectorId={row.connector_id} name={name(row)} />}
           name={name(row)}
           second={source?.currentAnswer?.needsYou && row.last_outcome === "failed" ? <StateMark tone="attention">{sentence}</StateMark> : sentence}
-          time={historyTime(row.last_at,offset)}
+          time={historyTime(row.last_at,offset,undefined,language)}
         >
           {action ? <div>{action}</div> : null}
         </Row>;
