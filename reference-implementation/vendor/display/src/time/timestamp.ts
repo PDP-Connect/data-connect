@@ -99,7 +99,7 @@ const UTC_PERSON = { language: "en-US", zone: "UTC" } as const;
 
 /** The viewer's own language and zone, for text drawn after mount. Off the browser (the server, a test) it is the default language and UTC: the same text everywhere, never the machine's own. */
 function viewerPerson(): { language: string; zone: string } {
-  if (typeof window === "undefined") return UTC_PERSON;
+  if (!("window" in globalThis)) return UTC_PERSON;
   return { language: navigator.language || "en-US", zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 

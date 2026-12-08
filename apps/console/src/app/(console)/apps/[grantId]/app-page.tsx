@@ -39,6 +39,7 @@ export function AppPage({
 }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [shownAt] = useState(() => Date.now());
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const zone = recent?.timeZone ?? offset;
@@ -109,7 +110,7 @@ export function AppPage({
       <span>
         No longer has access.
         {justRemoved
-          ? ` You removed it ${relativeTime(Date.now(), { now: Date.now(), language, zone })}.`
+          ? ` You removed it ${relativeTime(shownAt, { now: shownAt, language, zone })}.`
           : app.stoppedAt
             ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt)}.`
             : ""}

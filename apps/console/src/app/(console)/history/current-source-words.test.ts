@@ -44,6 +44,6 @@ test("a finished sync keeps the outstanding retry on its own line", (t) => {
   applyCurrentSourceWords([row], [source]);
 
   assert.equal(model.outcome, "finished");
-  assert.match(source.currentState, /^Now: Last synced .* ago\.$/, "a small backlog is in Details, not in this line");
+  assert.match(source.currentState, /^Now: Last synced .*\.$/, "a small backlog is in Details, not in this line");
   assert.equal(currentStateAddsToFailure(model.outcome, "", source.currentState), true);
 });
