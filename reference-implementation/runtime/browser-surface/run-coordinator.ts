@@ -1721,7 +1721,10 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (!browserSurfaceLeaseManager) {
       return { env: null, kind: "ready", lease: null };
     }
-    await expireBrowserSurfaceWaitsWithoutPromotion();
+    // Expiring other runs' waits is the install's upkeep, not this run's: a
+    // waiter restored after a restart is bound to its connection through the
+    // install-wide claim list, which no request may read.
+    await detachFromRequest(() => expireBrowserSurfaceWaitsWithoutPromotion());
     const priorityClass = ctx.options.priorityClass ?? "interactive";
     return await acquireManagedBrowserSurfaceAttempt(ctx, priorityClass, { allowReadinessRetry: true });
   }

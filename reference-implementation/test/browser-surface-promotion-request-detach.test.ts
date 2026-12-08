@@ -6,6 +6,9 @@
  * sync runs as A, and nothing of it runs as part of B's request: when a restart lost A's launch options, A's scope is
  * made again from the connection's owner outside the request (inside the request, that maker refuses); when A's
  * options are still in memory, A's own scope is used as it is.
+ *
+ * Person B's Run Now also expires the waits that have run out, and a waiter restored after a restart is bound to its
+ * connection through the install-wide claim list. That read happens outside B's request.
  */
 
 import assert from "node:assert/strict";
@@ -53,7 +56,40 @@ function outcome(make: () => unknown): string {
   }
 }
 
-function setup(t: TestContext, pendingBrowserSurfaceLaunches: Map<string, RunNowOptions>) {
+// The runs' persisted claims. Every run here has one, so binding an event to its connection never fails.
+const CLAIMS = [
+  { connector_instance_id: "managed", run_id: "run_a" },
+  { connector_instance_id: "other-managed", run_id: "run_b" },
+  { connector_instance_id: "other-managed", run_id: "run_c" },
+];
+
+const B_MANIFEST = {
+  capabilities: { browser_surface: { profile_key: "managed-profile" } },
+  connector_id: "other-managed",
+  name: "Other Managed",
+  streams: [],
+  version: "1.0.0",
+};
+
+const LEASE_B_HOLDS_SURFACE = {
+  connector_id: "other-managed",
+  expires_at: "2026-05-12T12:40:02.000Z",
+  fencing_token: 7,
+  lease_id: "lease_b",
+  leased_at: "2026-05-12T12:00:01.000Z",
+  priority_class: "interactive",
+  profile_key: "managed-profile",
+  requested_at: "2026-05-12T12:00:00.000Z",
+  run_id: "run_b",
+  status: "leased",
+  surface_id: "neko-static",
+} as const;
+
+function setup(
+  t: TestContext,
+  pendingBrowserSurfaceLaunches: Map<string, RunNowOptions>,
+  waiterRequestedAt = "2026-05-12T12:10:02.000Z"
+) {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-promotion-detach-"));
   t.after(() => closeDb());
@@ -72,19 +108,7 @@ function setup(t: TestContext, pendingBrowserSurfaceLaunches: Map<string, RunNow
       surfaceMode: "static",
     },
     initialLeases: [
-      {
-        connector_id: "other-managed",
-        expires_at: "2026-05-12T12:40:02.000Z",
-        fencing_token: 7,
-        lease_id: "lease_b",
-        leased_at: "2026-05-12T12:00:01.000Z",
-        priority_class: "interactive",
-        profile_key: "managed-profile",
-        requested_at: "2026-05-12T12:00:00.000Z",
-        run_id: "run_b",
-        status: "leased",
-        surface_id: "neko-static",
-      },
+      LEASE_B_HOLDS_SURFACE,
       {
         connector_id: "managed",
         expires_at: "2026-05-12T12:40:02.000Z",
@@ -92,7 +116,7 @@ function setup(t: TestContext, pendingBrowserSurfaceLaunches: Map<string, RunNow
         lease_id: "lease_a",
         priority_class: "interactive",
         profile_key: "managed-profile",
-        requested_at: "2026-05-12T12:10:02.000Z",
+        requested_at: waiterRequestedAt,
         run_id: "run_a",
         status: "waiting_for_browser_surface",
         wait_reason: "capacity_full",
@@ -119,6 +143,8 @@ function setup(t: TestContext, pendingBrowserSurfaceLaunches: Map<string, RunNow
 
   const started: { inRequest: string; personId: string; runId: string | undefined }[] = [];
   const warnings: string[] = [];
+  // Where each install-wide claim read ran: "made" outside any request, the maker's refusal inside one.
+  const claimReads: string[] = [];
   const manager = createBrowserSurfaceManager({
     activeRunInteractions: new Map(),
     browserSurfaceAllocator: null,
@@ -128,7 +154,10 @@ function setup(t: TestContext, pendingBrowserSurfaceLaunches: Map<string, RunNow
     browserSurfaceReadinessProbe: null,
     browserSurfaceReadinessTimeoutMs: undefined,
     browserSurfaceReplacementReceiptStore: null,
-    listPersistedActiveRuns: async () => [],
+    listPersistedActiveRuns: async () => {
+      claimReads.push(outcome(() => personScopeForConnectionOwner(systemScope("test: probe"), PERSON_A)));
+      return CLAIMS;
+    },
     log: { error: (message) => warnings.push(message), warn: (message) => warnings.push(message) },
     pendingBrowserSurfaceLaunches,
     resolveRunScopeForConnectorInstance,
@@ -150,7 +179,7 @@ function setup(t: TestContext, pendingBrowserSurfaceLaunches: Map<string, RunNow
       assert.ok(leaseB, "B's lease exists");
       await manager.releaseLease(leaseB, "other-managed", "run_b", createTraceContext());
     });
-  return { leaseManager, releaseInBsRequest, started, warnings };
+  return { claimReads, leaseManager, manager, releaseInBsRequest, started, warnings };
 }
 
 test("B's request frees the surface: A's restored waiter runs as A, outside B's request", async (t) => {
@@ -185,4 +214,31 @@ test("B's request frees the surface: A's waiter still in memory keeps A's own sc
 
   assert.deepEqual(warnings, [], "the promotion did not fail");
   assert.deepEqual(started, [{ inRequest: "made", personId: PERSON_A, runId: "run_a" }]);
+});
+
+test("B's Run Now expires A's restored wait without reading every claim inside B's request", async (t) => {
+  // A's wait was restored after a restart and has run out; its launch options are not in memory.
+  const { claimReads, leaseManager, manager, warnings } = setup(t, new Map(), "2026-05-12T12:00:00.000Z");
+
+  const result = await runAsRequest(() =>
+    manager.acquireManagedBrowserSurfaceForRun({
+      automationMetadata: { automation_mode: "manual_only", automation_summary: "", trigger_kind: "manual" },
+      connectorId: "other-managed",
+      connectorInstanceId: "other-managed",
+      manifest: B_MANIFEST,
+      options: { scope: personScopeFromCheckedSubject(PERSON_B, "owner_session") },
+      runId: "run_c",
+      traceContext: createTraceContext(),
+    })
+  );
+
+  assert.equal(leaseManager.getLease("lease_a")?.status, "deferred", "A's run-out wait expired");
+  assert.ok(claimReads.length > 0, "binding A's expired wait read the claim list");
+  assert.deepEqual(
+    claimReads.filter((read) => read !== "made"),
+    [],
+    "no install-wide claim read ran inside B's request"
+  );
+  assert.deepEqual(warnings, [], "the expiry did not fail");
+  assert.equal(result.kind, "early_return", "B's run waits for the surface B's other run holds");
 });
