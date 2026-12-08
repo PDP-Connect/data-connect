@@ -563,7 +563,7 @@ peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", (
 	assert.equal((await state(mayaSession)).linked, true, "nothing was removed");
 	const active = await readOidcConfig("active");
 	assert.ok(active);
-	assert.equal(await unlinkOidcIdentity(people, { revision: active.revision, person: maya, passwordBackedInstallOwner: null }), "no_other_way_in");
+	assert.equal(await unlinkOidcIdentity(people, { revision: active.revision, person: maya, sessionHash: sessionHash(mayaSession), passwordBackedInstallOwner: null }), "no_other_way_in");
 
 	// Kit has a password too: unlinking works, leaves the password, and is Kit's alone.
 	const kitSession = await signInAs(world.origin, "kit", password);
@@ -991,7 +991,97 @@ peopleTest("turning-the-provider-off-rechecks-the-admin-and-their-session-inside
 	assert.equal(await stillOn(), false);
 })));
 
-peopleTest("password-sign-in-works-while-the-provider-lookup-fails", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+peopleTest("a-new-client-at-the-same-provider-makes-members-link-again-and-keeps-the-admin-in", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { admin, fixture, people } = world;
+	const password = "a password for Maya";
+	await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_new_client",
+		verifier: await createOwnerPasswordVerifier(password),
+	});
+	const mayaSession = await signInAs(world.origin, "maya", password);
+	const linked = async () => ((await (await world.get("/owner/provider", mayaSession)).json()) as { linked?: boolean }).linked;
+	const link = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
+	assert.equal((await world.get(link.callback, `${mayaSession}; ${link.browser}`)).status, 200);
+	assert.equal(await linked(), true);
+	assert.equal((await world.providerSignIn("maya")).status, 303, "the first registration signs her in");
+
+	// The admin registers another client at the same provider. It gives each person a different subject, so what
+	// was linked under the first client names no one under the new one.
+	const newClient = "household-fixture-2";
+	fixture.registerClient(newClient);
+	const saved = await world.post("/owner/provider/config", { issuer: fixture.issuer, clientId: newClient, label: "Household" }, admin);
+	assert.equal(saved.status, 201);
+	const { revision } = (await saved.json()) as { revision: string };
+	const test = await world.authorize(await world.post("/owner/provider/test", { revision, currentPassword: OWNER_PASSWORD }, admin), "sam");
+	const tested = await world.get(test.callback, `${admin}; ${test.browser}`);
+	assert.equal(tested.status, 200);
+	const testedRevision = ((await tested.json()) as { revision: string }).revision;
+	assert.equal((await world.post("/owner/provider/enable", { revision: testedRevision }, admin)).status, 204);
+
+	// The admin who changed the client is not locked out: their own link was made by the test.
+	assert.equal((await world.providerSignIn("sam")).status, 303, "the admin still signs in with the new client");
+	// Maya's old link is gone: she is not shown as linked, and the provider's new subject for her signs nobody in.
+	assert.equal(await linked(), false, "a link made under the old client is not shown as linked");
+	const stranger = await world.providerSignIn("maya");
+	assert.notEqual(stranger.status, 303, "the new subject is nobody's until she links it");
+	assert.equal(cookieOf(stranger, SESSION_COOKIE), undefined);
+	assert.equal((await world.post("/owner/provider/unlink", { currentPassword: password }, mayaSession)).status, 409, "nothing to unlink");
+
+	// She can link again, with her password, and then sign in with the new subject.
+	const again = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
+	assert.equal((await world.get(again.callback, `${mayaSession}; ${again.browser}`)).status, 200);
+	assert.equal(await linked(), true);
+	assert.equal((await world.providerSignIn("maya")).status, 303);
+	// The password works the whole time.
+	assert.ok(await signInAs(world.origin, "maya", password));
+})));
+
+peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { admin, fixture, people } = world;
+	const sql = async (text: string, params: unknown[]) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const password = "a password for Kit";
+	const kit = await people.createPerson({
+		isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_unlink_session", verifier: await createOwnerPasswordVerifier(password),
+	});
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", kit.personId]);
+	const session = await signInAs(world.origin, "kit", password);
+	const hash = sessionHash(session);
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const unlink = (via: PeopleStore = people, as = hash) =>
+		unlinkOidcIdentity(via, { revision: active.revision, person: kit, sessionHash: as, passwordBackedInstallOwner: null });
+	const stillLinked = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null });
+	const now = () => Math.floor(Date.now() / 1000);
+
+	// Signed out, or over, after the route's own checks and before the write: nothing is taken out.
+	await sql("UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ?", [now(), hash]);
+	assert.equal(await unlink(), "session_ended", "signed out");
+	await sql("UPDATE owner_sessions SET revoked_at = NULL, expires_at = ? WHERE id_hash = ?", [now() - 5, hash]);
+	assert.equal(await unlink(), "session_ended", "session over");
+	// Someone else's session is not Kit's.
+	await sql("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [now() + 3600, hash]);
+	assert.equal(await unlink(people, sessionHash(admin)), "session_ended");
+	assert.equal(await stillLinked(), true, "the link is still there after every refusal");
+
+	// A sign-out that lands between the route's checks and the write, inside the fence itself, still wins.
+	const racing = clockMovesInsideFence(people, [{
+		match: /FROM owner_sessions s/u,
+		before: () => ({ sql: "UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ?", params: [now(), hash] }),
+	}]);
+	assert.equal(await unlink(racing), "session_ended", "signed out while the write waited");
+	assert.equal(await stillLinked(), true);
+
+	// With the session live again it goes through.
+	await sql("UPDATE owner_sessions SET revoked_at = NULL WHERE id_hash = ?", [hash]);
+	assert.equal(await unlink(), "unlinked");
+	assert.equal(await stillLinked(), false);
+})));
+
+peopleTest("password-sign-in-works-while-the-provider-lookup-fails",() => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const rename = async (from: string, to: string) => {
 		const sql = `ALTER TABLE ${from} RENAME TO ${to}`;
 		if (isPostgresStorageBackend()) await postgresQuery(sql, []);

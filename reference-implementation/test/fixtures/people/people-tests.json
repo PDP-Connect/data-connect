@@ -443,6 +443,18 @@
 			"reason": "With two people on one install, a person adds a first password, takes the sign-in service out of their own sign-in, adds it back and switches away from an approval for themselves only: the other person's password, link, session and approval are untouched, and neither can use the other's provider account.",
 			"slice": "S5",
 			"status": "green_guard"
+		},
+		"a-new-client-at-the-same-provider-makes-members-link-again-and-keeps-the-admin-in": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "When the admin registers a new client at the same sign-in service, which gives each person a different subject, links made under the old client stop counting: a member with a password links again and signs in with the new subject, and the admin who made the change is not locked out.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"unlinking-rechecks-the-live-session-inside-the-fence": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Taking the sign-in service out of a person's own sign-in is refused when their session has ended, even when the sign-out lands after the route's checks and inside the write.",
+			"slice": "S5",
+			"status": "green_guard"
 		}
 	}
 }

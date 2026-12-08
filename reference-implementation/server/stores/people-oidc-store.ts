@@ -202,11 +202,12 @@ export async function enableOidc(people: PeopleStore, input: {
 		const [active] = yield* providerQuery<{ issuer: string; client_id: string }>(
 			"SELECT issuer, client_id FROM people_oidc_config WHERE slot = 'active'", [],
 		);
-		// A new client registration can use a different OIDC pairwise subject sector.
+		// A new client registration can use a different OIDC pairwise subject sector, so what was linked under the old
+		// one names no one under the new one. Links are keyed by issuer and subject and carry no client, so they all
+		// go when the registration changes, after the check that nobody is left with only the provider. Each person
+		// then links again with their password; nothing is matched by email.
 		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
 			if ((yield* peopleDependingOnProviderSteps(active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
-		}
-		if (active && active.issuer !== draft.issuer) {
 			yield* providerExec("DELETE FROM people_oidc_identities WHERE issuer = ?", [active.issuer]);
 		}
 		yield* providerExec(
@@ -312,11 +313,12 @@ function runProviderWriteFence<T>(people: PeopleStore, makeSteps: () => Provider
 
 export async function unlinkOidcIdentity(people: PeopleStore, input: {
 	revision: string;
-	/** The signed-in person taking the provider out of their own sign-in. */
+	/** The signed-in person taking the provider out of their own sign-in, and the session they asked with. */
 	person: PersonRecord;
+	sessionHash: string;
 	/** The install owner's password lives outside the people table; their subject counts as having one. */
 	passwordBackedInstallOwner: string | null;
-}): Promise<"unlinked" | "stale" | "not_linked" | "no_other_way_in"> {
+}): Promise<"unlinked" | "stale" | "not_linked" | "no_other_way_in" | "session_ended"> {
 	return runProviderWriteFence(people, function* () {
 		const [active] = yield* providerQuery<{ issuer: string }>(
 			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
@@ -327,6 +329,16 @@ export async function unlinkOidcIdentity(people: PeopleStore, input: {
 			 WHERE person_id = ? AND removed_at IS NULL AND paused_at IS NULL`, [input.person.personId],
 		);
 		if (!stored) return "stale" as const;
+		// The exact session, locked after config and People as in link and turn-off: a sign-out cannot land between
+		// this read and the delete.
+		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
+		const [session] = yield* providerQuery<{ expires_at: number | string; revoked_at: number | string | null }>(
+			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
+			[input.sessionHash, input.person.subjectId],
+		);
+		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
+			return "session_ended" as const;
+		}
 		const [linked] = yield* providerQuery(
 			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, stored.person_id],
 		);

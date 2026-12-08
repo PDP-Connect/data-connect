@@ -569,8 +569,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return replyLinkFailure(req, res, 401, "provider_link_password_required");
 		const result = await unlinkOidcIdentity(deps.people, {
-			revision: active.revision, person, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+			revision: active.revision, person, sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
+		if (result === "session_ended") return replyLinkFailure(req, res, 401, "provider_session_required");
 		if (result === "no_other_way_in") return replyLinkFailure(req, res, 409, "provider_no_other_way_in");
 		if (result !== "unlinked") return replyLinkFailure(req, res, 409, "stale_provider_config");
 		if (returnsHtml(req)) res.status(303).setHeader("Location", `${MY_SIGN_IN}?link=unlinked`).end();
