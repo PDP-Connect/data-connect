@@ -85,7 +85,7 @@ test("midnight rollover is exact, and a bad zone keeps a written date", () => {
   assert.equal(relativeTime("2026-03-14T23:06:00Z", utc), "59 minutes ago");
   assert.equal(relativeTime("2026-03-14T23:05:00Z", utc), "yesterday");
   assert.equal(relativeTime("2026-03-13T23:05:00Z", utc), "2 days ago");
-  assert.equal(relativeTime("2026-03-08T12:20:00", { ...utc, zone: "Not/A_Zone" }), "Mar 8, 12:20 PM");
-  assert.equal(relativeTime("2026-03-08", { ...utc, zone: "Not/A_Zone" }), "Mar 8");
+  assert.equal(relativeTime("2026-03-08T12:20:00", { ...utc, zone: "Not/A_Zone" }), "Mar 8, 2026, 12:20 PM");
+  assert.equal(relativeTime("2026-03-08", { ...utc, zone: "Not/A_Zone" }), "Mar 8, 2026");
   assert.equal(relativeTime(" 2026-03-08T12:20:00 ", { ...utc, now: NaN }), "Mar 8, 2026, 12:20 PM");
 });
