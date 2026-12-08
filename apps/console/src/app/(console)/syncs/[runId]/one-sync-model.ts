@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords } from "@pdpp/display/plain-words";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { clockLabel, sentenceDayLabel, personDay } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
@@ -9,8 +10,6 @@ import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifySourceGap, CUT_OFF_BY_CLOSE, type SourceGapClass } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
-import { copiedRecords } from "../../lib/sync-cause.ts";
-import { recordCountLabel } from "../../lib/record-count-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
   at: string | null; started: string | null; completed: string | null;
@@ -42,13 +41,13 @@ export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" 
   return { ...source, time };
 }
 
-export function durationWords(started: string | null, completed: string | null): string | null {
+export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
   if (!(started && completed)) { return null; }
   const minutes = Math.max(0,Math.round((Date.parse(completed)-Date.parse(started))/60_000));
   if (minutes < 1) { return "a few seconds"; }
-  if (minutes < 60) { return `${minutes} minute${minutes === 1 ? "" : "s"}`; }
+  if (minutes < 60) { return countWords(minutes, { one: "minute", other: "minutes" }, language); }
   const hours = Math.floor(minutes/60); const rest = minutes%60;
-  return `${hours} hour${hours === 1 ? "" : "s"}${rest ? ` ${rest} minute${rest === 1 ? "" : "s"}` : ""}`;
+  return `${countWords(hours, { one: "hour", other: "hours" }, language)}${rest ? ` ${countWords(rest, { one: "minute", other: "minutes" }, language)}` : ""}`;
 }
 export function recordKindName(kind: string): string { return humanizeFieldLabel(kind); }
 export function oneSyncPractice(state: string, now = Date.now()): OneSyncModel {
@@ -62,9 +61,9 @@ export function oneSyncKindNames(sources: HistorySource[], connection: string | 
 }
 
 /** The whole source's stored total while syncing, not progress in this run. */
-export function storedSourceCountSentence(model: OneSyncModel): string | null {
+export function storedSourceCountSentence(model: OneSyncModel, language = "en-US"): string | null {
   const total = model.currentSource?.storedTotal;
-  return model.outcome === "syncing" && total != null ? `${recordCountLabel(total)} in ${model.name}.` : null;
+  return model.outcome === "syncing" && total != null ? `${countWords(total, { one: "record", other: "records" }, language)} in ${model.name}.` : null;
 }
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
@@ -77,14 +76,15 @@ export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], caus
 }
 
 /** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */
-export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number): string {
-  if (outcome !== "interrupted" || count === 0) return copiedRecords(count);
-  return `copied at least ${count.toLocaleString("en-US")} record${count === 1 ? "" : "s"}`;
+export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number, language = "en-US"): string {
+  if (count === 0) return "Nothing to copy";
+  const records = countWords(count, { one: "record", other: "records" }, language);
+  return outcome === "interrupted" ? `copied at least ${records}` : `copied ${records}`;
 }
 /** Null when there is nothing true to say: a cut-off run that reported no count did not find "nothing to copy". */
-export function runCountSentence(outcome: OneSyncModel["outcome"], count: number): string | null {
+export function runCountSentence(outcome: OneSyncModel["outcome"], count: number, language = "en-US"): string | null {
   if (count === 0) return outcome === "interrupted" ? null : "Nothing to copy.";
-  return `${runCountPhrase(outcome, count).replace(/^c/, "C")}.`;
+  return `${runCountPhrase(outcome, count, language).replace(/^c/, "C")}.`;
 }
 
 const classOrder: Record<SourceGapClass, number> = { needs_person: 3, not_retried: 2, automatic_retry: 1, informational: 0 };

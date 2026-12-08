@@ -1,5 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
+import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { personDayWindow } from "@pdpp/display/date-words"
 import { Row, RowGroup } from "../components/row.tsx"
 import { ConnectorMark } from "../components/connector-mark.tsx"
@@ -12,7 +15,7 @@ import {
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
-import { copiedRecords, resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
+import { resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
 import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../lib/source-status-words.ts"
 type FoldedSyncs = {
   first: SyncEntry
@@ -83,7 +86,7 @@ export function HistoryRuns({
     const incomplete = historyRunHasUncopiedRecords(row, source)
     const outcome =
       row.outcome === "finished"
-        ? `${incomplete ? FINISHED_PARTIAL_SYNC : "Finished"} · ${copiedRecords(row.records).replace(/^c/, "C")}`
+        ? `${incomplete ? FINISHED_PARTIAL_SYNC : "Finished"} · ${runCountPhrase("finished", row.records, language).replace(/^c/, "C")}`
         : row.outcome === "syncing"
           ? "Syncing now"
           : unfinishedRunLine(row, source, name, {
@@ -132,7 +135,7 @@ export function HistoryRuns({
   return (
     <>
       {attention.length ? (
-        <RowGroup label="Needs you">
+        <RowGroup label={NEEDS_YOU}>
           {attention.map(row => render(row, "", true))}
         </RowGroup>
       ) : null}
@@ -165,10 +168,10 @@ export function HistoryRuns({
                 summary.checked === 1
                   ? "Checked once · Nothing to copy"
                   : summary.checked > 1
-                    ? `Checked ${summary.checked.toLocaleString("en-US")} times · Nothing to copy`
+                    ? `Checked ${formatCount(summary.checked, language)} times · Nothing to copy`
                     : null,
                 summary.couldNotStart
-                  ? `${summary.couldNotStart.toLocaleString("en-US")} could not start`
+                  ? `${formatCount(summary.couldNotStart, language)} could not start`
                   : null,
                 partial.has(row.connection_id) ? "Latest syncs only" : null,
               ].filter(Boolean).join(" · ")

@@ -1,20 +1,21 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 "use client"
+import { Button } from "../components/button.tsx";
 import { useState } from "react"
 import { CalendarDateInput } from "../history/calendar-date-input.tsx"
 export function HistoryDateFilter({ date }: { date?: string }) {
   const [open, setOpen] = useState(Boolean(date))
   return (
     <>
-      <button
+      <Button tone="link"
         aria-expanded={open}
         className="rr-x-datechip__trigger"
         type="button"
         onClick={() => setOpen(!open)}
       >
         Go to date
-      </button>
+      </Button>
       {open ? (
         <CalendarDateInput
           aria-label="Go to a date"

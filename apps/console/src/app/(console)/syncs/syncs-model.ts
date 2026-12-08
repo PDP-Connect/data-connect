@@ -26,6 +26,9 @@
  * not used as a fallback classifier.
  */
 
+import { formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
+import { isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus } from "@pdpp/display/run-status";
 import { formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { indexCollectionReportByStream } from "../lib/collection-report.ts";
@@ -272,8 +275,7 @@ export interface SyncsViewModel {
   totalStreamCount: number;
 }
 
-const HEALTHY_RUN_STATUSES = new Set(["succeeded", "success", "completed", "succeeded_with_gaps"]);
-const FAILED_RUN_STATUSES = new Set(["failed", "rejected", "cancelled", "error"]);
+
 const NEUTRAL_TERMINAL_RUN_STATUSES = new Set(["deferred"]);
 const DUPLICATE_SYNC_GROUP_MIN_UNNAMED = 3;
 const RECENT_RUN_LIMIT = 7;
@@ -284,8 +286,12 @@ const RECENT_RUN_LIMIT = 7;
  * any remaining gap needs owner attention. Non-terminal runs are skipped by the
  * caller.
  */
+function isFailedSyncStatus(status: string): boolean {
+  return isFailedRunStatus(status) || (status !== "canceled" && isDetailStoppedRunStatus(status));
+}
+
 function runTick(status: string): SyncRhythmTick {
-  if (FAILED_RUN_STATUSES.has(status)) {
+  if (isFailedSyncStatus(status)) {
     return "fail";
   }
   return "ok";
@@ -293,11 +299,9 @@ function runTick(status: string): SyncRhythmTick {
 
 function isTerminalRunStatus(status: string): boolean {
   return (
-    HEALTHY_RUN_STATUSES.has(status) ||
+    isFinishedRunStatus(status) ||
     NEUTRAL_TERMINAL_RUN_STATUSES.has(status) ||
-    status === "failed" ||
-    status === "rejected" ||
-    status === "cancelled"
+    (status !== "error" && isFailedSyncStatus(status))
   );
 }
 
@@ -396,10 +400,10 @@ export function recentSyncOutcome(status: string): RecentSyncOutcome {
   if (status === "succeeded_with_gaps") {
     return "partial";
   }
-  if (HEALTHY_RUN_STATUSES.has(status)) {
+  if (isFinishedRunStatus(status)) {
     return "ok";
   }
-  if (FAILED_RUN_STATUSES.has(status)) {
+  if (isFailedSyncStatus(status)) {
     return "failed";
   }
   if (NEUTRAL_TERMINAL_RUN_STATUSES.has(status)) {
@@ -563,11 +567,12 @@ export function describeCadence(schedule: RefSchedule | null | undefined): strin
   }
   if (seconds < 3600) {
     const minutes = Math.round(seconds / 60);
-    return `every ${minutes} min`;
+    return `every ${formatCount(minutes, "en-US")} min`;
   }
   if (seconds < 86_400) {
     const hours = Math.round(seconds / 3600);
-    return hours === 1 ? "hourly" : `every ${hours} h`;
+    if (hours === 1) return "hourly";
+    return `every ${formatCount(hours, "en-US")} h`;
   }
   const days = Math.round(seconds / 86_400);
   if (days === 1) {
@@ -579,7 +584,7 @@ export function describeCadence(schedule: RefSchedule | null | undefined): strin
   if (days >= 360 && days <= 370) {
     return "yearly";
   }
-  return `every ${days} d`;
+  return `every ${formatCount(days, "en-US")} d`;
 }
 
 /** The run list's event count is not a record count, so its row shows outcome only. */
@@ -877,7 +882,7 @@ function pendingSetupWorkItem(connector: RefConnectorSummary): SourceWorkItem {
     id: `needsOwner:${routeId}`,
     label: connectionNameForSummary(connector),
     routeId,
-    statusLabel: "needs you",
+    statusLabel: NEEDS_YOU.toLowerCase(),
     what: "Finish connecting this source to start its first sync.",
   };
 }

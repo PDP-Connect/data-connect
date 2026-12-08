@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { historySourceDetailHref } from "../../history/source-names.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { buttonClass } from "../../components/button.tsx";
@@ -18,7 +20,7 @@ import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, oneSyncHeading, oneSyncSections, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
 export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
-  const m = model; const took = durationWords(m.started,m.completed);
+  const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, offset, language);
   // The one sentence and tone the source page uses for this state, from the shared status words.
   const answer = m.currentSource?.currentAnswer;
@@ -31,17 +33,17 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
   const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
   const sections = oneSyncSections(m);
   const ownerGap = m.outcome === "finished" ? sections.needsYou[0] : undefined;
-  const ownerHeadline = ownerGap ? (waiting ?? "Needs you.") : null;
+  const ownerHeadline = ownerGap ? (waiting ?? `${NEEDS_YOU}.`) : null;
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
   const sentence = unexpectedSignIn ? SIGN_IN_PAGE_UNEXPECTED_HEADING : m.outcome === "finished" ? ownerHeadline ? ownerHeadline : sections.incomplete ? "Finished. Some records weren't copied." : `Finished.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
-    : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
+    : m.outcome === "needs_you" ? (waiting ?? `${NEEDS_YOU} to finish signing in.`)
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? (cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? STOPPED_SYNC)
     : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE
-    : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
+    : m.total && m.total > 0 ? `Copied ${countWords(m.total, { one: "record", other: "records" }, language)} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
-  const storedCount = storedSourceCountSentence(m);
+  const storedCount = storedSourceCountSentence(m, language);
   const tone = ownerGap || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
@@ -65,8 +67,8 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
     intro={heading.time}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >
-    {sections.needsYou.length ? <RowGroup label="Needs you">{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={row.reason} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
-    {sections.brought.length ? <RowGroup label="What it brought">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : !sections.needsYou.length && m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total) ? <p>{runCountSentence(m.outcome,m.total)}</p> : null}
+    {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={row.reason} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
+    {sections.brought.length ? <RowGroup label="What it brought">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count,language)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : !sections.needsYou.length && m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total,language) ? <p>{runCountSentence(m.outcome,m.total,language)}</p> : null}
     {sections.stillToCome.length ? <RowGroup label="Still to come">{sections.stillToCome.map(row => <Row key={row.kind ?? "records"} name={row.name} second={m.retryArmed ? "DataConnect will keep trying on its own." : "Sync again to get it."} />)}</RowGroup> : null}
     {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => <Row key={row.kind ?? "records"} name={row.name} second={setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? row.reason} action={m.retryHref && row.canRetry ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>Try again</Link> : undefined} />)}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${m.name}`} /></RowGroup> : null}
