@@ -1071,6 +1071,8 @@ export class ConnectorChangeNotAllowedError extends Error {
 type InstallEntryOptions = ConnectorInstallOptions & {
   /** Bulk or open-ended update: the exact staged release must be one the classifier would install without review. */
   readonly reviewFirst?: boolean;
+  /** An update replaces an install that exists: with none under the lock (it was removed), nothing is installed. */
+  readonly requireInstalled?: boolean;
   readonly unattended?: UnattendedSwap;
 };
 
@@ -1135,7 +1137,13 @@ export interface ConnectorInstallService {
    */
   update: (
     connectorId: string,
-    options?: ConnectorInstallOptions & { readonly bulk?: boolean; readonly expectDigest?: string; readonly unattended?: UnattendedSwap }
+    options?: ConnectorInstallOptions & {
+      readonly bulk?: boolean;
+      readonly expectDigest?: string;
+      /** The staged release must be one the classifier would install on its own. Implied by `bulk`; set for an update that names no digest. */
+      readonly reviewFirst?: boolean;
+      readonly unattended?: UnattendedSwap;
+    }
   ) => Promise<ConnectorInstallRecord>;
   /** Automatic-update state: the owner's switch, the previous-install history row, the swap in flight, held and skipped updates. */
   readonly autoUpdateState?: AutoUpdateStateStore;
@@ -1181,6 +1189,15 @@ export type UnattendedSwapRefusal =
   "attempt_limit" | "blocked" | "manifest_changed" | "pending" | "skipped" | "stale" | "switch_off" | "sync_running";
 
 /** A release that asks for the person's review (changed sign-in, access or kinds) was about to install without it. */
+/** An update names a data source that is not installed (removed after the offer or the batch was made). Update never installs from nothing; Add does. */
+export class ConnectorNotInstalledError extends Error {
+  readonly code = "connector_update_not_installed";
+  constructor() {
+    super("This data source is not installed. Add it again to install it.");
+    this.name = "ConnectorNotInstalledError";
+  }
+}
+
 export class ConnectorUpdateNeedsReviewError extends ConnectorUpdateReleaseChangedError {}
 
 /** Why a connector is blocked after an interrupted update that could not be finished. The next reconcile tries again. */
@@ -1722,11 +1739,19 @@ export function createConnectorInstallService(options: {
     }));
   };
   /** The install did not happen: when the active install is still the one the intent replaced, the intent goes away. The attempt stays counted. */
-  const abandonSwapIntent = async (connectorId: string, intent: SwapIntent): Promise<void> => {
+  const abandonSwapIntent = async (connectorId: string, intent: SwapIntent, refundAttempt = false): Promise<void> => {
     try {
       const active = await store.getActive(connectorId);
       if (active?.digest !== intent.fromDigest) return; // applied or unknown: startup reconciliation decides
-      await autoUpdateState.mutate(connectorId, (state) => (state.intent?.startedAt === intent.startedAt ? { ...state, intent: undefined } : state));
+      await autoUpdateState.mutate(connectorId, (state) => {
+        if (state.intent?.startedAt !== intent.startedAt) return state;
+        const next = { ...state, intent: undefined };
+        if (!refundAttempt) return next;
+        // The intent counted this try before anything was downloaded. Give it back when the swap provably never activated.
+        const { [intent.toDigest]: counted, ...others } = state.attempts ?? {};
+        if (!counted) return next;
+        return { ...next, attempts: counted.count > 1 ? { ...others, [intent.toDigest]: { ...counted, count: counted.count - 1 } } : others };
+      });
     } catch {
       // Reconciliation settles it on the next round.
     }
@@ -1918,11 +1943,12 @@ export function createConnectorInstallService(options: {
             if (onlyIfMissing && (existing || isConnectorLifecycleUninstalled(dataDir, connectorId))) {
               return { record: null, changed: false };
             }
+            if (installOptions.requireInstalled && !existing) throw new ConnectorNotInstalledError();
             const entry = "addDigest" in target
               ? await addInstallEntry(connectorId, target.addDigest, signal)
               : target;
             if (
-              "addDigest" in target &&
+              !plan &&
               existing?.digest === entry.digest &&
               resolve(existing.root) === resolve(dataDir, "connectors", connectorId, entry.digest) &&
               (entry.config_digest === undefined || existing.configDigest === entry.config_digest)
@@ -1930,12 +1956,18 @@ export function createConnectorInstallService(options: {
               const inspected = await inspectActiveConnector(store, connectorId);
               signal.throwIfAborted();
               if (inspected.status === "active") {
-                // A process can stop after activation but before manifest registration.
+                // The digest asked for is the healthy active one: nothing is installed again, so a verification still
+                // in flight (and the history row a rollback needs) stays armed. A process can stop after activation
+                // but before manifest registration, so registration is repeated.
                 await options.registerManifest(
                   inspected.record.manifest,
                   installedManifestProvenance(inspected.record),
                   { skipIfAlreadyRegistered: true }
                 );
+                // An admin's explicit update of the same version is the owner's decision to lift a block, and only that.
+                if (!("addDigest" in target) && !installOptions.keepActiveVersion) {
+                  await autoUpdateState.mutate(connectorId, (state) => (state.blocked ? { ...state, blocked: undefined } : state)).catch(() => undefined);
+                }
                 return { record: inspected.record, changed: false };
               }
             }
@@ -1982,7 +2014,8 @@ export function createConnectorInstallService(options: {
               record = await installEntryCore(connectorId, entry, existing, signal, existing === null, admission);
               clearConnectorLifecycleUninstalled(dataDir, connectorId);
             } catch (error) {
-              if (intent) await abandonSwapIntent(connectorId, intent);
+              // A switch turned off before the activation proves nothing was installed: the try is not spent.
+              if (intent) await abandonSwapIntent(connectorId, intent, error instanceof UnattendedSwapRefusedError && error.why === "switch_off");
               throw error;
             }
             if (intent) {
@@ -2272,8 +2305,12 @@ export function createConnectorInstallService(options: {
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       // "Update all" installs only what the classifier would install on its own, judged on the staged bytes. A person who
       // updates one release by name has seen it.
-      const reviewFirst = !updateOptions?.unattended && updateOptions?.bulk === true;
-      return await installEntry(connectorId, candidate, false, undefined, { ...updateOptions, ...(reviewFirst ? { reviewFirst } : {}) });
+      const reviewFirst = !updateOptions?.unattended && (updateOptions?.bulk === true || updateOptions?.reviewFirst === true);
+      return await installEntry(connectorId, candidate, false, undefined, {
+        ...updateOptions,
+        ...(reviewFirst ? { reviewFirst } : {}),
+        ...(updateOptions?.unattended ? {} : { requireInstalled: true }),
+      });
     },
   };
 }

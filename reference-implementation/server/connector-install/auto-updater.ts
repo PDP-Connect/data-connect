@@ -195,6 +195,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
               awaitingOldSuccess: true,
               count: fresh.attempts?.[phase.fromDigest]?.count ?? 1,
               olderFailed: true,
+              restoredDigest: phase.digest,
               since: now(),
             },
           },
@@ -256,7 +257,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       for (const [digest, attempt] of Object.entries(attempts)) {
         // Legacy gates have no trustworthy source attribution; only explicit manual updates bypass them.
         if (!attempt.awaitingOldSuccess || !attempt.since || !attempt.affectedSourceIds?.length) continue;
-        const since = Date.parse(attempt.since);
+        // The wait is for the restored version to sync again. With another digest active (the owner installed one by
+        // hand), a success says nothing about it, and a run before this digest was activated ran on something else.
+        if (attempt.restoredDigest !== record.digest) continue;
+        const since = Math.max(Date.parse(attempt.since), Date.parse(record.activatedAt));
         if (attempt.affectedSourceIds.every((id) =>
           runs.some((run) => run.sourceId === id && run.status === "succeeded" && Date.parse(run.startedAt) >= since)
         )) {

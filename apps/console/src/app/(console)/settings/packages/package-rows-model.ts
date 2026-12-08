@@ -168,6 +168,7 @@ export const updateFailureDetails = {
     retry: false,
     checks: true,
   },
+  not_installed: { note: "This data source was removed. Add it again to install it.", retry: false, checks: false },
   release_changed: { note: UPDATE_RELEASE_CHANGED, retry: false, checks: false },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

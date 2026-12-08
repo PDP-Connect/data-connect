@@ -19,7 +19,7 @@
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
 
-export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "release_changed" | "source_identity" | "source_collision" | "unknown";
+export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "not_installed" | "release_changed" | "source_identity" | "source_collision" | "unknown";
 
 export type ConnectorUpdateResult =
   | { ok: true; version: string }
@@ -347,7 +347,7 @@ export function parseConnectorInstallResponse(payload: unknown): ConnectorInstal
 
 function readBatchFailure(value: unknown): ConnectorUpdateBatchFailure {
   switch (value) {
-    case "registry": case "server": case "busy": case "verification": case "no_target":
+    case "registry": case "server": case "busy": case "verification": case "no_target": case "not_installed":
     case "release_changed": case "source_identity": case "source_collision": case "interrupted":
     case "not_started": case "not_allowed": case "timeout":
       return value;

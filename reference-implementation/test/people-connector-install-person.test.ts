@@ -219,7 +219,10 @@ test("an admin's update carries no version restriction, and a member's never rea
 	updateOptions.length = 0;
 	assert.equal((await post("B", "update")).status, 403);
 	assert.equal((await post("A", "update")).status, 200);
-	assert.deepEqual(updateOptions, [undefined]);
+	assert.deepEqual(updateOptions, [{ reviewFirst: true }], "an update that names no release is classified on the staged files");
+	updateOptions.length = 0;
+	assert.equal((await post("A", "update", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST })).status, 200);
+	assert.deepEqual(updateOptions, [{ expectDigest: CURRENT_DIGEST }], "one that names a release is the admin's own review of it");
 });
 
 /** The batch routes go through the real route authorization; a member is refused before any batch is read or started. */

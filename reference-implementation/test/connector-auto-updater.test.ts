@@ -20,6 +20,7 @@ import {
   type ConnectorCatalogEntry,
   createConnectorInstallService,
   createFileConnectorInstallStore,
+  ConnectorNotInstalledError,
   ConnectorUpdateReleaseChangedError,
   UnattendedSwapRefusedError,
 } from "../server/connector-install/index.ts";
@@ -91,7 +92,7 @@ interface World {
   /** Every digest the install store activated, in order. */
   activations: string[];
   /** Runs while a package is being downloaded, after the swap was admitted and before it is activated. */
-  duringInstall?: () => Promise<void>;
+  duringInstall?: (() => Promise<void>) | undefined;
   /** Runs inside the fence, before the service asks whether a sync is running. */
   beforeRunCheck?: () => void;
   failRegister: boolean;
@@ -1086,6 +1087,111 @@ test("Update all installs only what the classifier would install: a release that
     assert.equal((await state.connector(ID)).held?.digest, digestOf(2), "the owner's pages now show it as waiting for review");
     // The person who looks at that release and updates it by name is not stopped.
     assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
+  }));
+
+// ---- The lifecycle table (update-lifecycle.md): cells that were missing ----
+
+test("a stale manual Update for the digest an automatic update just installed leaves its verification and rollback armed", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce(); // installs v2: verifying its first sync, v1 kept for the way back
+    const armed = await state.connector(ID);
+    assert.equal(armed.phase?.name, "verifying-first-sync");
+    // A Settings offer for v2 was open before it installed; its Update is pressed now.
+    const activations = w.activations.length;
+    assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
+    assert.equal(w.activations.length, activations, "nothing was installed again");
+    assert.deepEqual((await state.connector(ID)).phase, armed.phase, "the verification is untouched");
+    assert.equal((await state.connector(ID)).previous?.digest, digestOf(1), "and so is the way back");
+    sync(w, "failed");
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"], "the first failed sync still rolls it back");
+  }));
+
+test("the same-version update by an admin still lifts a block, and only that", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce();
+    const armed = await state.connector(ID);
+    await state.mutate(ID, (s) => ({ ...s, blocked: { at: new Date(w.clock).toISOString(), reason: "test" } }));
+    await service.update(ID, { expectDigest: digestOf(2) });
+    const after = await state.connector(ID);
+    assert.equal(after.blocked, undefined);
+    assert.deepEqual(after.phase, armed.phase);
+  }));
+
+test("Off cancels during staging do not spend the tries of a release that never installed", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      // On, a swap is admitted, the owner turns Off while the release downloads: the swap is refused.
+      // biome-ignore lint/performance/noAwaitInLoops: The cycles are sequential by definition.
+      await state.setEnabled(true);
+      w.duringInstall = () => state.setEnabled(false);
+      // biome-ignore lint/performance/noAwaitInLoops: The cycles are sequential by definition.
+      await assert.rejects(service.update(ID, { unattended: PLAN_V1 }), (error: unknown) => error instanceof UnattendedSwapRefusedError && error.why === "switch_off");
+      assert.equal((await state.connector(ID)).attempts?.[digestOf(2)], undefined, `cycle ${String(cycle)}: no try was spent`);
+    }
+    w.duringInstall = undefined;
+    await state.setEnabled(true);
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"], "On again: the release is still attempted");
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.count, 1);
+  }));
+
+test("a download that fails before activation still counts as a try", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w);
+    w.duringInstall = () => Promise.reject(new Error("download stopped"));
+    await assert.rejects(service.update(ID, { unattended: PLAN_V1 }), /download stopped/);
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.count, 1, "when activation is not proven absent the try stays spent");
+  }));
+
+test("Update all does not reinstall a data source that was removed after the batch was queued", () =>
+  withWorld(async (w) => {
+    w.manifests.set(digestOf(1), manifestV("1.0.0"));
+    w.manifests.set(digestOf(2), manifestV("2.0.0"));
+    w.catalog = [entryFor(1, "1.0.0")];
+    const { service } = build(w, false, true);
+    await service.install(ID, digestOf(1));
+    w.catalog = [entryFor(2, "2.0.0")];
+    await service.uninstall(ID); // the owner removes it after the batch row was queued
+    const activations = w.activations.length;
+    for (const options of [{ bulk: true, expectDigest: digestOf(2) }, { expectDigest: digestOf(2) }, {}]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each refusal is checked on its own.
+      await assert.rejects(service.update(ID, options), ConnectorNotInstalledError);
+    }
+    assert.equal(w.activations.length, activations, "nothing was activated");
+    assert.deepEqual(await service.status(), []);
+    // Add is how it comes back, and it is the person's own choice.
+    assert.equal((await service.install(ID, digestOf(2))).digest, digestOf(2));
+  }));
+
+test("an update that names no digest is classified too, and a named one is the person's own review", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w, (m) => { m.streams = []; });
+    await assert.rejects(service.update(ID, { reviewFirst: true }), ConnectorUpdateReleaseChangedError);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    assert.equal((await state.connector(ID)).held?.digest, digestOf(2));
+    assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
+  }));
+
+test("a retry that waits for the restored version is released only by a sync on that digest", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    await updater.runOnce();
+    sync(w, "failed");
+    await updater.runOnce();
+    sync(w, "failed");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.awaitingOldSuccess, true);
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.restoredDigest, digestOf(1));
+    // The owner installs another version by hand; it syncs fine. That says nothing about the restored one.
+    w.manifests.set(digestOf(3), manifestV("3.0.0"));
+    w.catalog = [entryFor(3, "3.0.0")];
+    await service.update(ID);
+    assert.equal((await service.status())[0]?.digest, digestOf(3));
+    sync(w, "succeeded");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.awaitingOldSuccess, true, "still waiting for the restored digest");
   }));
 
 test("the evidence that the old version worked is read inside the fence: a run that failed after the updater looked is counted", () =>

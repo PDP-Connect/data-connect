@@ -10,7 +10,7 @@ import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./source-ide
 export const MAX_MANUAL_UPDATE_ROWS = 100;
 
 export type ManualUpdateFailure =
-  | "busy" | "interrupted" | "no_target" | "registry" | "release_changed"
+  | "busy" | "interrupted" | "no_target" | "not_installed" | "registry" | "release_changed"
   | "source_collision" | "source_identity" | "unknown" | "verification"
   | "timeout" | "not_started" | "not_allowed";
 
@@ -48,6 +48,7 @@ function failureReason(error: unknown): ManualUpdateFailure {
   if (message.includes("Another connector installation is in progress") || message.includes("Another connector catalog refresh is in progress")) return "busy";
   const { code } = error as Error & { code?: string };
   if (code === "connector_change_not_allowed") return "not_allowed";
+  if (code === "connector_update_not_installed") return "not_installed";
   if (code === "connector_install_timeout") return "timeout";
   if (code === SOURCE_IDENTITY_REFUSED) return "source_identity";
   if (code === SOURCE_IDENTITY_COLLISION) return "source_collision";

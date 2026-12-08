@@ -332,7 +332,7 @@ export function mountOwnerConnectorInstall(
         return;
       }
       // Updating changes the connector for everyone on the install, so only an admin reaches this handler.
-      const updated = await options.service.update(connectorId, digest === undefined ? undefined : { expectDigest: digest });
+      const updated = await options.service.update(connectorId, digest === undefined ? { reviewFirst: true } : { expectDigest: digest });
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
