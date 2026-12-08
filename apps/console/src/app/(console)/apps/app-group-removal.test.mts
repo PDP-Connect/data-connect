@@ -317,7 +317,8 @@ const assertFailureKept = () => {
   assert.ok(screen.getByText("Access could not be removed."));
   assert.ok(screen.getByRole("button", { name: "Try again" }));
   assert.equal(screen.getByRole("link", { name: "What went wrong" }).getAttribute("href"), "/apps/earlier-reading/technical");
-  assert.ok(screen.getByRole("button", { name: "Remove connection" }));
+  // The row's own button and the still-open question's button both say it.
+  assert.equal(screen.getAllByRole("button", { name: "Remove connection" }).length, 2);
 };
 
 test("a failed earlier removal stays when one of its grants expires before the refresh", async () => {
