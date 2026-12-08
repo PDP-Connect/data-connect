@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { executeAsConsentDecision } from "../operations/as-consent-decision/index.ts";
 import { canReadPendingConsent, getPendingConsent, getPersonalPendingConsent, initiateGrant,
   parsePendingConsentRequestUri } from "../server/auth.ts";
+import { OWNER_CSRF_COOKIE_NAME, OWNER_CSRF_FIELD_NAME, readCsrfTokenFromCookieHeader } from "../server/owner-csrf.ts";
 import { getConsentRequestOutcome, getPendingApprovalDetail, listPendingApprovals } from "../server/ref-control.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
 import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
@@ -38,6 +40,65 @@ test("the owner's link opens their named request and only finalized review adds 
     assert.equal((await getConsentRequestOutcome(id, scope, true))?.state, "waiting");
   } finally {
     await world.close();
+  }
+});
+
+test("the owner can deny their own pending consent through its link", async () => {
+  const world = await startPeopleWorld();
+  try {
+    const owner = world.people.A;
+    const actor = actAs(world, personActor(world, "A"));
+    const scope = scopeFor(owner.subject);
+    const { deviceCode, requestUri } = owner.pendingConsent;
+    const readOwnerRequest = () =>
+      getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
+    assert.equal((await readOwnerRequest())?.status, "pending");
+    const view = await actor.as("/consent?request_uri=" + encodeURIComponent(requestUri), {
+      headers: { Accept: "text/html" },
+    });
+    assert.equal(view.status, 200);
+    const issued = view.headers.getSetCookie()
+      .map((cookie) => cookie.split(";")[0])
+      .find((cookie) => cookie?.startsWith(OWNER_CSRF_COOKIE_NAME + "="));
+    const cookie = [owner.sessionCookie.split("; ").filter((part) =>
+      !issued || !part.startsWith(OWNER_CSRF_COOKIE_NAME + "=")).join("; "), issued].filter(Boolean).join("; ");
+    const csrf = readCsrfTokenFromCookieHeader(cookie);
+    assert.ok(csrf, "the owner form has a CSRF cookie");
+    const denied = await actor.as("/consent/deny", {
+      method: "POST",
+      headers: { Accept: "text/html", Cookie: cookie },
+      body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, request_uri: requestUri }),
+    });
+    assert.equal(denied.status, 200);
+    assert.match(denied.text, /Nothing was shared/);
+    assert.equal((await readOwnerRequest())?.status, "denied");
+  } finally {
+    await world.close();
+  }
+});
+
+test("an unavailable decision selector returns a neutral refusal without any mutation", async () => {
+  for (const action of ["approve", "deny"] as const) {
+    const calls: string[] = [];
+    const approvalId = "fixture-unavailable-selector";
+    const outcome = await executeAsConsentDecision({ action, approvalId, requestUri: null }, {
+      getPendingConsentByApprovalId: (id) => {
+        assert.equal(id, approvalId);
+        calls.push("selector");
+        return null;
+      },
+      buildPendingConsentRequestUri: () => assert.fail("must not create a request URI"),
+      getPendingFromRequestUri: () => assert.fail("must not resolve a request URI"),
+      approveGrant: () => assert.fail("must not approve a grant"),
+      denyGrant: () => assert.fail("must not deny a grant"),
+    });
+    assert.deepEqual(calls, ["selector"]);
+    assert.deepEqual(outcome, {
+      errorCode: "not_found",
+      errorMessage: "No pending consent for approval_id",
+      outcome: "failure",
+      status: 404,
+    });
   }
 });
 
