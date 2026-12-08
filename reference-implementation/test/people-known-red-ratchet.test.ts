@@ -119,11 +119,10 @@ test("the shipped manifest is well formed", () => {
  * reviewer edits them here. The JSON alone cannot move a place in or out of
  * the red set.
  */
-const KNOWN_RED_BASELINE = [
+const KNOWN_RED_BASELINE: string[] = [];
+const GREEN_GUARD_BASELINE = [
 	"sign-out-removes-this-browsers-push-registration",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
-];
-const GREEN_GUARD_BASELINE = [
 	"open-install-live-token-stops-when-a-second-person-joins",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"webhook-transport-removal-window",

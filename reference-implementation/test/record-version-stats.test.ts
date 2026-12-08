@@ -1482,7 +1482,7 @@ test("SQLite record-version ground truth only lists the signed-in person's strea
 });
 
 test("Postgres record-version ground truth only lists the signed-in person's streams", {
-  skip: !configuredPostgresTestUrl,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl);

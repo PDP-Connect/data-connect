@@ -59,6 +59,7 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	provider_invalidation_proofs: "written when a provider revokes a connection (provider-invalidation-proof-store.ts)",
 	record_acquisition_provenance: "written with an acquisition batch (acquisition-batch-store.ts); the world imports nothing by hand",
 	record_derived_repair_pending: "written when a derived index falls behind its records (record-derived-repair-store.ts)",
+	record_live_count_seeds: "written only by seedSqliteRecordLiveCounts / seedPostgresRecordLiveCounts (record-live-counts.ts), which no server path calls yet",
 	retained_size_record_family: "written by the retained-size read model for record families the world's streams do not declare",
 	retained_size_top_rows: "written by the retained-size read model (retained-size-read-model.ts) when a person opens the size breakdown",
 	scheduler_last_run_times: SCHEDULER,
