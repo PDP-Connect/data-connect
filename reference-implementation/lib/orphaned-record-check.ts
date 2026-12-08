@@ -34,6 +34,7 @@
  */
 
 import { getDb } from "../server/db.ts";
+import { requireSystemScope, type SystemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 
 /** One stranded connector-instance id and how much live data it holds. */
@@ -79,6 +80,12 @@ export interface OrphanedRecordCheckResult {
  */
 export const ORPHAN_REPORT_LIMIT = 20;
 
+/**
+ * The four statements, reachable only with an install-wide scope: they look for
+ * records that belong to no connection, so they cannot be read as any one person's.
+ */
+function orphanSql(scope: SystemScope) {
+  requireSystemScope(scope);
 // A live record's `connector_instance_id` with no matching row in
 // `connector_instances`. `NOT deleted` is the same liveness predicate the
 // owner-facing record reads use, so this counts exactly the rows a surface
@@ -156,6 +163,8 @@ SELECT COALESCE(SUM(
           WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted
        )) AS instances
 FROM orphan_ids o`;
+  return { ORPHAN_GROUPS_SQL_POSTGRES, ORPHAN_GROUPS_SQL_SQLITE, ORPHAN_TOTALS_SQL_POSTGRES, ORPHAN_TOTALS_SQL_SQLITE };
+}
 
 type CountValue = number | string | bigint;
 
@@ -188,19 +197,23 @@ function toCount(value: CountValue | null | undefined): number {
  *
  * Read-only. Returns exact aggregate totals plus a bounded itemised list.
  */
-export async function findOrphanedRecords(limit: number = ORPHAN_REPORT_LIMIT): Promise<OrphanedRecordCheckResult> {
+export async function findOrphanedRecords(
+  scope: SystemScope,
+  limit: number = ORPHAN_REPORT_LIMIT
+): Promise<OrphanedRecordCheckResult> {
+  const sql = orphanSql(scope);
   const groupRows: GroupRow[] = [];
   let totals: TotalsRow | undefined;
 
   if (isPostgresStorageBackend()) {
-    const groups = await postgresQuery<GroupRow>(ORPHAN_GROUPS_SQL_POSTGRES, [limit]);
+    const groups = await postgresQuery<GroupRow>(sql.ORPHAN_GROUPS_SQL_POSTGRES, [limit]);
     groupRows.push(...groups.rows);
-    const [totalsRow] = (await postgresQuery<TotalsRow>(ORPHAN_TOTALS_SQL_POSTGRES, [])).rows;
+    const [totalsRow] = (await postgresQuery<TotalsRow>(sql.ORPHAN_TOTALS_SQL_POSTGRES, [])).rows;
     totals = totalsRow;
   } else {
     const db = getDb();
-    groupRows.push(...(db.prepare(ORPHAN_GROUPS_SQL_SQLITE).all(limit) as GroupRow[]));
-    totals = db.prepare(ORPHAN_TOTALS_SQL_SQLITE).get() as TotalsRow | undefined;
+    groupRows.push(...(db.prepare(sql.ORPHAN_GROUPS_SQL_SQLITE).all(limit) as GroupRow[]));
+    totals = db.prepare(sql.ORPHAN_TOTALS_SQL_SQLITE).get() as TotalsRow | undefined;
   }
 
   const groups = groupRows.map((row) => ({
@@ -242,8 +255,11 @@ export interface OrphanCheckLogger {
  * the check ITSELF (a broken query, an unreachable database) does propagate,
  * because that is a real fault rather than a finding.
  */
-export async function checkOrphanedRecordsAtBoot(logger: OrphanCheckLogger): Promise<OrphanedRecordCheckResult> {
-  const result = await findOrphanedRecords();
+export async function checkOrphanedRecordsAtBoot(
+  scope: SystemScope,
+  logger: OrphanCheckLogger
+): Promise<OrphanedRecordCheckResult> {
+  const result = await findOrphanedRecords(scope);
 
   if (result.orphanedRecordCount === 0) {
     logger.info({ orphaned_records: 0 }, "record-attribution check: every live record has an owning connection");

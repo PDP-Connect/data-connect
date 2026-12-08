@@ -28,6 +28,7 @@
 import { writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "../local-collection-scope.ts";
+import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 
 export type CollectionRevisionEvent =
@@ -509,7 +510,8 @@ export async function issueCollectionRunSequence(input: {
  * Run it after restoring the database and before the server serves requests
  * (scripts/mark-storage-restored.ts).
  */
-export async function beginStorageEpochAfterRestore(): Promise<{ readonly connections: number }> {
+export async function beginStorageEpochAfterRestore(scope: SystemScope): Promise<{ readonly connections: number }> {
+  requireSystemScope(scope);
   const statements = [
     "UPDATE connector_instances SET storage_epoch = storage_epoch + 1",
     "UPDATE connector_instance_config_current SET storage_epoch = storage_epoch + 1",

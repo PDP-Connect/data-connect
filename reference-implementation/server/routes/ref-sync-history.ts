@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { HistoryInputError, historyBounds, historyLimit, type HistoryInput } from "../../lib/history-query.ts";
 import { readSyncHistory } from "../../lib/sync-history.ts";
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 export function parseHistoryInput(query: Record<string, unknown>): HistoryInput {
   const input: HistoryInput = {
@@ -34,7 +35,7 @@ export function mountRefSyncHistory(app: HistoryRouteApp, ctx: SyncHistoryRouteC
   app.get("/_ref/sync-history", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: HistoryRequest, res: HistoryResponse) => {
     try {
       const input = parseHistoryInput(req.query ?? {});
-      return res.json(await readSyncHistory({ ...input, subject_id: ownDataOwner(req), only_problems: req.query?.only_problems === "true", ...(req.query?.run_id ? { run_id: String(req.query.run_id) } : {}) }));
+      return res.json(await readSyncHistory({ ...input, scope: ownPersonScope(req), only_problems: req.query?.only_problems === "true", ...(req.query?.run_id ? { run_id: String(req.query.run_id) } : {}) }));
     } catch (error) {
       if (error instanceof HistoryInputError) return ctx.pdppError(res, 400, "invalid_request", error.message);
       return ctx.handleError(res, error);

@@ -43,6 +43,7 @@ import {
   readStoredCollectionScope,
 } from "../server/local-collection-scope.ts";
 import { __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
@@ -1980,7 +1981,7 @@ laneTest("restore: the restore step makes a restored proof unknown until a new e
   // The restored snapshot is internally consistent, so without the restore step its proof reads as current.
   await assertCovered(lane, "run-a", "an undetected restore revives run A's proof (the disclosed limitation)");
 
-  const { connections } = await beginStorageEpochAfterRestore();
+  const { connections } = await beginStorageEpochAfterRestore(systemScope("test"));
   assert.ok(connections >= 1, "the restore step reaches the connection");
   await assertRetired(lane, "after the restore step, the pre-restore proof is unknown");
   assert.equal((await runOrder(lane)).storageEpoch, 2);
