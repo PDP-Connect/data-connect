@@ -1195,19 +1195,9 @@ export interface UnattendedSwap {
 }
 
 /** Why an unattended swap was not started. The updater tries again in a later round (or, for `blocked`, never). */
-export class ConnectorUpdateReleaseChangedError extends Error {
-  readonly code = "connector_update_release_changed";
-
-  constructor() {
-    super("A newer update arrived. Review it before updating.");
-    this.name = "ConnectorUpdateReleaseChangedError";
-  }
-}
-
 export type UnattendedSwapRefusal =
   "attempt_limit" | "blocked" | "manifest_changed" | "pending" | "skipped" | "stale" | "switch_off" | "sync_running";
 
-/** A release that asks for the person's review (changed sign-in, access or kinds) was about to install without it. */
 /** An update names a data source that is not installed (removed after the offer or the batch was made). Update never installs from nothing; Add does. */
 export class ConnectorNotInstalledError extends Error {
   readonly code = "connector_update_not_installed";
@@ -1217,6 +1207,7 @@ export class ConnectorNotInstalledError extends Error {
   }
 }
 
+/** A release that asks for the person's review (changed sign-in, access or kinds) was about to install without it. */
 export class ConnectorUpdateNeedsReviewError extends ConnectorUpdateReleaseChangedError {
   constructor() {
     super();

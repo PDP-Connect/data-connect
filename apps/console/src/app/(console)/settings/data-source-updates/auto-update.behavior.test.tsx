@@ -239,6 +239,44 @@ test("a skipped release is never offered, whatever the switch says", async () =>
   assert.ok(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(stillHeld)), "a different release than the skipped one is offered as usual");
 });
 
+// Two pages decide whether an update waits for the person: the Settings row and the data source's own page. Both read
+// the same stored state; this reads it through each reader, in every state, and they must agree.
+test("the Settings row and the data source page agree on whether an update waits for the person, in every state", async () => {
+  const { buildSourceUpdateModel } = await components;
+  const sourceRead = (autoUpdate: ConnectorAutoUpdateView | null) => ({
+    autoUpdate,
+    existingSources: { byConnector: {}, truncated: false },
+    snapshot: {
+      catalog: [{ bindings: {}, connector_id: "amazon", connector_key: "amazon", digest: NEW_DIGEST, latest: true, version: "1.3.0" }],
+      status: [{
+        activated_at: null, bindings: {}, config_digest: "sha256:c", connector_id: "amazon", digest: "sha256:aaaa",
+        entrypoint_sha256: "sha256:d", manifest_sha256: "sha256:e", provenance_sha256: "sha256:f", registry: "r", repository: "x", version: "1.2.3",
+      }],
+    } as never,
+  });
+  const held = (digest: string) => ({ at: "2026-12-07T10:00:00Z", digest, kinds: [], reason: "sign_in" as const, version: "1.3.0" });
+  const skipped = (digest: string) => ({ affectsYou: true, at: "2026-12-05T09:00:00Z", digest, version: "1.3.0" });
+  const states: readonly (readonly [string, ConnectorAutoUpdateView | null, boolean])[] = [
+    ["on, nothing held", view(true), false],
+    ["off", view(false), true],
+    ["not known", null, true],
+    ["on, this release held", view(true, { amazon: { held: held(NEW_DIGEST) } }), true],
+    ["on, an older release held", view(true, { amazon: { held: held("sha256:older") } }), false],
+    ["on, blocked", view(true, { amazon: { blocked: { at: "2026-12-07T10:00:00Z" } } }), true],
+    ["off, blocked", view(false, { amazon: { blocked: { at: "2026-12-07T10:00:00Z" } } }), true],
+    ["on, this release skipped", view(true, { amazon: { skipped: skipped(NEW_DIGEST) } }), false],
+    ["off, this release skipped", view(false, { amazon: { skipped: skipped(NEW_DIGEST) } }), false],
+    ["on, an older release skipped", view(true, { amazon: { skipped: skipped("sha256:older") } }), false],
+    ["off, an older release skipped", view(false, { amazon: { skipped: skipped("sha256:older") } }), true],
+  ];
+  for (const [name, autoUpdate, waits] of states) {
+    const row = rowsFor(autoUpdate).rows.find((candidate) => candidate.connectorKey === "amazon");
+    const page = await buildSourceUpdateModel("amazon", "Amazon", async () => sourceRead(autoUpdate));
+    assert.equal(row?.needsYou, waits, `Settings row, ${name}`);
+    assert.equal(page !== null && page !== "unavailable", waits, `data source page, ${name}`);
+  }
+});
+
 test("Settings > Data source updates: held row has the sentence and Update; a self-installed one has only 'Updated <date>'", async () => {
   const { PackageTable } = await components;
   const held = rowsFor(view(true, {
