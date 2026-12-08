@@ -63,7 +63,7 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
  * list has none; the second sentence is then left out.
  */
 export const stableAddressNeeded = (assistant: string, way: string | null): string =>
-  `${assistant} needs an address that stays the same.${way ? ` ${way} gives you one.` : ""}`;
+  `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way}.` : ""}`;
 
 /** True when the way's address can stop working within minutes. */
 export const isQuickTest = (providerId: string): boolean => WAY_TEXT[providerId]?.quickTest === true;
