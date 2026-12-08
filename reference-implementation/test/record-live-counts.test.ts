@@ -18,14 +18,17 @@ import pg from "pg";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
-import type { RecordLiveCountsSqliteSeeder } from "../server/record-live-counts.ts";
+import { runRecordLiveCountSeedRound } from "../server/record-live-count-seeding.ts";
+import type { RecordLiveCountsPostgresPool, RecordLiveCountsSqliteSeeder } from "../server/record-live-counts.ts";
 import {
   countPostgresLiveRecords,
   countSqliteLiveRecords,
   installPostgresRecordLiveCounts,
   installSqliteRecordLiveCounts,
   readPostgresRecordLiveCounts,
+  readPostgresRecordLiveCountsBatch,
   readSqliteRecordLiveCounts,
+  readSqliteRecordLiveCountsBatch,
   seedPostgresRecordLiveCounts,
   seedSqliteRecordLiveCounts,
 } from "../server/record-live-counts.ts";
@@ -237,6 +240,56 @@ test("SQLite: writes made while the triggers were missing or changed drop every 
   }
 });
 
+/** A connector and connection row with only the columns the schema requires. */
+const INSERT_CONNECTOR = "INSERT INTO connectors (connector_id, manifest) VALUES ('probe', '{}')";
+const INSERT_CONNECTION = `INSERT INTO connector_instances
+  (connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
+  VALUES (?, 'owner', 'probe', 'Probe', 'account', ?, '${NOW}', '${NOW}')`;
+
+test("SQLite: a batch read matches the single reads, including unseeded and empty connections", () => {
+  initDb(":memory:");
+  try {
+    sqliteRun("INSERT_LIVE", [SOURCE, "messages", "m1"]);
+    sqliteRun("INSERT_LIVE", [SOURCE, "photos", "p1"]);
+    seedSqlite(SOURCE);
+    seedSqlite("empty");
+    const ids = [SOURCE, OTHER, "empty"];
+    const batch = readSqliteRecordLiveCountsBatch(SCOPE, sqlite(), ids);
+    assert.deepEqual(
+      [...batch],
+      ids.map((id) => [id, readSqliteRecordLiveCounts(SCOPE, sqlite(), id)])
+    );
+    assert.deepEqual(batch.get("empty"), []);
+    assert.equal(batch.get(OTHER), null);
+  } finally {
+    closeDb();
+  }
+});
+
+test("SQLite: the maintenance round seeds every connection without a trusted count, within its limit", async () => {
+  initDb(":memory:");
+  try {
+    sqliteRun(INSERT_CONNECTOR, []);
+    sqliteRun(INSERT_CONNECTION, [SOURCE, SOURCE]);
+    sqliteRun(INSERT_CONNECTION, [OTHER, OTHER]);
+    sqliteRun("INSERT_LIVE", [SOURCE, "messages", "m1"]);
+    sqliteRun("INSERT_LIVE", [OTHER, "messages", "o1"]);
+    sqliteRun("INSERT_LIVE", ["orphan", "messages", "x1"]);
+
+    assert.deepEqual(await runRecordLiveCountSeedRound({ limit: 1 }), { incomplete: true, raced: 0, seeded: 1 });
+    assert.deepEqual(await runRecordLiveCountSeedRound(), { incomplete: false, raced: 0, seeded: 1 });
+    assertSqliteExact("after seeding rounds");
+    assert.equal(
+      readSqliteRecordLiveCounts(SCOPE, sqlite(), "orphan"),
+      null,
+      "records with no connection stay unseeded"
+    );
+    assert.deepEqual(await runRecordLiveCountSeedRound(), { incomplete: false, raced: 0, seeded: 0 });
+  } finally {
+    closeDb();
+  }
+});
+
 async function withPostgres(callback: (databaseUrl: string) => Promise<void>): Promise<void> {
   assert.ok(configuredPostgresTestUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   await withTemporaryPostgresDatabase(
@@ -266,10 +319,15 @@ async function pgRun(client: pg.Client, sql: string, params: unknown[]): Promise
   await client.query(engineSql("postgres", sql), params);
 }
 
-async function seedPg(client: pg.Client, id: string): Promise<void> {
-  await client.query("BEGIN");
-  await seedPostgresRecordLiveCounts(SCOPE, client, id, NOW);
-  await client.query("COMMIT");
+/** A one-connection pool over `client`, so the seed's transactions run on it. */
+function poolOf(client: pg.Client): RecordLiveCountsPostgresPool {
+  return {
+    connect: async () => Object.assign(client, { release: () => undefined }),
+  } as unknown as RecordLiveCountsPostgresPool;
+}
+
+async function seedPg(client: pg.Client, id: string, afterSnapshot?: () => Promise<void>): Promise<"seeded" | "raced"> {
+  return await seedPostgresRecordLiveCounts(SCOPE, poolOf(client), id, NOW, afterSnapshot ? { afterSnapshot } : {});
 }
 
 async function assertPostgresExact(client: pg.Client, label: string, ids = [SOURCE, OTHER]): Promise<void> {
@@ -280,25 +338,6 @@ async function assertPostgresExact(client: pg.Client, label: string, ids = [SOUR
       `${label}: ${id}`
     );
   }
-}
-
-/**
- * Waits until the backend `pid` is blocked on a lock. Read the pid before that
- * client starts the blocking query: pg.Client runs one query at a time.
- */
-async function waitUntilBlocked(observer: pg.Client, pid: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const row = await observer.query("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", [pid]);
-    if (row.rows[0]?.wait_event_type === "Lock") {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail(`backend ${pid} never waited on a lock`);
-}
-
-async function backendPid(client: pg.Client): Promise<number> {
-  return (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid ?? 0;
 }
 
 test("PostgreSQL: every kind of write keeps seeded counts exact; a rolled-back write changes nothing", {
@@ -326,23 +365,20 @@ test("PostgreSQL: every kind of write keeps seeded counts exact; a rolled-back w
   });
 });
 
-test("PostgreSQL: a seed waits for a writer already in flight and counts its write once", {
+test("PostgreSQL: a seed never waits for a writer in flight, and counts its write once", {
   skip: PG_SKIP,
 }, async () => {
   await withPostgres(async (databaseUrl) => {
-    await withClients(databaseUrl, 3, async ([writer, seeder, observer]) => {
-      assert.ok(writer && seeder && observer);
+    await withClients(databaseUrl, 2, async ([writer, seeder]) => {
+      assert.ok(writer && seeder);
       // Records written before any seed, and a stream whose count row does not exist yet.
       await pgRun(writer, "INSERT_LIVE", [SOURCE, "messages", "old"]);
       await writer.query("BEGIN");
       await pgRun(writer, "INSERT_LIVE", [SOURCE, "new-stream", "in-flight"]);
-      const seederPid = await backendPid(seeder);
-      const seed = seedPg(seeder, SOURCE);
-      await waitUntilBlocked(observer, seederPid);
+      assert.equal(await seedPg(seeder, SOURCE), "seeded", "the seed finishes while the writer is still open");
       await writer.query("COMMIT");
-      await seed;
-      await assertPostgresExact(observer, "seed after in-flight writer", [SOURCE]);
-      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, observer, SOURCE), [
+      await assertPostgresExact(seeder, "writer committed after the seed", [SOURCE]);
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, seeder, SOURCE), [
         { liveCount: 1, stream: "messages" },
         { liveCount: 1, stream: "new-stream" },
       ]);
@@ -350,24 +386,107 @@ test("PostgreSQL: a seed waits for a writer already in flight and counts its wri
   });
 });
 
-test("PostgreSQL: a writer that starts during a seed waits and is counted once", {
+test("PostgreSQL: writes that commit between a seed's snapshot and its finish are counted once", {
   skip: PG_SKIP,
 }, async () => {
   await withPostgres(async (databaseUrl) => {
-    await withClients(databaseUrl, 3, async ([writer, seeder, observer]) => {
-      assert.ok(writer && seeder && observer);
+    await withClients(databaseUrl, 2, async ([writer, seeder]) => {
+      assert.ok(writer && seeder);
       await pgRun(writer, "INSERT_LIVE", [SOURCE, "messages", "old"]);
-      await seeder.query("BEGIN");
-      await seedPostgresRecordLiveCounts(SCOPE, seeder, SOURCE, NOW);
-      const writerPid = await backendPid(writer);
-      const write = pgRun(writer, "INSERT_LIVE", [SOURCE, "new-stream", "during-seed"]);
-      await waitUntilBlocked(observer, writerPid);
-      await seeder.query("COMMIT");
-      await write;
-      await assertPostgresExact(observer, "writer during seed", [SOURCE]);
-      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, observer, SOURCE), [
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "messages", "doomed"]);
+      const outcome = await seedPg(seeder, SOURCE, async () => {
+        await pgRun(writer, "INSERT_LIVE", [SOURCE, "new-stream", "after-snapshot"]);
+        await pgRun(writer, "UPDATE records SET deleted = TRUE WHERE connector_instance_id = ? AND record_key = ?", [
+          SOURCE,
+          "doomed",
+        ]);
+      });
+      assert.equal(outcome, "seeded");
+      await assertPostgresExact(seeder, "writes between snapshot and finish", [SOURCE]);
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, seeder, SOURCE), [
         { liveCount: 1, stream: "messages" },
         { liveCount: 1, stream: "new-stream" },
+      ]);
+    });
+  });
+});
+
+test("PostgreSQL: a seed overtaken by another seed or a TRUNCATE writes nothing", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 2, async ([first, second]) => {
+      assert.ok(first && second);
+      await pgRun(first, "INSERT_LIVE", [SOURCE, "messages", "m1"]);
+      const overtaken = await seedPg(first, SOURCE, async () => {
+        assert.equal(await seedPg(second, SOURCE), "seeded");
+      });
+      assert.equal(overtaken, "raced", "a later claim wins");
+      await assertPostgresExact(second, "after a second seed", [SOURCE]);
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, second, SOURCE), [
+        { liveCount: 1, stream: "messages" },
+      ]);
+
+      const truncated = await seedPg(first, SOURCE, async () => {
+        await second.query("TRUNCATE records");
+      });
+      assert.equal(truncated, "raced", "a TRUNCATE removes the claim");
+      assert.equal(await readPostgresRecordLiveCounts(SCOPE, second, SOURCE), null);
+      assert.equal(await seedPg(first, SOURCE), "seeded");
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, first, SOURCE), []);
+    });
+  });
+});
+
+/** Zeroes a connection's maintained counts, as if the triggers had missed its writes. */
+async function loseCounts(client: pg.Client, id: string): Promise<void> {
+  await client.query("UPDATE record_live_counts SET live_count = 0 WHERE connector_instance_id = $1", [id]);
+}
+
+test("PostgreSQL: a seed whose claim was reset and claimed again writes nothing", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 2, async ([first, second]) => {
+      assert.ok(first && second);
+      await pgRun(first, "INSERT_LIVE", [SOURCE, "messages", "m1"]);
+      await loseCounts(first, SOURCE);
+      const outcome = await seedPg(first, SOURCE, async () => {
+        await second.query("TRUNCATE records");
+        await pgRun(second, "INSERT_LIVE", [SOURCE, "messages", "m2"]);
+        assert.equal(await seedPg(second, SOURCE), "seeded");
+      });
+      assert.equal(outcome, "raced", "the recreated seed row has a new generation");
+      await assertPostgresExact(second, "after a reset and a new seed", [SOURCE]);
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, second, SOURCE), [
+        { liveCount: 1, stream: "messages" },
+      ]);
+    });
+  });
+});
+
+test("PostgreSQL: a seed never locks the counts a writer holds, so they cannot deadlock", {
+  skip: PG_SKIP,
+  timeout: 30_000,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 2, async ([writer, seeder]) => {
+      assert.ok(writer && seeder);
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "a", "a1"]);
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "b", "b1"]);
+      await loseCounts(writer, SOURCE);
+      // The writer holds stream b's count, then needs stream a's while the
+      // seed corrects both: a lock cycle if the seed locked count rows.
+      await writer.query("BEGIN");
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "b", "b2"]);
+      const seeding = seedPg(seeder, SOURCE);
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "a", "a2"]);
+      assert.equal(await seeding, "seeded", "the seed finishes while the writer is open");
+      await writer.query("COMMIT");
+      await assertPostgresExact(seeder, "writer committed after the seed", [SOURCE]);
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, seeder, SOURCE), [
+        { liveCount: 2, stream: "a" },
+        { liveCount: 2, stream: "b" },
       ]);
     });
   });
@@ -420,24 +539,50 @@ test("PostgreSQL: TRUNCATE or missing, disabled or changed triggers drop every s
   });
 });
 
-test("PostgreSQL: a seed outside a READ COMMITTED transaction is rejected", {
+test("PostgreSQL: the maintenance round seeds every connection without a trusted count", {
   skip: PG_SKIP,
 }, async () => {
   await withPostgres(async (databaseUrl) => {
     await withClients(databaseUrl, 1, async ([client]) => {
       assert.ok(client);
-      await assert.rejects(seedPostgresRecordLiveCounts(SCOPE, client, SOURCE, NOW), /transaction blocks/);
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-      await assert.rejects(seedPostgresRecordLiveCounts(SCOPE, client, SOURCE, NOW), /READ COMMITTED/);
-      await client.query("ROLLBACK");
-      assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null);
+      await pgRun(client, INSERT_CONNECTOR, []);
+      await pgRun(client, INSERT_CONNECTION, [SOURCE, SOURCE]);
+      await pgRun(client, INSERT_CONNECTION, [OTHER, OTHER]);
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "m1"]);
+      await pgRun(client, "INSERT_LIVE", ["orphan", "messages", "x1"]);
+      assert.deepEqual(await runRecordLiveCountSeedRound(), { incomplete: false, raced: 0, seeded: 2 });
+      await assertPostgresExact(client, "after a seeding round");
+      assert.deepEqual(
+        await readPostgresRecordLiveCounts(SCOPE, client, OTHER),
+        [],
+        "a connection with no records counts zero"
+      );
+      assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, "orphan"), null);
+    });
+  });
+});
 
-      await client.query("BEGIN");
-      await client.query("SET LOCAL lock_timeout = '7s'");
-      await seedPostgresRecordLiveCounts(SCOPE, client, SOURCE, NOW);
-      const timeout = await client.query<{ value: string }>("SELECT current_setting('lock_timeout') AS value");
-      assert.equal(timeout.rows[0]?.value, "7s", "the seed restores the caller's lock timeout");
-      await client.query("COMMIT");
+test("PostgreSQL: a batch read matches the single reads, including offsets, unseeded and empty connections", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 1, async ([client]) => {
+      assert.ok(client);
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "m1"]);
+      await pgRun(client, "INSERT_LIVE", [SOURCE, "photos", "p1"]);
+      await loseCounts(client, SOURCE);
+      assert.equal(await seedPg(client, SOURCE), "seeded");
+      assert.equal(await seedPg(client, "empty"), "seeded");
+      const ids = [SOURCE, OTHER, "empty"];
+      const batch = await readPostgresRecordLiveCountsBatch(SCOPE, client, ids);
+      const singles = await Promise.all(ids.map(async (id) => [id, await readPostgresRecordLiveCounts(SCOPE, client, id)]));
+      assert.deepEqual([...batch], singles);
+      assert.deepEqual(batch.get(SOURCE), [
+        { liveCount: 1, stream: "messages" },
+        { liveCount: 1, stream: "photos" },
+      ]);
+      assert.deepEqual(batch.get("empty"), []);
+      assert.equal(batch.get(OTHER), null);
     });
   });
 });
