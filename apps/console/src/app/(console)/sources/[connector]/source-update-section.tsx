@@ -6,14 +6,22 @@
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
+import { approveOfferedConnectorUpdate } from "../add/approve-offered-connector-update.ts";
+import type { HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { HELD_UPDATE_BUTTON, heldUpdateSentence, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
 
 export interface SourceUpdateModel {
   connectorKey: string;
-  currentVersion: string;
+  currentVersion: string | null;
+  /** The update waits for the person: why. Absent when updates are not automatic. */
+  held?: HeldUpdateView | null;
+  blocked?: boolean;
+  targetDigest?: string;
   otherSources: string[];
-  targetVersion: string;
+  targetVersion: string | null;
+  reviewOnly?: true;
 }
 
 export function SourceUpdateSlot({
@@ -30,7 +38,7 @@ export function SourceUpdateSlot({
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
   version: string | null;
 }) {
-  if (demoModel === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
+  if (demoModel === "unavailable") return null;
   if (demoModel) {
     return <SourceUpdateSection displayName={displayName} mayFix={mayFix} model={demoModel} />;
   }
@@ -62,7 +70,7 @@ function SourceUpdateSlotResolved({
   model: SourceUpdateModel | null | "unavailable";
   version: string | null;
 }) {
-  if (model === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
+  if (model === "unavailable") return null;
   return model ? <SourceUpdateSection displayName={displayName} mayFix={mayFix} model={model} /> : null;
 }
 
@@ -74,22 +82,28 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
   return (
     <div className="mb-6">
       <p className="pdpp-body text-muted-foreground">
-        {mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`}
+        {model.blocked && !model.held ? UPDATE_NEEDS_REVIEW : model.held
+          ? heldUpdateSentence(displayName, model.held)
+          : mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`}
       </p>
       {model.otherSources.length > 0 ? (
         <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
       ) : null}
       <div className="mt-3 flex flex-col items-start gap-2">
-        <Button tone="outlined"
+        {model.reviewOnly ? null : <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending}
           onClick={() => {
             setError(null);
             setUpdated(false);
             startTransition(async () => {
-              const result = await updateConnectorAction(model.connectorKey);
+              const digest = model.held?.digest ?? model.targetDigest;
+              const result = digest
+                ? await approveOfferedConnectorUpdate(model.connectorKey, digest)
+                : await updateConnectorAction(model.connectorKey);
               if (!result.ok) {
                 setError(result.message);
+                if (result.reason === "release_changed") router.refresh();
                 return;
               }
               setUpdated(true);
@@ -98,8 +112,8 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
           }}
           type="button"
         >
-          {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
-        </Button>
+          {pending ? "Updating…" : mayFix && !model.held ? `Update ${displayName}` : HELD_UPDATE_BUTTON}
+        </Button>}
         {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">

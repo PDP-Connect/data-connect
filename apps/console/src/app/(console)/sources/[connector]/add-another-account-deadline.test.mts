@@ -24,8 +24,5 @@ const { AddAnotherAccount } = await import("./add-another-account.tsx");
 // timeout fails a hang without racing a wall-clock bound against a busy runner.
 test("an optional catalog that never answers cannot keep the source page stream open", { timeout: 5_000 }, async () => {
   const result = await AddAnotherAccount({ connectorKey: "gmail", deadlineMs: 5 });
-  assert.match(
-    renderToStaticMarkup(result),
-    /<p role="alert">Could not check whether another account can be added\. Reload this page to try again\.<\/p>/
-  );
+  assert.equal(renderToStaticMarkup(result), "");
 });

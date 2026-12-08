@@ -104,6 +104,7 @@ import {
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { connectorHasActiveRun, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -7477,6 +7478,7 @@ function createOwnerConnectorInstallService(
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
     ...registryDependencies,
+    hasActiveRun: connectorHasActiveRun,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
@@ -8638,6 +8640,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    canContinueManualUpdate: async (person: string) => {
+      const row = await createPeopleStore().findBySubject(person);
+      return row?.removedAt === null && row.pausedAt === null;
+    },
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -10580,6 +10586,18 @@ async function startServerOwned(
           }
         }
       })();
+  if (!nativeConfig?.nativeManifest) {
+    const stopAutoUpdates = startConnectorAutoUpdates(connectorInstallService, {
+      onChanged: () => {
+        invalidateConnectorSummariesCache();
+        void schedulerManager?.refresh().catch((err) => {
+          logger.warn({ err }, "could not refresh schedules after an automatic connector update");
+        });
+      },
+      onError: (err) => logger.warn({ err }, "automatic connector update round failed"),
+    });
+    rsServer.once("close", stopAutoUpdates);
+  }
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
   const startupTotalMs = startupProfileEnabled
     ? Number((performance.now() - startupTimingStartedAt).toFixed(3))

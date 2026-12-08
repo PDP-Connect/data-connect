@@ -4,6 +4,8 @@
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW, UPDATE_RELEASE_CHANGED } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
   connectorInstallRowModel,
@@ -20,6 +22,20 @@ export interface PackageRow {
   readonly canUninstall: boolean;
   readonly uninstallBlock: string | null;
   readonly canUpdate: boolean;
+  /** Bulk updates require a successful automatic-update status read. */
+  readonly autoUpdateKnown?: boolean;
+  readonly targetDigest?: string;
+  readonly blocked?: boolean;
+  /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
+  readonly needsYou: boolean;
+  /** The held update's reason and kinds, for its sentence. */
+  readonly held: HeldUpdateView | null;
+  /** "Couldn't install the update from <date>.", beside Update, while that release is still the offered one. */
+  readonly failedLine: string | null;
+  /** "Skipped an update from <date>: it stopped the sync." */
+  readonly skippedLine: string | null;
+  /** "Updated <date>" for the last update this computer installed. */
+  readonly updatedLine: string | null;
   readonly updateBlock: string | null;
   /** The reported version of an available update, including one blocked here. */
   readonly updateTo: string | null;
@@ -30,6 +46,10 @@ export interface PackageRow {
 export interface PackageRowsInput {
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly existingAccountsUnavailable?: boolean;
+  /** The automatic-update switch and each connector's held, skipped and dated updates; null when unknown. */
+  readonly autoUpdate?: ConnectorAutoUpdateView | null;
+  /** How a date reads in a sentence ("7 Dec"). Without it, no date line is built. */
+  readonly formatDate?: (iso: string) => string;
   readonly catalogNotFresh?: ConnectorInstallSnapshot["catalogNotFresh"] | null;
   readonly catalogTransientlyUnavailable?: boolean;
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
@@ -61,19 +81,35 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     const uninstallBlock = input.existingAccountsUnavailable
       ? packagesCopy.uninstallUnknown
       : accounts > 0 ? packagesCopy.uninstallInUse(accounts) : null;
+    const auto = autoUpdateFor(input.autoUpdate ?? null, model.connectorId, entry.connectorKey, lifecycle.installed.connector_id);
+    // A release that stopped a sync is never offered again: no Update button, no count.
+    const skipped = auto && model.action?.digest !== undefined && auto.skippedDigests.includes(model.action.digest) ? auto : null;
+    const offered = model.action?.kind === "update" && !skipped;
+    const held = offered && auto?.held && auto.held.digest === model.action?.digest ? auto.held : null;
+    const skippedAt = auto?.skipped?.at;
+    const date = input.formatDate;
     const updateBlock = model.activationState === "update_available" && model.hostBlockReason
       ? packagesCopy.updateHostBlocked
       : !lifecycle.catalog?.latest && !input.catalogNotFresh ? packagesCopy.updateUnavailable : null;
     rows.push({
       canUninstall: uninstallBlock === null,
       uninstallBlock,
-      canUpdate: model.action?.kind === "update",
-      updateBlock,
+      canUpdate: offered,
+      autoUpdateKnown: input.autoUpdate != null,
+      ...(offered && model.action?.digest ? { targetDigest: model.action.digest } : {}),
+      ...(auto?.blocked ? { blocked: true } : {}),
+      needsYou: Boolean(auto?.blocked) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
+      held,
+      failedLine: offered && auto?.installFailed && auto.installFailed.digest === model.action?.digest && date
+        ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
+      skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
+      updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
+      updateBlock: auto?.blocked ? UPDATE_NEEDS_REVIEW : updateBlock,
       connectorId: model.connectorId,
       connectorKey: entry.connectorKey,
       displayName: entry.displayName,
       icon: entry.icon,
-      updateTo: model.activationState === "update_available" ? model.targetVersion : null,
+      updateTo: model.activationState === "update_available" && !skipped ? model.targetVersion : null,
       upToDate: catalogIsFresh && model.targetVersion !== null && model.activationState === "active",
       version: model.installedVersion,
     });
@@ -81,8 +117,12 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
+export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked" | "autoUpdateKnown">): boolean {
+  return row.autoUpdateKnown === true && row.canUpdate && !row.held && !row.blocked;
+}
+
 export function countPackageUpdates(input: PackageRowsInput): number {
-  return buildPackageRows(input).filter((row) => row.canUpdate).length;
+  return buildPackageRows(input).filter((row) => row.needsYou).length;
 }
 
 export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">): string | null {
@@ -128,5 +168,6 @@ export const updateFailureDetails = {
     retry: false,
     checks: true,
   },
+  release_changed: { note: UPDATE_RELEASE_CHANGED, retry: false, checks: false },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

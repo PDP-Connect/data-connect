@@ -3007,7 +3007,7 @@ test("owner connector-install routes register both guards and reject missing ins
       update: async () => assert.fail("should not update"),
     },
   });
-  assert.equal(registrations.size, 12, "the complete owner connector-install route set is registered");
+  assert.equal(registrations.size, 16, "the complete owner connector-install route set is registered");
   for (const [route, handlers] of registrations) {
     if (route.startsWith("POST ")) {
       assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
@@ -3016,8 +3016,12 @@ test("owner connector-install routes register both guards and reject missing ins
       const person =
         route === "POST /v1/owner/connector-install/install" ||
         route === "POST /v1/owner/connector-install/install-for-add" ||
-        route === "POST /v1/owner/connector-install/update";
+        route === "POST /v1/owner/connector-install/update" ||
+        route === "POST /v1/owner/connector-install/update-batch";
       assert.equal(handlers[0], person ? personGuard : adminGuard, `${route} requires ${person ? "a signed-in person" : "an admin session"}`);
+    } else if (route === "GET /v1/owner/connector-install/update-batch") {
+      assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
+      assert.equal(handlers[0], personGuard, `${route} requires the initiating signed-in person`);
     } else if (route === "GET /v1/owner/connector-install/local-sources") {
       // The listing names server folders and artifact paths: an admin's own session, not a token kind.
       assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);

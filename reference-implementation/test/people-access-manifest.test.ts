@@ -65,14 +65,14 @@ const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 131,
-	green_guard: 181,
-	not_applicable: 106,
-	refused: 187,
+	cannot_drive: 133,
+	green_guard: 185,
+	not_applicable: 108,
+	refused: 188,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 84, person: 443, public: 78 };
+const CLASS_BUDGET = { admin: 89, person: 445, public: 80 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -85,7 +85,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "needs_app_managed_password": 2,
  "needs_credential_key": 1,
  "needs_csrf_form_token": 1,
- "needs_install_service": 4,
+ "needs_install_service": 6,
  "needs_installed_connector": 1,
  "needs_live_interaction": 10,
  "needs_mcp_session": 2,
@@ -101,7 +101,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 166, "pending:S2": 150, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 169, "pending:S2": 150, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -532,6 +532,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"RS GET /v1/owner/app-config",
 		"RS GET /v1/owner/autostart",
 		"RS GET /v1/owner/connector-install/local-sources",
+		"RS GET /v1/owner/connector-install/update-batch",
 		"RS GET /v1/owner/credential/reveal",
 		"RS GET /v1/owner/reachability/catalog",
 		"RS GET /v1/owner/reachability/drafts/:id",
@@ -548,6 +549,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"RS GET /v1/owner/show-on-today",
 		"RS POST /v1/owner/app-config",
 		"RS POST /v1/owner/autostart",
+		"RS POST /v1/owner/connector-install/auto-update/settings",
 		"RS POST /v1/owner/connector-install/install",
 		"RS POST /v1/owner/connector-install/install-for-add",
 		"RS POST /v1/owner/connector-install/local-sources/add",
@@ -556,6 +558,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"RS POST /v1/owner/connector-install/local-sources/select",
 		"RS POST /v1/owner/connector-install/uninstall",
 		"RS POST /v1/owner/connector-install/update",
+		"RS POST /v1/owner/connector-install/update-batch",
 		"RS POST /v1/owner/reachability/drafts",
 		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId",
 		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId",
