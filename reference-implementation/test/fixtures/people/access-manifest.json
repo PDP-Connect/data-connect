@@ -1566,10 +1566,8 @@
 		"AS POST /oauth/par": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's call changed A's things. The route is anonymous by protocol and is accepted whatever connection it names, and the person whose connection it names sees the request in their own pending list; the replay compares A's pages and stored rows after B's call, and A's pending list grew. A decision is needed on whether a request naming another person's connection should reach that person's list.",
-			"slice": "S2",
-			"reads": "pending grant requests (pending consents)",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 201 with none of A's things. A request naming a connection is in nobody's waiting list until its owner reviews it from the link.",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/register": {
