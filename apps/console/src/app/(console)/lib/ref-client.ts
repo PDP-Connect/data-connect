@@ -1024,6 +1024,8 @@ export type RefVerdictTone = "amber" | "green" | "grey" | "red";
 export type RefRenderedChannel = "advisory" | "attention" | "calm";
 
 export interface RefVerdictPill {
+  /** Stable identifier of the verdict; the label is only its wording. Older responses omit it. */
+  code?: string;
   label:
     | "Archived"
     | "Can't collect"

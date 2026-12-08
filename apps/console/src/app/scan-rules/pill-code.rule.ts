@@ -8,7 +8,10 @@ type Shape = "verdict" | "pill" | "label";
 type Bindings = Map<string, Shape | null>;
 
 function unwrap(expression: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  while (ts.isParenthesizedExpression(expression) || ts.isNonNullExpression(expression) ||
+    ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression) || ts.isTypeAssertionExpression(expression)) {
+    expression = expression.expression;
+  }
   return expression;
 }
 
@@ -36,6 +39,9 @@ function namedShape(name: string): Shape | null {
   if (/[Vv]erdict$/u.test(name)) return "verdict";
   return null;
 }
+
+// Names of helpers that decide from a value they are given, such as checkVocabulary(pill.label, ...).
+const CHECKING_HELPER = /Vocabular|^(?:check|assert|validate|is|has)[A-Z]/u;
 
 function field(receiver: Shape | null, key: string): Shape | null {
   if (key === "label" && (receiver === "pill" || receiver === "verdict")) return "label";
@@ -67,6 +73,7 @@ export const rule: ScanRule = {
     "apps/console/src",
     "reference-implementation/vendor/display/src",
     "reference-implementation/vendor/operator-ui/src",
+    "reference-implementation/scripts/stream-health-audit",
   ],
   violations(source, file) {
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -82,6 +89,12 @@ export const rule: ScanRule = {
           if (known !== undefined) return known;
         }
         return namedShape(expression.text);
+      }
+      // A defaulted label ("verdict.pill.label ?? fallback") is still the label.
+      if (ts.isBinaryExpression(expression) &&
+        (expression.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+          expression.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+        return shape(expression.left) ?? shape(expression.right);
       }
       const access = member(expression);
       return access ? field(shape(access.receiver), access.key) : null;
@@ -123,13 +136,21 @@ export const rule: ScanRule = {
       }
       if (ts.isBinaryExpression(node) &&
         (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken) &&
         (comparesLabel(node.left) || comparesLabel(node.right))) report(node);
       if (ts.isSwitchStatement(node) && comparesLabel(node.expression)) report(node);
       if (ts.isCallExpression(node)) {
         const method = member(unwrap(node.expression));
-        if (method?.key === "includes" &&
+        if ((method?.key === "includes" || method?.key === "has") &&
           (comparesLabel(method.receiver) || node.arguments.some(comparesLabel))) report(node);
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = unwrap(node.expression);
+        const name = ts.isIdentifier(callee) ? callee.text : member(callee)?.key;
+        // A checking helper that is handed the pill label judges it by wording.
+        if (name !== undefined && CHECKING_HELPER.test(name) && node.arguments.some(comparesLabel)) report(node);
       }
       ts.forEachChild(node, visit);
       if (opensScope) scopes.pop();

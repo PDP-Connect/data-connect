@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CONNECTION_CONDITION_REASONS as REASONS, type ConnectionHealthCondition, type ConnectionHealthSnapshot } from "../runtime/connection-health.ts";
-import { synthesizeRenderedVerdict, type StreamRollup } from "../runtime/rendered-verdict.ts";
+import { safeGreyVerdict, synthesizeRenderedVerdict, type StreamRollup } from "../runtime/rendered-verdict.ts";
 import { archiveRenderedVerdict } from "../server/ref-control.ts";
 
 function snapshot(overrides: Partial<Omit<ConnectionHealthSnapshot, "axes">> = {}, axes: Partial<ConnectionHealthSnapshot["axes"]> = {}): ConnectionHealthSnapshot {
@@ -98,4 +98,9 @@ test("archive helper selects distinct stable codes for archival and each termina
   ] as const) {
     assert.deepEqual(JSON.parse(JSON.stringify(response)).pill, { code, label, tone: "grey" });
   }
+});
+
+test("the invariant fallback verdict carries the not_measured code with its unchanged label and grey tone", () => {
+  const fallback = safeGreyVerdict(snapshot());
+  assert.deepEqual(JSON.parse(JSON.stringify(fallback)).pill, { code: "not_measured", label: "Not measured", tone: "grey" });
 });

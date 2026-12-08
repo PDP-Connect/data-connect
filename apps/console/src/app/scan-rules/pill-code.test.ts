@@ -43,6 +43,46 @@ test("source: membership and constructing pill tone from its own copied label ar
   flagged('const data = { pill: { label, tone: label === "Healthy" ? "green" : "amber" } };');
 });
 
+test("source: defaulted, loosely compared, asserted and Set-member pill labels are reported", () => {
+  for (const source of [
+    'const text = verdict.pill.label ?? "none"; text === EXPECTED;',
+    '(verdict.pill.label ?? "") === EXPECTED',
+    'verdict.pill.label == EXPECTED',
+    "EXPECTED != verdict.pill.label",
+    "verdict.pill!.label === EXPECTED",
+    "(verdict.pill as Pill).label === EXPECTED",
+    "KNOWN.has(verdict.pill.label)",
+    'switch (verdict.pill.label ?? "") { default: break; }',
+  ]) flagged(source);
+});
+
+test("source: defaults, loose equality and Set membership on unrelated labels are clean", () => {
+  const source = [
+    'const text = menuItem.label ?? "none"; text === "Archived";',
+    "menuItem.label == EXPECTED",
+    "KNOWN.has(menuItem.label)",
+    "const shown = verdict.pill.label ?? fallbackText;",
+    "const same = verdict.pill.code == other.pill.code;",
+  ].join("\n");
+  assert.deepEqual(rule.violations(source, file), []);
+});
+
+test("source: a checking helper handed the pill label is reported", () => {
+  flagged('const pill = nestedObject(verdict, "pill"); checkVocabulary(pill?.label, KNOWN_LABELS, "pill.label", unknown);');
+  flagged("assertKnownLabel(verdict.pill.label);");
+  flagged("vocab.checkVocabulary(verdict.pill.label, KNOWN);");
+});
+
+test("source: helpers that only display the label, or check another pill field, are clean", () => {
+  const source = [
+    'const pill = nestedObject(verdict, "pill");',
+    'checkVocabulary(pill?.tone, KNOWN_TONES, "pill.tone", unknown);',
+    "render(verdict.pill.label);",
+    "checkVocabulary(menuItem.label, KNOWN);",
+  ].join("\n");
+  assert.deepEqual(rule.violations(source, file), []);
+});
+
 test("source: code decisions, label display and unrelated labels using exact pill wording are clean", () => {
   const source = [
     '// if (verdict.pill.label === EXPECTED) {}',

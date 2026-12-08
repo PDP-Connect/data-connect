@@ -3127,7 +3127,7 @@ function assertInvariants(
 }
 
 /** A minimal, honest grey verdict used as the prod fallback on an invariant failure. */
-function safeGreyVerdict(
+export function safeGreyVerdict(
   snapshot: ConnectionHealthSnapshot,
   acknowledgedLoss: AcknowledgedLossRecord | null = null
 ): RenderedVerdict {
