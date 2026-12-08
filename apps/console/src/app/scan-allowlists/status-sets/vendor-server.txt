@@ -16,6 +16,7 @@ reference-implementation/server/recovery-key-store.ts
 reference-implementation/server/ref-control.ts
 reference-implementation/server/routes/ref-run-status.ts
 reference-implementation/server/routes/ref-static-secret-setup-status.ts
+reference-implementation/server/stores/run-history-writer.ts
 reference-implementation/vendor/display/src/source/source-status.ts
 reference-implementation/vendor/operator-ui/src/components/run-row.tsx
 reference-implementation/vendor/operator-ui/src/components/status-vocabularies.ts
