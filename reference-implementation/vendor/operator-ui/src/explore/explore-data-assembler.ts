@@ -811,6 +811,24 @@ function timelineParentFacts(record: ExploreTimelinePage["data"][number]): Explo
   return { recordKey: value.record_key, stream: value.stream, ...(typeof value.title === "string" ? { title: value.title } : {}) };
 }
 
+/** Consume the bounded server projection without displaying it twice or replacing the parent's own text. */
+function timelinePreviewWithChildLine(
+  preview: ExplorerFeedEntry["preview"],
+  childLine: unknown,
+): { preview: ExplorerFeedEntry["preview"]; hasChildLine: boolean } {
+  const line = titleText(childLine);
+  if (!line || titleText(preview?.title) === line || titleText(preview?.body) === line) {
+    return { preview, hasChildLine: false };
+  }
+  const title = titleText(preview?.title);
+  const body = preview?.body?.trim();
+  if (body) return { preview, hasChildLine: false };
+  return {
+    preview: { ...(preview ?? { kind: "titled" }), ...(title ? { body: line } : { title: line }) },
+    hasChildLine: true,
+  };
+}
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
   filteredSummaries: readonly TimelineSource[],
@@ -873,6 +891,10 @@ function timelineRecordToEntry(
     (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
   );
   const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
+  const { preview, hasChildLine } = timelinePreviewWithChildLine(
+    buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    rec.child_line,
+  );
   return {
     accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
@@ -889,7 +911,8 @@ function timelineRecordToEntry(
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
     kind,
-    preview: buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    preview,
+    ...(hasChildLine ? { hasOwnContent: true } : {}),
     hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
       ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
@@ -2900,8 +2923,10 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
     ...rest,
     // Contained only when this record's own parent key has a value: an optional parent left empty contains nothing.
     belongsToParent: (meta.parentKeys.get(key) ?? []).some((field) => present.has(field)),
-    // Undefined when the stream declares nothing to judge by, so the record is never hidden on a guess.
-    hasOwnContent: content.length === 0 || presentFields === undefined ? undefined : content.some((field) => present.has(field)),
+    // A rendered child line already supplies visible text. Otherwise use only declared parent content.
+    hasOwnContent: rest.hasOwnContent === true || (content.length === 0 || presentFields === undefined)
+      ? rest.hasOwnContent
+      : content.some((field) => present.has(field)),
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
   };
@@ -2917,7 +2942,8 @@ function titleText(value: unknown): string | undefined {
 
 /**
  * Name an untitled record from the first record of the child stream its manifest declares
- * (`streamTitleFromChild`). The lookup asks the source once per record, only for records whose
+ * (`streamTitleFromChild`). The lookup is only for non-timeline records; timeline rows already carry
+ * the bounded server projection when available. The lookup asks the source once per record, only for records whose
  * own title is empty and whose connection is known exactly (a record whose connection is missing or only
  * matched by source type could read another account's parent), and a failed or empty answer leaves
  * the record as it was.
@@ -2934,7 +2960,8 @@ async function nameEntriesFromFirstChild(
   const wanted = entries
     .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
     .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
-      item.source !== undefined && item.entry.connectionKnown === true && !titleText(item.entry.preview?.title) && !item.entry.snippet)
+      item.source !== undefined && !Object.hasOwn(item.entry, "timelineInstanceId") && item.entry.connectionKnown === true &&
+      !titleText(item.entry.preview?.title) && !item.entry.snippet)
     .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
   if (wanted.length === 0) {
     return entries;

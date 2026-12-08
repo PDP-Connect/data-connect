@@ -50,6 +50,10 @@ import type {
 } from "../operations/rs-explore-timeline/index.ts";
 import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
+import { projectTimelineChildLines } from "./explore-child-lines.ts";
+import type { RelationKeyIndexSession } from "./postgres-relation-key-indexes.ts";
+import { type ChildKeyRow, postgresChildKeyReady, scopedChildKeyRowsSql } from "./records-child-key-index.ts";
+import { jsonPathForTopLevelField } from "./record-filters.ts";
 import { parentFactsJson, parentFactsQuery, projectParentFacts } from "./explore-parent-facts.ts";
 import { getDb } from "./db.ts";
 import {
@@ -914,12 +918,21 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = 
   const store = newBrowseStore(browseText);
   const browseStream = sqliteBrowseDeclarations(store, person);
   return {
-    projectParentFacts(entries, snapshotSeq) {
+    async projectParentFacts(entries, snapshotSeq) {
       const json = parentFactsJson(entries);
-      if (json === "[]") return Promise.resolve(entries);
+      if (json === "[]") return entries;
       const query = parentFactsQuery("sqlite", person, json, snapshotSeq);
-      const rows = [...iterateDynamicSqlAcknowledged(query.sql, query.params)];
-      return Promise.resolve(projectParentFacts(entries, rows));
+      const parents = projectParentFacts(entries, [...iterateDynamicSqlAcknowledged(query.sql, query.params)]);
+      return projectTimelineChildLines(parents, async (instance) => {
+        const { sql, params } = browseManifestLookup(person, instance, "sqlite");
+        return getDb().prepare(sql).get(...params)?.manifest;
+      }, async (entry, child) => {
+        const key = entry.record_key;
+        return [...iterateDynamicSqlAcknowledged<ChildKeyRow>(scopedChildKeyRowsSql("sqlite"), [
+          entry.connector_instance_id, child.stream, key, key, snapshotSeq,
+          jsonPathForTopLevelField(child.foreignKey), key, person.personId,
+        ])];
+      });
     },
     countNewSinceSnapshot(input) {
       return Promise.resolve(sqliteCountNewSinceSnapshot(input, person, store));
@@ -1371,7 +1384,14 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
       if (json === "[]") return entries;
       const query = parentFactsQuery("postgres", person, json, snapshotSeq);
       const rows = await postgresQuery(query.sql, query.params);
-      return projectParentFacts(entries, rows.rows);
+      const parents = projectParentFacts(entries, rows.rows);
+      if (!await postgresChildKeyReady({ query: postgresQuery } as unknown as RelationKeyIndexSession)) return parents;
+      return projectTimelineChildLines(parents, async (instance) => {
+        const { sql, params } = browseManifestLookup(person, instance, "postgres");
+        return (await postgresQuery(sql, params)).rows[0]?.manifest;
+      }, async (entry, child) => (await postgresQuery<ChildKeyRow>(scopedChildKeyRowsSql("postgres"), [
+        entry.connector_instance_id, child.stream, entry.record_key, snapshotSeq, child.foreignKey, person.personId,
+      ])).rows);
     },
     countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, person, store),
     fetchPartitionPage: async (input) => postgresFetchPartitionPage(input, person, await browseStream(input.connectorId, input.stream)),
