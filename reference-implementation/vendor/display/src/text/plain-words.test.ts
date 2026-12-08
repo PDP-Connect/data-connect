@@ -22,3 +22,16 @@ test("lists retain every item and use the requested conjunction and punctuation"
   }
   assert.equal(joinList(["a", "b", "c"], "de-DE"), "a, b und c");
 });
+
+test("a negative count keeps the plural form, as every copy it replaces wrote it", () => {
+  const forms = { one: "record", other: "records" };
+  assert.equal(countWords(-1, forms, "en-US"), "-1 records");
+  assert.equal(countWords(-2, forms, "en-US"), "-2 records");
+});
+
+test("an empty item in a list is dropped, never written as a gap", () => {
+  assert.equal(joinList(["", "B"], "en-US"), "B");
+  assert.equal(joinList(["A", "", "B"], "en-US"), "A and B");
+  assert.equal(joinList(["A", "  ", "B", ""], "en-US"), "A and B");
+  assert.equal(joinList(["", ""], "en-US"), "");
+});

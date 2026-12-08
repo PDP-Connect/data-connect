@@ -9,6 +9,10 @@ export function needsYouOf(name: string): string {
   return `${name} needs you`;
 }
 
+/** `kept` names what stays: plural nouns ("records") or a single thing ("schedule", "sign-in"). One name not ending in "s" takes "is". */
 export function recordsKept(language: string, kept?: readonly string[]): string {
-  return `Your ${kept?.length ? joinList(kept, language) : "records"} are kept.`;
+  const named = kept?.filter(item => item.trim() !== "") ?? [];
+  const items = named.length ? named : ["records"];
+  const verb = items.length === 1 && !/s$/iu.test(items[0] ?? "") ? "is" : "are";
+  return `Your ${joinList(items, language)} ${verb} kept.`;
 }

@@ -15,3 +15,11 @@ test("the standalone promise and its itemized version keep identical approved wo
   assert.equal(recordsKept("en-US", []), "Your records are kept.");
   assert.equal(recordsKept("en-US", ["records", "schedule", "sign-in"]), "Your records, schedule, and sign-in are kept.");
 });
+
+test("the promise agrees with a single kept thing", () => {
+  assert.equal(recordsKept("en-US", ["schedule"]), "Your schedule is kept.");
+  assert.equal(recordsKept("en-US", ["sign-in"]), "Your sign-in is kept.");
+  assert.equal(recordsKept("en-US", ["records"]), "Your records are kept.");
+  assert.equal(recordsKept("en-US", ["", " "]), "Your records are kept.");
+  assert.equal(recordsKept("en-US", ["schedule", "sign-in"]), "Your schedule and sign-in are kept.");
+});

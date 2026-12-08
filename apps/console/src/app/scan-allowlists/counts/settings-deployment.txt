@@ -8,4 +8,3 @@ apps/console/src/app/(console)/settings/prepare-remote-access.ts
 apps/console/src/app/(console)/settings/reachability-consent.tsx
 apps/console/src/app/(console)/settings/route-display.ts
 apps/console/src/app/(console)/settings/signed-in-sessions.tsx
-apps/console/src/app/(console)/settings/turn-on.tsx

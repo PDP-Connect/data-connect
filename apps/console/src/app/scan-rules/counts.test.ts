@@ -16,6 +16,9 @@ test("source: counts reports inline copies outside the wording or evidence home"
     "const label = count > 1 ? `Remove all ${count}` : 'Remove';",
     "const label = value.toLocaleString();",
     "const label = value.toLocaleString('en-US');",
+    "const label = value.toLocaleString(language);",
+    "const label = count.toLocaleString(viewer.locale);",
+    "const label = count.toLocaleString(userLanguage);",
     "const number = new Intl.NumberFormat(language);",
     "const list = new Intl.ListFormat(language);",
     "const plural = new Intl.PluralRules(language);",
@@ -34,6 +37,12 @@ test("source: counts permits delegates, unrelated expressions, and comments", ()
     // Not a count: a route choice, a data choice, a date's own toLocaleString, a currency format.
     "const href = sources.length > 1 ? '/data-sources' : '/data-sources/one';",
     "const id = n === 1 ? null : 'gmail';",
+    // A list position is not a count.
+    "const client = index === 1 ? 'ChatGPT' : 'Claude';",
+    "const host = i > 1 ? 'chatgpt.com' : 'claude.ai';",
+    // A number written with options (grouping, digits) is not the plain count writer's job.
+    "const ratio = value.toLocaleString(language, { maximumFractionDigits: 1 });",
+    "const label = value.toLocaleString(options);",
     "const when = createdAt.toLocaleString();",
     "const when = new Date(value).toLocaleString('en-US');",
     "const money = new Intl.NumberFormat('en-US', { style: 'currency', currency });",
