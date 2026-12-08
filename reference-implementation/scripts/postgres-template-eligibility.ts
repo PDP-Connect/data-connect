@@ -232,6 +232,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/retained-size-read-model.test.ts",
   // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/explore-browse-badge-query-cost.test.ts",
+  "test/explore-new-records-cap.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",

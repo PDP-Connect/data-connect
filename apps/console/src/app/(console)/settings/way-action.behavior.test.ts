@@ -171,7 +171,7 @@ test("a failed preparation is not a page-level notice above the list", async () 
     const list = container.querySelector("[aria-label='Choose a way']")!;
     const above = [...container.querySelectorAll("[role=alert]")].filter((node) => !(list.compareDocumentPosition(node) & 4));
     assert.deepEqual(above.map((node) => node.textContent), []);
-    assert.match(text(), /data folder path is too long for remote access\./);
+    assert.match(text(), /has a path that is too long\./);
   });
 });
 
