@@ -19,7 +19,6 @@ import {
   uninstallConnectorAction,
   updateConnectorAction,
 } from "../../sources/add/connector-install-actions.ts";
-import { approveOfferedConnectorUpdate } from "../../sources/add/approve-offered-connector-update.ts";
 import { canUpdateInBulk, type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
 
 function PackageRowView({
@@ -128,7 +127,7 @@ function PackageRowView({
   );
 }
 
-const updateResultKey = (row: PackageRow) => `${row.connectorKey}:${row.targetDigest ?? ""}`;
+const updateResultKey = (row: PackageRow) => `${row.connectorKey}:${row.updateDigest ?? ""}`;
 
 const batchFailureDetails = (reason: Extract<ConnectorUpdateBatchRow, { status: "failed" }>["reason"], name: string) => {
   switch (reason) {
@@ -195,7 +194,7 @@ export function PackageTable({
     const state = batchRows.get(row.connectorId);
     if (!state) return undefined;
     if (state.status === "waiting" || state.status === "updating") return state;
-    return row.targetDigest && state.digest !== row.targetDigest ? undefined : state;
+    return row.updateDigest && state.digest !== row.updateDigest ? undefined : state;
   }
 
   const targets = rows.filter((row) => {
@@ -210,9 +209,7 @@ export function PackageTable({
     startAction(async () => {
       let outcome: ConnectorUpdateResult;
       try {
-        outcome = row.targetDigest
-          ? await approveOfferedConnectorUpdate(row.connectorId, row.targetDigest)
-          : await updateConnectorAction(row.connectorId);
+        outcome = await updateConnectorAction(row.connectorId, row.updateDigest ?? "");
       } catch (error) {
         outcome = { ok: false, message: "", reason: connectorUpdateFailure(error) };
       }
@@ -227,9 +224,9 @@ export function PackageTable({
     setStartMessage(null);
     startAction(async () => {
       try {
-        const response = await startConnectorUpdateBatchAction(targets.map(({ connectorId, targetDigest }) => ({
+        const response = await startConnectorUpdateBatchAction(targets.map(({ connectorId, updateDigest }) => ({
           connector_id: connectorId,
-          ...(targetDigest ? { digest: targetDigest } : {}),
+          ...(updateDigest ? { digest: updateDigest } : {}),
         })));
         if (response.ok) {
           setBatch(response.batch);

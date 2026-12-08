@@ -9,6 +9,7 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorUpdateReleaseChangedError,
   ConnectorUpdateSourceCollisionError,
   ConnectorUpdateSourceIdentityError,
   getConnectorUpdateBatch,
@@ -67,10 +68,16 @@ export async function installConnectorAction(
   }
 }
 
-export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
+/**
+ * Updates a package to the release the person was shown (`expectDigest`). The digest is required: every offer
+ * the pages show names its release, and the server refuses when the current one differs. The repair of a package that
+ * is not installed shows no version and calls the client directly (`install-connector-action.ts`).
+ */
+export async function updateConnectorAction(connectorId: string, expectDigest: string): Promise<ConnectorUpdateResult> {
   await requireDashboardAccess("/settings/data-source-updates");
   const normalizedConnectorId = connectorId.trim();
-  if (!normalizedConnectorId) {
+  const normalizedDigest = typeof expectDigest === "string" ? expectDigest.trim() : "";
+  if (!(normalizedConnectorId && normalizedDigest)) {
     return {
       message: "The connector package target is incomplete. Try again.",
       ok: false,
@@ -78,10 +85,13 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
     };
   }
   try {
-    const installed = await updateConnector(normalizedConnectorId);
+    const installed = await updateConnector(normalizedConnectorId, normalizedDigest);
     revalidatePath("/data-sources/add");
     return { ok: true, version: installed.version };
   } catch (err) {
+    if (err instanceof ConnectorUpdateReleaseChangedError) {
+      return { message: actionMessage(err), ok: false, reason: "release_changed" };
+    }
     if (err instanceof ConnectorUpdateSourceIdentityError) {
       return { message: actionMessage(err), ok: false, reason: "source_identity" };
     }

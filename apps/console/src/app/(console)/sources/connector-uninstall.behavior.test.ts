@@ -90,12 +90,15 @@ const components = (async () => {
         uninstallCalls += 1;
         return uninstallResult;
       },
-      updateConnectorAction: async (connectorId: string) => updateOutcome(connectorId),
+      updateConnectorAction: async (connectorId: string, digest: string) => {
+        if (digest !== UPDATE_DIGEST) return { ok: false, reason: "no_target", message: "the update did not name the release the row shows" };
+        return updateOutcome(connectorId);
+      },
       // The server runs a batch one data source at a time; the stand-in does the same and returns the finished batch.
-      startConnectorUpdateBatchAction: async (targets: readonly { connector_id: string }[]) => {
+      startConnectorUpdateBatchAction: async (targets: readonly { connector_id: string; digest?: string }[]) => {
         const rows = [];
-        for (const { connector_id } of targets) {
-          const outcome = await updateOutcome(connector_id);
+        for (const { connector_id, digest } of targets) {
+          const outcome = digest === UPDATE_DIGEST ? await updateOutcome(connector_id) : { ok: false as const, reason: "no_target" as const };
           rows.push(outcome.ok
             ? { connector_id, status: "done" }
             : { connector_id, status: "failed", reason: outcome.reason });
@@ -105,10 +108,6 @@ const components = (async () => {
       },
       readConnectorUpdateBatchAction: async () => ({ ok: true, batch: serverBatch }),
     },
-  });
-  // A server action: under Next.js the client imports only its reference, so the test stands it in too.
-  mock.module(new URL("./add/approve-offered-connector-update.ts", import.meta.url).href, {
-    namedExports: { approveOfferedConnectorUpdate: async () => ({ ok: true }) },
   });
   const { PackageTable } = await import("../settings/packages/package-table.tsx");
   return { PackageTable, dom };
@@ -134,6 +133,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
   return found;
 }
 
+const UPDATE_DIGEST = `sha256:${"a".repeat(64)}`;
 const row: PackageRow = {
   autoUpdateKnown: true,
   failedLine: null,
@@ -150,6 +150,7 @@ const row: PackageRow = {
   icon: null,
   uninstallBlock: null,
   updateBlock: null,
+  updateDigest: null,
   updateTo: null,
   version: "1.0.0",
 };
@@ -189,7 +190,7 @@ test("package table confirms uninstall and displays refusal or success without o
 test("package table offers Update only when a newer version exists, and it calls the update action", async () => {
   const { PackageTable } = await components;
   updateCalls = 0;
-  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateTo: "2.0.0" }] }), async (container) => {
+  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateDigest: UPDATE_DIGEST, updateTo: "2.0.0" }] }), async (container) => {
     const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
     assert.ok(detailsButton);
     assert.equal(detailsButton.getAttribute("aria-expanded"), "false");
@@ -222,7 +223,7 @@ test("Update all runs on the server, keeps success, and retries only the failed 
   attempts.length = 0;
   failMail = true;
   serverBatch = null;
-  const updating = { ...row, canUninstall: false, canUpdate: true, updateTo: "2.0.0" };
+  const updating = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, updateTo: "2.0.0" };
   const mail = { ...updating, connectorId: "mail", connectorKey: "mail", displayName: "Mail" };
   await mounted(createElement(PackageTable, { initialBatch: null, rows: [updating, mail] }), async (container) => {
     await act(async () => button(container, "Update all").click());
@@ -261,7 +262,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
   test(`an update the source's identity refuses (${refused.displayName}) says nothing changed and offers no retry`, async () => {
     const { PackageTable } = await components;
     attempts.length = 0;
-    const target = { ...row, canUninstall: false, canUpdate: true, connectorKey: refused.connectorId, ...refused };
+    const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorKey: refused.connectorId, ...refused };
     await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
       await act(async () => button(container, "Update").click());
       const refusedRow = container.querySelector<HTMLElement>(`[data-testid="package-row-${refused.connectorId}"]`);
@@ -279,7 +280,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
 test("an update refused for an unrecognised reason claims nothing changed and keeps Try again", async () => {
   const { PackageTable } = await components;
   attempts.length = 0;
-  const target = { ...row, canUninstall: false, canUpdate: true, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
+  const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
   await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
     await act(async () => button(container, "Update").click());
     const gmail = container.querySelector<HTMLElement>('[data-testid="package-row-gmail"]');

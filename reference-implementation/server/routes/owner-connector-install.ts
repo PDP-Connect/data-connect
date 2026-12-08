@@ -232,7 +232,10 @@ export function mountOwnerConnectorInstall(
     const bounded = req.query?.bounded === "1";
     let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
     try {
-      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
+      const viewForRequest = req.query?.kept === "1"
+        ? options.service.displayCatalogView ?? options.service.catalogView
+        : options.service.catalogView;
+      read = viewForRequest?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
         options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
       const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
       if (view === "loading") {
@@ -326,13 +329,16 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      const digest = req.body?.digest;
-      if (digest !== undefined && (typeof digest !== "string" || !DIGEST.test(digest))) {
+      // The release the person saw, checked again under the lifecycle lock. Every page that shows a version sends it.
+      // Only the repair of a package that is not installed shows none, and gets the current release.
+      const expectDigest = req.body?.digest;
+      if (expectDigest !== undefined && (typeof expectDigest !== "string" || !DIGEST.test(expectDigest))) {
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      // Updating changes the connector for everyone on the install, so only an admin reaches this handler.
-      const updated = await options.service.update(connectorId, digest === undefined ? { reviewFirst: true } : { expectDigest: digest });
+      // Updating changes the connector for everyone on the install, so only an admin reaches this handler. A request that
+      // names no release is classified on the staged files like one row of Update all.
+      const updated = await options.service.update(connectorId, expectDigest === undefined ? { reviewFirst: true } : { expectDigest });
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {

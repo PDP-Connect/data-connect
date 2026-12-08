@@ -41,7 +41,7 @@ export function withinDeadline<T>(read: Promise<T>, deadlineMs: number): Promise
 /** Keep package state and the full kind-to-data-source map in one isolated read. */
 export async function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_MS }: { deadlineMs?: number } = {}) {
   const [snapshot, autoUpdate] = await Promise.all([
-    withinDeadline(getConnectorInstallSnapshot(), deadlineMs),
+    withinDeadline(getConnectorInstallSnapshot({ preferKept: true }), deadlineMs),
     withinDeadline(getConnectorAutoUpdate(), deadlineMs).catch(() => null),
   ]);
   const connectorIds = snapshot

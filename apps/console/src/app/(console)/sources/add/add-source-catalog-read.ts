@@ -43,17 +43,18 @@ export interface AddSourceCatalogRead {
  */
 export async function readAddSourceCatalog({
   boundedCatalog = false,
+  preferKept = false,
   withAccounts = true,
   withAutoUpdate = false,
   checkKeyStorage = false,
   connectorKey,
   retryToken,
-}: { boundedCatalog?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; withAutoUpdate?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
+}: { boundedCatalog?: boolean; preferKept?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; withAutoUpdate?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
   const [manifests, templates, installSnapshot, autoUpdate] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot({ boundedCatalog, retryToken }),
+    getConnectorInstallSnapshot({ boundedCatalog, retryToken, preferKept }),
     // A server that predates automatic updates, or one that cannot answer, reads as "not known": updates then wait for the person.
     withAutoUpdate ? getConnectorAutoUpdate().catch((error) => { unstable_rethrow(error); return null; }) : null,
   ]);

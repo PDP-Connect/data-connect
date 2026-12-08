@@ -24,7 +24,6 @@ export interface PackageRow {
   readonly canUpdate: boolean;
   /** Bulk updates require a successful automatic-update status read. */
   readonly autoUpdateKnown?: boolean;
-  readonly targetDigest?: string;
   readonly blocked?: boolean;
   /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
   readonly needsYou: boolean;
@@ -39,6 +38,8 @@ export interface PackageRow {
   readonly updateBlock: string | null;
   /** The reported version of an available update, including one blocked here. */
   readonly updateTo: string | null;
+  /** The release `updateTo` names. Every update from this row, alone or in a batch, asks for exactly it. Null when no update can start. */
+  readonly updateDigest: string | null;
   readonly upToDate: boolean;
   readonly version: string | null;
 }
@@ -94,9 +95,8 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     rows.push({
       canUninstall: uninstallBlock === null,
       uninstallBlock,
-      canUpdate: offered,
+      canUpdate: offered && Boolean(model.action?.digest),
       autoUpdateKnown: input.autoUpdate != null,
-      ...(offered && model.action?.digest ? { targetDigest: model.action.digest } : {}),
       ...(auto?.blocked ? { blocked: true } : {}),
       needsYou: Boolean(auto?.blocked && offered) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
       held,
@@ -110,6 +110,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       displayName: entry.displayName,
       icon: entry.icon,
       updateTo: model.activationState === "update_available" && !skipped ? model.targetVersion : null,
+      updateDigest: model.action?.kind === "update" ? model.action.digest : null,
       upToDate: catalogIsFresh && model.targetVersion !== null && model.activationState === "active",
       version: model.installedVersion,
     });
@@ -169,6 +170,10 @@ export const updateFailureDetails = {
     checks: true,
   },
   not_installed: { note: "This data source was removed. Add it again to install it.", retry: false, checks: false },
-  release_changed: { note: UPDATE_RELEASE_CHANGED, retry: false, checks: false },
+  release_changed: {
+    note: "A different version became the newest while this page was open. Nothing changed.",
+    retry: false,
+    checks: false,
+  },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

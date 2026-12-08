@@ -2500,12 +2500,6 @@
 			"result": "green_guard",
 			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console action (console)/sources/add/approve-offered-connector-update.ts#approveOfferedConnectorUpdate": {
-			"class": "admin",
-			"evidence": "seam",
-			"result": "green_guard",
-			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
-		},
 		"job interval server/connector-auto-update-runtime.ts#every": {
 			"class": "public",
 			"evidence": "read",

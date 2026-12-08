@@ -43,12 +43,14 @@ export async function buildSourceUpdateModel(
     .filter((name) => name && name !== sourceName);
 
   return {
+    // A kept list may name a release that has since been withdrawn or replaced.
+    confirmed: !snapshot.catalogNotFresh,
     connectorKey: target.connector_key,
     currentVersion: current.version,
     held,
     ...(auto?.blocked ? { blocked: true } : {}),
-    targetDigest: target.digest,
     otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
+    targetDigest: target.digest,
     targetVersion: target.version,
   };
 }

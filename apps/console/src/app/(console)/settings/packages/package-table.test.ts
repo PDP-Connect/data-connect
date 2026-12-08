@@ -44,6 +44,8 @@ test("Update shows only when a newer version exists; Uninstall only when no data
   assert.equal(amazon?.updateTo, null);
   assert.equal(amazon?.canUninstall, false);
   assert.equal(chase?.updateTo, "1.3.0");
+  assert.equal(chase?.updateDigest, "sha256:bbbb", "the row carries the release it shows");
+  assert.equal(amazon?.updateDigest, null);
   assert.equal(chase?.canUninstall, true);
 });
 
@@ -195,14 +197,14 @@ test("returning to Settings shows the running batch and all four row states with
     connectorId: name.toLowerCase(),
     connectorKey: name.toLowerCase(),
     displayName: name,
-    targetDigest: `sha256:${"a".repeat(64)}`,
+    updateDigest: `sha256:${"a".repeat(64)}`,
     autoUpdateKnown: true,
   }));
   const initialBatch = parseConnectorUpdateBatch({
     object: "connector_update_batch",
-    data: { id: "returning-owner-batch", rows: activeRows.map(({ connectorId, targetDigest }, i) => ({
+    data: { id: "returning-owner-batch", rows: activeRows.map(({ connectorId, updateDigest }, i) => ({
       connector_id: connectorId,
-      digest: targetDigest,
+      digest: updateDigest,
       status: ["waiting", "updating", "done", "failed"][i],
       ...(i === 3 ? { reason: "interrupted" } : {}),
     })) },
@@ -222,7 +224,7 @@ test("returning to Settings shows the running batch and all four row states with
 test("a completed older batch doesn't hide the button for a newly offered digest", async () => {
   const { PackageTable } = await tableModule;
   const base = rows.find((row) => row.connectorKey === "chase");
-  assert.ok(base?.targetDigest);
+  assert.ok(base?.updateDigest);
   const initialBatch = parseConnectorUpdateBatch({
     object: "connector_update_batch",
     data: { id: "previous-batch", rows: [{ connector_id: base.connectorId, digest: `sha256:${"0".repeat(64)}`, status: "done" }] },
@@ -244,11 +246,11 @@ test("finished Update all summarizes all-success or partial results without stal
   const { PackageTable } = await tableModule;
   const base = rows.find((row) => row.connectorKey === "chase");
   assert.ok(base);
-  const targetDigest = `sha256:${"a".repeat(64)}`;
-  const a = { ...base, targetDigest, upToDate: true, failedLine: "Old error must not leak" };
-  const b = { ...base, targetDigest, connectorId: "other", connectorKey: "other", displayName: "Other" };
-  const one = { connector_id: a.connectorId, digest: a.targetDigest, status: "done" };
-  const two = { connector_id: b.connectorId, digest: b.targetDigest, status: "done" };
+  const updateDigest = `sha256:${"a".repeat(64)}`;
+  const a = { ...base, updateDigest, upToDate: true, failedLine: "Old error must not leak" };
+  const b = { ...base, updateDigest, connectorId: "other", connectorKey: "other", displayName: "Other" };
+  const one = { connector_id: a.connectorId, digest: a.updateDigest, status: "done" };
+  const two = { connector_id: b.connectorId, digest: b.updateDigest, status: "done" };
   const render = (batchRows: unknown[]) => {
     const initialBatch = parseConnectorUpdateBatch({
       object: "connector_update_batch", data: { id: "done", rows: batchRows },
