@@ -23,8 +23,11 @@ mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import
 mock.module(new URL("../developer-mode-gate.tsx", import.meta.url).href, {
   namedExports: { DeveloperModeGate: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
+mock.module(new URL("../../lib/owner-account-scope.ts", import.meta.url).href, {
+  namedExports: { readDashboardOwnerAccountScope: async () => ({ preferencesScope: "person-1" }) },
+});
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
-  namedExports: { getOwnerLoginPath: () => "/login" },
+  namedExports: { getOwnerLoginPath: () => "/login", readDashboardOwnerSession: async () => true },
 });
 const noop = async () => undefined;
 mock.module(new URL("./actions.ts", import.meta.url).href, {

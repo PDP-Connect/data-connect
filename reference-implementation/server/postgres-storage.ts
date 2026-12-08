@@ -135,7 +135,9 @@ let activeDatabaseUrl: string | null = null;
  * single-process deployment. `max_connections` on this instance is 100, so
  * 8 + 3 + 1 is nowhere near the server ceiling; the point is not to conserve
  * connections but to make the interactive lane's supply independent of bulk
- * demand.
+ * demand. A refresh run's deadline cancel (`bounded-pg-statement.ts`) opens a
+ * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
+ * in the process, so the process holds at most 8 + 3 + 1 + 4.
  */
 const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
@@ -1093,15 +1095,29 @@ async function migratePostgresConfigRevisionRejectedStatus(client: PoolClient): 
   }
 }
 
+async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
+  await client.query(`
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_record_time TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS consent_time_field TEXT;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS bounds_dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0
+  `);
+}
+
 async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): Promise<void> {
   const existingColumn = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
-        AND table_name = 'retained_size_global'
+        AND table_name = 'retained_size_connection'
         AND column_name = 'record_rejection_payload_bytes'`
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -1128,10 +1144,7 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
     SELECT connector_instance_id, MAX(connector_id), 1
       FROM record_rejections
      GROUP BY connector_instance_id
-    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections)
+    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1
   `);
 }
 
@@ -2542,12 +2555,15 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS cimd_client_documents (
         document_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT,
         client_name TEXT,
         redirect_uris JSONB NOT NULL DEFAULT '[]'::jsonb,
         logo_uri TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      ALTER TABLE cimd_client_documents ADD COLUMN IF NOT EXISTS owner_subject_id TEXT;
 
       CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
         id TEXT PRIMARY KEY,
@@ -2996,10 +3012,62 @@ async function bootstrapPostgresSchemaOnce({
         updated_at BIGINT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS people (
+        person_id TEXT PRIMARY KEY,
+        subject_id TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        sign_in_name TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
+        verifier_json TEXT,
+        recovery_code_hash TEXT,
+        is_admin SMALLINT NOT NULL DEFAULT 0,
+        created_at BIGINT NOT NULL,
+        last_signed_in_at BIGINT,
+        removed_at BIGINT,
+        paused_at BIGINT,
+        purged_at BIGINT
+      );
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
+
+      CREATE TABLE IF NOT EXISTS people_install_state (
+        singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
+        adopted_subject_id TEXT,
+        inviting_allowed_at BIGINT
+      );
+
+      CREATE TABLE IF NOT EXISTS people_invites (
+        invite_id  TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        name       TEXT NOT NULL,
+        expires_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS people_oidc_config (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
+        revision TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        sealed_client_secret TEXT,
+        label TEXT NOT NULL,
+        tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
+        tested_oidc_subject TEXT,
+        tested_session_id_hash TEXT,
+        tested_until BIGINT
+      );
+
+      CREATE TABLE IF NOT EXISTS people_oidc_identities (
+        issuer TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        PRIMARY KEY (issuer, oidc_subject),
+        UNIQUE (issuer, person_id)
+      );
+
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,
-        endpoint TEXT NOT NULL UNIQUE,
+        endpoint TEXT NOT NULL,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -3012,9 +3080,20 @@ async function bootstrapPostgresSchemaOnce({
         user_agent TEXT,
         platform TEXT,
         device_label TEXT,
+        owner_session_hash TEXT,
+        registration_revision TEXT NOT NULL DEFAULT '',
         web_origin TEXT
       );
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
+          ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
+        END IF;
+      END $$;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_endpoint
+        ON web_push_subscriptions(owner_subject_id, endpoint);
       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
 
@@ -3895,7 +3974,10 @@ async function bootstrapPostgresSchemaOnce({
         blob_count                BIGINT NOT NULL DEFAULT 0,
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
-        computed_at               TEXT
+        computed_at               TEXT,
+        blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
+        generation                BIGINT NOT NULL DEFAULT 0,
+        initialised               INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_retained_size_connection_connector
         ON retained_size_connection(connector_id);
@@ -3914,6 +3996,13 @@ async function bootstrapPostgresSchemaOnce({
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
+        earliest_ingested_at      TEXT,
+        latest_ingested_at        TEXT,
+        earliest_record_time      TEXT,
+        latest_record_time        TEXT,
+        consent_time_field        TEXT,
+        bounds_dirty              INTEGER NOT NULL DEFAULT 1,
+        generation                BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -4392,6 +4481,8 @@ async function bootstrapPostgresSchemaOnce({
         status          TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'final_failure', 'dropped')),
         last_error      TEXT
       );
+      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_id TEXT;
+      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_until TEXT;
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_due
         ON client_event_queue(status, next_attempt_at);
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_subscription
@@ -4431,6 +4522,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresRecordRejectionBytePayload(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(client);
+    await migratePostgresRetainedSizeStoredFigureColumns(client);
     await migratePostgresSpineSourceColumns(client);
     await migratePostgresDeviceExporterColumns(client);
     await migratePostgresManifestWriteViolations(client);
@@ -6033,8 +6125,13 @@ async function defaultConnectorInstanceIdForBackfill(client: PoolClient, connect
       ORDER BY connector_instance_id`,
     [connectorId]
   );
-  if (result.rows.length === 1) {
+  const multiplePeople = (await hasPostgresTable(client, "people")) &&
+    (await client.query("SELECT 1 FROM people LIMIT 1 OFFSET 1")).rows.length > 0;
+  if (result.rows.length === 1 && !multiplePeople) {
     return result.rows[0].connector_instance_id;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${hashKey(connectorId).slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }

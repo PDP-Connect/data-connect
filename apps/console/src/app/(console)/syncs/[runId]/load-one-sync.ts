@@ -62,5 +62,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
       ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })),
     ].map(row => [row.name, row])).values()], setAside, assistance,
     retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
+    // Missing history owner context keeps the attribution neutral.
+    viewerIsRunOwner: persisted?.viewer_is_run_owner ?? false,
   } };
 }

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test, { after, describe } from "node:test";
 import { loadSyncState } from "../runtime/index.ts";
 import {
+  DEFAULT_TEST_OWNER_SUBJECT_ID,
   MINIMAL_MANIFEST,
   asRuntimeError,
   buildMultiStreamManifest,
@@ -2196,7 +2197,7 @@ rl.on('line', (line) => {
           method: "POST",
         });
         assert.equal(registerResp.status, 201);
-        const ownerToken = await issueOwnerToken(asUrl, "invalid_ingest_response_user");
+        const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
         let rejected: RuntimeRunConnectorError | undefined;
         await assert.rejects(
@@ -2391,7 +2392,7 @@ rl.on('line', (line) => {
       [200, 201].includes(registerB.status),
       `connector-b registration failed: ${JSON.stringify(registerB.body)}`
     );
-    const ownerToken = await issueOwnerToken(asUrl, "test_user");
+    const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
     // Run connector A — emits STATE
     const { connectorPath: pathA, cleanup: cleanupA } = createTestConnector([

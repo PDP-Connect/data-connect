@@ -109,6 +109,7 @@ if (!configuredPostgresTestUrl) {
     assert.equal(await postgresChildKeyReady(client as unknown as RelationKeyIndexSession), false);
     await client.query(postgresChildKeyIndexDdl(systemScope("building the temporary test child-key index")).replace(" CONCURRENTLY IF NOT EXISTS", ""));
     await client.query("ANALYZE records");
+    assert.equal(await postgresChildKeyReady(client as unknown as RelationKeyIndexSession), true);
     const query = scopedChildKeyRowsSql("postgres", owner);
     const args = ["one", child.stream, "parent", 40003, "message_id", "owner"];
     const run = await client.query(`EXPLAIN (COSTS OFF) ${query}`, args);

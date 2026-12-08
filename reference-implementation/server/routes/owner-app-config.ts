@@ -6,9 +6,7 @@
 //   GET  /v1/owner/app-config    -> current AppConfig plus revision
 //   POST /v1/owner/app-config    -> If-Match field patch, or 409 conflict
 //
-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the same guard every other
-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
-// `owner-remote-access.ts`, `owner-connector-install.ts`). No new auth scheme.
+// Reads require an owner bearer; changes require an admin session and CSRF proof.
 //
 // Why this route exists at all: Tauri never injects its `invoke()` bridge
 // into the console's `http://127.0.0.1:{port}` window (Tauri Discussion
@@ -48,13 +46,16 @@ interface AppLike {
 export interface MountOwnerAppConfigContext {
   handleError: (res: unknown, err: unknown) => void
   pdppError: (res: RouteResponse, status: number, code: string, message: string, param?: string | null) => void
+  requireAdmin: MiddlewareHandler
+  /** Refuses a bearer that is not an admin's. Runs after `requireToken` and `requireOwner`. */
+  requireAdminBearer: MiddlewareHandler
   requireOwner: MiddlewareHandler
   requireToken: MiddlewareHandler
   store: AppConfigStore
 }
 
 export function mountOwnerAppConfig(app: AppLike, ctx: MountOwnerAppConfigContext): void {
-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
+  const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireAdminBearer] as const
 
   app.get(
     "/v1/owner/app-config",
@@ -71,7 +72,7 @@ export function mountOwnerAppConfig(app: AppLike, ctx: MountOwnerAppConfigContex
 
   app.post(
     "/v1/owner/app-config",
-    ...guarded,
+    ctx.requireAdmin,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const revision = req.headers?.["if-match"]

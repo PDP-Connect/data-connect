@@ -52,6 +52,30 @@ async function render(
   return renderToStaticMarkup(createElement(OwnerPasswordSetting, props))
 }
 
+test("a multi-person desktop shows only the per-person password sentence", async () => {
+  const html = await render({
+    canReveal: true,
+    credentialRevealPeopleAllowed: false,
+    source: "desktop",
+  })
+  assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
+  assert.doesNotMatch(html, /stores this password on this computer/)
+  assert.doesNotMatch(html, /Show password/)
+  assert.match(html, />Change password</)
+})
+
+test("a multi-person desktop says each person has their own password even where reveal is unavailable", async () => {
+  const html = await render({
+    canReveal: false,
+    credentialRevealPeopleAllowed: false,
+    source: "desktop",
+  })
+  assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
+  assert.doesNotMatch(html, /stores this password on this computer/)
+  assert.doesNotMatch(html, /Show password/)
+  assert.match(html, />Change password</)
+})
+
 test("generated and chosen desktop passwords have distinct states and local actions", async () => {
   const generated = await render({ canReveal: true, passwordSet: false, source: "desktop" })
   assert.match(generated, /You haven’t set a password/)
@@ -68,11 +92,9 @@ test("a browser reaching the desktop gets directions without unusable controls",
   assert.doesNotMatch(html, /<button/)
 })
 test("environment passwords say where to change them without technical names or folds", async () => {
-  for (const managedDesktop of [true, false]) {
-    const html = await render({ managedDesktop, source: "env" })
-    assert.match(html, /This password is set where DataConnect was installed/)
-    assert.doesNotMatch(html, /<details|PDPP_|DATACONNECT_|<button/)
-  }
+  const html = await render({ source: "env" })
+  assert.match(html, /This password is set where DataConnect was installed/)
+  assert.doesNotMatch(html, /<details|PDPP_|DATACONNECT_|<button/)
 })
 test("setup passwords keep the current, new and confirmation form", async () => {
   const html = await render({ source: "app" })
@@ -80,4 +102,12 @@ test("setup passwords keep the current, new and confirmation form", async () => 
   const words = html.replace(/\s+/g, " ")
   assert.match(words, /This browser stays signed in\. Your other devices are signed out\./)
   assert.doesNotMatch(words, /other sessions are ended/)
+})
+test("a member's password form carries the same per-person sentence as the admin's closed state", async () => {
+  const several = (await render({ credentialRevealPeopleAllowed: false, source: "app" })).replace(/\s+/g, " ")
+  assert.match(several, /Each person signs in with their own password\./)
+  const adminDesktop = (await render({ canReveal: false, credentialRevealPeopleAllowed: false, source: "desktop" })).replace(/\s+/g, " ")
+  assert.match(adminDesktop, /Each person signs in with their own password\./)
+  const alone = (await render({ credentialRevealPeopleAllowed: true, source: "app" })).replace(/\s+/g, " ")
+  assert.doesNotMatch(alone, /Each person signs in/)
 })

@@ -1,0 +1,486 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Which authorization-server routes a console page, route handler or server action forwards to.
+ *
+ * `console-reach.ts` follows imports module by module, so one shared client module makes every entry that
+ * imports it "reach" every route the module names. This follows calls instead: from the entry's own functions,
+ * through the functions they name (in the same file, or imported by name), to the route paths those functions
+ * hold as strings. A path counts when it matches a route the server mounts, so a link to a console
+ * page is not mistaken for a server call.
+ *
+ * A path is read from a string, a template string, or the text after `getAsInternalUrl()` / `getRsInternalUrl()`
+ * in a template. The method is not read: a path maps to every manifest route that serves it, which can name a
+ * method the action never sends, so a method can appear that is never sent.
+ *
+ * What it cannot see. It follows string literals, templates, module constants and calls up to two wrappers deep. It
+ * does not follow data flow: a path computed by a function it cannot read, assembled from a map or a variable, or
+ * handed in from a module outside the console source is missed, and a path it cannot read at a prefixed forwarder
+ * (`${getAsInternalUrl()}${BASE}${path}`) is reported as left over, not skipped. So the map is not a proof that an
+ * entry makes no other network call. An entry with no listed route (the six owner-password and desktop-restart
+ * actions) is a reviewed classification of what the source shows. The access manifest's own per-route entries are
+ * what settle each listed route.
+ *
+ * Two limits to keep in mind. The map matches paths by reachability, not by value flow: a path counts when a function
+ * the entry reaches holds it as text, whether or not the value is the one sent. And a path the walk finds that
+ * nothing serves is waived by a `reviewed` entry in the map; the check on that waiver is only that its reason is
+ * non-blank text, so a reviewer, not the test, decides whether the reason is true.
+ */
+
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import ts from "typescript";
+
+export interface SourceFiles {
+	exists: (path: string) => boolean;
+	read: (path: string) => string;
+}
+
+export const diskFiles: SourceFiles = {
+	exists: (path) => existsSync(path) && statSync(path).isFile(),
+	read: (path) => readFileSync(path, "utf8"),
+};
+
+interface FunctionInfo {
+	readonly paths: string[];
+	readonly refs: Set<string>;
+	/** Set when the function sends `${getAsInternalUrl()}${PREFIX}${path}`: its callers' relative paths gain this prefix. */
+	prefix?: string;
+	/** Calls by plain name, with the first argument's path text, or null when it is not a string or template. */
+	readonly calls: { callee: string; arg: string | null }[];
+}
+
+interface ModuleInfo {
+	/** Local name to where it comes from. `member` is set for `ns.member` uses of a namespace import. */
+	readonly imports: Map<string, { from: string; name: string }>;
+	readonly namespaces: Map<string, string>;
+	/** `export { a as b } from "x"` and `export * from "x"`. */
+	readonly reexports: { from: string; local: string | null; exported: string | null }[];
+	readonly functions: Map<string, FunctionInfo>;
+	/** Top-level `const NAME = "text"`. */
+	readonly constants: Map<string, string>;
+}
+
+const URL_GETTERS = new Set(["getAsInternalUrl", "getRsInternalUrl"]);
+
+/** A string that is compared with or searched for (`path === "/x"`, `path.startsWith("/x")`, `case "/x":`), not sent. */
+function isComparedNotSent(node: ts.Node): boolean {
+	const parent = node.parent;
+	if (!parent) return false;
+	if (ts.isBinaryExpression(parent)) {
+		return [
+			ts.SyntaxKind.EqualsEqualsEqualsToken,
+			ts.SyntaxKind.ExclamationEqualsEqualsToken,
+			ts.SyntaxKind.EqualsEqualsToken,
+			ts.SyntaxKind.ExclamationEqualsToken,
+		].includes(parent.operatorToken.kind);
+	}
+	if (ts.isCaseClause(parent)) return true;
+	return (
+		ts.isCallExpression(parent) &&
+		ts.isPropertyAccessExpression(parent.expression) &&
+		["startsWith", "endsWith", "includes", "indexOf"].includes(parent.expression.name.text)
+	);
+}
+
+function isFunctionLike(node: ts.Node | undefined): node is ts.FunctionLikeDeclaration {
+	return (
+		!!node &&
+		(ts.isFunctionDeclaration(node) ||
+			ts.isArrowFunction(node) ||
+			ts.isFunctionExpression(node))
+	);
+}
+
+/** A manifest route key as a matcher for a path found in code (`routePatternFor`). */
+export interface RoutePattern {
+	readonly key: string;
+	readonly matches: (code: string[]) => boolean;
+}
+
+export class ForwardAnalyzer {
+	private readonly modules = new Map<string, ModuleInfo>();
+	private readonly files: SourceFiles;
+	/** The console's `@/` alias target (`apps/console/src`). */
+	private readonly aliasRoot: string;
+	private readonly routePatterns: RoutePattern[];
+	private readonly pagePatterns: RoutePattern[];
+
+	constructor(files: SourceFiles, aliasRoot: string, routePatterns: RoutePattern[], pagePatterns: RoutePattern[] = []) {
+		this.files = files;
+		this.aliasRoot = aliasRoot;
+		this.routePatterns = routePatterns;
+		this.pagePatterns = pagePatterns;
+	}
+
+	private resolveImport(from: string, spec: string): string | null {
+		let base: string;
+		if (spec.startsWith("@/")) base = join(this.aliasRoot, spec.slice(2));
+		else if (spec.startsWith(".")) base = resolve(dirname(from), spec);
+		else return null;
+		for (const candidate of [
+			base,
+			`${base}.ts`,
+			`${base}.tsx`,
+			`${base}.js`,
+			`${base}.mjs`,
+			join(base, "index.ts"),
+			join(base, "index.tsx"),
+		]) {
+			if (this.files.exists(candidate)) return candidate;
+		}
+		return null;
+	}
+
+	/**
+	 * "/api/x:x" is a prefix with the rest unknown (`/api/x${path}`, or `/x${query}`): it can be the prefix alone or the
+	 * prefix and one more segment, so both are tried.
+	 */
+	private variants(path: string): string[] {
+		const clean = (path.split(/[?#]/)[0] as string).replace(/\/$/, "");
+		return /([^/]):x$/.test(clean) ? [clean.replace(/([^/]):x$/, "$1/:x"), clean.replace(/([^/]):x$/, "$1")] : [clean];
+	}
+
+	private normalize(path: string): string {
+		return this.variants(path)[0] as string;
+	}
+	private static readonly ASSET = /\.(?:svg|png|jpe?g|gif|ico|css|js|mjs|woff2?|webmanifest|txt|map)$/;
+
+	/** A path that could name a server route: it starts with "/", has a second segment, and holds no space. */
+	private isPathLike(path: string): boolean {
+		const clean = this.normalize(path);
+		return /^\/[A-Za-z0-9_.~:%-]+(\/[A-Za-z0-9_.~:%-]*)*$/.test(clean) && clean.length > 1 && !clean.includes("//");
+	}
+
+	/** A link to a console page or handler, or to a file the console serves from `public/`. */
+	private isConsolePath(path: string): boolean {
+		return this.variants(path).some((clean) => {
+			if (ForwardAnalyzer.ASSET.test(clean)) return true;
+			const segments = clean.split("/").slice(1);
+			return this.pagePatterns.some((page) => page.matches(segments));
+		});
+	}
+
+	/** Normalise a path found in code: drop query and fragment, turn `${x}` into `:x`. */
+	private routeKeysFor(path: string): string[] {
+		// "/" alone is every route's root and every page's link; only a longer path names a server route.
+		const keys = new Set<string>();
+		for (const clean of this.variants(path)) {
+			if (!clean.startsWith("/") || clean === "") continue;
+			const segments = clean.split("/").slice(1);
+			for (const route of this.routePatterns) if (route.matches(segments)) keys.add(route.key);
+		}
+		return [...keys];
+	}
+
+	private load(file: string): ModuleInfo {
+		const cached = this.modules.get(file);
+		if (cached) return cached;
+		const source = ts.createSourceFile(
+			file,
+			this.files.read(file),
+			ts.ScriptTarget.Latest,
+			true,
+			file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+		);
+		const info: ModuleInfo = {
+			constants: new Map(),
+			functions: new Map(),
+			imports: new Map(),
+			namespaces: new Map(),
+			reexports: [],
+		};
+		this.modules.set(file, info);
+
+		// A unit of code is a top-level function or arrow bound to a name; everything else at the top level
+		// (and every inline server action, which is a nested function) belongs to the module unit "<module>".
+		const unit = (name: string): FunctionInfo => {
+			let found = info.functions.get(name);
+			if (!found) {
+				found = { calls: [], paths: [], refs: new Set() };
+				info.functions.set(name, found);
+			}
+			return found;
+		};
+		/** The path text of a string or template, or null; `prefix` is set for `${getter}${CONST}${path}` forms. */
+		const pathOf = (node: ts.Node): { text: string; prefix: string | null } | null => {
+			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { prefix: null, text: node.text };
+			if (!ts.isTemplateExpression(node)) return null;
+			// `${getAsInternalUrl()}/oauth/x/${id}` -> "/oauth/x/:x"; `/_ref/runs/${id}` -> "/_ref/runs/:x".
+			const first = node.templateSpans[0];
+			const urlPrefixed =
+				node.head.text === "" &&
+				first &&
+				ts.isCallExpression(first.expression) &&
+				ts.isIdentifier(first.expression.expression) &&
+				URL_GETTERS.has(first.expression.expression.text);
+			const spans = urlPrefixed ? node.templateSpans.slice(1) : node.templateSpans;
+			let usedConstant = false;
+			const spanText = (span: ts.TemplateSpan): string => {
+				if (ts.isIdentifier(span.expression) && info.constants.has(span.expression.text)) {
+					usedConstant = true;
+					return (info.constants.get(span.expression.text) as string) + span.literal.text;
+				}
+				return `:x${span.literal.text}`;
+			};
+			const joined = [urlPrefixed ? (first as ts.TemplateSpan).literal.text : node.head.text, ...spans.map(spanText)].join("");
+			// `${getter}${PREFIX}${path}` or `${BASE}${path}`: the caller passes the rest of the path. The constant must be
+			// followed directly by the final span: `${BASE}/people/${id}` has literal path text between them and is the
+			// path itself, not a forwarder.
+			const beforeFinal = spans[spans.length - 2];
+			const constantThenFinal =
+				beforeFinal !== undefined &&
+				ts.isIdentifier(beforeFinal.expression) &&
+				info.constants.has(beforeFinal.expression.text) &&
+				beforeFinal.literal.text === "";
+			if (usedConstant && spans.length >= 2 && constantThenFinal && /^\/[^:]*:x$/.test(joined)) return { prefix: joined.slice(0, -2), text: joined };
+			return { prefix: null, text: joined };
+		};
+		const collect = (node: ts.Node, into: FunctionInfo): void => {
+			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) {
+				const found = isComparedNotSent(node) ? null : pathOf(node);
+				if (found?.prefix) into.prefix = found.prefix;
+				else if (found) into.paths.push(found.text);
+			}
+			if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+				const argument = node.arguments[0];
+				const found = argument ? pathOf(argument) : null;
+				into.calls.push({ arg: found && !found.prefix ? found.text : null, callee: node.expression.text });
+			}
+			if (ts.isIdentifier(node)) into.refs.add(node.text);
+			ts.forEachChild(node, (child) => collect(child, into));
+		};
+
+		// Module string constants (`const ROUTE = "/api/x"`), so a template that holds one reads as its text.
+		for (const statement of source.statements) {
+			if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+			for (const declaration of statement.declarationList.declarations) {
+				const init = declaration.initializer;
+				if (ts.isIdentifier(declaration.name) && init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)))
+					info.constants.set(declaration.name.text, init.text);
+			}
+		}
+
+		for (const statement of source.statements) {
+			if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+				const target = this.resolveImport(file, statement.moduleSpecifier.text);
+				const clause = statement.importClause;
+				if (!(target && clause)) continue;
+				if (clause.name) info.imports.set(clause.name.text, { from: target, name: "default" });
+				const bindings = clause.namedBindings;
+				if (bindings && ts.isNamedImports(bindings)) {
+					for (const element of bindings.elements)
+						info.imports.set(element.name.text, {
+							from: target,
+							name: (element.propertyName ?? element.name).text,
+						});
+				} else if (bindings && ts.isNamespaceImport(bindings)) {
+					info.namespaces.set(bindings.name.text, target);
+				}
+				continue;
+			}
+			if (
+				ts.isExportDeclaration(statement) &&
+				statement.moduleSpecifier &&
+				ts.isStringLiteral(statement.moduleSpecifier)
+			) {
+				const target = this.resolveImport(file, statement.moduleSpecifier.text);
+				if (!target) continue;
+				const clause = statement.exportClause;
+				if (clause && ts.isNamedExports(clause)) {
+					for (const element of clause.elements)
+						info.reexports.push({
+							exported: element.name.text,
+							from: target,
+							local: (element.propertyName ?? element.name).text,
+						});
+				} else {
+					info.reexports.push({ exported: null, from: target, local: null });
+				}
+				continue;
+			}
+			if (ts.isFunctionDeclaration(statement) && statement.name) {
+				collect(statement, unit(statement.name.text));
+				continue;
+			}
+			if (ts.isVariableStatement(statement)) {
+				for (const declaration of statement.declarationList.declarations) {
+					if (ts.isIdentifier(declaration.name) && isFunctionLike(declaration.initializer)) {
+						collect(declaration.initializer, unit(declaration.name.text));
+					} else {
+						collect(declaration, unit("<module>"));
+					}
+				}
+				continue;
+			}
+			collect(statement, unit("<module>"));
+		}
+		return info;
+	}
+
+	/** The file and function a named import finally comes from, following `export ... from`. */
+	private resolveExport(file: string, name: string, seen = new Set<string>()): { file: string; name: string } | null {
+		const guard = `${file}#${name}`;
+		if (seen.has(guard)) return null;
+		seen.add(guard);
+		const info = this.load(file);
+		if (info.functions.has(name)) return { file, name };
+		for (const reexport of info.reexports) {
+			if (reexport.exported === null) {
+				const found = this.resolveExport(reexport.from, name, seen);
+				if (found) return found;
+			} else if (reexport.exported === name) {
+				const found = this.resolveExport(reexport.from, reexport.local ?? name, seen);
+				if (found) return found;
+			}
+		}
+		const imported = info.imports.get(name);
+		if (imported) return this.resolveExport(imported.from, imported.name, seen);
+		return null;
+	}
+
+	/**
+	 * The manifest route keys reachable from an entry's file. `names` are the functions to start from: a server
+	 * action starts at its own function; a page or route handler starts at every unit in its file, because the
+	 * framework calls its default and method exports.
+	 */
+	routesFrom(file: string, names: readonly string[] | null): string[] {
+		return this.targetsFrom(file, names).routes;
+	}
+
+	/**
+	 * The same walk, with every path the walk finds sorted three ways: a server route (`routes`), a console page or
+	 * handler (a link, not a call), or neither (`other`). A path in `other` is a call to something no mounted route
+	 * serves, or a path this analyzer cannot place; the map test fails on it until someone has reviewed it.
+	 */
+	targetsFrom(file: string, names: readonly string[] | null): { routes: string[]; other: string[] } {
+		type Node = { file: string; name: string };
+		const idOf = (node: Node) => `${node.file}#${node.name}`;
+		const edges = new Map<string, Node[]>();
+		const nodes = new Map<string, Node>();
+		const stack: Node[] = [];
+		const info = this.load(file);
+		const starts = names && names.some((name) => info.functions.has(name)) ? names : [...info.functions.keys()];
+		for (const name of starts) if (info.functions.has(name)) stack.push({ file, name });
+		// Module-level code runs when the module loads.
+		if (info.functions.has("<module>")) stack.push({ file, name: "<module>" });
+		// `export { default, dynamic } from "../technical-page.tsx"`: a page that only re-exports its implementation.
+		for (const reexport of info.reexports)
+			for (const name of this.load(reexport.from).functions.keys()) stack.push({ file: reexport.from, name });
+		while (stack.length > 0) {
+			const node = stack.pop() as Node;
+			if (nodes.has(idOf(node))) continue;
+			nodes.set(idOf(node), node);
+			const module = this.load(node.file);
+			const fn = module.functions.get(node.name);
+			if (!fn) continue;
+			const out: Node[] = [];
+			for (const ref of fn.refs) {
+				if (module.functions.has(ref) && ref !== node.name) out.push({ file: node.file, name: ref });
+				const imported = module.imports.get(ref);
+				if (imported) {
+					const found = this.resolveExport(imported.from, imported.name);
+					if (found) out.push(found);
+				}
+				const namespace = module.namespaces.get(ref);
+				if (namespace) {
+					// `ns.member` is not tracked by member; every function in the namespace's module is reachable.
+					for (const name of this.load(namespace).functions.keys())
+						if (name !== "<module>") out.push({ file: namespace, name });
+				}
+			}
+			edges.set(idOf(node), out);
+			stack.push(...out);
+		}
+		const canCall = (node: Node): boolean => {
+			const fn = this.load(node.file).functions.get(node.name);
+			return !!fn && [...fn.refs].some((ref) => /fetch/i.test(ref) || URL_GETTERS.has(ref));
+		};
+		// A path is a server call when its function can make one, or hands it to a function it calls that can,
+		// directly or through one wrapper (`cancel() { return postPeople("/x") }`, where `postPeople` calls
+		// `requestPeople`, which calls `fetch`). Elsewhere it is a link to a console page.
+		const callsWithin = (node: Node, depth: number): boolean =>
+			canCall(node) || (depth > 0 && (edges.get(idOf(node)) ?? []).some((next) => callsWithin(next, depth - 1)));
+		const routes = new Set<string>();
+		const other = new Set<string>();
+		const consumed = new Set<string>();
+		for (const [, node] of nodes) {
+			const fn = this.load(node.file).functions.get(node.name);
+			if (!fn) continue;
+			if (!callsWithin(node, 2)) continue;
+			for (const path of fn.paths) {
+				const keys = this.routeKeysFor(path);
+				for (const key of keys) routes.add(key);
+				if (keys.length === 0 && this.isPathLike(path) && !this.isConsolePath(path)) other.add(this.normalize(path));
+			}
+		}
+		// A function that sends `${getter}${PREFIX}${path}` takes the rest of the path from its callers: each call to it
+		// names the target as the prefix and its first argument. An argument that is not a string or template is a
+		// target this analyzer cannot read.
+		const prefixed = new Set([...nodes.values()].filter((node) => this.load(node.file).functions.get(node.name)?.prefix !== undefined).map(idOf));
+		for (const node of nodes.values()) {
+			const module = this.load(node.file);
+			for (const call of module.functions.get(node.name)?.calls ?? []) {
+				const target = module.functions.has(call.callee)
+					? { file: node.file, name: call.callee }
+					: (() => {
+							const imported = module.imports.get(call.callee);
+							return imported ? this.resolveExport(imported.from, imported.name) : null;
+						})();
+				if (!(target && prefixed.has(idOf(target)))) continue;
+				const prefix = this.load(target.file).functions.get(target.name)?.prefix as string;
+				if (call.arg === null) {
+					other.add(`${call.callee}(<a path this analyzer cannot read>)`);
+					continue;
+				}
+				consumed.add(call.arg);
+				for (const key of this.routeKeysFor(`${prefix}${call.arg}`)) routes.add(key);
+				if (this.routeKeysFor(`${prefix}${call.arg}`).length === 0 && !this.isConsolePath(`${prefix}${call.arg}`))
+					other.add(this.normalize(`${prefix}${call.arg}`));
+			}
+		}
+		for (const path of consumed) other.delete(this.normalize(path));
+		// A prefixed function handed on as a value (`request = requestReachability`) is called with paths this walk
+		// cannot tie to a call. Such a path is not left over when it lands on a console page or handler behind a
+		// prefix in the walk; it never adds a server route, because that would list calls nobody makes.
+		const prefixes = [...nodes.values()].flatMap((node) => {
+			const prefix = this.load(node.file).functions.get(node.name)?.prefix;
+			return prefix ? [prefix] : [];
+		});
+		for (const path of [...other])
+			if (prefixes.some((prefix) => this.isConsolePath(`${prefix}${path}`))) other.delete(path);
+		return { other: [...other].sort(), routes: [...routes].sort() };
+	}
+}
+
+/** A manifest route key (`AS POST /_ref/runs/:id`) as a matcher for a path found in code. */
+export function routePatternFor(key: string): RoutePattern | null {
+	const [listener, , path] = key.split(" ");
+	if (!(path && (listener === "AS" || listener === "RS"))) return null;
+	const route = path.replace(/\/$/, "").split("/").slice(1);
+	if (route.length === 0 || (route.length === 1 && route[0] === "")) return null;
+	return {
+		key,
+		matches: (code) => {
+			const catchAll = route[route.length - 1]?.startsWith("*");
+			if (catchAll ? code.length < route.length : code.length !== route.length) return false;
+			return route.every(
+				(part, index) =>
+					part.startsWith("*") || part.startsWith(":") || code[index] === ":x" || code[index] === part,
+			);
+		},
+	};
+}
+
+/** A console page or route key (`console page /activity/[traceId]`) as a matcher for a path in code. */
+export function pagePatternFor(key: string): RoutePattern | null {
+	const path = key.split(" ").at(-1);
+	if (!path?.startsWith("/")) return null;
+	const converted = path
+		.split("/")
+		.map((part) => (part.startsWith("[[...") || part.startsWith("[...") ? `*${part}` : part.startsWith("[") ? ":p" : part))
+		.join("/");
+	const pattern = routePatternFor(`AS GET ${converted}`);
+	return pattern ? { key, matches: pattern.matches } : null;
+}

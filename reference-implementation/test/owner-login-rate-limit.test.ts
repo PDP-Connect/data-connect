@@ -218,3 +218,22 @@ test("owner login rate limit: falls back to socket/connection remoteAddress when
   assert.equal(limiter.check(req), null);
   assert.ok(limiter.check(req), "second attempt from the same socket-derived key is throttled");
 });
+
+test("owner login rate limit: attempts at one sign-in name are throttled across addresses, and success clears the name", () => {
+  const limiter = createOwnerLoginRateLimiter({ max: 2, maxLocal: 100, windowMs: 60_000 });
+  assert.equal(limiter.check(remoteReq("203.0.113.1"), "Bea"), null);
+  assert.equal(limiter.check(remoteReq("203.0.113.2"), "bea"), null);
+  const throttled = limiter.check(remoteReq("203.0.113.3"), " BEA ");
+  assert.ok(typeof throttled === "number" && throttled > 0, "a third address hits the wall for that name");
+  assert.equal(limiter.check(remoteReq("203.0.113.4"), "someone-else"), null, "another name is unaffected");
+  limiter.recordSuccess(remoteReq("203.0.113.1"), "bea");
+  assert.equal(limiter.check(remoteReq("203.0.113.5"), "bea"), null, "the right password clears the name");
+});
+
+test("owner login rate limit: the name limit holds for a caller on the local network too", () => {
+  const limiter = createOwnerLoginRateLimiter({ max: 2, maxLocal: 100, windowMs: 60_000 });
+  assert.equal(limiter.check(localReq(), "bea"), null);
+  assert.equal(limiter.check(localReq(), "bea"), null);
+  assert.ok(limiter.check(localReq(), "bea"), "the address allowance is large, the name's is not");
+  assert.equal(limiter.check(localReq(), "ada"), null);
+});

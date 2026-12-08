@@ -110,10 +110,11 @@ import {
 } from "../runtime/static-secret-setup-status.ts";
 import { pickMostUrgentAttention } from "./attention-urgency.ts";
 import {
+  canReadPendingConsent,
+  getPersonalOwnerDeviceAuthorization,
+  getPersonalPendingConsent,
   getConnectorManifest,
-  getOwnerDeviceAuthRowByApprovalId,
   getPendingConsent,
-  getPendingConsentRowByApprovalId,
   getRegisteredClient,
   readPendingConsentRequest,
 } from "./auth.ts";
@@ -219,6 +220,7 @@ import {
 } from "./stores/collection-revision-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ReadAuthority, readAuthorityCacheKey } from "./read-authority.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
 import {
   getDefaultConnectorDetailGapStore,
@@ -237,6 +239,7 @@ import {
   isOwnerVisibleConnectorInstance,
   RETIRED_SETUP_SHELL_BINDING_KINDS,
 } from "./stores/connector-instance-store.ts";
+import type { PersonScope } from "./person-scope.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import {
   getDefaultDeviceExporterStore,
@@ -6294,6 +6297,12 @@ export interface ListConnectorSummariesOptions {
   /** Owner whose configured, owner-visible connections are projected. */
   readonly ownerSubjectId?: string;
   /**
+   * Who is reading and whose data it is (`read-authority.ts`). Concurrent reads are
+   * coalesced only when this is present, and only with an equal reader and data
+   * owner; a read without it always runs on its own.
+   */
+  readonly readAuthority?: ReadAuthority;
+  /**
    * A previously read owner-visible inventory. Supplying it makes inventory
    * reconciliation and summary projection consume one exact visibility set.
    */
@@ -6331,7 +6340,12 @@ export function decideConnectorSummariesCacheRead(
 function shouldCacheConnectorSummaries(options: ListConnectorSummariesOptions): boolean {
   // Coalesce only the all-list path. Hook/concurrency calls are explicit
   // diagnostics that must observe real worker behavior.
-  return isNullish(options.concurrency) && isNullish(options.onInFlightChange) && isNullish(options.visibleConnections);
+  return (
+    isNullish(options.concurrency) &&
+    isNullish(options.onInFlightChange) &&
+    isNullish(options.visibleConnections) &&
+    !isNullish(options.readAuthority)
+  );
 }
 
 function connectorSummariesCacheStorageKey(): string {
@@ -6371,8 +6385,9 @@ export function connectorSummariesCacheKey(
   } else if (options.includeRunSummaries === "singleton-active") {
     runDepth = "singleton-active-runs";
   }
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
-  return `${storageKey}:${controllerKey}:${runDepth}:owner:${ownerSubjectId}`;
+  const authorityKey = options.readAuthority ? readAuthorityCacheKey(options.readAuthority) : "reader:none";
+  const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  return `${storageKey}:${controllerKey}:${runDepth}:${authorityKey}:listed:${listedOwner}`;
 }
 
 /**
@@ -9497,7 +9512,10 @@ function resolveUnambiguousConnectionForConnectorId(
  * merely to resolve one id — the same "read everything to find one thing"
  * anti-pattern the gate rejected for the unscoped list route.
  */
-async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<ConnectorIdResolution> {
+async function resolveOwnerVisibleConnectionForRoute(
+  routeId: string,
+  ownerSubjectId: string
+): Promise<ConnectorIdResolution> {
   const store = getConnectorInstanceStore();
   const exact = await Promise.resolve(store.get(routeId));
   // The exact-id fast path bypasses the paged listing query entirely, so it
@@ -9505,7 +9523,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
   // enforces (terminal-gate revision, 2026-07-29 fallout fix): a `revoked`
   // browser-enrollment-shell/static-secret-draft/manual-upload-draft row is
   // hidden from every owner-visible read surface, not just the list.
-  if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {
+  if (exact && exact.ownerSubjectId === ownerSubjectId && isOwnerVisibleConnectorInstance(exact)) {
     // A grouped fragment's own source-detail route resolves to its canonical
     // sibling's row (one logical account, one detail page) rather than
     // rendering the fragment's own identity/evidence — mirrors the Sources
@@ -9513,14 +9531,14 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
     // typed `/sources/<fragment-id>` URL lands on the same connection Sources
     // shows, instead of a page Sources never links to.
     const groups = isPostgresStorageBackend()
-      ? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)
-      : loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);
+      ? await loadOwnerConnectorInstanceGroupsPostgres(ownerSubjectId)
+      : loadOwnerConnectorInstanceGroupsSqlite(ownerSubjectId);
     const canonicalId = resolveCanonicalConnectorInstanceId(exact.connectorInstanceId, groups);
     if (canonicalId !== exact.connectorInstanceId) {
       const canonical = await Promise.resolve(store.get(canonicalId));
       if (
         canonical &&
-        canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&
+        canonical.ownerSubjectId === ownerSubjectId &&
         isOwnerVisibleConnectorInstance(canonical)
       ) {
         return { match: canonical as unknown as ConnectorInstanceRow, matchCount: 1 };
@@ -9532,7 +9550,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
   // never leak a match across owners). Fall back to the connector_id page,
   // filtered to exactly this id: bounded by however many connections share
   // this one connector_id (typically 0 or 1), never by fleet size.
-  const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {
+  const page = await listOwnerVisibleConnectorInstancePage(ownerSubjectId, {
     connectorId: routeId,
     limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
   });
@@ -9546,24 +9564,28 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "identity_inventory" }
+  options: { readonly ownerSubjectId?: string; readonly profile: "identity_inventory" }
 ): Promise<ConnectorIdentityInventorySummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "retained_count_summary" }
+  options: { readonly ownerSubjectId?: string; readonly profile: "retained_count_summary" }
 ): Promise<ConnectorRetainedCountSummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: { readonly profile?: ConnectorSummaryPageProfile }
+  options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: { readonly profile?: ConnectorSummaryPageProfile } = {}
+  options: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
-  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId);
+  // The person whose connection this is. A caller with a request passes the
+  // read authority's data owner; a background caller without one keeps the
+  // install owner it always read.
+  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, ownerSubjectId);
   if (match === null) {
     return null;
   }
@@ -9586,7 +9608,7 @@ export async function getConnectorSummaryForRoute(
   // store call `listConnectorSummaryPage` already uses for every connector_id
   // on its page, never a fleet-wide in-memory count.
   const activeConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
   );
   // Plain active sibling cardinality, ungated: `match` is a connection the owner
   // already created and this route addressed it directly, so catalog listability
@@ -9663,8 +9685,12 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  options: { readonly ownerSubjectId?: string } = {}
 ): Promise<ConnectorDetail> {
+  // The person whose connection this is; a caller without a request keeps the
+  // install owner it always read.
+  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
     throw new RefControlError(`Unknown connector: ${connectorId}`, "not_found");
@@ -9676,7 +9702,7 @@ export async function getConnectorDetail(
   // resolver rather than a divergent connector-wide read — bounded to a
   // point lookup plus (at most) one connector_id-filtered page, never the
   // full owner fleet.
-  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId);
+  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, ownerSubjectId);
   if (match === null) {
     return buildUnresolvedConnectorDetail(connectorId, manifest, matchCount === 0 ? "unresolved" : "ambiguous");
   }
@@ -9691,7 +9717,7 @@ export async function getConnectorDetail(
   // `status === "active"` sibling cardinality, which is exactly what this store
   // aggregate counts. Never a fleet-wide in-memory count.
   const activeVisibleConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
   );
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
@@ -9758,9 +9784,11 @@ export async function getConnectorDetail(
 // needs a per-connection health primitive" / "Connection-scoped vs owner-wide
 // boundary").
 //
-// It is correct-by-construction connection-scoped: it derives entirely from the
-// ONE `ConnectorSummary` whose `connector_instance_id` matches the addressed
-// `connection_id`. `listConnectorSummaries` already projects per-configured-
+// It is connection-scoped: it derives entirely from the ONE `ConnectorSummary`
+// whose `connector_instance_id` matches the addressed `connection_id`, looked up
+// among the connections of the `ownerSubjectId` the caller passes (the route has
+// already checked that person owns it; without one, the install owner's, which
+// is what a background caller reads). `listConnectorSummaries` already projects per-configured-
 // connection rows that carry no sibling-connection or device-exporter-subsystem
 // state, so selecting one row cannot leak another connection's diagnostics. This
 // is the structural distinction from `GET /_ref/device-exporters/diagnostics`,
@@ -9929,9 +9957,10 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  options: { readonly ownerSubjectId?: string } = {}
 ): Promise<OwnerConnectionDiagnostics | null> {
-  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller);
+  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {
     return null;
   }
@@ -10081,10 +10110,12 @@ async function withLookupDeadline<T>(lookup: Promise<T>, deadlineMs: number): Pr
  * other pending approvals. `lookup` and `deadlineMs` are test seams.
  */
 export async function listPendingApprovals(
+  scope: PersonScope,
+  allowUnbound: boolean | "single-person",
   lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient,
   deadlineMs = CLIENT_IDENTITY_LOOKUP_DEADLINE_MS
 ): Promise<Approval[]> {
-  const approvals = await readPendingApprovals();
+  const approvals = await readPendingApprovals(scope, allowUnbound);
   const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
   const clients = new Map<string, RefApprovalClient | null>(
     await Promise.all(
@@ -10103,8 +10134,25 @@ export async function listPendingApprovals(
   return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
 }
 
-function readPendingApprovals(): Promise<Approval[]> {
+function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Approval[]> {
   const now = new Date().toISOString();
+  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
+    const [consentRows, deviceRows] = await Promise.all([
+      Promise.all(consents.map(async (row) =>
+        (await canReadPendingConsent(row.device_code, scope, { allowUnbound })) ? buildConsentApproval(row) : null
+      )),
+      Promise.all(devices.map(async (row) => {
+        if (!row.approval_id) {
+          return null;
+        }
+        const visible = await getPersonalOwnerDeviceAuthorization({ approvalId: row.approval_id }, scope);
+        return visible ? buildOwnerDeviceApproval(row) : null;
+      })),
+    ]);
+    const approvals = [...consentRows, ...deviceRows].filter((approval) => approval !== null);
+    approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
+    return approvals;
+  }
   if (isPostgresStorageBackend()) {
     return Promise.all([
       postgresQuery(
@@ -10123,23 +10171,9 @@ function readPendingApprovals(): Promise<Approval[]> {
          ORDER BY created_at DESC`,
         [now]
       ),
-    ]).then(([pendingConsentsResult, pendingDevicesResult]) => {
-      const approvals: Approval[] = [
-        ...(pendingConsentsResult.rows as PendingConsentRow[])
-          .map(buildConsentApproval)
-          .filter((a): a is ConsentApproval => a !== null),
-        ...(pendingDevicesResult.rows as PendingOwnerDeviceRow[])
-          .map(buildOwnerDeviceApproval)
-          .filter((a): a is OwnerDeviceApproval => a !== null),
-      ];
-      approvals.sort((left, right) => {
-        if (left.created_at === right.created_at) {
-          return 0;
-        }
-        return left.created_at < right.created_at ? 1 : -1;
-      });
-      return approvals;
-    });
+    ]).then(([consents, devices]) =>
+      scopedApprovals(consents.rows as PendingConsentRow[], devices.rows as PendingOwnerDeviceRow[])
+    );
   }
   // REVIEWED-BOUNDED: pending consents form a human-driven queue trimmed by the
   // expires_at predicate; the table cannot meaningfully exceed dozens of rows.
@@ -10154,17 +10188,7 @@ function readPendingApprovals(): Promise<Approval[]> {
     referenceQueries.approvalsListPendingOwnerDevices,
     [now]
   );
-  const approvals: Approval[] = [
-    ...pendingConsents.map(buildConsentApproval).filter((a): a is ConsentApproval => a !== null),
-    ...pendingDevices.map(buildOwnerDeviceApproval).filter((a): a is OwnerDeviceApproval => a !== null),
-  ];
-  approvals.sort((left, right) => {
-    if (left.created_at === right.created_at) {
-      return 0;
-    }
-    return left.created_at < right.created_at ? 1 : -1;
-  });
-  return Promise.resolve(approvals);
+  return scopedApprovals([...pendingConsents], [...pendingDevices]);
 }
 
 /**
@@ -10172,22 +10196,24 @@ function readPendingApprovals(): Promise<Approval[]> {
  * deliberately allowlisted: no caller receives the persisted request blob or
  * the device-flow credentials it contains.
  */
-export async function getPendingApprovalDetail(approvalId: string): Promise<RefApprovalDetail | null> {
-  const consent = await getPendingConsentRowByApprovalId(approvalId);
+export async function getPendingApprovalDetail(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<RefApprovalDetail | null> {
+  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
   if (consent) {
-    return buildLiveConsentApprovalDetail(consent, await getPendingConsent(consent.device_code));
+    const personalScope = { allowUnbound, scope };
+    const pending = await getPendingConsent(consent.device_code, { personalScope });
+    return pending ? buildLiveConsentApprovalDetail(consent, pending) : null;
   }
-  return buildOwnerDeviceApprovalDetail(await getOwnerDeviceAuthRowByApprovalId(approvalId));
+  return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, scope));
 }
 
-export async function getConsentRequestOutcome(approvalId: string): Promise<{
+export async function getConsentRequestOutcome(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<{
   state: "waiting" | "approved" | "refused" | "expired";
   name: string | null;
   address: string | null;
   clientId: string | null;
   refusedByOwner?: true;
 } | null> {
-  const row = await getPendingConsentRowByApprovalId(approvalId);
+  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
   if (!row) return null;
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;
@@ -10251,12 +10277,18 @@ interface PairRow {
  */
 const TIMELINE_PAIR_ENUMERATION_LIMIT = 1024;
 
-function enumerateCandidatePairs(
+async function enumerateCandidatePairs(
   connectorId: string | null,
-  stream: string | null
-): { connectorId: string; stream: string }[] {
-  const where: string[] = ["deleted = 0"];
+  stream: string | null,
+  subjectId: string | null
+): Promise<{ connectorId: string; stream: string }[]> {
+  const postgres = isPostgresStorageBackend();
+  const where = [postgres ? "deleted = FALSE" : "deleted = 0"];
   const binds: (number | string)[] = [];
+  if (subjectId !== null) {
+    where.push("connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)");
+    binds.push(subjectId);
+  }
   if (connectorId) {
     where.push("connector_id = ?");
     binds.push(connectorId);
@@ -10275,11 +10307,18 @@ function enumerateCandidatePairs(
     WHERE ${where.join(" AND ")}
     LIMIT ?
   `;
-  const pairs: { connectorId: string; stream: string }[] = [];
-  for (const row of iterateDynamicSqlAcknowledged<PairRow>(sql, [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])) {
-    pairs.push({ connectorId: row.connector_id, stream: row.stream });
-  }
-  return pairs;
+  const rows = postgres
+    ? (await postgresQuery<PairRow>(postgresTimelinePlaceholders(sql), [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])).rows
+    : [...iterateDynamicSqlAcknowledged<PairRow>(sql, [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])];
+  return rows.map((row) => ({ connectorId: row.connector_id, stream: row.stream }));
+}
+
+function postgresTimelinePlaceholders(sql: string): string {
+  let index = 0;
+  return sql.replaceAll("?", () => {
+    index += 1;
+    return `$${index}`;
+  });
 }
 
 interface TimelineQueryRow {
@@ -10296,12 +10335,16 @@ function buildTimelineSql({
   timestampMode,
   since,
   until,
+  subjectId,
+  postgres,
   orderDir,
 }: {
   manifestStream: ManifestStreamLike | null;
   orderDir: "ASC" | "DESC";
   since: string | null;
   timestampMode: "emitted" | "native";
+  subjectId: string | null;
+  postgres: boolean;
   until: string | null;
 }): { sql: string; binds: (number | string)[]; semanticFieldPath: string | null; timestampExpr: string } {
   // Keep this dynamic SQL inline: optional time-window predicates, native
@@ -10309,13 +10352,23 @@ function buildTimelineSql({
   // statement shape in ways that are easier to audit beside the validation.
   const semanticField =
     timestampMode === "native" ? manifestStream?.consent_time_field || manifestStream?.cursor_field || null : null;
-  const semanticFieldPath = semanticField ? sqliteTopLevelJsonPath(semanticField, "semantic_time_field") : null;
+  const semanticFieldPath = semanticField && !postgres
+    ? sqliteTopLevelJsonPath(semanticField, "semantic_time_field")
+    : semanticField;
+  const extracted = postgres
+    ? "record_json ->> (SELECT path FROM semantic_path)"
+    : "json_extract(record_json, (SELECT path FROM semantic_path))";
   const timestampExpr = semanticFieldPath
-    ? "COALESCE(NULLIF(json_extract(record_json, (SELECT path FROM semantic_path)), ''), emitted_at)"
+    ? `COALESCE(NULLIF(${extracted}, ''), emitted_at)`
     : "emitted_at";
 
-  const where: string[] = ["connector_id = ?", "stream = ?", "deleted = 0"];
+  const where: string[] = ["connector_id = ?", "stream = ?", postgres ? "deleted = FALSE" : "deleted = 0"];
   const binds: (number | string)[] = [];
+
+  if (subjectId !== null) {
+    where.push("connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)");
+    binds.push(subjectId);
+  }
 
   if (since) {
     where.push(`${timestampExpr} >= ?`);
@@ -10334,13 +10387,13 @@ function buildTimelineSql({
 
   const sql = `
       ${semanticFieldPath ? "WITH semantic_path(path) AS (VALUES (?))" : ""}
-      SELECT connector_id, stream, record_key, record_json, emitted_at, version
+      SELECT connector_id, stream, record_key, ${postgres ? "record_json::text AS record_json" : "record_json"}, emitted_at, version
       FROM records
       WHERE ${where.join(" AND ")}
       ORDER BY ${timestampExpr} ${orderDir}, emitted_at ${orderDir}, record_key ${orderDir}
       LIMIT ?
     `;
-  return { binds, semanticFieldPath, sql, timestampExpr };
+  return { binds, semanticFieldPath, sql: postgres ? postgresTimelinePlaceholders(sql) : sql, timestampExpr };
 }
 
 function comparePrimaryDesc(order: "asc" | "desc", left: TimelineEntry, right: TimelineEntry): number {
@@ -10419,18 +10472,22 @@ async function collectPairEntries(
   opts: {
     orderDir: "ASC" | "DESC";
     perPairLimit: number;
+    subjectId: string | null;
     since: string | null;
     timestampMode: "emitted" | "native";
     until: string | null;
   }
 ): Promise<TimelineEntry[]> {
+  const postgres = isPostgresStorageBackend();
   const manifest = (await getConnectorManifest(pair.connectorId)) as ConnectorManifest | null;
   const manifestStream = manifest?.streams?.find((item) => item.name === pair.stream) ?? null;
 
   const { sql, binds, semanticFieldPath } = buildTimelineSql({
     manifestStream,
     orderDir: opts.orderDir,
+    postgres,
     since: opts.since,
+    subjectId: opts.subjectId,
     timestampMode: opts.timestampMode,
     until: opts.until,
   });
@@ -10448,7 +10505,10 @@ async function collectPairEntries(
     ...binds,
     opts.perPairLimit,
   ];
-  for (const row of iterateDynamicSqlAcknowledged<TimelineQueryRow>(sql, queryBinds)) {
+  const rows = postgres
+    ? (await postgresQuery<TimelineQueryRow>(sql, queryBinds)).rows
+    : iterateDynamicSqlAcknowledged<TimelineQueryRow>(sql, queryBinds);
+  for (const row of rows) {
     const entry = buildTimelineEntry(row, manifestStream, opts.timestampMode);
     if (!entry) {
       continue;
@@ -10480,13 +10540,13 @@ export async function collectRecordsTimelineEntries({
   limit = 50,
   order = "desc",
   timestampMode = "native",
-}: TimelineOptions = {}): Promise<TimelineEntry[]> {
-  const pairs = enumerateCandidatePairs(connectorId, stream);
+}: TimelineOptions = {}, subjectId: string | null = null): Promise<TimelineEntry[]> {
+  const pairs = await enumerateCandidatePairs(connectorId, stream, subjectId);
   const perPairLimit = Math.max(limit * 2, 10);
   const orderDir: "ASC" | "DESC" = order === "asc" ? "ASC" : "DESC";
 
   const perPair = await Promise.all(
-    pairs.map((pair) => collectPairEntries(pair, { orderDir, perPairLimit, since, timestampMode, until }))
+    pairs.map((pair) => collectPairEntries(pair, { orderDir, perPairLimit, since, subjectId, timestampMode, until }))
   );
   const collected = perPair.flat();
 

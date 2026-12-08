@@ -133,6 +133,7 @@ interface ClosableServer {
   stopConnectorMaintenanceSweep?: () => void;
 }
 interface StartServerOptions {
+  ownerAuthSubjectId?: string;
   asPort?: number;
   databaseUrl?: string;
   dbPath?: string;
@@ -373,7 +374,7 @@ async function runCursorAuditScenario(
 
 test("SQLite: checkpoint then resume persists the full cursor; spine events carry only the audit fact", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-cursor-audit-sqlite-"));
-  const server = await startServer({ asPort: 0, dbPath: join(dir, "store.sqlite"), quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: OWNER_SUBJECT_ID, asPort: 0, dbPath: join(dir, "store.sqlite"), quiet: true, rsPort: 0 });
   try {
     await runCursorAuditScenario(server, "cursor-audit-sqlite", (m) => t.diagnostic(m));
   } finally {
@@ -393,6 +394,7 @@ if (POSTGRES_URL) {
       },
       async (databaseUrl) => {
         const server = await startServer({
+    ownerAuthSubjectId: OWNER_SUBJECT_ID,
           asPort: 0,
           databaseUrl,
           quiet: true,
