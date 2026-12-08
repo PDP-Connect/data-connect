@@ -24,6 +24,7 @@ import {
   personScopeFromOwnerToken,
   requirePersonScope,
   requireStorageScope,
+  requireSystemScope,
   runAsRequest,
   systemScope,
 } from "../server/person-scope.ts";
@@ -50,6 +51,9 @@ test("an install-wide scope is not a person scope", () => {
   assert.equal(requireStorageScope(sweep).kind, "system");
   assert.throws(() => requirePersonScope(sweep), /not an install-wide scope \(nightly sweep\)/);
   assert.throws(() => systemScope("  "), /must name its purpose/);
+  assert.equal(requireSystemScope(sweep).purpose, "nightly sweep");
+  assert.throws(() => requireSystemScope(personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } })), /not one person's scope/);
+  assert.throws(() => requireSystemScope({ kind: "system", purpose: "forged" }), /install-wide scope is required/);
 });
 
 test("a connection owner's scope is made only during install-wide work", () => {
