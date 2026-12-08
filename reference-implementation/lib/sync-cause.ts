@@ -38,7 +38,7 @@ export function isSignInPageUnexpected(code: unknown, message: unknown): boolean
     /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
 }
 
-export interface SyncCause { /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** A declared recovery hint ruled out any step or retry: no button is offered for this cause. */ noAction?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -133,6 +133,10 @@ const STOPS = {
   siteChanged: { head: (name) => `${name} changed its site, and this data source can't read it yet.`, list: () => "Can't read the site.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
   /** The data source says it needs a newer connector (recovery_hint retry_on_connector_upgrade). */
   needsConnectorUpdate: { head: () => "This data source needs an update before it can sync again.", list: () => "Needs an update.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
+  /** The data source says trying again will not help (recovery_hint not_retriable). Nothing to retry and nothing for the person to do. */
+  notRetriable: { head: (name) => `${name} said this sync can't succeed by trying again.`, list: () => "Trying again won't help.", kept: false, retry: false, button: false, failure: true },
+  /** The data source says DataConnect retries it (recovery_hint retry_by_runtime). The retry is promised only while one is armed; the person is offered no sync of their own, since the source said the runtime retries. */
+  retryByRuntime: { head: (name) => `${name} asked DataConnect to try again later.`, list: () => "Asked to try again later.", kept: false, retry: true, retryWhenArmed: true, button: false, failure: true },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
   stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
   /** Anyone else reading the history, or a stop no person asked for. */
@@ -307,11 +311,14 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (hints.includes("refresh_credentials")) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   // The action is the source's to name and the hint does not name it, so this is a step for the person, not a sign-in.
   if (hints.includes("manual_action_required")) return { sentence: `${name} is waiting for you to finish a step.`, action: "Try again", known: true, needsPerson: true };
-  // The three hints with their own words: the words are shared, never per source. A retry is promised only where the stop's entry allows it.
-  const hintStop = hints.includes("upstream_unblock") ? STOPS.blocked : hints.includes("update_selector") ? STOPS.siteChanged : hints.includes("retry_on_connector_upgrade") ? STOPS.needsConnectorUpdate : undefined;
+  // The hints with their own words: the words are shared, never per source. A retry is promised only where the stop's entry allows it.
+  const hintStop = hints.includes("upstream_unblock") ? STOPS.blocked
+    : hints.includes("update_selector") ? STOPS.siteChanged
+    : hints.includes("retry_on_connector_upgrade") ? STOPS.needsConnectorUpdate
+    : hints.includes("not_retriable") ? STOPS.notRetriable
+    : hints.includes("retry_by_runtime") ? STOPS.retryByRuntime
+    : undefined;
   if (hintStop) return stopCause(hintStop, name);
-  // A declared "do not retry" or "the runtime retries" decides the action: none is offered, whatever the text says.
-  const declaresNoAction = hints.includes("not_retriable") || hints.includes("retry_by_runtime");
   const fromText = (): SyncCause => {
     const connector = recordOf(evidence.connector_error);
     if (typedReason === SIGN_IN_PAGE_UNEXPECTED || (!REJECTED_SIGN_IN.test(typedReason) && (
@@ -352,14 +359,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
       ? { sentence: UNRECOGNISED_REASON_STOP, action: "Try again", known: false, needsPerson: false, unrecognised: true, ...(reasonGiven ? { reasonGiven } : {}) }
       : { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
   };
-  const cause = fromText();
-  return declaresNoAction ? withoutAction(cause) : cause;
-}
-
-/** The same cause with no step for the person and no retry offered: its sentence still says what happened. */
-function withoutAction(cause: SyncCause): SyncCause {
-  const { stop } = cause;
-  return { ...cause, action: null, needsPerson: false, noAction: true, ...(stop ? { stop: { ...stop, retry: false, button: false } } : {}) };
+  return fromText();
 }
 
 /** True for the entry a stop with no recognised cause is worded with. A fact about the stop, not about its words. */

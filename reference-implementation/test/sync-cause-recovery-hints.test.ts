@@ -37,22 +37,27 @@ test("a hint given as a bare string is read the same as one given as { action }"
   assert.equal(failed({ code: "x", recovery_hint: "update_selector" }).sentence, hinted("update_selector").sentence);
 });
 
-test("not_retriable and retry_by_runtime offer no step and no retry, whatever the text says", () => {
-  for (const action of ["not_retriable", "retry_by_runtime"]) {
-    const cause = failed({ code: "gone", recovery_hint: { action } });
-    assert.equal(cause.noAction, true, action);
-    assert.equal(cause.action, null, action);
-    assert.equal(cause.needsPerson, false, action);
+test("not_retriable and retry_by_runtime have their own words for any code, and offer no step", () => {
+  const notRetriable = failed({ code: "some_unlisted_code", recovery_hint: { action: "not_retriable" } });
+  assert.equal(notRetriable.sentence, "Jellyfin said this sync can't succeed by trying again.");
+  assert.equal(notRetriable.stop?.retry, false);
+  assert.equal(notRetriable.stop?.button, false);
+  const byRuntime = failed({ code: "some_unlisted_code", recovery_hint: { action: "retry_by_runtime" } });
+  assert.equal(byRuntime.sentence, "Jellyfin asked DataConnect to try again later.");
+  // The runtime retry is promised only through the shared "on its own" sentence, which the page says while one is armed.
+  assert.equal(byRuntime.stop?.retry, true);
+  assert.equal(byRuntime.stop?.button, false);
+  for (const cause of [notRetriable, byRuntime]) {
+    assert.equal(cause.known, true);
+    assert.equal(cause.action, null);
+    assert.equal(cause.needsPerson, false);
+    assert.equal(cause.unrecognised, undefined);
+    assert.doesNotMatch(cause.sentence, /recognise|know why/);
   }
   // Text that would name a sign-in does not override the declared hint.
   const signInText = failed({ code: "auth_failed", recovery_hint: { action: "not_retriable" } });
-  assert.equal(signInText.noAction, true);
+  assert.equal(signInText.sentence, notRetriable.sentence);
   assert.equal(signInText.action, null);
-  assert.doesNotMatch(signInText.sentence, /sign-in/);
-  // A stop with its own entry loses its button and retry too.
-  const stopped = failed({ message: "rate_limited", recovery_hint: { action: "retry_by_runtime" } });
-  assert.equal(stopped.noAction, true);
-  assert.equal(stopped.action, null);
 });
 
 test("hints inside the gaps array are read as they are on the error", () => {
@@ -65,7 +70,7 @@ test("hints inside the gaps array are read as they are on the error", () => {
   assert.equal(step.sentence, "Jellyfin is waiting for you to finish a step.");
   assert.equal(step.needsPerson, true);
   assert.equal(gaps("update_selector").stop?.needsUpdate, true);
-  assert.equal(gaps("not_retriable").noAction, true);
+  assert.equal(gaps("not_retriable").sentence, "Jellyfin said this sync can't succeed by trying again.");
 });
 
 test("a hint outside the closed vocabulary, and unknown, say nothing", () => {

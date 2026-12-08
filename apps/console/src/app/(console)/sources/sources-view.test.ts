@@ -501,3 +501,16 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   assert.match(requiredButton, /data-tone="filled"/);
   assert.doesNotMatch(requiredButton, /disabled/);
 });
+
+// The row's "Update" does not run the update: the update lives on the source's own page, so the row opens it.
+test("a row whose stop needs an update links to the source's page instead of acting in place", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const instance = { ...base, statusWords: { row: 16 as const, words: "Steam changed its site, and this data source can't read it yet.", tone: "attention" as const, needsYou: true, action: { kind: "update_connector" as const, label: "Update", filled: true } } };
+  const html = renderSourcesView([instance], false, true);
+  const link = [...html.matchAll(/<a\b[^>]*>Update<\/a>/g)].map((match) => match[0]);
+  assert.equal(link.length, 1, "one Update link");
+  assert.ok(link[0]!.includes(`href="${instance.detailHref}"`), "the link opens the source's own page");
+  assert.doesNotMatch(html, /<button[^>]*>Update<\/button>/);
+  assert.match(html, /Needs you/);
+});

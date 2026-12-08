@@ -1278,6 +1278,45 @@ test("not_retriable and retry_by_runtime offer no step, even when the message te
   }
 });
 
+// An unfamiliar code with a recognised hint: the hint has its own words, so the row never says DataConnect does not recognise the reason.
+test("not_retriable says retrying will not help and offers no step, whatever the schedule", () => {
+  const words = "Example source said this sync can't succeed by trying again.";
+  for (const code of ["some_unlisted_code", "gone_for_good"]) for (const schedule of [undefined, ARMED]) for (const trigger_kind of ["manual", "scheduled"]) {
+    const label = `${code} ${schedule ? "armed" : "no schedule"} ${trigger_kind}`;
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code, retryable: false, recovery_hint: { action: "not_retriable" } } }, "Example source");
+    assert.equal(cause.known, true, label);
+    assert.equal(cause.sentence, words, label);
+    assert.equal(cause.action, null, label);
+    const answer = sourceAnswer(stoppedWithHint("not_retriable", { trigger_kind, failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code, retryable: false, recovery_hint: { action: "not_retriable" } } }, schedule ? { schedule } : {}), HINT_OPTIONS);
+    assert.equal(answer.sentence.text, words, label);
+    assert.equal(answer.action, null, label);
+    assert.equal(answer.needsYou, false, label);
+    assert.doesNotMatch(answer.sentence.text, /recognise|know why|try again at the next check|on its own/i, label);
+  }
+});
+
+test("retry_by_runtime says the source asked for a later retry, and promises one only while one is armed", () => {
+  const head = "Example source asked DataConnect to try again later.";
+  const code = "some_unlisted_code";
+  const error = { code, retryable: false, recovery_hint: { action: "retry_by_runtime" } };
+  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: error }, "Example source");
+  assert.equal(cause.known, true);
+  assert.equal(cause.sentence, head);
+  const run = (trigger_kind: string) => ({ trigger_kind, failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: error });
+  // A retry is armed on the newest run: the promise is made, whoever started it, and there is no button to duplicate it.
+  for (const trigger_kind of ["scheduled", "manual"]) {
+    const armed = sourceAnswer(stoppedWithHint("retry_by_runtime", run(trigger_kind), { schedule: ARMED }), HINT_OPTIONS);
+    assert.equal(armed.sentence.text, `${head} ${RETRY_BY_ITSELF}`, trigger_kind);
+    assert.equal(armed.action, null, trigger_kind);
+    assert.equal(armed.needsYou, false, trigger_kind);
+  }
+  // Nothing is scheduled: no promise, no step, and never "doesn't recognise".
+  const unarmed = sourceAnswer(stoppedWithHint("retry_by_runtime", run("scheduled")), HINT_OPTIONS);
+  assert.equal(unarmed.sentence.text, head);
+  assert.equal(unarmed.action, null);
+  assert.equal(unarmed.needsYou, false);
+});
+
 test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
   const given = { code: "some_new_source_code", retryable: false };
   const answer = sourceAnswer(failedAfterSource(given), { now: NOW });
