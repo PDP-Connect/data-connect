@@ -1,0 +1,3367 @@
+diff --git a/.agents/skills/verify-dataconnect/features/owner-login-lifecycle.md b/.agents/skills/verify-dataconnect/features/owner-login-lifecycle.md
+index ab64032c6c..b965969946 100644
+--- a/.agents/skills/verify-dataconnect/features/owner-login-lifecycle.md
++++ b/.agents/skills/verify-dataconnect/features/owner-login-lifecycle.md
+@@ -11,13 +11,13 @@ This feature is the complete user flow below. The source map's steps, branches,
+ **Who starts it:** owner or first-boot server operator. **Where:** desktop Settings; `/setup`; `/owner/login`; `/device`; Settings → Owner sessions. **Evidence:** V for the two login surfaces and Settings; the first-boot route text varies with hosted deployment. **Forms:** both.
+ 
+ 1. [V] **New self-hosted server.** If no `PDPP_OWNER_PASSWORD` is set, startup logs a one-time setup token and says “Owner setup is required; claim this instance at /setup”. `/setup` is a plain HTML page headed “Set owner password” with fields “Setup token” and “New password (15 characters minimum)” and button “Claim this install”. On success it returns “Owner password set. You can now sign in.” Failures are plain text: “Too many setup attempts.”, “Setup is no longer available.”, “Invalid setup token.”, “Password must contain at least 15 characters.”, “That password is too common. Choose a longer or less predictable one.”, or “Unable to save the owner password.” [reference-implementation/server/index.ts:9020-9030; reference-implementation/server/owner-setup.ts:48-99; reference-implementation/server/owner-password-blocklist.ts:30; Docker README:80-91; Railway README:85-89]
+-2. [V] **New desktop password.** Settings → Remote access first shows “Step 1: Set a password” and “Once remote access is on, anyone with your address reaches the sign-in page. This password is the only thing stopping them, so choose one first.” Clicking “Set password” opens the native `Set owner password` window. It has heading “Set owner password”; warning “This password is the only way in.”; fields “New password” and “Confirm password”; “Show”/“Hide”; buttons “Suggest a password”, “Copy”, and “Save password and continue”; hint “At least 15 characters. Longer is safer.” It generates four hyphen-joined words, example `maple-orbit-canyon-velvet`. [apps/console/src/app/(console)/settings/remote-access-setting.tsx:998-1013; public/owner-password.html:98-154; public/passphrase/generate.js:6-43; public/passphrase/words.js:1]
++2. [V] **New desktop password.** Settings → Remote access first shows “An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.” with one button, “Choose a password”. It opens the native `Choose a password` window, which shows the same text. It has fields “New password” and “Confirm password”; “Show”/“Hide”; buttons “Suggest a password”, “Copy”, and “Save password and continue”; hint “At least 15 characters. Longer is safer.” It generates four hyphen-joined words, example `maple-orbit-canyon-velvet`. [apps/console/src/app/(console)/settings/password-prompt.ts; apps/console/src/app/(console)/settings/remote-access-setting.tsx; public/owner-password.html; public/passphrase/generate.js:6-43; public/passphrase/words.js:1]
+ 3. [V] Native password window feedback: “Copied”; “At least 15 characters.”; “The passwords do not match.”; “This window cannot reach DataConnect. Restart the app and try again.”; “Could not set the owner password.”; copy failure “Copy did not work. Select the password and copy it yourself.”; save-in-progress “Saving...”. `public/passphrase/` contains the dialog/generator/word-list modules and declarations; it has no HTML page. The page is `public/owner-password.html`. [public/passphrase/dialog.js:26-89; public/passphrase/generate.js:46-55; public/passphrase/words.js:1]
+-4. [V] **Later browser sign-in.** `/owner/login` asks for “Owner password”, with lead “This password keeps other people from seeing your data or changing which apps can use it.” Button: “Sign in”. Wrong password says “Incorrect password.”; rate limit says “Too many sign-in attempts from this address. Try again in about <n> seconds.” If no password exists on a local development server, it says “Sign-in is not required right now”, “Device approvals are open locally. Consent approvals still arrive through pending request links.”, and offers “Open device approval UI”. [reference-implementation/server/owner-auth.ts:282-312,315-352,744-770,949] **No forgot-password email or self-service reset page exists.** For desktop, Settings → Owner password uses the OS keychain and can reveal it locally to sign in on another device; change opens native window. For server, password comes from `PDPP_OWNER_PASSWORD` or an app-managed verifier. [reference-implementation/README.md:142-156]
++4. [V] **Later browser sign-in.** `/owner/login` asks for “Owner password”, with lead “This password keeps other people from seeing your data or changing which apps can use it.” Button: “Sign in”. Wrong password says “Incorrect password.”; rate limit says “Too many sign-in attempts from this address. Try again in about <n> seconds.” If no password exists on a local development server, it says “Sign-in is not required right now”, “Device approvals are open locally. Consent approvals still arrive through pending request links.”, and offers “Open device approval UI”. [reference-implementation/server/owner-auth.ts:282-312,315-352,744-770,949] **No forgot-password email or self-service reset page exists.** For desktop, the password is chosen in the native window and the app never shows it afterwards; Settings → Password and sign-in offers “Change password”, which opens that window. For server, password comes from `PDPP_OWNER_PASSWORD` or an app-managed verifier. [reference-implementation/README.md:142-156]
+ 5. [V] **Change/sign out.** Non-desktop Settings password form labels “Current password”, “New password”, “Confirm new password”, “Change password”; instruction “Use at least 15 characters. This browser stays signed in. Your other devices are signed out.” Errors include “Use at least 15 characters for the new password.” and “The new passwords do not match.” Success: “Password changed. Other signed-in devices have been signed out.” [apps/console/src/app/(console)/settings/owner-password-setting.tsx:41-75,165-220] Desktop text says changing password signs out other browser sessions and CLI tokens and restarts server. [apps/console/src/app/(console)/settings/owner-password-setting.tsx:139-160]
+ 6. [V] **Multiple devices and CLI sessions.** Owner sessions lists “Devices and browsers”, individual “Sign out”, optional “Sign out other devices”, “Sign out all devices”, and “Command-line access” with “Revoke token”. Signing out blocks the next request; no MFA or forgot-password path is shown. [apps/console/src/app/(console)/settings/page.tsx:75-84; apps/console/src/app/(console)/settings/owner-sessions-setting.tsx:50-137] `/owner/logout` clears the session; the signed-in landing has sign-out action (server docs). [reference-implementation/README.md:151-156,365-370]
+ 
+-**Rough edges:** app-owned password can be revealed only from the desktop’s local webview; the server-hosted `/owner/login` says only “Owner password”. The standalone password window uses native system colors and styles, not the console design system. Lost password recovery for hosted server is an operator/environment action, not an on-screen flow.
++**Rough edges:** the desktop never shows a password after it is chosen; the server-hosted `/owner/login` says only “Owner password”. The standalone password window uses native system colors and styles, not the console design system. Lost password recovery for hosted server is an operator/environment action, not an on-screen flow.
+ 
+ ## Driving it with Playwright
+ 
+diff --git a/.agents/skills/verify-dataconnect/features/owner-sign-in-and-recovery.md b/.agents/skills/verify-dataconnect/features/owner-sign-in-and-recovery.md
+index 73edf061c3..5603721bfd 100644
+--- a/.agents/skills/verify-dataconnect/features/owner-sign-in-and-recovery.md
++++ b/.agents/skills/verify-dataconnect/features/owner-sign-in-and-recovery.md
+@@ -14,7 +14,7 @@ This feature is the complete user flow below. The source map's steps, branches,
+ 2. Under `Attach a desktop app`, the description says “Pair the DataConnect desktop app with this server. The desktop shows this server's console and signs in as you.” Click `Create pairing code` (while working: “Creating…”). The page shows server address, pairing code, server ID, and pairing link, with `Copy` buttons. Instructions: “In the DataConnect desktop app choose Connect to a server, then paste the link (or the address and the code).” The desktop should show the same server ID. The console calls `POST /owner/desktop-pairings`; the server issues the one-use code and pairing link. This route mounts only if the server has a canonical public origin and an instance identity configured. **V** `apps/console/src/app/(console)/settings/page.tsx:86-93`; `apps/console/src/app/(console)/settings/desktop-pairing-setting.tsx:50-129,201-223`; `apps/console/src/app/(console)/settings/desktop-pairing-actions.ts:24-54`; `reference-implementation/server/owner-auth.ts:199-210,1692-1701`.
+ 3. The code works once and expires in 10 minutes. The timer says “Expires in M:SS”; at expiry the page removes the code and link and says “Expired. Create a new code.” A paired computer appears in `Owner sessions` and can be signed out there. There is no separate revoke control for an unused pairing code; create another after expiry. **V** `apps/console/src/app/(console)/settings/desktop-pairing-setting.tsx:19-21,37-62,133-160,220-223`; `apps/console/src/app/(console)/settings/desktop-pairing.ts:120-137`.
+ 4. In `Owner sessions`, `Devices and browsers` lists device label, optional `Current session`, `Started <time> · Last seen <time>`, and `IP address: <address>` (or “Unavailable”). Each row has `Sign out`; when other sessions exist the page offers `Sign out other devices`, and when any sessions exist it offers `Sign out all devices`. Copy says: “These devices and command-line tools can access this Personal Server. Signing one out takes effect immediately.” The separate `Command-line access` list says “No owner tokens are active.” when empty; otherwise it lists each label, creation time and expiry/“Never”, with `Revoke token`. The console reads `GET /owner/sessions`; individual and bulk controls call the matching revoke endpoints. **V** `apps/console/src/app/(console)/settings/owner-sessions-setting.tsx:50-134`; `apps/console/src/app/(console)/settings/owner-sessions-actions.ts:1`; `reference-implementation/server/owner-auth.ts:1612-1671`.
+-5. `Owner password` is not an API token. On desktop, DataConnect stores it on the computer for signing in on other devices. When local reveal proof is available, `Reveal password` displays it; the page warns “Make sure no one else can see your screen before revealing the password.” Buttons are `Copy to clipboard` / `Reveal again`; use it on another device’s `/owner/login` page. `Set password` or `Change password` opens a native window; success says “Password window opened.” On a managed desktop with an environment password, the person is told to change `DATACONNECT_OWNER_PASSWORD` or `PDPP_OWNER_PASSWORD` and restart. On a self-hosted environment-backed server, `Change password` is disabled and the person is told to change `PDPP_OWNER_PASSWORD` and restart. The normal form asks for current password, new password, and confirmation, requires at least 15 characters, and says “This browser stays signed in. Your other devices are signed out.” **V** `apps/console/src/app/(console)/settings/owner-credential-setting.tsx:65-114`; `apps/console/src/app/(console)/settings/owner-password-setting.tsx:41-76,107-160,165-220`; `apps/console/src/app/(console)/settings/owner-credential-actions.ts:1`; `reference-implementation/server/routes/owner-credential-reveal.ts:99`; `reference-implementation/server/owner-auth.ts:1492-1502`.
++5. `Owner password` is not an API token. On desktop, the person chooses the password in a native window and the app never shows it afterwards. `Choose a password` (none chosen yet) or `Change password` opens that window; it says “An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.” In a browser that is not the desktop window, the row says whether a password has been chosen and tells the person to change it in the DataConnect app. On a managed desktop with an environment password, the person is told to change `DATACONNECT_OWNER_PASSWORD` or `PDPP_OWNER_PASSWORD` and restart. On a self-hosted environment-backed server, `Change password` is disabled and the person is told to change `PDPP_OWNER_PASSWORD` and restart. The normal form asks for current password, new password, and confirmation, requires at least 15 characters, and says “This browser stays signed in. Your other devices are signed out.” **V** `apps/console/src/app/(console)/settings/owner-password-setting.tsx`; `apps/console/src/app/(console)/settings/password-prompt.ts`; `reference-implementation/server/owner-auth.ts:1492-1502`.
+ 6. On managed desktop only, `Vault recovery code` describes a printable code for restoring access if the system keychain loses its key. The person sees: “This code restores encryption keys only. Keep your database backup separately. Anyone who has both can read everything in your Personal Server vault.” Click `Export recovery kit` (while working: “Exporting…”); the code is shown on the page with `Copy kit`, and the action changes to `Export kit again`. If clipboard copy fails: “Could not copy automatically. Select the kit above and copy it manually.” The kit contains encryption keys, not the database file. **V** `apps/console/src/app/(console)/settings/page.tsx:94-109`; `apps/console/src/app/(console)/settings/recovery-key-setting.tsx:9-104`; server exporter `reference-implementation/server/routes/owner-recovery-kit.ts:38-71`.
+ 
+ **Branches/failures:** Pair creation can show “Could not create a pairing code.” or “The server sent an unexpected pairing response.” If pairing routes were not mounted because public origin or instance identity is missing, the console still shows `Create pairing code`, but the request fails. If the desktop submits an invalid or expired code, the server returns “This pairing code is not valid. Create a new one in the server's settings.” If it cannot start a session, it returns “Could not start a session. Create a new pairing code.” Owner-session actions display the server message or “Could not update owner access.” Password change rejects a short password with “Use at least 15 characters for the new password.” or a mismatch with “The new passwords do not match.” Recovery export fails with “Credential encryption key is not configured; no server recovery kit can be exported.” **V** `apps/console/src/app/(console)/settings/desktop-pairing-actions.ts:24-54`; `reference-implementation/server/owner-auth.ts:1038-1049,1143-1188,1692-1701`; `apps/console/src/app/(console)/settings/owner-sessions-setting.tsx:33-44`; `apps/console/src/app/(console)/settings/owner-password-setting.tsx:41-51`; `reference-implementation/server/routes/owner-recovery-kit.ts:38-71`.
+diff --git a/apps/console/src/app/(console)/components/grammar.invariants.test.ts b/apps/console/src/app/(console)/components/grammar.invariants.test.ts
+index 8f66a5fc1e..c50d33df23 100644
+--- a/apps/console/src/app/(console)/components/grammar.invariants.test.ts
++++ b/apps/console/src/app/(console)/components/grammar.invariants.test.ts
+@@ -318,7 +318,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]>
+   "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
+   "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
+   "(console)/settings/remote-access/page.tsx": [116, 25, 0, 2, 23],
+-  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
++  "(console)/settings/password-and-sign-in/page.tsx": [9, 1, 0, 0, 3],
+   "(console)/settings/technical/page.tsx": [116, 25, 0, 2, 23],
+   "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+   "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
+diff --git a/apps/console/src/app/(console)/connect-an-app/page.tsx b/apps/console/src/app/(console)/connect-an-app/page.tsx
+index 818607ff0c..a11012fb5a 100644
+--- a/apps/console/src/app/(console)/connect-an-app/page.tsx
++++ b/apps/console/src/app/(console)/connect-an-app/page.tsx
+@@ -22,7 +22,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
+         key={`${app || "chooser"}:${request || ""}`}
+         practice={practice}
+         desktop={home === "desktop"}
+-        openPasswordWindow={requestOwnerPasswordWindowAction.bind(null, "connect")}
++        openPasswordWindow={requestOwnerPasswordWindowAction}
+         remoteAccess={home === "desktop"
+           ? <RemoteAccessSetting assistantName={namedAssistantName(selectedAssistant(app))} assistantReach={selectedAssistant(app)?.runsOn === "internet" ? "internet" : undefined} home={home} />
+           : undefined}
+diff --git a/apps/console/src/app/(console)/connect/connect-page.tsx b/apps/console/src/app/(console)/connect/connect-page.tsx
+index 010b5aa369..c8b3d1d908 100644
+--- a/apps/console/src/app/(console)/connect/connect-page.tsx
++++ b/apps/console/src/app/(console)/connect/connect-page.tsx
+@@ -19,6 +19,7 @@ import { approvedFromWait } from "./connect-status.ts";
+ import { claudeCodeCommand } from "./assistant-instructions.ts";
+ import { AssistantRows } from "./assistant-rows.tsx";
+ import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
++import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
+ import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+ import type { ServerAddress } from "./server-address.ts";
+ import { questionsForKinds } from "./questions.ts";
+@@ -226,12 +227,13 @@ export function ConnectView({
+   const passwordMissing = passwordGate?.status === "missing";
+   if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
+     steps.push({
+-      title: "Set a password",
++      title: CHOOSE_PASSWORD,
+       state: passwordGate.status === "set" ? "done" : "current",
+       content: passwordGate.status === "missing" ? (
+         <>
+-          <p className="rr-g-second">Your assistant's sign-in page will ask for it.</p>
+-          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">Set password</Button>
++          <p className="rr-g-second">{PASSWORD_PROMPT}</p>
++          <p className="rr-g-second">{PASSWORD_EFFECT}</p>
++          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">{CHOOSE_PASSWORD}</Button>
+           {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
+         </>
+       ) : passwordGate.status === "unknown" ? (
+diff --git a/apps/console/src/app/(console)/connect/connect-password.test.tsx b/apps/console/src/app/(console)/connect/connect-password.test.tsx
+index 3f40327353..15bb0dff0e 100644
+--- a/apps/console/src/app/(console)/connect/connect-password.test.tsx
++++ b/apps/console/src/app/(console)/connect/connect-password.test.tsx
+@@ -14,19 +14,20 @@ function render(password: "set" | "missing" | "unknown" | undefined, returned =
+   return renderToStaticMarkup(<ConnectView apps={[]} appId="claude-code" serverAddress={address} passwordGate={password === undefined ? undefined : { status: password, returned, setPassword: () => {}, checkAgain: () => {} }} />);
+ }
+ test("desktop password branches control the command", () => {
+-  assert.doesNotMatch(render("set"), /Set a password/);
++  assert.doesNotMatch(render("set"), /Choose a password/);
+   assert.match(render("set"), /aria-label="Command"/);
+-  assert.match(render("missing"), /Set a password/);
++  assert.match(render("missing"), /Choose a password/);
+   assert.doesNotMatch(render("missing"), /aria-label="Command"/);
++  assert.match(render("missing"), /An app may ask for this password when you sign in\. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess\./);
+   assert.match(render("unknown"), /DataConnect could not check whether a password is set\./);
+   assert.match(render("unknown"), /Check again/);
+   assert.match(render("unknown"), /aria-label="Command"/);
+-  assert.doesNotMatch(render(undefined), /Set a password/);
++  assert.doesNotMatch(render(undefined), /Choose a password/);
+   assert.match(render(undefined), /aria-label="Command"/);
+   assert.match(render("set", true), /data-state="done"/);
+   for (const assistant of assistants) {
+     const html = renderToStaticMarkup(<ConnectView apps={[]} appId={assistant.id} serverAddress={address} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
+-    assert.match(html, /Set a password/);
++    assert.match(html, /Choose a password/);
+     assert.doesNotMatch(html, /aria-label="(?:Command|Server address)"/);
+   }
+   const local = renderToStaticMarkup(<ConnectView apps={[]} appId="claude-code" serverAddress={{ kind: "this-computer", address: "http://localhost:7664", mcpUrl: "http://localhost:7664/mcp" }} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
+diff --git a/apps/console/src/app/(console)/connect/password-gate.behavior.test.tsx b/apps/console/src/app/(console)/connect/password-gate.behavior.test.tsx
+index ab9f40149f..eea8eb9086 100644
+--- a/apps/console/src/app/(console)/connect/password-gate.behavior.test.tsx
++++ b/apps/console/src/app/(console)/connect/password-gate.behavior.test.tsx
+@@ -28,7 +28,8 @@ test("failed password read can be retried and the native window keeps the Connec
+     const retry = [...container.querySelectorAll("button")].find(button => button.textContent === "Check again")!;
+     await act(async () => { retry.click(); });
+     assert.doesNotMatch(container.innerHTML, /aria-label="Command"/);
+-    const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Set password")!;
++    assert.ok((container.textContent ?? "").includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."));
++    const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Choose a password")!;
+     await act(async () => { setPassword.click(); });
+     assert.equal(openedAt, "/connect-an-app?app=claude-code#connect-password-set");
+   } finally {
+diff --git a/apps/console/src/app/(console)/deployment/plain-checks.ts b/apps/console/src/app/(console)/deployment/plain-checks.ts
+index 93a770919c..0085dece23 100644
+--- a/apps/console/src/app/(console)/deployment/plain-checks.ts
++++ b/apps/console/src/app/(console)/deployment/plain-checks.ts
+@@ -151,7 +151,7 @@ export function plainServerChecks(
+           ? "No password is set. Anyone who can open this address can open DataConnect."
+           : "A password protects DataConnect.",
+       ...(inputs.ownerPasswordProvenance === "absent"
+-        ? { action: "Set a password", href: "/settings/password-and-sign-in" }
++        ? { action: "Choose a password", href: "/settings/password-and-sign-in" }
+         : {}),
+     },
+     {
+diff --git a/apps/console/src/app/(console)/lib/owner-credential-client.ts b/apps/console/src/app/(console)/lib/owner-credential-client.ts
+index 3dfb96c2f2..8007a4ee86 100644
+--- a/apps/console/src/app/(console)/lib/owner-credential-client.ts
++++ b/apps/console/src/app/(console)/lib/owner-credential-client.ts
+@@ -2,83 +2,34 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ /**
+- * Server-only client for the owner credential-reveal route
+- * (`/v1/owner/credential/reveal`, reference-implementation/server/routes/
+- * owner-credential-reveal.ts). Same owner-bearer pattern as
+- * `recovery-key-client.ts`: mint the owner token from the dashboard's
+- * session cookie, then call the resource server directly.
++ * Whether a request comes from the desktop app's own window. The desktop sets a cookie there and gives this
++ * console the same value in `PDPP_DESKTOP_WINDOW_PROOF`. The variable is read only by processes the desktop
++ * starts in the same launch, so renaming it from its earlier name needs no migration.
+  */
+ 
+ import { timingSafeEqual } from "node:crypto"
+ import { cookies } from "next/headers"
+-import { describeErrorText } from "./describe-error.ts"
+-import {
+-  getOwnerToken,
+-  getRsInternalUrl,
+-  ReferenceServerUnreachableError,
+-  ResourceServerHttpError,
+-} from "./owner-token.ts"
+-import { verifyDashboardSession } from "./verify-session.ts"
+ 
+-const LOCAL_REVEAL_PROOF_HEADER = "x-pdpp-local-owner-credential-reveal-proof"
+-const LOCAL_REVEAL_COOKIE = "pdpp_owner_credential_reveal"
++const LOCAL_PROOF_COOKIE = "pdpp_desktop_window"
+ 
+-export function ownerCredentialRevealHeadersForCookie(cookieValue: string | null | undefined): HeadersInit {
+-  const proof = cookieValue?.trim()
+-  return proof ? { [LOCAL_REVEAL_PROOF_HEADER]: proof } : {}
+-}
+-
+-export async function ownerCredentialRevealProofCookie(): Promise<string | null> {
++async function localProofCookie(): Promise<string | null> {
+   const cookieStore = await cookies()
+-  return cookieStore.get(LOCAL_REVEAL_COOKIE)?.value ?? null
+-}
+-
+-async function localRevealHeaders(): Promise<HeadersInit> {
+-  return ownerCredentialRevealHeadersForCookie(await ownerCredentialRevealProofCookie())
++  return cookieStore.get(LOCAL_PROOF_COOKIE)?.value ?? null
+ }
+ 
+ /**
+  * True only when this request carries the proof the desktop set as a cookie
+  * in its own webview: the cookie value must equal
+- * `PDPP_OWNER_CREDENTIAL_REVEAL_PROOF`, which the desktop gives this console
++ * `PDPP_DESKTOP_WINDOW_PROOF`, which the desktop gives this console
+  * process. A browser that reaches the console over remote access never
+  * receives the cookie, and a value it makes up does not match. Without the
+  * variable (any non-desktop host) nothing matches.
+  */
+-export async function hasValidLocalOwnerCredentialRevealProofCookie(): Promise<boolean> {
+-  const expected = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF ?? ""
+-  const presented = (await ownerCredentialRevealProofCookie()) ?? ""
++export async function hasValidDesktopWindowProofCookie(): Promise<boolean> {
++  const expected = process.env.PDPP_DESKTOP_WINDOW_PROOF ?? ""
++  const presented = (await localProofCookie()) ?? ""
+   if (!expected) return false
+   const expectedBytes = Buffer.from(expected, "utf8")
+   const presentedBytes = Buffer.from(presented, "utf8")
+   return expectedBytes.length === presentedBytes.length && timingSafeEqual(expectedBytes, presentedBytes)
+ }
+-
+-export async function revealOwnerCredential(): Promise<string> {
+-  await verifyDashboardSession()
+-  const token = await getOwnerToken()
+-  let response: Response
+-  try {
+-    response = await fetch(`${getRsInternalUrl()}/v1/owner/credential/reveal`, {
+-      cache: "no-store",
+-      headers: { Authorization: `Bearer ${token}`, ...(await localRevealHeaders()) },
+-    })
+-  } catch (err) {
+-    // biome-ignore lint/style/useErrorCause: matches recovery-key-client.ts precedent.
+-    throw new ReferenceServerUnreachableError(`Cannot reach resource server at ${getRsInternalUrl()}`, err)
+-  }
+-  if (!response.ok) {
+-    const body = await response.text()
+-    throw new ResourceServerHttpError(
+-      "/v1/owner/credential/reveal",
+-      response.status,
+-      describeErrorText(body, `owner credential reveal failed (${response.status})`)
+-    )
+-  }
+-  const payload = (await response.json()) as { data?: { password?: unknown } }
+-  const password = payload.data?.password
+-  if (typeof password !== "string" || !password) {
+-    throw new Error("Owner credential reveal response did not include a password.")
+-  }
+-  return password
+-}
+diff --git a/apps/console/src/app/(console)/settings/failure-recovery.test.ts b/apps/console/src/app/(console)/settings/failure-recovery.test.ts
+index ea5946aad2..a64c04dfbf 100644
+--- a/apps/console/src/app/(console)/settings/failure-recovery.test.ts
++++ b/apps/console/src/app/(console)/settings/failure-recovery.test.ts
+@@ -8,7 +8,7 @@ import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
+ 
+ type Row = { code: string; status: "off" | "needs-action"; message: RegExp; buttons: string[] };
+ const rows: Row[] = [
+-  { code: "owner_password_required", status: "off", message: /Set a password first/, buttons: [] },
++  { code: "owner_password_required", status: "off", message: /Choose a password first/, buttons: [] },
+   // RAISE rule 4: failed-state copy uses plain words and ends with a next step.
+   { code: "provider_unavailable", status: "off", message: /Couldn't reach the service\. It may be busy or down\. Try again\./, buttons: ["Try again", "Try another way"] },
+   { code: "verification_failed", status: "needs-action", message: /address isn't working from the internet yet/, buttons: ["Try again"] },
+diff --git a/apps/console/src/app/(console)/settings/moved-pages-practice.test.ts b/apps/console/src/app/(console)/settings/moved-pages-practice.test.ts
+index c4f8d9964a..a429c8e443 100644
+--- a/apps/console/src/app/(console)/settings/moved-pages-practice.test.ts
++++ b/apps/console/src/app/(console)/settings/moved-pages-practice.test.ts
+@@ -14,14 +14,13 @@ const live = async () => { liveCalls++; throw Error("Practice called a live load
+ mock.module("server-only", { namedExports: {} });
+ mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }), usePathname: () => "/settings", useSearchParams: () => new URLSearchParams() } });
+ mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
+-mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: live } });
++mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidDesktopWindowProofCookie: live } });
+ mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: live } });
+ mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: live } });
+ mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live } });
+ mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
+ mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, { namedExports: { canOpenOwnerPasswordWindowAction: live, requestOwnerPasswordWindowAction: live } });
+ mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, { namedExports: { changeOwnerPasswordAction: live, requestDesktopOwnerPasswordChangeAction: live } });
+-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, { namedExports: { revealOwnerCredentialAction: live } });
+ mock.module(new URL("./recovery-key-actions.ts", import.meta.url).href, { namedExports: { exportRecoveryKitAction: live } });
+ mock.module(new URL("./owner-sessions-actions.ts", import.meta.url).href, { namedExports: { revokeAllOwnerSessionsAction: live, revokeOtherOwnerSessionsAction: live, revokeOwnerSessionAction: live } });
+ mock.module(new URL("./reachability-client.ts", import.meta.url).href, { namedExports: { requestReachability: live } });
+@@ -49,9 +48,9 @@ for (const demo of settingsPracticeNames) {
+     assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way"), [], "no disclosure other than More ways and Use a different way");
+     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
+     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
+-    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
++    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|An app may ask for this password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
+     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
+-    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /To turn on remote access, choose your own password first/); }
++    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.ok(text.includes("Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.")); assert.doesNotMatch(text, /DataConnect made a password/); }
+     if (demo === "on-private") { assert.match(text, /Works on your devices/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }
+     if (demo.startsWith("on-")) {
+       assert.equal(container.querySelector("[aria-label='Choose a way']"), null, "a way that is on never opens on the chooser");
+@@ -76,11 +75,11 @@ for (const demo of settingsPracticeNames) {
+     assert.match(text, /Signed in on \d+ devices/);
+     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
+     if (demo === "desktop-fresh") {
+-      assert.match(text, /You haven’t set a password/);
+-      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Set a password"));
++      assert.match(text, /You haven’t chosen a password yet\. DataConnect asks for one when you turn on remote access\./);
++      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Choose a password"));
+     }
+     assert.doesNotMatch(text, /Turn on|Your address/);
+-    for (const label of ["Show password", "Set a password", "Change password"]) {
++    for (const label of ["Choose a password", "Change password"]) {
+       const button = [...container.querySelectorAll("button")].find(row => row.textContent === label);
+       if (button) await act(async () => button.click());
+     }
+diff --git a/apps/console/src/app/(console)/settings/one-click-turn-on.test.ts b/apps/console/src/app/(console)/settings/one-click-turn-on.test.ts
+index 6f494fcc67..4165bdc239 100644
+--- a/apps/console/src/app/(console)/settings/one-click-turn-on.test.ts
++++ b/apps/console/src/app/(console)/settings/one-click-turn-on.test.ts
+@@ -768,7 +768,7 @@ test("with no password, a saved draft and its setup action cannot be approved or
+     "/drafts/d-1": ok(draftWith([effectful])),
+   });
+   await withScreen(handler, async ({ calls, text, container }) => {
+-    assert.match(text(), /Choose your own password for remote access/);
++    assert.match(text(), /An app may ask for this password/);
+     assert.ok(!calls.some(positive), `ran ${calls.filter(positive).map((call) => call.url).join(",")}`);
+     const labels = [...container.querySelectorAll("button")].map((node) => node.textContent);
+     assert.ok(!labels.some((label) => /Allow|Turn on remote access|Approve|Save and review/.test(label ?? "")), labels.join(","));
+@@ -788,7 +788,7 @@ test("an open review cannot be approved once the password is reported missing",
+     passwordSet = false;
+     await act(async () => t.mock.timers.tick(3000));
+     await settle();
+-    assert.match(text(), /Choose your own password for remote access/);
++    assert.match(text(), /An app may ask for this password/);
+     const labels = [...container.querySelectorAll("button")].map((node) => node.textContent);
+     assert.ok(!labels.includes("Turn on remote access"));
+     assert.deepEqual(approvals(calls), []);
+@@ -1036,7 +1036,7 @@ test("a private missing-password observation restarts preparation after a true p
+     assert.equal(states, 2, "initial poll followed by the chain's private read");
+     await act(async () => privateState.resolve(ok({ ...idleState, passwordSet: false })));
+     await settle();
+-    assert.match(text(), /Choose your own password for remote access/);
++    assert.match(text(), /An app may ask for this password/);
+     assert.equal(calls.filter((call) => call.url === "/drafts").length, 0);
+     await act(async () => t.mock.timers.tick(3_000));
+     await settle();
+@@ -1066,10 +1066,10 @@ test("a poll already in flight cannot overwrite a fresh missing-password observa
+ 
+     await act(async () => privateState.resolve(ok({ ...idleState, passwordSet: false })));
+     await settle();
+-    assert.match(text(), /Choose your own password for remote access/);
++    assert.match(text(), /An app may ask for this password/);
+     await act(async () => oldPoll.resolve(ok({ ...idleState, passwordSet: true })));
+     await settle();
+-    assert.match(text(), /Choose your own password for remote access/, "the old poll cannot overwrite the newer local fact");
++    assert.match(text(), /An app may ask for this password/, "the old poll cannot overwrite the newer local fact");
+   });
+ });
+ 
+@@ -1091,7 +1091,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
+ 
+     await act(async () => privateState.resolve(ok({ ...idleState, passwordSet: false })));
+     await settle();
+-    assert.doesNotMatch(text(), /Choose your own password for remote access/, "the older observation cannot overwrite the newer true state");
++    assert.doesNotMatch(text(), /An app may ask for this password/, "the older observation cannot overwrite the newer true state");
+     assert.ok(container.querySelector('section[aria-label="Turn on remote access"]'), "the page keeps the turn-on step available");
+   });
+ });
+@@ -1120,7 +1120,7 @@ test("a route preparation read stops applying after the selected way changes", a
+     await settle();
+     await act(async () => oldState.resolve(ok({ ...idleState, passwordSet: false })));
+     await settle();
+-    assert.doesNotMatch(text(), /Choose your own password for remote access/, "the old way's read cannot overwrite the current selection");
++    assert.doesNotMatch(text(), /An app may ask for this password/, "the old way's read cannot overwrite the current selection");
+     assert.match(text(), /Turn on remote access/);
+   });
+ });
+diff --git a/apps/console/src/app/(console)/settings/owner-credential-actions.ts b/apps/console/src/app/(console)/settings/owner-credential-actions.ts
+deleted file mode 100644
+index 2baa3a0262..0000000000
+--- a/apps/console/src/app/(console)/settings/owner-credential-actions.ts
++++ /dev/null
+@@ -1,28 +0,0 @@
+-"use server"
+-
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-import { revealOwnerCredential } from "../lib/owner-credential-client.ts"
+-import { requireDashboardAccess } from "../lib/dashboard-access.ts"
+-import { requireOwnerOsReauthAction } from "./owner-password-actions.ts"
+-
+-export type RevealOwnerCredentialResult =
+-  | { ok: true; password: string; linuxPolkitUnverified?: boolean }
+-  | { ok: false; message: string }
+-
+-function actionMessage(err: unknown): string {
+-  return err instanceof Error ? err.message : "Unexpected owner credential reveal failure."
+-}
+-
+-export async function revealOwnerCredentialAction(): Promise<RevealOwnerCredentialResult> {
+-  await requireDashboardAccess("/settings")
+-  try {
+-    const reauth = await requireOwnerOsReauthAction()
+-    if (!reauth.ok) return { message: reauth.message ?? "OS re-authentication failed.", ok: false }
+-    const password = await revealOwnerCredential()
+-    return { linuxPolkitUnverified: reauth.linuxPolkitUnverified, ok: true, password }
+-  } catch (err) {
+-    return { message: actionMessage(err), ok: false }
+-  }
+-}
+diff --git a/apps/console/src/app/(console)/settings/owner-credential-setting.tsx b/apps/console/src/app/(console)/settings/owner-credential-setting.tsx
+deleted file mode 100644
+index 72010af6fc..0000000000
+--- a/apps/console/src/app/(console)/settings/owner-credential-setting.tsx
++++ /dev/null
+@@ -1,120 +0,0 @@
+-"use client"
+-
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-import { Diagnostics } from "./diagnostics.tsx"
+-import { useState } from "react"
+-import { revealOwnerCredentialAction } from "./owner-credential-actions.ts"
+-import { Button } from "../components/button.tsx";
+-import { StateMark } from "../components/state-mark.tsx";
+-
+-/**
+- * Reveals the owner's own auto-generated login password
+- * (src-tauri/src/owner_credential.rs) so it can be typed into a second
+- * device's `/owner/login` page. Unlike the recovery key below, this is the
+- * LIVE login credential, not an offline backup: it is typed on other
+- * devices routinely, not transcribed once during an incident, so the
+- * warning copy is framed around who can see the screen right now, not
+- * where a written-down copy might end up.
+- *
+- * See ai/research/product-design/auto-generated-owner-credentials-need-an-explicit-reveal-moment-not-just-mint-and-verify.md:
+- * before this route existed, there was no way for the owner to learn this
+- * password at all -- the desktop app logs itself in silently on the machine
+- * that generated it, and this was the one and only place a human is ever
+- * asked to type it.
+- */
+-export function OwnerCredentialSetting({
+-  reveal: suppliedReveal,
+-  practice = false,
+-}: {
+-  reveal?: typeof revealOwnerCredentialAction
+-  practice?: boolean
+-} = {}) {
+-  const reveal = suppliedReveal ?? revealOwnerCredentialAction
+-  const [password, setPassword] = useState<string | null>(null)
+-  const [error, setError] = useState<string | null>(null)
+-  const [linuxPolkitUnverified, setLinuxPolkitUnverified] = useState(false)
+-  const [busy, setBusy] = useState(false)
+-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
+-
+-  const runReveal = () => {
+-    if (practice) { setError("This is a practice state. No password was shown."); return }
+-    setBusy(true)
+-    setError(null)
+-    setLinuxPolkitUnverified(false)
+-    setCopyState("idle")
+-    void reveal()
+-      .then(result => {
+-        if (!result.ok) {
+-          setError(result.message)
+-          return
+-        }
+-        setLinuxPolkitUnverified(Boolean(result.linuxPolkitUnverified))
+-        setPassword(result.password)
+-      })
+-      .catch(reason => setError(String(reason)))
+-      .finally(() => setBusy(false))
+-  }
+-
+-  const copyPassword = () => {
+-    if (!password || !navigator.clipboard?.writeText) {
+-      setCopyState("failed")
+-      return
+-    }
+-    void navigator.clipboard
+-      .writeText(password)
+-      .then(() => setCopyState("copied"))
+-      .catch(() => setCopyState("failed"))
+-  }
+-
+-  return (
+-    <div className="rr-g-stack">
+-      <p className="rr-g-second">
+-        Make sure no one else can see your screen before revealing the password.
+-      </p>
+-
+-      {error ? (
+-        <>
+-        <p role="alert">
+-          <StateMark tone="attention">Could not show the password. Try again.</StateMark>
+-        </p>
+-        <Diagnostics><pre>{error}</pre></Diagnostics></>
+-      ) : null}
+-
+-      {password ? (
+-        <div className="rr-g-stack">
+-          {linuxPolkitUnverified ? (
+-            <p className="rr-g-second" role="status">
+-              This build shows the password without asking you to unlock this computer.
+-            </p>
+-          ) : null}
+-          <pre className="rr-g-code select-all">
+-            {password}
+-          </pre>
+-          <div className="rr-g-buttons">
+-            <Button tone="outlined"
+-              onClick={copyPassword}
+-              type="button"
+-            >
+-              {copyState === "copied" ? "Copied" : "Copy to clipboard"}
+-            </Button>
+-            {copyState === "failed" ? (
+-              <span className="rr-g-second">
+-                Could not copy automatically. Select the text above and copy it manually.
+-              </span>
+-            ) : null}
+-          </div>
+-        </div>
+-      ) : null}
+-
+-      <Button tone="outlined"
+-        disabled={busy}
+-        onClick={runReveal}
+-        type="button"
+-      >
+-        {busy ? "Revealing…" : password ? "Reveal again" : "Show password"}
+-      </Button>
+-    </div>
+-  )
+-}
+diff --git a/apps/console/src/app/(console)/settings/owner-credential.invariants.test.ts b/apps/console/src/app/(console)/settings/owner-credential.invariants.test.ts
+index 6123b6519e..c1be0126ee 100644
+--- a/apps/console/src/app/(console)/settings/owner-credential.invariants.test.ts
++++ b/apps/console/src/app/(console)/settings/owner-credential.invariants.test.ts
+@@ -2,125 +2,55 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import assert from "node:assert/strict"
++import { existsSync } from "node:fs"
+ import { readFile } from "node:fs/promises"
+ import test from "node:test"
+ import { fileURLToPath } from "node:url"
++import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts"
+ 
+ const HERE = fileURLToPath(new URL(".", import.meta.url))
+-const SETTING_FILE = `${HERE}owner-credential-setting.tsx`
+-const ACTIONS_FILE = `${HERE}owner-credential-actions.ts`
+ const PAGE_FILE = `${HERE}password-and-sign-in/page.tsx`
++const ROOT = `${HERE}../../../../../../`
+ 
+ test("the sign-in page places one Password row under Password and sign-in", async () => {
+   const page = await readFile(PAGE_FILE, "utf8")
+-  const passwordSetting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
+   assert.match(page, /export default async function SignInPage/)
+   // Brief settings-pages, decision 1: Owner password is a row under Sign-in.
+   // GRAMMAR.md 3: the row group's label is the heading.
+   assert.equal(page.match(/<RowGroup[^>]*label="Password"/g)?.length, 1)
+   assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
+-  assert.doesNotMatch(page, /<OwnerCredentialSetting/)
+-  assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting practice=\{practice\} \/> : null/)
+   assert.doesNotMatch(page, /Sign in from another device, such as your phone over remote access/)
+ })
+ 
+-test("reveal is offered only for the RI's desktop source in the desktop's own webview", async () => {
++test("the password the app made is shown nowhere: no component, action, client call or route can show it", async () => {
++  for (const gone of [
++    `${HERE}owner-credential-setting.tsx`,
++    `${HERE}owner-credential-actions.ts`,
++    `${ROOT}reference-implementation/server/routes/owner-credential-reveal.ts`,
++  ]) {
++    assert.equal(existsSync(gone), false, `${gone} must stay deleted`)
++  }
++  const client = await readFile(`${HERE}../lib/owner-credential-client.ts`, "utf8")
++  assert.doesNotMatch(client, /credential\/reveal|fetch\(|getOwnerToken/)
++  const server = await readFile(`${ROOT}reference-implementation/server/index.ts`, "utf8")
++  assert.doesNotMatch(server, /credential\/reveal|mountOwnerCredentialReveal/)
++  const setting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
++  assert.doesNotMatch(setting, /Show password|Reveal|canReveal|OwnerCredentialSetting|DataConnect made/)
++})
++
++test("the desktop's own window is told apart by the proof cookie, not by request Host", async () => {
+   const page = await readFile(PAGE_FILE, "utf8")
+-  const client = await readFile(
+-    `${HERE}../lib/owner-credential-client.ts`,
+-    "utf8"
+-  )
+-  assert.match(
+-    page,
+-    /canReveal=\{ownerPasswordSource === "desktop" && hasLocalRevealProof\}/
+-  )
+-  assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
++  const client = await readFile(`${HERE}../lib/owner-credential-client.ts`, "utf8")
++  assert.match(page, /inDesktopApp=\{ownerPasswordSource === "desktop" && inDesktopApp\}/)
++  assert.match(page, /hasValidDesktopWindowProofCookie\(\)/)
+   assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)
+   assert.match(client, /timingSafeEqual\(expectedBytes, presentedBytes\)/)
+-})
+-
+-test("the reveal client uses the desktop-set reveal cookie, not request Host, as local provenance", async () => {
+-  const client = await readFile(
+-    `${HERE}../lib/owner-credential-client.ts`,
+-    "utf8"
+-  )
+-  assert.match(client, /x-pdpp-local-owner-credential-reveal-proof/)
+-  assert.match(client, /pdpp_owner_credential_reveal/)
+-  assert.match(client, /cookies\(\)/)
+-  assert.match(
+-    client,
+-    /ownerCredentialRevealHeadersForCookie\(await ownerCredentialRevealProofCookie\(\)\)/
+-  )
+-  assert.match(client, /hasValidLocalOwnerCredentialRevealProofCookie/)
++  assert.match(client, /"pdpp_desktop_window"/)
++  assert.doesNotMatch(client, /pdpp_owner_credential_reveal/, "the proof is new for every app process, so an older window's cookie can never match")
+   assert.doesNotMatch(client, /headers\(\)/)
+-  assert.doesNotMatch(client, /requestHeaders\.get\("host"\)/)
+   assert.doesNotMatch(client, /x-forwarded-host/)
+ })
+ 
+-test("the reveal client omits proof headers when the local reveal cookie is absent", async () => {
+-  const client = await readFile(
+-    `${HERE}../lib/owner-credential-client.ts`,
+-    "utf8"
+-  )
+-  assert.match(client, /const proof = cookieValue\?\.trim\(\)/)
+-  assert.match(
+-    client,
+-    /return proof \? \{ \[LOCAL_REVEAL_PROOF_HEADER\]: proof \} : \{\}/
+-  )
+-})
+-
+-test("the reveal client forwards the cookie value as the proof for RI verification", async () => {
+-  const client = await readFile(
+-    `${HERE}../lib/owner-credential-client.ts`,
+-    "utf8"
+-  )
+-  assert.match(client, /ownerCredentialRevealHeadersForCookie\(cookieValue/)
+-  assert.match(client, /\[LOCAL_REVEAL_PROOF_HEADER\]: proof/)
+-})
+-
+-test("the reveal warning is about screen visibility", async () => {
+-  const setting = await readFile(SETTING_FILE, "utf8")
+-  const warningMatch = setting.match(
+-    /<p className="rr-g-second">\s*([\s\S]*?)\s*<\/p>/
+-  )
+-  assert.ok(warningMatch, "expected a rendered warning paragraph")
+-  const warningText = warningMatch?.[1] ?? ""
+-  assert.match(warningText, /no one else can see your screen/)
+-  assert.doesNotMatch(warningText, /sign in from another device/)
+-})
+-
+-test("the setting goes through the server action, not a direct fetch or invoke() call", async () => {
+-  const setting = await readFile(SETTING_FILE, "utf8")
+-  assert.match(
+-    setting,
+-    /import \{ revealOwnerCredentialAction \} from "\.\/owner-credential-actions\.ts"/
+-  )
+-  assert.doesNotMatch(
+-    setting,
+-    /invoke\(/,
+-    "owner credential reveal has no Tauri-native reason to use invoke()"
+-  )
+-  assert.doesNotMatch(
+-    setting,
+-    /fetch\(/,
+-    "owner credential reveal must go through the server action, not a direct fetch"
+-  )
+-})
+-
+-test("the revealed password is rendered in a selectable, copyable block", async () => {
+-  const setting = await readFile(SETTING_FILE, "utf8")
+-  assert.match(setting, /<pre[^>]*select-all/)
+-  assert.match(setting, /navigator\.clipboard\?\.writeText/)
+-})
+-
+-test("the action calls the owner-credential client and requires dashboard access, matching the recovery-key precedent", async () => {
+-  const actions = await readFile(ACTIONS_FILE, "utf8")
+-  assert.match(actions, /"use server"/)
+-  assert.match(actions, /await requireDashboardAccess\("\/settings"\)/)
+-  assert.match(actions, /requireOwnerOsReauthAction\(\)/)
+-  assert.match(actions, /revealOwnerCredential\(\)/)
+-})
+-
+ test("the desktop password setting has one shared action target", async () => {
+   const page = await readFile(PAGE_FILE, "utf8")
+   const setting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
+@@ -131,13 +61,29 @@ test("the desktop password setting has one shared action target", async () => {
+   assert.doesNotMatch(setting, /No OS prompt on Linux yet\./)
+ })
+ 
+-test("the verified local proof gates reveal and change before any request is written", async () => {
++test("the verified local proof gates a change before any request is written", async () => {
+   const actions = await readFile(`${HERE}owner-password-actions.ts`, "utf8")
+-  assert.match(actions, /ownerOsReauthAllowsReveal/)
+   assert.match(actions, /const reauth = await requireOwnerOsReauthGrant\(\)/)
+   assert.ok(
+-    actions.indexOf("hasValidLocalOwnerCredentialRevealProofCookie())") <
++    actions.indexOf("hasValidDesktopWindowProofCookie())") <
+       actions.indexOf("requestOwnerOsReauth(dataDir())"),
+     "the local proof check must run before an OS reauth request is queued"
+   )
+ })
++
++test("one prompt and one button ask for the password everywhere, and the native window says the same words", async () => {
++  const html = (await readFile(`${ROOT}public/owner-password.html`, "utf8")).replace(/\s+/g, " ")
++  assert.ok(html.includes(PASSWORD_PROMPT), "the native password window uses the same prompt")
++  assert.equal(PASSWORD_EFFECT, "Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.")
++  assert.ok(html.includes(`<p id="password-effect">${PASSWORD_EFFECT}</p>`), "the native password window says what choosing a password does, in the same words")
++  const dialog = await readFile(`${ROOT}public/passphrase/dialog.js`, "utf8")
++  assert.doesNotMatch(dialog, /password-origin|origin/)
++  for (const file of [`${HERE}remote-access-setting.tsx`, `${HERE}../connect/connect-page.tsx`]) {
++    const source = await readFile(file, "utf8")
++    assert.match(source, /PASSWORD_PROMPT/)
++    assert.match(source, /PASSWORD_EFFECT/, "every place that asks for a password says what choosing one does")
++    assert.match(source, /CHOOSE_PASSWORD/)
++    assert.doesNotMatch(source, /DataConnect made a password|Choose your own password|Set password/)
++  }
++  assert.equal(CHOOSE_PASSWORD, "Choose a password")
++})
+diff --git a/apps/console/src/app/(console)/settings/owner-password-actions.test.ts b/apps/console/src/app/(console)/settings/owner-password-actions.test.ts
+index 41f4fc4075..ccb6449213 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-actions.test.ts
++++ b/apps/console/src/app/(console)/settings/owner-password-actions.test.ts
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import assert from "node:assert/strict"
+-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
++import { mkdtemp, readdir, rm } from "node:fs/promises"
+ import { tmpdir } from "node:os"
+ import { join } from "node:path"
+ import { mock, test } from "node:test"
+@@ -10,7 +10,7 @@ import { mock, test } from "node:test"
+ type OwnerPasswordActions = typeof import("./owner-password-actions.ts")
+ type FirstPasswordActions = typeof import("./owner-password-first-setup-actions.ts")
+ 
+-const PROOF = "desktop-reveal-proof-0928"
++const PROOF = "desktop-window-proof-0928"
+ 
+ // The value of the local proof cookie on the next request; null sends none.
+ let cookieValue: string | null = null
+@@ -86,37 +86,31 @@ interface Desktop {
+   platform: NodeJS.Platform
+   proof: string | undefined
+   cookie: string | null
+-  posture?: string
+ }
+ 
+ // Runs `run` as the desktop console on `platform`, with the desktop-given
+ // proof and the request's cookie, in a fresh data directory. Returns the
+-// result, the request files written, and the stack-restart request.
++// result and the request files written.
+ async function onDesktop<T>(
+   desktop: Desktop,
+   run: () => Promise<T>
+-): Promise<{ result: T; files: string[]; restart?: unknown }> {
++): Promise<{ result: T; files: string[] }> {
+   const platform = Object.getOwnPropertyDescriptor(process, "platform")
+   const names = [
+     "PDPP_DATA_DIR",
+     "PDPP_MANAGED_DESKTOP_HOST",
+-    "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF",
++    "PDPP_DESKTOP_WINDOW_PROOF",
+     "PDPP_OWNER_PASSWORD_SOURCE",
+   ] as const
+   const saved = new Map(names.map(name => [name, process.env[name]]))
+   const dataDir = await mkdtemp(join(tmpdir(), "owner-password-actions-"))
+-  if (desktop.posture)
+-    await writeFile(
+-      join(dataDir, "remote-access.json"),
+-      JSON.stringify({ posture: desktop.posture })
+-    )
+   Object.defineProperty(process, "platform", { value: desktop.platform })
+   process.env.PDPP_DATA_DIR = dataDir
+   process.env.PDPP_MANAGED_DESKTOP_HOST = "1"
+   process.env.PDPP_OWNER_PASSWORD_SOURCE = "desktop_generated"
+   if (desktop.proof === undefined)
+-    delete process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF
+-  else process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF = desktop.proof
++    delete process.env.PDPP_DESKTOP_WINDOW_PROOF
++  else process.env.PDPP_DESKTOP_WINDOW_PROOF = desktop.proof
+   cookieValue = desktop.cookie
+   reauthStatus =
+     desktop.platform === "linux" ? "skipped_linux_polkit_unverified" : "authenticated"
+@@ -125,15 +119,7 @@ async function onDesktop<T>(
+     const files = (await readdir(dataDir)).filter(
+       name => name.startsWith("owner-") && !name.endsWith(".lock")
+     )
+-    const restart = files.includes("owner-password-stack-restart-request.json")
+-      ? JSON.parse(
+-          await readFile(
+-            join(dataDir, "owner-password-stack-restart-request.json"),
+-            "utf8"
+-          )
+-        )
+-      : undefined
+-    return { files: files.sort(), restart, result }
++    return { files: files.sort(), result }
+   } finally {
+     if (platform) Object.defineProperty(process, "platform", platform)
+     for (const [name, value] of saved) {
+@@ -182,17 +168,11 @@ for (const platform of ["linux", "darwin", "win32"] as const) {
+       assert.equal(result.ok, false)
+       assert.match(result.message ?? "", REFUSED)
+       assert.deepEqual(files, [])
+-
+-      const reveal = await onDesktop({ ...desktop, platform }, () =>
+-        owner.requireOwnerOsReauthAction()
+-      )
+-      assert.equal(reveal.result.ok, false)
+-      assert.deepEqual(reveal.files, [])
+     })
+   }
+ }
+ 
+-test("the first-password window and the restart need the verified local proof", async () => {
++test("the first-password window needs the verified local proof", async () => {
+   const { remote } = await loadActions()
+   for (const cookie of ["forged-by-remote-browser", null]) {
+     const window = await onDesktop(
+@@ -201,12 +181,6 @@ test("the first-password window and the restart need the verified local proof",
+     )
+     assert.equal(window.result.ok, false)
+     assert.deepEqual(window.files, [])
+-    const restart = await onDesktop(
+-      { cookie, platform: "darwin", proof: PROOF },
+-      () => remote.restartAfterOwnerPasswordSetAction()
+-    )
+-    assert.equal(restart.result.ok, false)
+-    assert.deepEqual(restart.files, [])
+   }
+ 
+   const window = await onDesktop(
+@@ -218,34 +192,4 @@ test("the first-password window and the restart need the verified local proof",
+     window.files.some(name => name.startsWith("owner-password-window-request-")),
+     `${window.files}`
+   )
+-  const restart = await onDesktop(
+-    { cookie: PROOF, platform: "darwin", proof: PROOF },
+-    () => remote.restartAfterOwnerPasswordSetAction()
+-  )
+-  assert.deepEqual(restart.result, { ok: true })
+-  assert.deepEqual(restart.files, ["owner-password-stack-restart-request.json"])
+-})
+-
+-// The migration path: the owner picks their first password on an install
+-// that had remote access on before the password gate. A phone may be signed
+-// in with the generated password, so the restart revokes every session.
+-// True first setup (remote access off) revokes nothing.
+-test("the first-password restart revokes sessions only when remote access was already on", async () => {
+-  const { remote } = await loadActions()
+-  const on = await onDesktop(
+-    { cookie: PROOF, platform: "darwin", posture: "public_url", proof: PROOF },
+-    () => remote.restartAfterOwnerPasswordSetAction()
+-  )
+-  assert.deepEqual(on.result, { ok: true })
+-  assert.deepEqual(on.restart, {
+-    requestId: 1,
+-    revokeReason: "password_change",
+-    revokeSessions: true,
+-  })
+-  const off = await onDesktop(
+-    { cookie: PROOF, platform: "darwin", posture: "off", proof: PROOF },
+-    () => remote.restartAfterOwnerPasswordSetAction()
+-  )
+-  assert.deepEqual(off.result, { ok: true })
+-  assert.deepEqual(off.restart, { requestId: 1 })
+ })
+diff --git a/apps/console/src/app/(console)/settings/owner-password-actions.ts b/apps/console/src/app/(console)/settings/owner-password-actions.ts
+index 8aa79c4c47..6a2fcd5ecf 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-actions.ts
++++ b/apps/console/src/app/(console)/settings/owner-password-actions.ts
+@@ -5,14 +5,14 @@
+ 
+ import { revalidatePath } from "next/cache"
+ import {
+-  ownerOsReauthAllowsReveal,
++  ownerOsReauthAllowsChange,
+   ownerOsReauthSucceeded,
+   readOwnerOsReauthRequest,
+   requestOwnerOsReauth,
+   requestOwnerPasswordWindow,
+ } from "pdpp-reference-implementation/owner-password-owner-set"
+ import { requireDashboardAccess } from "../lib/dashboard-access.ts"
+-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
++import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
+ import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
+ import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
+ 
+@@ -51,9 +51,7 @@ type OwnerOsReauthResult =
+ // so it must come from the desktop's own webview: the verified local proof
+ // cookie, checked before any request file is written. A browser reaching
+ // the console over remote access cannot start either. Linux has no verified
+-// OS prompt yet (polkit), so there the proof is the whole gate for reveal
+-// and change. Change adds no disclosure: whoever can reveal already holds
+-// the password.
++// OS prompt yet (polkit), so there the proof is the whole gate for a change.
+ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
+   await requireDashboardAccess("/settings")
+   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
+@@ -62,11 +60,11 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
+       message: "Open the DataConnect desktop app to confirm this action.",
+     }
+   }
+-  if (!(await hasValidLocalOwnerCredentialRevealProofCookie())) {
++  if (!(await hasValidDesktopWindowProofCookie())) {
+     return {
+       ok: false,
+       message:
+-        "Open Settings from the local desktop app to reveal or change the owner password.",
++        "Open Settings from the local desktop app to change the owner password.",
+     }
+   }
+   const { requestId } = await requestOwnerOsReauth(dataDir())
+@@ -77,7 +75,7 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
+       if (state.error) return { ok: false, message: state.error }
+       const reauthSucceeded =
+         process.platform === "linux"
+-          ? ownerOsReauthAllowsReveal(state, requestId)
++          ? ownerOsReauthAllowsChange(state, requestId)
+           : ownerOsReauthSucceeded(state, requestId)
+       if (!reauthSucceeded) {
+         return {
+@@ -98,14 +96,6 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
+   return { ok: false, message: "OS re-authentication did not finish." }
+ }
+ 
+-export async function requireOwnerOsReauthAction(): Promise<
+-  { ok: true; linuxPolkitUnverified: boolean } | { ok: false; message: string }
+-> {
+-  const result = await requireOwnerOsReauthGrant()
+-  if (!result.ok) return result
+-  return { linuxPolkitUnverified: result.linuxPolkitUnverified, ok: true }
+-}
+-
+ export async function requestReauthenticatedOwnerPasswordWindowAction(): Promise<ChangeOwnerPasswordResult> {
+   const reauth = await requireOwnerOsReauthGrant()
+   if (!reauth.ok) return reauth
+diff --git a/apps/console/src/app/(console)/settings/owner-password-first-setup-actions.ts b/apps/console/src/app/(console)/settings/owner-password-first-setup-actions.ts
+index cf2c186769..ce242b117e 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-first-setup-actions.ts
++++ b/apps/console/src/app/(console)/settings/owner-password-first-setup-actions.ts
+@@ -1,13 +1,12 @@
+ "use server";
+ import {
+   ownerPasswordOwnerSet,
+-  requestOwnerPasswordStackRestart,
+   requestOwnerPasswordWindow,
+ } from "pdpp-reference-implementation/owner-password-owner-set";
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ import { requireDashboardAccess } from "../lib/dashboard-access.ts";
+-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts";
++import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts";
+ 
+ function actionMessage(error: unknown): string {
+   return error instanceof Error ? error.message : "Owner password operation failed.";
+@@ -15,10 +14,10 @@ function actionMessage(error: unknown): string {
+ 
+ export async function canOpenOwnerPasswordWindowAction(): Promise<boolean> {
+   await requireDashboardAccess("/settings");
+-  return process.env.PDPP_MANAGED_DESKTOP_HOST === "1" && (await hasValidLocalOwnerCredentialRevealProofCookie());
++  return process.env.PDPP_MANAGED_DESKTOP_HOST === "1" && (await hasValidDesktopWindowProofCookie());
+ }
+ 
+-export async function requestOwnerPasswordWindowAction(origin?: "connect"): Promise<{ ok: true } | { ok: false; message: string }> {
++export async function requestOwnerPasswordWindowAction(): Promise<{ ok: true } | { ok: false; message: string }> {
+   await requireDashboardAccess("/settings");
+   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
+     return {
+@@ -28,7 +27,7 @@ export async function requestOwnerPasswordWindowAction(origin?: "connect"): Prom
+   }
+   // The window opens on the owner's desktop; only the desktop's own webview
+   // may ask for it, not a browser reaching the console over remote access.
+-  if (!(await hasValidLocalOwnerCredentialRevealProofCookie())) {
++  if (!(await hasValidDesktopWindowProofCookie())) {
+     return {
+       ok: false,
+       message: "Open Settings from the local desktop app to set the owner password.",
+@@ -43,32 +42,9 @@ export async function requestOwnerPasswordWindowAction(origin?: "connect"): Prom
+     }
+     await requestOwnerPasswordWindow(process.env.PDPP_DATA_DIR || "data", {
+       purpose: "initial_setup",
+-      ...(origin === "connect" ? { origin } : {}),
+     });
+     return { ok: true };
+   } catch (err) {
+     return { ok: false, message: actionMessage(err) };
+   }
+ }
+-
+-export async function restartAfterOwnerPasswordSetAction(): Promise<{ ok: true } | { ok: false; message: string }> {
+-  await requireDashboardAccess("/settings");
+-  if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
+-    return {
+-      ok: false,
+-      message: "Open the DataConnect desktop app to apply the owner password.",
+-    };
+-  }
+-  if (!(await hasValidLocalOwnerCredentialRevealProofCookie())) {
+-    return {
+-      ok: false,
+-      message: "Open Settings from the local desktop app to apply the owner password.",
+-    };
+-  }
+-  try {
+-    await requestOwnerPasswordStackRestart(process.env.PDPP_DATA_DIR || "data");
+-    return { ok: true };
+-  } catch (err) {
+-    return { ok: false, message: actionMessage(err) };
+-  }
+-}
+diff --git a/apps/console/src/app/(console)/settings/owner-password-setting.behavior.test.tsx b/apps/console/src/app/(console)/settings/owner-password-setting.behavior.test.tsx
+index 560062946c..633b2621e8 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-setting.behavior.test.tsx
++++ b/apps/console/src/app/(console)/settings/owner-password-setting.behavior.test.tsx
+@@ -16,9 +16,6 @@ mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).
+ mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
+   exports: { changeOwnerPasswordAction() {}, requestDesktopOwnerPasswordChangeAction: async () => { calls.push("change"); return { ok: true }; } },
+ });
+-mock.module(new URL("./owner-credential-setting.tsx", import.meta.url).href, {
+-  exports: { OwnerCredentialSetting: () => null },
+-});
+ 
+ test("the desktop action follows the owner's password fact and refreshes when the desktop window closes", async () => {
+   const dom = new JSDOM('<div id="root"></div>');
+@@ -28,12 +25,12 @@ test("the desktop action follows the owner's password fact and refreshes when th
+   const container = document.querySelector("#root")!;
+   const root = createRoot(container);
+   try {
+-    for (const [passwordSet, label, request] of [[false, "Set a password", "set"], [true, "Change password", "change"]] as const) {
++    for (const [passwordSet, label, request] of [[false, "Choose a password", "set"], [true, "Change password", "change"]] as const) {
+       calls.length = 0;
+-      await React.act(async () => root.render(<OwnerPasswordSetting source="desktop" canReveal passwordSet={passwordSet} />));
++      await React.act(async () => root.render(<OwnerPasswordSetting source="desktop" inDesktopApp passwordSet={passwordSet} />));
+       const button = container.querySelector("button")!;
+       assert.equal(button.textContent, label);
+-      assert.match(container.textContent ?? "", passwordSet ? /You chose this password/ : /You haven’t set a password/);
++      assert.match(container.textContent ?? "", passwordSet ? /You chose this password/ : /You haven’t chosen a password yet\. DataConnect asks for one when you turn on remote access\./);
+       await React.act(async () => button.click());
+       assert.deepEqual(calls, [request]);
+       await React.act(async () => {
+diff --git a/apps/console/src/app/(console)/settings/owner-password-setting.test.ts b/apps/console/src/app/(console)/settings/owner-password-setting.test.ts
+index fdb9e93af9..960efb5065 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-setting.test.ts
++++ b/apps/console/src/app/(console)/settings/owner-password-setting.test.ts
+@@ -29,17 +29,6 @@ function loadSetting(): Promise<Setting> {
+       new URL("./owner-password-first-setup-actions.ts", import.meta.url).href,
+       { namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) } }
+     )
+-    mock.module(
+-      new URL("./owner-credential-actions.ts", import.meta.url).href,
+-      {
+-        namedExports: {
+-          revealOwnerCredentialAction: async () => ({
+-            ok: true,
+-            password: "unused",
+-          }),
+-        },
+-      }
+-    )
+     return await import("./owner-password-setting.tsx")
+   })()
+   return loaded
+@@ -52,20 +41,25 @@ async function render(
+   return renderToStaticMarkup(createElement(OwnerPasswordSetting, props))
+ }
+ 
+-test("generated and chosen desktop passwords have distinct states and local actions", async () => {
+-  const generated = await render({ canReveal: true, passwordSet: false, source: "desktop" })
+-  assert.match(generated, /You haven’t set a password/)
+-  assert.match(generated, /Show password/)
+-  assert.match(generated, /Set a password/)
+-  assert.doesNotMatch(generated, /Change password/)
+-  const chosen = await render({ canReveal: true, passwordSet: true, source: "desktop" })
++test("the desktop password has one state and one action each way, and nothing shows it", async () => {
++  const unset = await render({ inDesktopApp: true, passwordSet: false, source: "desktop" })
++  assert.match(unset, /You haven’t chosen a password yet\. DataConnect asks for one when you turn on remote access\./)
++  assert.match(unset, /Choose a password/)
++  assert.doesNotMatch(unset, /Change password/)
++  const chosen = await render({ inDesktopApp: true, passwordSet: true, source: "desktop" })
+   assert.match(chosen, /You chose this password/)
+   assert.match(chosen, /Change password/)
++  for (const html of [unset, chosen]) {
++    assert.doesNotMatch(html, /Show password|Reveal|Copy to clipboard|DataConnect made|one DataConnect made/)
++    assert.equal(html.match(/<button/g)?.length, 1)
++  }
+ })
+ test("a browser reaching the desktop gets directions without unusable controls", async () => {
+-  const html = await render({ canReveal: false, source: "desktop" })
+-  assert.match(html, /Change or show the password in the DataConnect app/)
+-  assert.doesNotMatch(html, /<button/)
++  const chosen = await render({ inDesktopApp: false, passwordSet: true, source: "desktop" })
++  assert.match(chosen, /You chose a password\. Change it in the DataConnect app on the computer that runs it\./)
++  const unset = await render({ inDesktopApp: false, passwordSet: false, source: "desktop" })
++  assert.match(unset, /You haven’t chosen a password yet\. Choose one in the DataConnect app on the computer that runs it\./)
++  for (const html of [chosen, unset]) assert.doesNotMatch(html, /<button|show/i)
+ })
+ test("environment passwords say where to change them without technical names or folds", async () => {
+   for (const managedDesktop of [true, false]) {
+diff --git a/apps/console/src/app/(console)/settings/owner-password-setting.tsx b/apps/console/src/app/(console)/settings/owner-password-setting.tsx
+index 6c023f3e0d..3f3aea9321 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-setting.tsx
++++ b/apps/console/src/app/(console)/settings/owner-password-setting.tsx
+@@ -10,25 +10,24 @@ import {
+   changeOwnerPasswordAction,
+   requestDesktopOwnerPasswordChangeAction,
+ } from "./owner-password-actions.ts"
+-import { OwnerCredentialSetting } from "./owner-credential-setting.tsx"
+ import type { OwnerPasswordSource } from "./owner-password-data.ts"
+ import { Button } from "../components/button.tsx";
+ import { Field } from "../components/field.tsx";
+ 
+ /**
+  * The one "Owner password" section. `source` comes from the RI
+- * (`loadOwnerPasswordSource`). For "desktop", the DataConnect keychain holds
+- * the password: reveal it for another device, or set a new one through the
+- * native window. `canReveal` is true only in the desktop's own webview.
++ * (`loadOwnerPasswordSource`). For "desktop", the password is chosen or changed
++ * in the native window, and is never shown. `inDesktopApp` is true only in the
++ * desktop's own webview.
+  */
+ export function OwnerPasswordSetting({
+-  canReveal = false,
++  inDesktopApp = false,
+   passwordSet = true,
+   source,
+   practice = false,
+ }: {
+   practice?: boolean
+-  canReveal?: boolean
++  inDesktopApp?: boolean
+   managedDesktop?: boolean
+   /** False while the owner has not chosen a password yet (desktop only). */
+   passwordSet?: boolean
+@@ -46,13 +45,13 @@ export function OwnerPasswordSetting({
+   const submitting = useRef(false)
+ 
+   useEffect(() => {
+-    if (source !== "desktop" || !canReveal || practice) return
++    if (source !== "desktop" || !inDesktopApp || practice) return
+     function onPasswordWindowClosed() {
+       router.refresh()
+     }
+     window.addEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
+     return () => window.removeEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
+-  }, [canReveal, practice, router, source])
++  }, [inDesktopApp, practice, router, source])
+ 
+   async function submit(event: React.FormEvent<HTMLFormElement>) {
+     event.preventDefault()
+@@ -123,17 +122,22 @@ export function OwnerPasswordSetting({
+     return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
+   }
+ 
+-  if (source === "desktop" && !canReveal) {
+-    return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
++  if (source === "desktop" && !inDesktopApp) {
++    return (
++      <p className="rr-g-second">
++        {passwordSet
++          ? "You chose a password. Change it in the DataConnect app on the computer that runs it."
++          : "You haven’t chosen a password yet. Choose one in the DataConnect app on the computer that runs it."}
++      </p>
++    )
+   }
+ 
+   if (source === "desktop") {
+     return (
+       <div className="rr-g-stack">
+         <p className="rr-g-second">
+-          {passwordSet ? "You chose this password." : "You haven’t set a password. You can use the one DataConnect made to sign in from another device."}
++          {passwordSet ? "You chose this password." : "You haven’t chosen a password yet. DataConnect asks for one when you turn on remote access."}
+         </p>
+-        {canReveal ? <OwnerCredentialSetting practice={practice} /> : null}
+         {message ? (
+           <p className="rr-g-second" role="status">
+             {message}
+@@ -144,7 +148,7 @@ export function OwnerPasswordSetting({
+           onClick={() => void requestDesktopChange()}
+           type="button"
+         >
+-          {busy ? "Opening…" : passwordSet ? "Change password" : "Set a password"}
++          {busy ? "Opening…" : passwordSet ? "Change password" : "Choose a password"}
+         </Button>
+       </div>
+     )
+diff --git a/apps/console/src/app/(console)/settings/owner-password-submit.test.ts b/apps/console/src/app/(console)/settings/owner-password-submit.test.ts
+index 81343310db..bf919bdc01 100644
+--- a/apps/console/src/app/(console)/settings/owner-password-submit.test.ts
++++ b/apps/console/src/app/(console)/settings/owner-password-submit.test.ts
+@@ -28,9 +28,6 @@ mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
+ mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
+   namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
+ });
+-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, {
+-  namedExports: { revealOwnerCredentialAction: async () => ({ ok: true, password: "unused" }) },
+-});
+ 
+ test("two submits during one in-flight change send one request and keep the success message", async () => {
+   const dom = new JSDOM('<div id="root"></div>', { url: "http://127.0.0.1:3000/settings" });
+diff --git a/apps/console/src/app/(console)/settings/page.tsx b/apps/console/src/app/(console)/settings/page.tsx
+index d7bea7703d..3336eefa27 100644
+--- a/apps/console/src/app/(console)/settings/page.tsx
++++ b/apps/console/src/app/(console)/settings/page.tsx
+@@ -8,7 +8,7 @@ import { ListPage } from "../components/page-kinds.tsx"
+ import { Row, RowGroup } from "../components/row.tsx"
+ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
+ import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
+-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
++import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
+ import { RemoteAccessRow } from "./remote-access-row.tsx"
+ import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
+ import { NotificationsRow } from "./notifications-row.tsx"
+@@ -32,9 +32,9 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
+   const practice = settingsPracticeFor(demo)
+   const identity = getProductIdentity()
+   const managedDesktopHost = isManagedDesktopHost(practice)
+-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+-    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
+-      hasValidLocalOwnerCredentialRevealProofCookie(),
++  const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
++    practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
++      hasValidDesktopWindowProofCookie(),
+       loadOwnerSessionInventory(),
+       loadOwnerPasswordSource(),
+       loadOwnerPasswordSet(),
+@@ -62,7 +62,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
+         <RowGroup label="More">
+           <Row href="/settings/for-developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
+         </RowGroup>
+-        {managedDesktopHost && hasLocalRevealProof ? (
++        {managedDesktopHost && inDesktopApp ? (
+           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
+             <QuitDesktop readRunning={readRunningSyncs} />
+             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
+diff --git a/apps/console/src/app/(console)/settings/password-and-sign-in/page.tsx b/apps/console/src/app/(console)/settings/password-and-sign-in/page.tsx
+index 9cbc07df53..52f225a43b 100644
+--- a/apps/console/src/app/(console)/settings/password-and-sign-in/page.tsx
++++ b/apps/console/src/app/(console)/settings/password-and-sign-in/page.tsx
+@@ -4,7 +4,7 @@ import type { Metadata } from "next"
+ import { ThingPage } from "../../components/page-kinds.tsx"
+ import { RowGroup } from "../../components/row.tsx"
+ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
+-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
++import { hasValidDesktopWindowProofCookie } from "../../lib/owner-credential-client.ts"
+ import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "../owner-password-data.ts"
+ import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
+ import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
+@@ -17,9 +17,9 @@ export const metadata: Metadata = { title: "Password and sign-in" }
+ export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
+   const practice = settingsPracticeFor((await searchParams)?.demo)
+   const managedDesktop = isManagedDesktopHost(practice)
+-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+-    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
+-      hasValidLocalOwnerCredentialRevealProofCookie(),
++  const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
++    practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
++      hasValidDesktopWindowProofCookie(),
+       loadOwnerSessionInventory(),
+       loadOwnerPasswordSource(),
+       loadOwnerPasswordSet(),
+@@ -30,7 +30,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
+         {ownerPasswordSource ? (
+           <RowGroup id="owner-password" label="Password">
+             <OwnerPasswordSetting
+-              canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
++              inDesktopApp={ownerPasswordSource === "desktop" && inDesktopApp}
+               managedDesktop={managedDesktop}
+               passwordSet={ownerPasswordSet}
+               practice={!!practice}
+diff --git a/apps/console/src/app/(console)/settings/password-prompt.ts b/apps/console/src/app/(console)/settings/password-prompt.ts
+new file mode 100644
+index 0000000000..764e8ec7eb
+--- /dev/null
++++ b/apps/console/src/app/(console)/settings/password-prompt.ts
+@@ -0,0 +1,12 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++// The one text and one button wherever the app asks the owner to choose a password. The native password
++// window keeps the same words in public/owner-password.html; a test holds the two together, the effect line too.
++
++export const PASSWORD_PROMPT =
++  "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."
++
++// What choosing a password does to what is already signed in, said before the person confirms.
++export const PASSWORD_EFFECT = "Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access."
++
++export const CHOOSE_PASSWORD = "Choose a password"
+diff --git a/apps/console/src/app/(console)/settings/reachability-errors.ts b/apps/console/src/app/(console)/settings/reachability-errors.ts
+index ecceaf86e3..06c9fe5a3b 100644
+--- a/apps/console/src/app/(console)/settings/reachability-errors.ts
++++ b/apps/console/src/app/(console)/settings/reachability-errors.ts
+@@ -29,7 +29,7 @@ const STEP_GONE = "That step is no longer available. Reload this page and try ag
+ const KEYCHAIN = "DataConnect couldn't use your saved sign-in details. Enter them again.";
+ 
+ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
+-  owner_password_required: "Set a password first so only you can sign in.",
++  owner_password_required: "Choose a password first so only you can sign in.",
+   provider_unavailable: "Couldn't reach the service. It may be busy or down. Try again.",
+   verification_failed: "The address isn't working from the internet yet. Try again.",
+   proof_refresh_unsupported:
+diff --git a/apps/console/src/app/(console)/settings/recovery-key-setting.test.ts b/apps/console/src/app/(console)/settings/recovery-key-setting.test.ts
+index 567c691ec6..95076ecdfe 100644
+--- a/apps/console/src/app/(console)/settings/recovery-key-setting.test.ts
++++ b/apps/console/src/app/(console)/settings/recovery-key-setting.test.ts
+@@ -142,15 +142,15 @@ test("no password set says to choose one and links to sign-in settings", async (
+   })
+ })
+ 
+-test("a password DataConnect made adds the pointer to Password and sign-in", async () => {
++test("a desktop password adds the pointer to Password and sign-in", async () => {
+   await mountSetting({ passwordSource: "desktop" }, async ({ container, press }) => {
+     await press("Show recovery code")
+-    assert.match(container.textContent ?? "", /You can see your password under Password and sign-in\./)
++    assert.match(container.textContent ?? "", /You can change your password under Password and sign-in\./)
+     assert.ok(container.querySelector('a[href="/settings/password-and-sign-in"]'))
+   })
+   await mountSetting({ passwordSource: "app" }, async ({ container, press }) => {
+     await press("Show recovery code")
+-    assert.doesNotMatch(container.textContent ?? "", /You can see your password under/)
++    assert.doesNotMatch(container.textContent ?? "", /You can change your password under/)
+   })
+ })
+ 
+diff --git a/apps/console/src/app/(console)/settings/recovery-key-setting.tsx b/apps/console/src/app/(console)/settings/recovery-key-setting.tsx
+index 2edfa469aa..f4ca14a9e0 100644
+--- a/apps/console/src/app/(console)/settings/recovery-key-setting.tsx
++++ b/apps/console/src/app/(console)/settings/recovery-key-setting.tsx
+@@ -172,7 +172,7 @@ export function RecoveryKeySetting({
+       {view === "asking" ? (
+         <form className="rr-g-form" onSubmit={runExport}>
+           <Field
+-            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
++            help={passwordSource === "desktop" ? <>You can change your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
+             id="recovery-password"
+             label="Enter your password to show your recovery code"
+           >
+diff --git a/apps/console/src/app/(console)/settings/remote-access-copy.test.ts b/apps/console/src/app/(console)/settings/remote-access-copy.test.ts
+index b0dd5494cf..aac6d4ec44 100644
+--- a/apps/console/src/app/(console)/settings/remote-access-copy.test.ts
++++ b/apps/console/src/app/(console)/settings/remote-access-copy.test.ts
+@@ -577,7 +577,7 @@ test("a failed first load says what to do, keeps the code in Details, and clears
+     async ({ container, act: run }) => {
+       const text = visibleText(container);
+       assertClean("failed load", text);
+-      assert.match(text, /Set a password first/);
++      assert.match(text, /Choose a password first/);
+       // The service answered, so it is reachable: the paused line says why changes wait.
+       assert.doesNotMatch(text, /Can't reach DataConnect's background service/);
+       assert.doesNotMatch(text, /Changes are paused until remote access can be checked\./);
+@@ -814,7 +814,7 @@ test("a failed background poll does not replace an action error, and a good poll
+     await run(async () => t.mock.timers.tick(3000));
+     await settle();
+     assert.match(alertText(container), /couldn.t turn on/, "the poll failure took over the action error");
+-    assert.doesNotMatch(alertText(container), /Set a password first/);
++    assert.doesNotMatch(alertText(container), /Choose a password first/);
+     catalog = null;
+     await run(async () => t.mock.timers.tick(3000));
+     await settle();
+@@ -844,7 +844,7 @@ test("a poll that started before an action cannot overwrite the action's error w
+     await run(async () => release(fail("owner_password_required"))); // the old poll lands late, as a failure
+     await settle();
+     assert.match(alertText(container), /couldn.t turn on/);
+-    assert.doesNotMatch(alertText(container), /Set a password first/);
++    assert.doesNotMatch(alertText(container), /Choose a password first/);
+   });
+ });
+ 
+diff --git a/apps/console/src/app/(console)/settings/remote-access-password.test.ts b/apps/console/src/app/(console)/settings/remote-access-password.test.ts
+index 660de78813..79c0b57d5c 100644
+--- a/apps/console/src/app/(console)/settings/remote-access-password.test.ts
++++ b/apps/console/src/app/(console)/settings/remote-access-password.test.ts
+@@ -71,8 +71,10 @@ test("the desktop app can set the missing password before remote access is avail
+   const screen = await mount(false)
+   try {
+     const text = screen.container.textContent ?? ""
+-    assert.match(text, /Choose your own password for remote access/)
+-    assert.match(text, /To turn on remote access, choose your own password first/)
++    assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
++    assert.ok(text.includes("Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access."), "it says what choosing a password does, before the button")
++    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
++    assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
+     assert.doesNotMatch(text, /Turn on remote access/)
+     assert.doesNotMatch(text, /Password saved/)
+   } finally {
+@@ -84,9 +86,9 @@ test("a browser gets directions to the desktop app instead of a dead-end passwor
+   passwordWindowAvailable = false
+   const screen = await mount(false)
+   try {
+-    assert.match(screen.container.textContent ?? "", /Set a password from the DataConnect app on the computer that runs it\./)
++    assert.match(screen.container.textContent ?? "", /Choose a password in the DataConnect app on the computer that runs it\./)
+     assert.equal([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"), false)
+-    assert.doesNotMatch(screen.container.textContent ?? "", /Choose your own password for remote access/)
++    assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password/)
+   } finally {
+     await screen.stop()
+   }
+@@ -96,7 +98,7 @@ test("with a password set there is no step 1 and step 2 is open", async () => {
+   for (const passwordSet of [true, undefined]) {
+     const screen = await mount(passwordSet)
+     try {
+-      assert.doesNotMatch(screen.container.textContent ?? "", /Set a password|Password saved/)
++      assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password|Password saved/)
+       assert.match(screen.container.textContent ?? "", /Choose a way/)
+       assert.match(screen.container.textContent ?? "", /Temporary address/)
+     } finally {
+@@ -141,7 +143,7 @@ test("the first render does not read the fragment, so the server and browser mar
+   }
+ })
+ 
+-test("Set password records the return fragment before the native window opens", async () => {
++test("Choose a password records the return fragment before the native window opens", async () => {
+   passwordWindowAvailable = true
+   windowCalls.length = 0
+   const screen = await mount(false)
+diff --git a/apps/console/src/app/(console)/settings/remote-access-setting.tsx b/apps/console/src/app/(console)/settings/remote-access-setting.tsx
+index bf061a8935..47b505f702 100644
+--- a/apps/console/src/app/(console)/settings/remote-access-setting.tsx
++++ b/apps/console/src/app/(console)/settings/remote-access-setting.tsx
+@@ -15,6 +15,7 @@ import { Field } from "../components/field.tsx";
+ import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
+ import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
+ import { EarlierSetupCard } from "./earlier-setup-card.tsx";
++import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts";
+ import { ProviderSetup } from "./provider-setup.tsx";
+ import { type ServiceEntry, setupCards } from "./setup-services.ts";
+ import { serviceName, wayTitle as ourWayTitle } from "./way-text.ts";
+@@ -1403,18 +1404,16 @@ export function RemoteAccessSetting({
+       ) : null}
+       {passwordMissing && canSetPasswordHere === true ? (
+         <div className="grid gap-2 border-y border-border/70 py-3">
+-          <h3 className="pdpp-label">Choose your own password for remote access</h3>
+-          <p className="rr-g-text-body max-w-prose">
+-            DataConnect made a password for you. To turn on remote access, choose your own password first.
+-          </p>
++          <p className="rr-g-text-body max-w-prose">{PASSWORD_PROMPT}</p>
++          <p className="rr-g-text-body max-w-prose">{PASSWORD_EFFECT}</p>
+           <div className="flex flex-wrap gap-3">
+             <Button tone="filled" disabled={busy || stale} onClick={() => void setPassword()} type="button">
+-              Choose a password
++              {CHOOSE_PASSWORD}
+             </Button>
+           </div>
+         </div>
+       ) : passwordMissing && canSetPasswordHere === false ? (
+-        <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
++        <p className="rr-g-text-body">Choose a password in the DataConnect app on the computer that runs it.</p>
+       ) : passwordMissing ? (
+         <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
+       ) : null}
+diff --git a/apps/console/src/app/(console)/settings/settings-errors.test.ts b/apps/console/src/app/(console)/settings/settings-errors.test.ts
+index e2d387da02..db61b50c17 100644
+--- a/apps/console/src/app/(console)/settings/settings-errors.test.ts
++++ b/apps/console/src/app/(console)/settings/settings-errors.test.ts
+@@ -8,17 +8,15 @@ import { act, createElement } from "react";
+ import { createRoot } from "react-dom/client";
+ import { copySupport } from "./support-copy.fixture.ts";
+ const fail = async () => ({ ok: false as const, reason: 'failed' as const, message: 'internal_failure_code /private/host/path' });
+-mock.module(new URL('./owner-credential-actions.ts', import.meta.url).href, { namedExports: { revealOwnerCredentialAction: fail } });
+ mock.module(new URL('./recovery-key-actions.ts', import.meta.url).href, { namedExports: { exportRecoveryKitAction: fail } });
+ mock.module(new URL('./desktop-pairing-actions.ts', import.meta.url).href, { namedExports: { createDesktopPairingAction: fail } });
+-for (const kind of ['password','recovery','pairing'] as const) test(`${kind} failure keeps raw details in support copy`, async () => {
++for (const kind of ['recovery','pairing'] as const) test(`${kind} failure keeps raw details in support copy`, async () => {
+   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/settings' });
+   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
+   const container = dom.window.document.querySelector('#root'); assert.ok(container);
+   const root = createRoot(container);
+   const press = async (label: string) => { const button = [...container.querySelectorAll('button')].find(row => row.textContent?.startsWith(label)); assert.ok(button); await act(async () => button.click()); };
+   try {
+-    if (kind === 'password') { const { OwnerCredentialSetting } = await import('./owner-credential-setting.tsx'); await act(async () => root.render(createElement(OwnerCredentialSetting))); await press('Show password'); }
+     if (kind === 'recovery') { const { RecoveryKeySetting } = await import('./recovery-key-setting.tsx'); await act(async () => root.render(createElement(RecoveryKeySetting))); await press('Show recovery code'); const input = container.querySelector('input'); assert.ok(input); await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')?.set?.call(input, 'typed-password-for-test'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })) }); await act(async () => { container.querySelector('form')?.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })) }); }
+     if (kind === 'pairing') { const { DesktopPairingSetting } = await import('./desktop-pairing-setting.tsx'); await act(async () => root.render(createElement(DesktopPairingSetting))); await press('Connect a DataConnect app on another computer'); await press('Create pairing code'); }
+     assert.doesNotMatch(container.textContent ?? '', /internal_failure_code|\/private\/host/);
+diff --git a/apps/console/src/app/(console)/settings/settings-page-hosts.test.ts b/apps/console/src/app/(console)/settings/settings-page-hosts.test.ts
+index d75e8c4d50..342d11c176 100644
+--- a/apps/console/src/app/(console)/settings/settings-page-hosts.test.ts
++++ b/apps/console/src/app/(console)/settings/settings-page-hosts.test.ts
+@@ -17,7 +17,7 @@ type RemoteAccessPage = typeof import("./remote-access/page.tsx")
+ let loaded: Promise<Page> | null = null
+ let loadedRemoteAccess: Promise<RemoteAccessPage> | null = null
+ // Whether the request carries the desktop window's reveal proof cookie.
+-let revealProof = false
++let desktopWindowProof = false
+ 
+ // The real settings page and real Section chrome, rendered per host. Replaced:
+ // the shell (needs the command-palette context), the data loaders (need a
+@@ -50,7 +50,7 @@ function loadPage(): Promise<Page> {
+     )
+     mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
+       namedExports: {
+-        hasValidLocalOwnerCredentialRevealProofCookie: async () => revealProof,
++        hasValidDesktopWindowProofCookie: async () => desktopWindowProof,
+       },
+     })
+     mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
+@@ -85,11 +85,11 @@ async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesk
+   const { default: SettingsPage } = await loadPage()
+   const previous = process.env.PDPP_MANAGED_DESKTOP_HOST
+   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
+-  revealProof = inDesktopWindow
++  desktopWindowProof = inDesktopWindow
+   try {
+     return renderToStaticMarkup(await SettingsPage({}))
+   } finally {
+-    revealProof = false
++    desktopWindowProof = false
+     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
+     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
+   }
+diff --git a/apps/console/src/app/(console)/settings/settings-page-practice.test.ts b/apps/console/src/app/(console)/settings/settings-page-practice.test.ts
+index 2560748357..600634f402 100644
+--- a/apps/console/src/app/(console)/settings/settings-page-practice.test.ts
++++ b/apps/console/src/app/(console)/settings/settings-page-practice.test.ts
+@@ -12,13 +12,12 @@ const live = async () => { liveCalls++; throw Error("Practice called a live load
+ mock.module("server-only", { namedExports: {} });
+ mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }), usePathname: () => "/settings", useSearchParams: () => new URLSearchParams() } });
+ mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
+-mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: live } });
++mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidDesktopWindowProofCookie: live } });
+ mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: live } });
+ mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live } });
+ mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
+ mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, { namedExports: { canOpenOwnerPasswordWindowAction: live, requestOwnerPasswordWindowAction: live } });
+ mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, { namedExports: { changeOwnerPasswordAction: live, requestDesktopOwnerPasswordChangeAction: live } });
+-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, { namedExports: { revealOwnerCredentialAction: live } });
+ mock.module(new URL("./recovery-key-actions.ts", import.meta.url).href, { namedExports: { exportRecoveryKitAction: live } });
+ mock.module(new URL("./desktop-settings-actions.ts", import.meta.url).href, { namedExports: { loadAppConfigAction: live, saveAppConfigFieldAction: live, loadAutostartAction: live, setAutostartAction: live } });
+ mock.module(new URL("./desktop-pairing-actions.ts", import.meta.url).href, { namedExports: { createDesktopPairingAction: live } });
+@@ -55,7 +54,7 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
+     assert.ok(container.querySelector('a[href="/settings/remote-access"]') && container.querySelector('a[href="/settings/password-and-sign-in"]'));
+     if (demo.startsWith('server')) assert.doesNotMatch(text, /Quit and reopen/);
+     // Practice controls may explain their simulated action but must never call the live actions above.
+-    for (const label of ['Show password', 'Choose a password', 'Change password', 'Show recovery code']) {
++    for (const label of ['Choose a password', 'Change password', 'Show recovery code']) {
+       const button = [...container.querySelectorAll('button')].find(row => row.textContent === label);
+       if (button) await act(async () => button.click());
+     }
+diff --git a/apps/console/src/app/(console)/settings/settings-practice.ts b/apps/console/src/app/(console)/settings/settings-practice.ts
+index cffcb30569..f7bd8a5f86 100644
+--- a/apps/console/src/app/(console)/settings/settings-practice.ts
++++ b/apps/console/src/app/(console)/settings/settings-practice.ts
+@@ -265,7 +265,7 @@ export function buildSettingsPractice(
+ 	};
+ 	const expect =
+ 		name === "password" || name === "desktop-fresh"
+-			? /Choose your own password/
++			? /An app may ask for this password/
+ 			: name === "turning-on"
+ 				? /Connecting|Checked this computer/
+ 				: name === "lost-address"
+@@ -290,7 +290,7 @@ export function buildSettingsPractice(
+ 		request,
+ 		inventory,
+ 		managedDesktop: !name.startsWith("server"),
+-		revealProof: name !== "browser-desktop",
++		inDesktopApp: name !== "browser-desktop",
+ 		recoveryState: name.startsWith("recovery-")
+ 			? (name.slice("recovery-".length) as "asking" | "wrong" | "no-password" | "shown")
+ 			: undefined,
+diff --git a/e2e/scenes/DEPENDENCIES.md b/e2e/scenes/DEPENDENCIES.md
+index a307aaceaa..90aef8b54f 100644
+--- a/e2e/scenes/DEPENDENCIES.md
++++ b/e2e/scenes/DEPENDENCIES.md
+@@ -23,7 +23,7 @@ than today (keep the real service, replace only its network call)?
+ | 7 | **Storage and search index** (SQLite, FTS and vector index, disk headroom) | `PDPP_DB_PATH`, `PDPP_DATA_DIR`; index state from `computeIndexState`, headroom from `statfs` | env (existing). No seam for disk size | real, in the world's scratch directory | `disk` = `real` | K16 (the index state is derived from row 6) |
+ | 8 | **Clock** | `Date` in every process | `clock.mjs` preload, `SCENE_CLOCK_FILE` (existing) | scene clock | `clock` = `scene` (moved by `clock` steps) | none |
+ | 9 | **Who keeps the owner password** (the install's environment, or the desktop app's keychain) | `ownerPasswordManagedByDesktop()`; console `loadOwnerPasswordSource` asks `GET /owner/password` | env `PDPP_OWNER_PASSWORD`, `PDPP_OWNER_PASSWORD_SOURCE`, `PDPP_MANAGED_DESKTOP_HOST`; the desktop's "owner chose it" marker file | the environment the desktop would set; for `desktop-chosen` the marker the desktop writes | `password` = `env`, `desktop`, `desktop-chosen` (boot) | K17 |
+-| 10 | **The desktop app's background service** (remote-access host, start at login, recovery code reveal, native password window) | desktop supervisor (`src-tauri`), reachability in `startServer`, `PDPP_OWNER_CREDENTIAL_REVEAL_PROOF` | `reachability` option (existing; a whole service) | none: a world has no desktop supervisor, so the console shows "background service isn't running" | `desktopService` = `absent` | K17 (with `password=desktop` the change happens only in the desktop window) |
++| 10 | **The desktop app's background service** (remote-access host, start at login, recovery code reveal, native password window) | desktop supervisor (`src-tauri`), reachability in `startServer`, `PDPP_DESKTOP_WINDOW_PROOF` | `reachability` option (existing; a whole service) | none: a world has no desktop supervisor, so the console shows "background service isn't running" | `desktopService` = `absent` | K17 (with `password=desktop` the change happens only in the desktop window) |
+ | 11 | **Remote access providers** (Gozar runtime modules: tunnels, DNS) | `createReachabilityService` (`server/reachability/factory.ts`) | `runtimeModules` of `createGozar` (existing, inside the service of row 10) | none | `remoteAccess` = `absent` | none |
+ | 12 | **Push notifications** (Web Push endpoints) | `web-push-notifications.ts`; VAPID keys from `PDPP_WEB_PUSH_VAPID_*` | `webPushConfig`, `webPushSubscriptionStore` (existing); the `web-push` sender has no seam | none | `push` = `unconfigured` | none |
+ | 13 | **Another computer that pairs** (the desktop app redeeming a pairing code) | `owner-desktop-pairing.ts` (codes in memory) | none needed: creating a code is local; redeeming is an HTTP call a world could make | none | `pairedComputer` = `none` | K19, K20 are about the look of the pairing section, which needs no stand-in |
+diff --git a/e2e/scenes/scenes/desktop-walk.ts b/e2e/scenes/scenes/desktop-walk.ts
+index 293f525233..59a6f2d134 100644
+--- a/e2e/scenes/scenes/desktop-walk.ts
++++ b/e2e/scenes/scenes/desktop-walk.ts
+@@ -71,7 +71,7 @@ export const desktopWalkScenes = [
+     steps: [],
+     pages: [
+       { expect: "No password yet", path: "/settings" },
+-      { expect: "Set a password", path: "/settings/password-and-sign-in" },
++      { expect: "Choose a password", path: "/settings/password-and-sign-in" },
+     ],
+   }),
+   defineScene({
+diff --git a/e2e/scenes/scenes/world-states.ts b/e2e/scenes/scenes/world-states.ts
+index 08a1944987..36b368ec3e 100644
+--- a/e2e/scenes/scenes/world-states.ts
++++ b/e2e/scenes/scenes/world-states.ts
+@@ -91,7 +91,7 @@ export const worldStateScenes = [
+     id: "settings-password-desktop",
+     pages: [
+       { expect: "No password yet", expectedConsole: [missingBackgroundReachability], name: "settings", path: "/settings" },
+-      { expect: "Change or show the password in the DataConnect app", name: "sign-in", path: "/settings/password-and-sign-in" },
++      { expect: "Change the password in the DataConnect app on the computer that runs it", name: "sign-in", path: "/settings/password-and-sign-in" },
+     ],
+     steps: [],
+     title: "Settings: the desktop app keeps the password (opened from another device)",
+diff --git a/e2e/scenes/seed.ts b/e2e/scenes/seed.ts
+index 405182adc0..09d47de36e 100644
+--- a/e2e/scenes/seed.ts
++++ b/e2e/scenes/seed.ts
+@@ -57,8 +57,8 @@ function parseOffset(text: string): number {
+ }
+ 
+ export async function signIn(context: BrowserContext, stack: Stack): Promise<void> {
+-  if (stack.localRevealProof) {
+-    await context.addCookies([{ name: "pdpp_owner_credential_reveal", value: stack.localRevealProof, url: stack.baseUrl, httpOnly: true }])
++  if (stack.desktopWindowProof) {
++    await context.addCookies([{ name: "pdpp_desktop_window", value: stack.desktopWindowProof, url: stack.baseUrl, httpOnly: true }])
+   }
+   const page = await context.newPage()
+   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
+diff --git a/e2e/scenes/stack.ts b/e2e/scenes/stack.ts
+index c108483efd..0613119978 100644
+--- a/e2e/scenes/stack.ts
++++ b/e2e/scenes/stack.ts
+@@ -43,7 +43,7 @@ export interface Stack {
+   readonly dataDir: string
+   readonly dbPath: string
+   readonly password: string
+-  readonly localRevealProof?: string
++  readonly desktopWindowProof?: string
+   readonly clockFile: string
+   readonly codeRoot: string
+   /** Dials, the call log and the published registry of this world. */
+@@ -140,7 +140,7 @@ async function startStackOn(
+   const dataDir = join(root, "data")
+   await mkdir(dataDir, { mode: 0o700, recursive: true })
+   const password = randomBytes(24).toString("hex")
+-  const localRevealProof = localDesktop ? randomBytes(24).toString("hex") : undefined
++  const desktopWindowProof = localDesktop ? randomBytes(24).toString("hex") : undefined
+   const clockFile = join(dataDir, "clock.json")
+   await writeFile(clockFile, JSON.stringify({ offsetMs: 0 }))
+   const baseUrl = `http://127.0.0.1:${webPort}`
+@@ -167,7 +167,7 @@ async function startStackOn(
+     // SCENES_SELF_HOSTED=1 photographs the same scene as a server someone else runs: no desktop app.
+     ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1", CONSOLE_PUBLIC_URL: baseUrl }),
+     PDPP_OWNER_PASSWORD: password,
+-    ...(localRevealProof ? { PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: localRevealProof } : {}),
++    ...(desktopWindowProof ? { PDPP_DESKTOP_WINDOW_PROOF: desktopWindowProof } : {}),
+     PDPP_REFERENCE_MODE: "composed",
+     PDPP_REFERENCE_ORIGIN: advertisedOrigin ?? baseUrl,
+     ...(advertisedOrigin ? { PDPP_TRUSTED_HOSTS: `localhost,127.0.0.1,${new URL(advertisedOrigin).hostname}` } : {}),
+@@ -246,7 +246,7 @@ async function startStackOn(
+     dbPath: shared.PDPP_DB_PATH,
+     diagnostic: () => `server:\n${server.diagnostic()}\nconsole:\n${web.diagnostic()}`,
+     password,
+-    ...(localRevealProof ? { localRevealProof } : {}),
++    ...(desktopWindowProof ? { desktopWindowProof } : {}),
+     ports,
+     proxies,
+     restart,
+diff --git a/public/owner-password.html b/public/owner-password.html
+index b8697ea4ba..183d129c7b 100644
+--- a/public/owner-password.html
++++ b/public/owner-password.html
+@@ -11,7 +11,7 @@
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>DataConnect - Set a password</title>
++    <title>DataConnect - Choose a password</title>
+     <link rel="stylesheet" href="desktop-ui-tokens.generated.css" />
+     <link rel="stylesheet" href="desktop-window.css" />
+     <style>
+@@ -34,11 +34,12 @@
+     </style>
+   </head>
+   <body>
+-    <h1>Set a password</h1>
++    <h1>Choose a password</h1>
+     <p id="password-explanation">
+-      Once remote access is on, anyone with your address reaches the sign-in page. This password is the only
+-      way in.
++      An app may ask for this password when you sign in. Once remote access is on, anyone with your address can
++      reach the public sign-in page, so choose a password that is hard to guess.
+     </p>
++    <p id="password-effect">Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.</p>
+     <form id="password-form" novalidate>
+       <input
+         class="visually-hidden"
+@@ -86,7 +87,6 @@
+       mountOwnerPasswordDialog(document, {
+         invoke: window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke,
+         clipboard: navigator.clipboard,
+-        origin: new URLSearchParams(window.location.search).get("origin"),
+       });
+     </script>
+   </body>
+diff --git a/public/passphrase/dialog.d.ts b/public/passphrase/dialog.d.ts
+index 08e74e15da..21f5df031b 100644
+--- a/public/passphrase/dialog.d.ts
++++ b/public/passphrase/dialog.d.ts
+@@ -6,7 +6,6 @@ export function mountOwnerPasswordDialog(
+   options: {
+     invoke?: (command: string, args: { password: string }) => Promise<unknown>;
+     clipboard?: { writeText: (text: string) => Promise<void> };
+-    origin?: string;
+     generate?: () => string;
+   }
+ ): void;
+diff --git a/public/passphrase/dialog.js b/public/passphrase/dialog.js
+index ed4e1f4ae5..791163ab92 100644
+--- a/public/passphrase/dialog.js
++++ b/public/passphrase/dialog.js
+@@ -10,16 +10,7 @@ const SAVE_LABEL = "Save password and continue";
+  * Fields are masked by default. "Suggest a password" fills both the new password and
+  * confirm fields and reveals them. Show/Hide toggles masking with aria-pressed.
+  */
+-export function mountOwnerPasswordDialog(document, { invoke, clipboard, origin, generate = generatePassphrase }) {
+-  const explanation = document.getElementById("password-explanation");
+-  const remoteExplanation = explanation.textContent;
+-  const showOrigin = (value) => {
+-    explanation.textContent = value === "connect"
+-      ? "Your assistant's sign-in page asks for this password. You also use it to sign in from a browser."
+-      : remoteExplanation;
+-  };
+-  showOrigin(origin);
+-  document.defaultView.addEventListener("dataconnect:password-origin", (event) => showOrigin(event.detail));
++export function mountOwnerPasswordDialog(document, { invoke, clipboard, generate = generatePassphrase }) {
+   const form = document.getElementById("password-form");
+   const passwordInput = document.getElementById("password-input");
+   const confirmInput = document.getElementById("confirm-input");
+diff --git a/reference-implementation/scripts/shard-timings/memory-default.json b/reference-implementation/scripts/shard-timings/memory-default.json
+index efb700ac4b..dfd94cd60c 100644
+--- a/reference-implementation/scripts/shard-timings/memory-default.json
++++ b/reference-implementation/scripts/shard-timings/memory-default.json
+@@ -697,9 +697,6 @@
+   "test/owner-connector-templates.test.ts": [15,31.3,8.7],
+   "test/owner-connector-uninstall-wiring.test.ts": [3.2,3.6,5.2],
+   "test/owner-control-entrypoint.test.ts": [6.9,10.5,7.8],
+-  "test/owner-credential-reveal-route.test.ts": [0.8,0.9,0.7],
+-  "test/owner-credential-reveal-server.test.ts": [6.6,8,4.3],
+-  "test/owner-credential-reveal.test.ts": [0.6,0.6,0.9],
+   "test/owner-csrf-helpers.test.ts": [0.5,0.7,1],
+   "test/owner-csrf.test.ts": [12.8,42.6,6.3],
+   "test/owner-desktop-pairing.test.ts": [21.9,34,8.8],
+diff --git a/reference-implementation/scripts/shard-timings/postgres.json b/reference-implementation/scripts/shard-timings/postgres.json
+index 87d52b0e95..25be2d7fa7 100644
+--- a/reference-implementation/scripts/shard-timings/postgres.json
++++ b/reference-implementation/scripts/shard-timings/postgres.json
+@@ -697,9 +697,6 @@
+   "test/owner-connector-templates.test.ts": [31.4,37.8,11.8],
+   "test/owner-connector-uninstall-wiring.test.ts": [4.3,5.5,4.7],
+   "test/owner-control-entrypoint.test.ts": [10.7,17.6,5.1],
+-  "test/owner-credential-reveal-route.test.ts": [0.4,0.8,0.7],
+-  "test/owner-credential-reveal-server.test.ts": [6.9,8,6.2],
+-  "test/owner-credential-reveal.test.ts": [0.4,0.9,0.9],
+   "test/owner-csrf-helpers.test.ts": [0.7,0.9,0.9],
+   "test/owner-csrf.test.ts": [30.9,40.6,11],
+   "test/owner-desktop-pairing.test.ts": [23,28.2,7.3],
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+index 204d3900be..89aa6485d1 100644
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -473,7 +473,6 @@ import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
+ import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
+ import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
+ import { createServerRecoveryKitExporter, mountOwnerRecoveryKit } from "./routes/owner-recovery-kit.ts";
+-import { hasLocalOwnerCredentialRevealProof, mountOwnerCredentialReveal } from "./routes/owner-credential-reveal.ts";
+ import {
+   mountRefApprovals,
+   mountRefCimdClientDocuments,
+@@ -7264,12 +7263,6 @@ function buildRsApp(opts: ServerOpts = {}) {
+   };
+   const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
+   const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+-  // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
+-  // the password this process was started with, or null when owner auth is
+-  // disabled. Never mints or mutates a credential.
+-  const readOwnerPassword = (): string | null => rsOwnerAuthConfig.password || null;
+-  const ownerCredentialRevealEnabled = ownerPasswordManagedByDesktop();
+-  const ownerCredentialRevealProof = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF?.trim() || null;
+   const trustedMetadataHosts =
+     opts.trustedMetadataHosts ?? (opts.ignoreAmbientPublicUrls ? null : process.env.PDPP_TRUSTED_HOSTS);
+   const rsIntrospectionCredentials = opts.rsIntrospectionCredentials ?? readIntrospectionCredentialsFromEnv();
+@@ -8437,18 +8430,6 @@ function buildRsApp(opts: ServerOpts = {}) {
+     requireToken,
+   } as unknown as Parameters<typeof mountOwnerRecoveryKit>[1]);
+ 
+-  // Owner-authenticated HTTP route for revealing the owner's own login
+-  // password, so it can be typed into a second device's login page. See
+-  // routes/owner-credential-reveal.ts for the full rationale.
+-  mountOwnerCredentialReveal(app, {
+-    handleError,
+-    isEligibleForReveal: (req: { headers?: Record<string, string | string[] | undefined> }) =>
+-      ownerCredentialRevealEnabled && hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof),
+-    readOwnerPassword,
+-    requireOwner,
+-    requireToken,
+-  } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
+-
+   // GET /v1/owner/control is the bearer-authed owner-agent control entrypoint:
+   // a non-secret capability document that names every owner-agent control
+   // action family, marks supported vs owner-mediated vs unsupported, and links
+diff --git a/reference-implementation/server/owner-password-owner-set.ts b/reference-implementation/server/owner-password-owner-set.ts
+index 14a347e8db..2c08934b31 100644
+--- a/reference-implementation/server/owner-password-owner-set.ts
++++ b/reference-implementation/server/owner-password-owner-set.ts
+@@ -12,7 +12,6 @@ import {
+   writeFile,
+ } from "node:fs/promises"
+ import { dirname, join } from "node:path"
+-import { remoteAccessConfigPath } from "./remote-access-store.ts"
+ 
+ export const OWNER_PASSWORD_OWNER_SET_MARKER_FILE =
+   "owner-password-owner-set.json"
+@@ -20,8 +19,6 @@ export const OWNER_PASSWORD_WINDOW_REQUEST_FILE =
+   "owner-password-window-request.json"
+ export const OWNER_PASSWORD_WINDOW_REQUEST_PREFIX =
+   "owner-password-window-request-"
+-export const OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE =
+-  "owner-password-stack-restart-request.json"
+ export const OWNER_OS_REAUTH_REQUEST_FILE = "owner-os-reauth-request.json"
+ export const OWNER_OS_REAUTH_REQUEST_PREFIX = "owner-os-reauth-request-"
+ export const OWNER_OS_REAUTH_RESULT_PREFIX = "owner-os-reauth-result-"
+@@ -36,7 +33,6 @@ export interface OwnerPasswordWindowRequestState {
+   grantId?: string
+   grantConsumedRequestId?: number
+   purpose?: "initial_setup" | "change"
+-  origin?: "connect"
+   revokeSessions?: boolean
+   revokeReason?: "password_change" | "recovery"
+ }
+@@ -276,7 +272,6 @@ export async function requestOwnerPasswordWindow(
+         grantForRequestId?: number
+         grantId?: string
+         purpose?: "initial_setup" | "change"
+-        origin?: "connect"
+       }
+     | number = {}
+ ): Promise<{ requestId: number }> {
+@@ -293,9 +288,6 @@ export async function requestOwnerPasswordWindow(
+     if (typeof normalized.grantForRequestId === "number")
+       state.grantForRequestId = normalized.grantForRequestId
+     if (normalized.grantId) state.grantId = normalized.grantId
+-    if (normalized.origin === "connect") {
+-      state.origin = "connect"
+-    }
+     state.purpose =
+       normalized.purpose ?? (normalized.grantId ? "change" : "initial_setup")
+     await writeRequestState(
+@@ -357,7 +349,7 @@ export function ownerOsReauthSucceeded(
+   )
+ }
+ 
+-export function ownerOsReauthAllowsReveal(
++export function ownerOsReauthAllowsChange(
+   state: OwnerPasswordWindowRequestState,
+   requestId: number
+ ): boolean {
+@@ -367,53 +359,3 @@ export function ownerOsReauthAllowsReveal(
+       state.status === "skipped_linux_polkit_unverified")
+   )
+ }
+-
+-/**
+- * True when the saved remote-access posture is `off`, so no remote device
+- * can have signed in. Reads only `posture`; a file that cannot be read or
+- * parsed counts as not off, because a needless revocation only signs devices
+- * out. Mirrors `saved_remote_access_posture_is_off` in
+- * src-tauri/src/remote_access.rs.
+- */
+-async function savedRemoteAccessPostureIsOff(dataDir: string): Promise<boolean> {
+-  let content: string
+-  try {
+-    content = await readFile(remoteAccessConfigPath(dataDir), "utf8")
+-  } catch (error) {
+-    return (error as NodeJS.ErrnoException).code === "ENOENT"
+-  }
+-  try {
+-    return (JSON.parse(content) as { posture?: unknown }).posture === "off"
+-  } catch {
+-    return false
+-  }
+-}
+-
+-/**
+- * Ask the desktop to restart the stack with the owner password just saved.
+- * The console calls this after the owner's first chosen password. When
+- * remote access is already on (an install from before the password gate), a
+- * phone may be signed in with the generated password, so the restart
+- * revokes every owner session and bearer. With remote access off, no remote
+- * device can be signed in and nothing is revoked.
+- */
+-export async function requestOwnerPasswordStackRestart(
+-  dataDir: string
+-): Promise<{ requestId: number; revokeSessions: boolean }> {
+-  const revokeSessions = !(await savedRemoteAccessPostureIsOff(dataDir))
+-  return withRequestLock(dataDir, async () => {
+-    const path = join(
+-      unifiedDbDir(dataDir),
+-      OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE
+-    )
+-    const previous = await readIndexRequestState(path)
+-    const requestId = nextRequestId(previous)
+-    await writeRequestStateAtomically(
+-      path,
+-      revokeSessions
+-        ? { requestId, revokeReason: "password_change", revokeSessions: true }
+-        : { requestId }
+-    )
+-    return { requestId, revokeSessions }
+-  })
+-}
+diff --git a/reference-implementation/server/reachability/console-proof.ts b/reference-implementation/server/reachability/console-proof.ts
+index aea203dd8b..447157d8ba 100644
+--- a/reference-implementation/server/reachability/console-proof.ts
++++ b/reference-implementation/server/reachability/console-proof.ts
+@@ -21,7 +21,7 @@ export function launcherPid(env: NodeJS.ProcessEnv = process.env): number {
+ }
+ 
+ export function respondToConsoleProof(request: Request): Response {
+-  const key = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
++  const key = process.env.PDPP_DESKTOP_WINDOW_PROOF;
+   const challenge = request.headers.get(consoleChallengeHeader);
+   const port = Number(process.env.PORT);
+   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || process.env.HOSTNAME !== "127.0.0.1" ||
+diff --git a/reference-implementation/server/reachability/desktop-host.ts b/reference-implementation/server/reachability/desktop-host.ts
+index c699a023a9..a580b4b220 100644
+--- a/reference-implementation/server/reachability/desktop-host.ts
++++ b/reference-implementation/server/reachability/desktop-host.ts
+@@ -82,7 +82,7 @@ export async function startDesktopReachability(input: {
+   /** Test seam; when omitted the service keeps its production recovery policy. */
+   recoveryRetry?: Partial<RecoveryRetry>;
+ }): Promise<Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "usage"> | undefined> {
+-  const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
++  const proofKey = process.env.PDPP_DESKTOP_WINDOW_PROOF;
+   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
+   const dataDir = await realpath(input.dataDir);
+   const reference = await desktopLease(dataDir, "reference-implementation").catch(() => null);
+diff --git a/reference-implementation/server/routes/owner-credential-reveal.ts b/reference-implementation/server/routes/owner-credential-reveal.ts
+deleted file mode 100644
+index fc2bf595f0..0000000000
+--- a/reference-implementation/server/routes/owner-credential-reveal.ts
++++ /dev/null
+@@ -1,123 +0,0 @@
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-// Owner-authenticated HTTP route for revealing the owner's own login
+-// password:
+-//
+-//   GET /v1/owner/credential/reveal   -> { data: { password: string } }
+-//
+-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the SAME guard every other
+-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
+-// `owner-remote-access.ts`, `owner-recovery-key.ts`). No new auth scheme, and
+-// no new secret-exposure surface: a bearer that already passes this guard
+-// already has full owner control (every other `/v1/owner/*` mutation), so
+-// this route does not let a stolen session do anything it could not already
+-// do -- it just answers a question ("what is the owner password") that a
+-// stolen session's holder does not need answered.
+-//
+-// Why this route exists at all: the desktop app mints the owner password
+-// itself (32 random bytes, `src-tauri/src/owner_credential.rs`) and logs the
+-// owner in silently on the machine that generated it
+-// (`unified.rs::finish_bootstrap`) -- the owner never types it there. The
+-// ONLY place a human is ever asked to type this password is signing in from
+-// a SECOND device over the remote-access tunnel, and until this route
+-// existed there was no way for the owner to learn what to type: no reveal
+-// UI, no first-run display, no QR code, no export command anywhere in this
+-// codebase (verified by exhaustive grep before writing this route). See
+-// ai/research/product-design/auto-generated-owner-credentials-need-an-explicit-reveal-moment-not-just-mint-and-verify.md
+-// for the prior-art grounding (1Password's Secret Key is the closest
+-// analogue: generated on the user's behalf, required for new-device sign-in,
+-// and deliberately revealable on demand from an already-authenticated
+-// session -- never hidden after initial generation).
+-//
+-// Unlike `owner-recovery-key.ts`, this is NOT a relay to a Rust-side file
+-// watcher: the reference server already holds the plaintext password in
+-// memory (it is the value `passwordMatches` in `owner-auth.ts` compares
+-// every login attempt against), so this route reads it directly with no
+-// round trip. This route MUST NEVER log the password -- `readOwnerPassword`
+-// is called once per request and returned straight to the response body.
+-//
+-// Setting or changing the owner password is deliberately out of scope here,
+-// for the same reason `owner-remote-access.ts` gives for not exposing
+-// credential writes over HTTP: it is a one-time, native OS-keychain write
+-// (`owner_credential.rs::save_owner_credential`), and there is no
+-// HTTP-reachable equivalent that isn't a strictly weaker, unencrypted secret
+-// store. This route only ever reads the value the process was already
+-// started with.
+-
+-import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts"
+-
+-interface RouteRequest {
+-  readonly body?: unknown
+-  readonly headers?: Record<string, string | string[] | undefined>
+-}
+-
+-interface RouteResponse {
+-  json: (body: unknown) => unknown
+-  status: (code: number) => RouteResponse
+-}
+-
+-type RouteHandler = (req: RouteRequest, res: RouteResponse) => unknown | Promise<unknown>
+-
+-interface AppLike {
+-  get: (path: string, ...args: RouteArg<RouteHandler>[]) => AppLike
+-}
+-
+-export interface MountOwnerCredentialRevealContext {
+-  handleError: (res: unknown, err: unknown) => void
+-  isEligibleForReveal: (req: RouteRequest) => boolean
+-  /**
+-   * Reads the owner password this process was started with, or `null` when
+-   * owner auth is disabled (no password configured). Never mints or
+-   * mutates a credential -- a pure accessor over the value already held in
+-   * memory for login comparison.
+-   */
+-  readOwnerPassword: () => string | null
+-  requireOwner: MiddlewareHandler
+-  requireToken: MiddlewareHandler
+-}
+-
+-const OWNER_AUTH_DISABLED_MESSAGE = "Owner auth is not enabled on this deployment; there is no password to reveal."
+-const OWNER_CREDENTIAL_REVEAL_UNAVAILABLE_MESSAGE = "Owner credential reveal is not available on this deployment."
+-const LOCAL_REVEAL_PROOF_HEADER = "x-pdpp-local-owner-credential-reveal-proof"
+-
+-export function localOwnerCredentialRevealProofHeader(proof: string): Record<string, string> {
+-  return { [LOCAL_REVEAL_PROOF_HEADER]: proof }
+-}
+-
+-export function hasLocalOwnerCredentialRevealProof(req: RouteRequest, proof: string | null): boolean {
+-  if (!proof) {
+-    return false
+-  }
+-  const header = req.headers?.[LOCAL_REVEAL_PROOF_HEADER]
+-  return Array.isArray(header) ? header.includes(proof) : header === proof
+-}
+-
+-export function mountOwnerCredentialReveal(app: AppLike, ctx: MountOwnerCredentialRevealContext): void {
+-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
+-
+-  app.get("/v1/owner/credential/reveal", ...guarded, (req: RouteRequest, res: RouteResponse) => {
+-    try {
+-      if (!ctx.isEligibleForReveal(req)) {
+-        res.status(404).json({
+-          error: {
+-            code: "owner_credential_reveal_unavailable",
+-            message: OWNER_CREDENTIAL_REVEAL_UNAVAILABLE_MESSAGE,
+-            type: "invalid_request",
+-          },
+-        })
+-        return
+-      }
+-      const password = ctx.readOwnerPassword()
+-      if (password === null) {
+-        res.status(404).json({
+-          error: { code: "owner_auth_disabled", message: OWNER_AUTH_DISABLED_MESSAGE, type: "invalid_request" },
+-        })
+-        return
+-      }
+-      res.json({ data: { password }, object: "owner_credential_reveal" })
+-    } catch (err) {
+-      ctx.handleError(res, err)
+-    }
+-  })
+-}
+diff --git a/reference-implementation/test/desktop-recovery-owner-session-reset.test.ts b/reference-implementation/test/desktop-recovery-owner-session-reset.test.ts
+index a15520d967..c453819807 100644
+--- a/reference-implementation/test/desktop-recovery-owner-session-reset.test.ts
++++ b/reference-implementation/test/desktop-recovery-owner-session-reset.test.ts
+@@ -195,6 +195,9 @@ test("desktop password-change startup revokes owner sessions and logs a password
+     const after = await start(dbPath, logLines);
+     try {
+       assert.equal(await sessionStatus(after.asUrl, oldSession), 401, "pre-change owner session is rejected");
++      // The desktop signs its own window in again with the saved password once the server is back (finish_bootstrap in unified.rs).
++      const fresh = await login(after.asUrl);
++      assert.equal(await sessionStatus(after.asUrl, fresh), 204, "the desktop's own window gets a new session after the restart");
+     } finally {
+       await stop(after.server);
+     }
+diff --git a/reference-implementation/test/owner-credential-reveal-route.test.ts b/reference-implementation/test/owner-credential-reveal-route.test.ts
+deleted file mode 100644
+index 423fb46450..0000000000
+--- a/reference-implementation/test/owner-credential-reveal-route.test.ts
++++ /dev/null
+@@ -1,127 +0,0 @@
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-/**
+- * Acceptance coverage for the owner credential-reveal route
+- * (server/routes/owner-credential-reveal.ts). Mirrors
+- * owner-recovery-key-route.test.ts's FakeApp harness: this route is a pure
+- * accessor over an in-memory password, so what matters here is that it
+- * returns the configured password faithfully, refuses cleanly when owner
+- * auth is disabled, and requires the same owner-bearer guards every other
+- * `/v1/owner/*` route uses.
+- */
+-
+-import assert from "node:assert/strict";
+-import test from "node:test";
+-
+-import { mountOwnerCredentialReveal } from "../server/routes/owner-credential-reveal.ts";
+-
+-interface CapturedResponse {
+-  body: unknown;
+-  status: number;
+-}
+-
+-type Handler = (req: unknown, res: unknown) => unknown | Promise<unknown>;
+-
+-class FakeApp {
+-  readonly routes = new Map<string, Handler>();
+-
+-  get(path: string, ...args: unknown[]): this {
+-    this.routes.set(`GET ${path}`, args.at(-1) as Handler);
+-    return this;
+-  }
+-}
+-
+-function makeRes(): { captured: CapturedResponse; res: unknown } {
+-  const captured: CapturedResponse = { body: undefined, status: 200 };
+-  const res = {
+-    json: (body: unknown) => {
+-      captured.body = body;
+-      return res;
+-    },
+-    status: (code: number) => {
+-      captured.status = code;
+-      return res;
+-    },
+-  };
+-  return { captured, res };
+-}
+-
+-function mount(readOwnerPassword: () => string | null): FakeApp["routes"] {
+-  const app = new FakeApp();
+-  mountOwnerCredentialReveal(app as unknown as Parameters<typeof mountOwnerCredentialReveal>[0], {
+-    handleError: (res, err) => {
+-      (res as { status: (code: number) => { json: (body: unknown) => void } })
+-        .status(500)
+-        .json({ error: { message: err instanceof Error ? err.message : String(err) } });
+-    },
+-    isEligibleForReveal: () => true,
+-    readOwnerPassword,
+-    requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
+-    requireToken: (...args: unknown[]) => (args[2] as () => void)(),
+-  });
+-  return app.routes;
+-}
+-
+-test("GET reveal returns the configured owner password", async () => {
+-  const routes = mount(() => "correct-horse-battery-staple");
+-  const handler = routes.get("GET /v1/owner/credential/reveal");
+-  assert.ok(handler);
+-
+-  const { captured, res } = makeRes();
+-  await handler?.({}, res);
+-  assert.deepEqual(captured.body, {
+-    data: { password: "correct-horse-battery-staple" },
+-    object: "owner_credential_reveal",
+-  });
+-  assert.equal(captured.status, 200);
+-});
+-
+-test("GET reveal returns 404 when owner auth is disabled (no password configured)", async () => {
+-  const routes = mount(() => null);
+-  const handler = routes.get("GET /v1/owner/credential/reveal");
+-
+-  const { captured, res } = makeRes();
+-  await handler?.({}, res);
+-  assert.equal(captured.status, 404);
+-  assert.equal(
+-    (captured.body as { error: { code: string } }).error.code,
+-    "owner_auth_disabled"
+-  );
+-});
+-
+-test("GET reveal surfaces an accessor throw as an error response, not a password", async () => {
+-  const routes = mount(() => {
+-    throw new Error("keychain unavailable");
+-  });
+-  const handler = routes.get("GET /v1/owner/credential/reveal");
+-
+-  const { captured, res } = makeRes();
+-  await handler?.({}, res);
+-  assert.equal(captured.status, 500);
+-  assert.match(String((captured.body as { error: { message: string } }).error.message), /keychain unavailable/);
+-});
+-
+-test("GET reveal registers requireToken and requireOwner ahead of the handler", async () => {
+-  // FakeApp (matching owner-recovery-key-route.test.ts's own harness) only
+-  // captures the final positional arg as the handler; it does not invoke
+-  // registered middlewares, so this checks REGISTRATION order/count rather
+-  // than runtime invocation -- the actual `requireToken`/`requireOwner`
+-  // enforcement is exercised by those middlewares' own tests, the same
+-  // boundary owner-recovery-key-route.test.ts already draws.
+-  const registeredArgs: unknown[] = [];
+-  const app = {
+-    get(_path: string, ...args: unknown[]) {
+-      registeredArgs.push(...args);
+-      return this;
+-    },
+-  };
+-  mountOwnerCredentialReveal(app as unknown as Parameters<typeof mountOwnerCredentialReveal>[0], {
+-    handleError: () => {},
+-    isEligibleForReveal: () => true,
+-    readOwnerPassword: () => "irrelevant",
+-    requireOwner: () => {},
+-    requireToken: () => {},
+-  });
+-  assert.equal(registeredArgs.length, 3, "expected requireToken, requireOwner, and the handler");
+-});
+diff --git a/reference-implementation/test/owner-credential-reveal-server.test.ts b/reference-implementation/test/owner-credential-reveal-server.test.ts
+deleted file mode 100644
+index e85395cc8e..0000000000
+--- a/reference-implementation/test/owner-credential-reveal-server.test.ts
++++ /dev/null
+@@ -1,203 +0,0 @@
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-/**
+- * End-to-end coverage for GET /v1/owner/credential/reveal through the real
+- * RS app started by `startServer`. `owner-credential-reveal-route.test.ts`
+- * covers the route's own logic against a fake app; this proves the route is
+- * actually mounted, actually reads the process's configured password (not a
+- * stale or hardcoded value), and actually enforces the owner-bearer guard
+- * end to end -- the three things a unit test against a fake app cannot see.
+- */
+-
+-import assert from "node:assert/strict";
+-import test from "node:test";
+-
+-import { startServer } from "../server/index.ts";
+-import { localOwnerCredentialRevealProofHeader } from "../server/routes/owner-credential-reveal.ts";
+-
+-const OWNER_SUBJECT_ID = "owner_local";
+-const OWNER_CLIENT_ID = "pdpp_cli";
+-const TEST_OWNER_PASSWORD = "correct-horse-battery-staple";
+-
+-interface CloseableServer {
+-  close: (callback?: (err?: Error) => void) => unknown;
+-  closeAllConnections: () => void;
+-}
+-
+-type StartedServer = Awaited<ReturnType<typeof startServer>> & {
+-  asServer: CloseableServer;
+-  rsServer: CloseableServer;
+-  schedulerManager?: { stop?: () => void };
+-};
+-
+-async function closeServer(server: StartedServer): Promise<void> {
+-  server.schedulerManager?.stop?.();
+-  server.asServer.closeAllConnections();
+-  server.rsServer.closeAllConnections();
+-  await Promise.allSettled([
+-    new Promise((resolve) => server.asServer.close(resolve)),
+-    new Promise((resolve) => server.rsServer.close(resolve)),
+-  ]);
+-}
+-
+-interface JsonResult {
+-  body: unknown;
+-  status: number;
+-}
+-
+-async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<JsonResult> {
+-  const resp = await fetch(url, opts);
+-  const text = await resp.text();
+-  let body: unknown = null;
+-  try {
+-    body = text ? JSON.parse(text) : null;
+-  } catch {
+-    body = text;
+-  }
+-  return { body, status: resp.status };
+-}
+-
+-async function withServer(
+-  opts: Record<string, unknown>,
+-  fn: (ctx: { asUrl: string; rsUrl: string }) => Promise<void>
+-): Promise<void> {
+-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0, ...opts })) as StartedServer;
+-  const asUrl = `http://localhost:${server.asPort}`;
+-  const rsUrl = `http://localhost:${server.rsPort}`;
+-  try {
+-    await fn({ asUrl, rsUrl });
+-  } finally {
+-    await closeServer(server);
+-  }
+-}
+-
+-async function withEnvironment<T>(values: Record<string, string | undefined>, run: () => Promise<T>): Promise<T> {
+-  const previous = new Map(Object.keys(values).map((key) => [key, process.env[key]]));
+-  for (const [key, value] of Object.entries(values)) {
+-    if (value === undefined) {
+-      delete process.env[key];
+-    } else {
+-      process.env[key] = value;
+-    }
+-  }
+-  try {
+-    return await run();
+-  } finally {
+-    for (const [key, value] of previous) {
+-      if (value === undefined) {
+-        delete process.env[key];
+-      } else {
+-        process.env[key] = value;
+-      }
+-    }
+-  }
+-}
+-
+-// When PDPP_OWNER_PASSWORD is set, /device/approve itself requires an owner
+-// session (the login-attempt throttle from #206 gates that same session), so
+-// this signs in via /owner/login first and carries the session cookie into
+-// the approve call. Login and approve both use JSON bodies, which are exempt
+-// from the hosted-form CSRF guard the same way owner-csrf.test.ts's
+-// "JSON-encoded /device/approve... succeeds (no CSRF token)" case is --
+-// avoids needing a second, post-login CSRF token/cookie pair just to drive
+-// this test's setup. Same device-code exchange shape as
+-// owner-connection-diagnostics.test.ts otherwise.
+-async function ownerSessionCookie(asUrl: string, password: string): Promise<string> {
+-  const loginResp = await fetch(`${asUrl}/owner/login`, {
+-    body: JSON.stringify({ password, return_to: "/device" }),
+-    headers: { "Content-Type": "application/json" },
+-    method: "POST",
+-    redirect: "manual",
+-  });
+-  const sessionCookies = loginResp.headers.getSetCookie?.() ?? [];
+-  const sessionCookie = sessionCookies.find((cookie) => cookie.startsWith("pdpp_owner_session="))?.split(";")[0];
+-  assert.ok(sessionCookie, "owner login should issue a session cookie");
+-  return sessionCookie as string;
+-}
+-
+-async function issueOwnerToken(
+-  asUrl: string,
+-  subjectId = OWNER_SUBJECT_ID,
+-  ownerPassword: string | null = null
+-): Promise<string> {
+-  const device = (
+-    await fetchJson(`${asUrl}/oauth/device_authorization`, {
+-      body: new URLSearchParams({ client_id: OWNER_CLIENT_ID }).toString(),
+-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+-      method: "POST",
+-    })
+-  ).body as { device_code: string; user_code: string };
+-  const approveHeaders: Record<string, string> = { "Content-Type": "application/json" };
+-  if (ownerPassword) {
+-    approveHeaders.Cookie = await ownerSessionCookie(asUrl, ownerPassword);
+-  }
+-  await fetch(`${asUrl}/device/approve`, {
+-    body: JSON.stringify({ subject_id: subjectId, user_code: device.user_code }),
+-    headers: approveHeaders,
+-    method: "POST",
+-  });
+-  const tok = (
+-    await fetchJson(`${asUrl}/oauth/token`, {
+-      body: new URLSearchParams({
+-        client_id: OWNER_CLIENT_ID,
+-        device_code: device.device_code,
+-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+-      }).toString(),
+-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+-      method: "POST",
+-    })
+-  ).body as { access_token?: string };
+-  assert.ok(tok.access_token, "device exchange should issue an owner token");
+-  return tok.access_token as string;
+-}
+-
+-test("GET /v1/owner/credential/reveal returns the process's configured owner password to an owner bearer", async () => {
+-  await withEnvironment(
+-    {
+-      PDPP_MANAGED_DESKTOP_HOST: "1",
+-      PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: "test-local-proof",
+-      PDPP_OWNER_PASSWORD_SOURCE: "desktop_generated",
+-    },
+-    async () => {
+-      await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ asUrl, rsUrl }) => {
+-        const ownerToken = await issueOwnerToken(asUrl, OWNER_SUBJECT_ID, TEST_OWNER_PASSWORD);
+-        const { body, status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
+-          headers: {
+-            Authorization: `Bearer ${ownerToken}`,
+-            ...localOwnerCredentialRevealProofHeader("test-local-proof"),
+-          },
+-        });
+-        assert.equal(status, 200);
+-        assert.deepEqual(body, { data: { password: TEST_OWNER_PASSWORD }, object: "owner_credential_reveal" });
+-      });
+-    }
+-  );
+-});
+-
+-test("GET /v1/owner/credential/reveal rejects a request with no bearer token", async () => {
+-  await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ rsUrl }) => {
+-    const { status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`);
+-    assert.equal(status, 401);
+-  });
+-});
+-
+-test("GET /v1/owner/credential/reveal rejects a client-kind bearer (not owner-kind)", async () => {
+-  await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ rsUrl }) => {
+-    const { status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
+-      headers: { Authorization: "Bearer not-a-real-token" },
+-    });
+-    assert.ok(status === 401 || status === 403, `expected 401/403 for an invalid bearer, got ${status}`);
+-  });
+-});
+-
+-test("GET /v1/owner/credential/reveal returns unavailable on a server deployment without owner auth", async () => {
+-  await withServer({ ownerAuthPassword: "" }, async ({ asUrl, rsUrl }) => {
+-    const ownerToken = await issueOwnerToken(asUrl);
+-    const { body, status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
+-      headers: { Authorization: `Bearer ${ownerToken}` },
+-    });
+-    assert.equal(status, 404);
+-    assert.equal((body as { error: { code: string } }).error.code, "owner_credential_reveal_unavailable");
+-  });
+-});
+diff --git a/reference-implementation/test/owner-credential-reveal.test.ts b/reference-implementation/test/owner-credential-reveal.test.ts
+deleted file mode 100644
+index 8dc9ce38ad..0000000000
+--- a/reference-implementation/test/owner-credential-reveal.test.ts
++++ /dev/null
+@@ -1,105 +0,0 @@
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-import assert from "node:assert/strict";
+-import test from "node:test";
+-import {
+-  hasLocalOwnerCredentialRevealProof,
+-  localOwnerCredentialRevealProofHeader,
+-  mountOwnerCredentialReveal,
+-} from "../server/routes/owner-credential-reveal.ts";
+-
+-type Handler = (req: { headers?: Record<string, string> }, res: TestResponse, next?: () => void) => unknown;
+-
+-interface TestResponse {
+-  body: unknown;
+-  code: number;
+-  json: (body: unknown) => TestResponse;
+-  status: (code: number) => TestResponse;
+-}
+-
+-function response(): TestResponse {
+-  return {
+-    body: null,
+-    code: 200,
+-    json(body: unknown) {
+-      this.body = body;
+-      return this;
+-    },
+-    status(code: number) {
+-      this.code = code;
+-      return this;
+-    },
+-  };
+-}
+-
+-function mountedRoute(
+-  isEligibleForReveal: (req: {
+-    headers?: Record<string, string | string[] | undefined>
+-  }) => boolean
+-) {
+-  const handlers: unknown[] = [];
+-  const app = {
+-    get(_path: string, ...args: unknown[]) {
+-      handlers.push(...args.filter((arg) => typeof arg === "function"));
+-      return this;
+-    },
+-  };
+-  mountOwnerCredentialReveal(app as unknown as Parameters<typeof mountOwnerCredentialReveal>[0], {
+-    handleError: (_res, err) => {
+-      throw err;
+-    },
+-    isEligibleForReveal,
+-    readOwnerPassword: () => "desktop-generated-password",
+-    requireOwner: (...args: unknown[]) => (args[2] as (() => void) | undefined)?.(),
+-    requireToken: (...args: unknown[]) => (args[2] as (() => void) | undefined)?.(),
+-  });
+-  return handlers as Handler[];
+-}
+-
+-async function run(handlers: Handler[], req: { headers?: Record<string, string> }) {
+-  const res = response();
+-  for (const handler of handlers) {
+-    await handler(req, res, () => undefined);
+-  }
+-  return res;
+-}
+-
+-test("desktop local reveal returns the generated owner password", async () => {
+-  const handlers = mountedRoute((req) => hasLocalOwnerCredentialRevealProof(req, "local-proof"));
+-
+-  const res = await run(handlers, { headers: localOwnerCredentialRevealProofHeader("local-proof") });
+-
+-  assert.equal(res.code, 200);
+-  assert.deepEqual(res.body, {
+-    data: { password: "desktop-generated-password" },
+-    object: "owner_credential_reveal",
+-  });
+-});
+-
+-test("desktop tunnel or LAN reveal returns 404 without the local marker", async () => {
+-  const handlers = mountedRoute((req) => hasLocalOwnerCredentialRevealProof(req, "local-proof"));
+-
+-  const res = await run(handlers, { headers: {} });
+-
+-  assert.equal(res.code, 404);
+-  assert.match(JSON.stringify(res.body), /owner_credential_reveal_unavailable/);
+-});
+-
+-test("desktop tunnel or LAN reveal returns 404 with a forged proof marker", async () => {
+-  const handlers = mountedRoute((req) => hasLocalOwnerCredentialRevealProof(req, "local-proof"));
+-
+-  const res = await run(handlers, { headers: localOwnerCredentialRevealProofHeader("forged-proof") });
+-
+-  assert.equal(res.code, 404);
+-  assert.match(JSON.stringify(res.body), /owner_credential_reveal_unavailable/);
+-});
+-
+-test("server deployment reveal returns 404 even with the local marker", async () => {
+-  const handlers = mountedRoute(() => false);
+-
+-  const res = await run(handlers, { headers: localOwnerCredentialRevealProofHeader("local-proof") });
+-
+-  assert.equal(res.code, 404);
+-  assert.match(JSON.stringify(res.body), /owner_credential_reveal_unavailable/);
+-});
+diff --git a/reference-implementation/test/owner-password-owner-set.test.ts b/reference-implementation/test/owner-password-owner-set.test.ts
+index 0d96a7109c..4c02258860 100644
+--- a/reference-implementation/test/owner-password-owner-set.test.ts
++++ b/reference-implementation/test/owner-password-owner-set.test.ts
+@@ -9,18 +9,16 @@ import test from "node:test"
+ import {
+   OWNER_PASSWORD_OWNER_SET_MARKER_FILE,
+   OWNER_OS_REAUTH_REQUEST_FILE,
+-  OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE,
+   OWNER_PASSWORD_WINDOW_REQUEST_FILE,
+   ownerOsReauthIndexPath,
+   ownerOsReauthRequestPath,
+   ownerPasswordWindowRequestPath,
+   readOwnerOsReauthRequest,
+-  ownerOsReauthAllowsReveal,
++  ownerOsReauthAllowsChange,
+   ownerOsReauthResultPath,
+   ownerOsReauthSucceeded,
+   ownerPasswordOwnerSet,
+   requestOwnerOsReauth,
+-  requestOwnerPasswordStackRestart,
+   requestOwnerPasswordWindow,
+ } from "../server/owner-password-owner-set.ts"
+ 
+@@ -89,7 +87,7 @@ test("environment-managed passwords remain owner-set when no desktop-generated s
+   )
+ })
+ 
+-test("window and restart requests advance durable request IDs", async () => {
++test("window requests advance durable request IDs", async () => {
+   await withTempDir(async dataDir => {
+     assert.deepEqual(await requestOwnerPasswordWindow(dataDir), {
+       requestId: 1,
+@@ -97,14 +95,6 @@ test("window and restart requests advance durable request IDs", async () => {
+     assert.deepEqual(await requestOwnerPasswordWindow(dataDir), {
+       requestId: 2,
+     })
+-    assert.deepEqual(await requestOwnerPasswordStackRestart(dataDir), {
+-      requestId: 1,
+-      revokeSessions: false,
+-    })
+-    assert.deepEqual(await requestOwnerPasswordStackRestart(dataDir), {
+-      requestId: 2,
+-      revokeSessions: false,
+-    })
+     assert.deepEqual(
+       JSON.parse(
+         await readFile(
+@@ -123,24 +113,6 @@ test("window and restart requests advance durable request IDs", async () => {
+         requestId: 1,
+       }
+     )
+-    assert.deepEqual(
+-      JSON.parse(
+-        await readFile(
+-          join(dataDir, OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE),
+-          "utf8"
+-        )
+-      ),
+-      { requestId: 2 }
+-    )
+-  })
+-})
+-
+-test("Connect origin travels with the password window request", async () => {
+-  await withTempDir(async dataDir => {
+-    const { requestId } = await requestOwnerPasswordWindow(dataDir, { origin: "connect" })
+-    assert.deepEqual(JSON.parse(await readFile(ownerPasswordWindowRequestPath(dataDir, requestId), "utf8")), {
+-      requestId, purpose: "initial_setup", origin: "connect",
+-    })
+   })
+ })
+ 
+@@ -214,7 +186,7 @@ test("reauth predicates split reveal-only Linux fallback from write-grant succes
+     status: "skipped_linux_polkit_unverified",
+   }
+   assert.equal(ownerOsReauthSucceeded(linuxSkipped, 9), false)
+-  assert.equal(ownerOsReauthAllowsReveal(linuxSkipped, 9), true)
++  assert.equal(ownerOsReauthAllowsChange(linuxSkipped, 9), true)
+   assert.equal(
+     ownerOsReauthSucceeded(
+       { completedRequestId: 9, requestId: 9, status: "timed_out" },
+@@ -390,46 +362,13 @@ test("window allocation rejects a corrupt index without overwriting retained req
+   })
+ })
+ 
+-// The console asks for this restart after the owner's first chosen password.
+-// With remote access off no remote device can be signed in; with it already
+-// on (an install from before the password gate), a phone may be signed in
+-// with the generated password and must be signed out.
+-test("first-password restart revokes sessions only when remote access is not off", async () => {
+-  for (const [posture, revoke] of [
+-    [null, false],
+-    ["off", false],
+-    ["my_devices_only", true],
+-    ["public_url", true],
+-    ["{", true],
+-  ] as const) {
+-    await withTempDir(async dataDir => {
+-      if (posture === "{") await writeFile(join(dataDir, "remote-access.json"), "{")
+-      else if (posture)
+-        await writeFile(join(dataDir, "remote-access.json"), JSON.stringify({ posture }))
+-      assert.deepEqual(await requestOwnerPasswordStackRestart(dataDir), {
+-        requestId: 1,
+-        revokeSessions: revoke,
+-      })
+-      assert.deepEqual(
+-        JSON.parse(
+-          await readFile(join(dataDir, OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE), "utf8")
+-        ),
+-        revoke
+-          ? { requestId: 1, revokeReason: "password_change", revokeSessions: true }
+-          : { requestId: 1 },
+-        String(posture)
+-      )
+-    })
+-  }
+-})
+-
+-test("restart allocation rejects a corrupt index instead of resetting", async () => {
++test("window allocation rejects a corrupt index instead of resetting", async () => {
+   await withTempDir(async dataDir => {
+     await writeFile(
+-      join(dataDir, OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE),
++      join(dataDir, OWNER_PASSWORD_WINDOW_REQUEST_FILE),
+       "{"
+     )
+ 
+-    await assert.rejects(requestOwnerPasswordStackRestart(dataDir), SyntaxError)
++    await assert.rejects(requestOwnerPasswordWindow(dataDir), SyntaxError)
+   })
+ })
+diff --git a/reference-implementation/test/reachability-desktop-host.test.ts b/reference-implementation/test/reachability-desktop-host.test.ts
+index 29b4704e12..eabbd27014 100644
+--- a/reference-implementation/test/reachability-desktop-host.test.ts
++++ b/reference-implementation/test/reachability-desktop-host.test.ts
+@@ -27,7 +27,7 @@ test("desktop host accepts the owned console port only with the current parent l
+   const env = {
+     PDPP_DATA_DIR: dataDir,
+     PDPP_MANAGED_DESKTOP_HOST: "1",
+-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
++    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
+     HOSTNAME: "127.0.0.1",
+     PORT: "",
+     PDPP_OWNER_PASSWORD: randomBytes(32).toString("hex"),
+@@ -162,7 +162,7 @@ test("desktop host accepts an exec'd launcher whose lease names the server's own
+   const env = {
+     PDPP_DATA_DIR: dataDir,
+     PDPP_MANAGED_DESKTOP_HOST: "1",
+-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
++    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
+     PDPP_LAUNCHER_PID: String(process.pid),
+     HOSTNAME: "127.0.0.1",
+     PORT: "",
+@@ -214,7 +214,7 @@ test("desktop host reports loopback confinement once the service is created", as
+   const env = {
+     PDPP_DATA_DIR: dataDir,
+     PDPP_MANAGED_DESKTOP_HOST: "1",
+-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
++    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
+     HOSTNAME: "127.0.0.1",
+     PORT: "",
+     PDPP_OWNER_PASSWORD: randomBytes(32).toString("hex"),
+@@ -268,7 +268,7 @@ test("desktop host repairs group- and other-writable state folders inside the da
+   const env = {
+     PDPP_DATA_DIR: dataDir,
+     PDPP_MANAGED_DESKTOP_HOST: "1",
+-    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
++    PDPP_DESKTOP_WINDOW_PROOF: randomBytes(32).toString("hex"),
+     HOSTNAME: "127.0.0.1",
+     PORT: "",
+     PDPP_OWNER_PASSWORD: randomBytes(32).toString("hex"),
+diff --git a/scripts/ci/webkitgtk-cookie-probe.sh b/scripts/ci/webkitgtk-cookie-probe.sh
+index 3f65dba00e..f75e4eade8 100755
+--- a/scripts/ci/webkitgtk-cookie-probe.sh
++++ b/scripts/ci/webkitgtk-cookie-probe.sh
+@@ -7,7 +7,7 @@ set -uo pipefail
+ exec 2>/dev/null
+ umask 077
+ bin=$1
+-name=unified::tests::the_console_webview_sends_the_session_and_reveal_cookies
++name=unified::tests::the_console_webview_sends_the_session_and_desktop_window_cookies
+ scratch=$(mktemp -d) || { echo 'probe: scratch setup failed'; exit 125; }
+ log=$scratch/raw
+ status=$scratch/status
+diff --git a/src-tauri/src/commands/process_supervisor.rs b/src-tauri/src/commands/process_supervisor.rs
+index ef9c01a86a..a7d60519ac 100644
+--- a/src-tauri/src/commands/process_supervisor.rs
++++ b/src-tauri/src/commands/process_supervisor.rs
+@@ -1117,7 +1117,7 @@ fn redact_labeled_values(value: &str) -> String {
+     const SENSITIVE_LABELS: [&str; 18] = [
+         "credentialEncryptionKey",
+         "databaseEncryptionKey",
+-        "ownerCredentialRevealProof",
++        "desktopWindowProof",
+         "setupToken",
+         "access_token",
+         "accessToken",
+@@ -1240,7 +1240,7 @@ fn is_secret_environment_key(key: &OsStr) -> bool {
+         "secret",
+         "credential",
+         "encryption_key",
+-        "reveal_proof",
++        "window_proof",
+     ]
+     .iter()
+     .any(|sensitive| key.contains(sensitive))
+diff --git a/src-tauri/src/owner_credential.rs b/src-tauri/src/owner_credential.rs
+index f37653f0ee..5741844e2f 100644
+--- a/src-tauri/src/owner_credential.rs
++++ b/src-tauri/src/owner_credential.rs
+@@ -73,8 +73,6 @@ struct OwnerPasswordRequestState {
+     grant_consumed_request_id: Option<u64>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     purpose: Option<String>,
+-    #[serde(default, skip_serializing_if = "Option::is_none")]
+-    origin: Option<String>,
+     /// On a stack-restart request: the RI must revoke every owner session
+     /// and bearer when it starts again.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+@@ -720,7 +718,7 @@ fn complete_owner_os_reauth_request_at(
+             state.error = None;
+             // Linux has no verified OS prompt yet; the console lets a Linux
+             // change start only from the desktop's own webview (its local
+-            // proof cookie), the same gate as reveal.
++            // proof cookie), the same desktop-window gate as the password window.
+             if status == "authenticated" || status == "skipped_linux_polkit_unverified" {
+                 let expires_unix_ms = unix_time_ms_now()?.saturating_add(
+                     OWNER_OS_REAUTH_GRANT_TTL
+@@ -954,13 +952,10 @@ pub(crate) fn grant_owner_password_change_for_test(request_id: u64, grant_id: &s
+ 
+ /// Queue the stack restart that starts the RI with the password just saved.
+ /// The running server reads the owner credential at start, so the new password
+-/// signs in only after the restart: every purpose restarts now. A change or a
+-/// recovery also revokes every owner session and bearer: a replaced password
+-/// must not leave a phone or a CLI token signed in. First-time setup with
+-/// remote access off revokes nothing: no remote device can be signed in.
+-/// First-time setup with remote access already on (an install from before the
+-/// password gate) is a change: a phone may be signed in with the generated
+-/// password.
++/// signs in only after the restart: every purpose restarts now. Every purpose
++/// also revokes every owner session and bearer, first-time setup included: a
++/// session or token made with the earlier, made-up credential must not
++/// survive the password that replaces it, whatever remote access was saved as.
+ fn queue_owner_password_stack_restart_request<R: Runtime>(
+     app: &AppHandle<R>,
+     purpose: &str,
+@@ -974,14 +969,10 @@ fn queue_owner_password_stack_restart_request<R: Runtime>(
+         .saturating_add(1)
+         .max(1);
+     state.request_id = next_request_id;
+-    let revoke_reason = match purpose {
+-        "recovery" => Some("recovery"),
+-        "initial_setup" if crate::remote_access::saved_remote_access_posture_is_off(app) => None,
+-        _ => Some("password_change"),
+-    };
++    let revoke_reason = if purpose == "recovery" { "recovery" } else { "password_change" };
+     state.not_before_unix_ms = None;
+-    state.revoke_sessions = revoke_reason.map(|_| true);
+-    state.revoke_reason = revoke_reason.map(str::to_string);
++    state.revoke_sessions = Some(true);
++    state.revoke_reason = Some(revoke_reason.to_string());
+     save_owner_password_request_state(&path, &state, "owner-password stack-restart request")
+ }
+ 
+@@ -1113,7 +1104,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
+                     &state,
+                     "owner-password window request",
+                 );
+-                open_owner_password_window(&app, state.origin.as_deref());
++                open_owner_password_window(&app);
+             }
+             let recovery_path = match owner_password_recovery_window_request_path(&app) {
+                 Ok(path) => path,
+@@ -1145,7 +1136,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
+                     &recovery_state,
+                     "owner-password recovery request",
+                 );
+-                open_owner_password_window(&app, None);
++                open_owner_password_window(&app);
+             }
+         }
+     });
+@@ -1394,12 +1385,12 @@ async fn owner_os_reauthenticate(deadline_unix_ms: u64) -> Result<&'static str,
+         android: AndroidText {
+             title: "DataConnect",
+             subtitle: None,
+-            description: Some("Confirm before changing or revealing the owner password."),
++            description: Some("Confirm before changing the owner password."),
+         },
+-        apple: "change or reveal the DataConnect owner password",
++        apple: "change the DataConnect owner password",
+         windows: WindowsText::new(
+             "DataConnect",
+-            "Confirm before changing or revealing the owner password.",
++            "Confirm before changing the owner password.",
+         )
+         .ok_or_else(|| "Could not build OS re-auth prompt text.".to_string())?,
+     };
+@@ -1437,14 +1428,8 @@ async fn owner_os_reauthenticate(_deadline_unix_ms: u64) -> Result<&'static str,
+     Err("OS re-auth is unavailable on this platform.".to_string())
+ }
+ 
+-fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
++fn open_owner_password_window(app: &AppHandle) {
+     if let Some(window) = app.get_webview_window(OWNER_PASSWORD_WINDOW_LABEL) {
+-        let event = if origin == Some("connect") {
+-            "window.dispatchEvent(new CustomEvent('dataconnect:password-origin', {detail: 'connect'}))"
+-        } else {
+-            "window.dispatchEvent(new CustomEvent('dataconnect:password-origin'))"
+-        };
+-        let _ = window.eval(event);
+         let _ = window.show();
+         let _ = window.set_focus();
+         return;
+@@ -1452,16 +1437,9 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
+     let result = WebviewWindowBuilder::new(
+         app,
+         OWNER_PASSWORD_WINDOW_LABEL,
+-        WebviewUrl::App(
+-            if origin == Some("connect") {
+-                "owner-password.html?origin=connect"
+-            } else {
+-                "owner-password.html"
+-            }
+-            .into(),
+-        ),
++        WebviewUrl::App("owner-password.html".into()),
+     )
+-    .title("DataConnect - Set a password")
++    .title("DataConnect - Choose a password")
+     .inner_size(520.0, 420.0)
+     .min_inner_size(460.0, 360.0)
+     .center()
+@@ -2361,7 +2339,7 @@ mod tests {
+             &data_dir,
+             "owner-password-test",
+             crate::unified::OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             "credential-key-test",
+             "database-key-test",
+             reset,
+@@ -2412,22 +2390,22 @@ mod tests {
+             .expect("restart request")
+     }
+ 
+-    /// True first setup: remote access is off, so no remote device can be
+-    /// signed in. The restart starts now, so the new password signs in at once,
+-    /// and it revokes nothing.
++    /// True first setup: remote access is off. It still revokes: a session or
++    /// token made earlier with the made-up credential, while remote access was
++    /// on, must not survive the first chosen password.
+     #[cfg(desktop)]
+     #[test]
+-    fn a_first_password_with_remote_access_off_does_not_revoke() {
++    fn a_first_password_with_remote_access_off_revokes_too() {
+         for posture in [None, Some("off")] {
+             let state = first_password_restart_request(posture);
+             assert_eq!(state.not_before_unix_ms, None, "{posture:?}: {state:?}");
+-            assert_eq!(state.revoke_sessions, None, "{posture:?}");
+-            assert_eq!(state.revoke_reason, None, "{posture:?}");
++            assert_eq!(state.revoke_sessions, Some(true), "{posture:?}");
++            assert_eq!(state.revoke_reason.as_deref(), Some("password_change"), "{posture:?}");
+         }
+     }
+ 
+     /// An install from before the password gate may have remote access on,
+-    /// with a phone signed in with the revealed generated password. The first
++    /// with a phone signed in with the password the app generated. The first
+     /// chosen password must sign that phone out.
+     #[cfg(desktop)]
+     #[test]
+diff --git a/src-tauri/src/remote_access.rs b/src-tauri/src/remote_access.rs
+index 0511596c92..c6ec3c682f 100644
+--- a/src-tauri/src/remote_access.rs
++++ b/src-tauri/src/remote_access.rs
+@@ -836,27 +836,6 @@ fn remote_access_config_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf,
+         .map_err(|error| format!("Failed to resolve DataConnect app-data directory: {error}"))
+ }
+ 
+-/// True when the saved posture is `off`: no remote device can have signed
+-/// in. Reads only the `posture` field, so a config that fails full
+-/// validation still answers. A file that cannot be read or parsed counts as
+-/// not off, because the caller uses this to decide whether to revoke owner
+-/// sessions, and a needless revocation only signs devices out.
+-pub(crate) fn saved_remote_access_posture_is_off<R: Runtime>(app: &AppHandle<R>) -> bool {
+-    let Ok(path) = remote_access_config_path(app) else {
+-        return false;
+-    };
+-    let content = match fs::read_to_string(&path) {
+-        Ok(content) => content,
+-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+-        Err(_) => return false,
+-    };
+-    serde_json::from_str::<serde_json::Value>(&content)
+-        .ok()
+-        .and_then(|config| config.get("posture").cloned())
+-        .and_then(|posture| serde_json::from_value::<RemoteAccessPosture>(posture).ok())
+-        == Some(RemoteAccessPosture::Off)
+-}
+-
+ pub(crate) fn load_remote_access_config(app: &AppHandle) -> Result<RemoteAccessConfig, String> {
+     let path = remote_access_config_path(app)?;
+     if !path.exists() {
+diff --git a/src-tauri/src/unified.rs b/src-tauri/src/unified.rs
+index 568f4abdfe..d23ac62195 100644
+--- a/src-tauri/src/unified.rs
++++ b/src-tauri/src/unified.rs
+@@ -112,8 +112,8 @@ static DESKTOP_LAUNCH_ID: LazyLock<String> =
+ // "the desktop generated the current value".
+ const OWNER_PASSWORD_SOURCE_ENV: &str = "PDPP_OWNER_PASSWORD_SOURCE";
+ const OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED: &str = "desktop_generated";
+-const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF";
+-const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
++const DESKTOP_WINDOW_PROOF_ENV: &str = "PDPP_DESKTOP_WINDOW_PROOF";
++const DESKTOP_WINDOW_PROOF_COOKIE: &str = "pdpp_desktop_window";
+ const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -1190,7 +1190,7 @@ pub(crate) fn prepare_ri_start(
+     data_dir: &Path,
+     owner_password: &str,
+     owner_password_source: OwnerPasswordSource,
+-    owner_credential_reveal_proof: &str,
++    desktop_window_proof: &str,
+     credential_encryption_key: &str,
+     database_encryption_key: &str,
+     owner_session_reset: Option<OwnerSessionReset>,
+@@ -1208,7 +1208,7 @@ pub(crate) fn prepare_ri_start(
+         data_dir,
+         owner_password,
+         owner_password_source,
+-        owner_credential_reveal_proof,
++        desktop_window_proof,
+         credential_encryption_key,
+         database_encryption_key,
+         owner_session_reset.is_some(),
+@@ -1248,7 +1248,7 @@ fn ri_environment(
+     data_dir: &Path,
+     owner_password: &str,
+     owner_password_source: OwnerPasswordSource,
+-    owner_credential_reveal_proof: &str,
++    desktop_window_proof: &str,
+     credential_encryption_key: &str,
+     database_encryption_key: &str,
+     revoke_existing_sessions: bool,
+@@ -1273,8 +1273,8 @@ fn ri_environment(
+             OsString::from(database_encryption_key),
+         ),
+         (
+-            OsString::from(OWNER_CREDENTIAL_REVEAL_PROOF_ENV),
+-            OsString::from(owner_credential_reveal_proof),
++            OsString::from(DESKTOP_WINDOW_PROOF_ENV),
++            OsString::from(desktop_window_proof),
+         ),
+         (
+             OsString::from("PDPP_BIND_HOST"),
+@@ -1313,7 +1313,7 @@ fn ri_environment(
+ /// console. One source keeps the two processes in agreement about who
+ /// manages the owner password and where the request files the desktop
+ /// watchers read are. In v0.7.59 only the RI got the flags: the console fell
+-/// back to the RI's "env" answer, hid "Reveal password", and refused every
++/// back to the RI's "env" answer, hid the owner-password controls, and refused every
+ /// desktop-mediated action.
+ fn managed_desktop_environment(
+     data_dir: &Path,
+@@ -1349,7 +1349,7 @@ fn console_process_spec(
+     rs_origin: &str,
+     owner_password: &str,
+     owner_password_source: OwnerPasswordSource,
+-    owner_credential_reveal_proof: &str,
++    desktop_window_proof: &str,
+     data_dir: &Path,
+     remote_access: &RemoteAccessConfig,
+     stable_port: u16,
+@@ -1385,8 +1385,8 @@ fn console_process_spec(
+             OsString::from(origin_proof_key()),
+         ),
+         (
+-            OsString::from(OWNER_CREDENTIAL_REVEAL_PROOF_ENV),
+-            OsString::from(owner_credential_reveal_proof),
++            OsString::from(DESKTOP_WINDOW_PROOF_ENV),
++            OsString::from(desktop_window_proof),
+         ),
+         (
+             OsString::from(crate::console_port::STABLE_PORT_ENV),
+@@ -1537,12 +1537,12 @@ fn start_managed_stack(
+         .app_data_dir()
+         .map_err(|error| format!("Failed to resolve DataConnect app-data directory: {error}"))?
+         .join(UNIFIED_DB_DIRECTORY);
+-    let owner_credential_reveal_proof = owner_credential_reveal_proof_key()?;
++    let desktop_window_proof = desktop_window_proof_key()?;
+     let mut ri_env = prepare_ri_start(
+         &data_dir,
+         owner_password,
+         owner_password_source,
+-        owner_credential_reveal_proof,
++        desktop_window_proof,
+         credential_encryption_key,
+         database_encryption_key,
+         owner_session_reset,
+@@ -1617,7 +1617,7 @@ fn start_managed_stack(
+             &rs_origin,
+             owner_password,
+             owner_password_source,
+-            owner_credential_reveal_proof,
++            desktop_window_proof,
+             &data_dir,
+             remote_access,
+             console_port_plan.stable,
+@@ -2033,17 +2033,18 @@ fn origin_proof_key() -> &'static str {
+     })
+ }
+ 
+-/// A random proof generated once per app process for owner-password reveal.
+-/// Unlike `origin_proof_key`, this is authorization material: the RI accepts
+-/// it before returning the generated owner password. If the OS RNG fails,
++/// A random proof generated once per app process. It marks a console request as coming from the desktop's own
++/// window (cookie `pdpp_desktop_window`, env `PDPP_DESKTOP_WINDOW_PROOF`).
++/// Unlike `origin_proof_key`, this is authorization material: the console and the RI
++/// accept it for desktop-only actions. If the OS RNG fails,
+ /// startup must fail closed rather than fall back to a predictable value.
+-fn owner_credential_reveal_proof_key() -> Result<&'static str, String> {
++fn desktop_window_proof_key() -> Result<&'static str, String> {
+     static KEY: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+     KEY.get_or_init(|| {
+         let mut bytes = [0_u8; 32];
+         getrandom::fill(&mut bytes)
+             .map(|()| hex::encode(bytes))
+-            .map_err(|error| format!("Could not generate the owner credential reveal proof: {error}"))
++            .map_err(|error| format!("Could not generate the desktop window proof: {error}"))
+     })
+     .as_deref()
+     .map_err(ToString::to_string)
+@@ -3474,8 +3475,8 @@ async fn finish_bootstrap(
+             return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
+         }
+     };
+-    let reveal_cookie = if managed {
+-        match owner_credential_reveal_proof_key().and_then(|proof| owner_credential_reveal_cookie(&console_origin, proof)) {
++    let desktop_window_cookie = if managed {
++        match desktop_window_proof_key().and_then(|proof| desktop_window_proof_cookie(&console_origin, proof)) {
+             Ok(cookie) => Some(cookie),
+             Err(error) => {
+                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
+@@ -3514,7 +3515,7 @@ async fn finish_bootstrap(
+     // come from here and never from `preserved_path`.
+     let navigate_to = console_url_preserving_path(&console_origin, preserved_path.as_deref());
+     let mut cookies = vec![owner_cookie];
+-    if let Some(cookie) = reveal_cookie {
++    if let Some(cookie) = desktop_window_cookie {
+         cookies.push(cookie);
+     }
+ 
+@@ -4858,7 +4859,7 @@ fn owner_session_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>
+         .build())
+ }
+ 
+-fn owner_credential_reveal_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>, String> {
++fn desktop_window_proof_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>, String> {
+     let host = url
+         .host_str()
+         .ok_or_else(|| "Console URL has no cookie host".to_string())?
+@@ -4866,7 +4867,7 @@ fn owner_credential_reveal_cookie(url: &tauri::Url, value: &str) -> Result<Cooki
+     // wry turns a missing domain into "" and WebKitGTK then never sends the
+     // cookie, so the domain is required here, as for the session cookie.
+     Ok(
+-        Cookie::build((OWNER_CREDENTIAL_REVEAL_COOKIE, value.to_string()))
++        Cookie::build((DESKTOP_WINDOW_PROOF_COOKIE, value.to_string()))
+             .domain(host)
+             .path("/")
+             .http_only(true)
+@@ -7932,7 +7933,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+             "http://127.0.0.1:2",
+             "owner-password",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof",
++            "window-proof",
+             Path::new("/tmp/unified"),
+             &crate::remote_access::off_remote_access_config(),
+             crate::console_port::DEFAULT_CONSOLE_PORT,
+@@ -7943,8 +7944,8 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+             "the console must be started with {ORIGIN_PROOF_KEY_ENV}; env was {debug}"
+         );
+         assert!(
+-            debug.contains(OWNER_CREDENTIAL_REVEAL_PROOF_ENV),
+-            "the console must receive the dedicated owner reveal proof; env was {debug}"
++            debug.contains(DESKTOP_WINDOW_PROOF_ENV),
++            "the console must receive the dedicated desktop window proof; env was {debug}"
+         );
+         assert_eq!(origin_proof_key().len(), 64);
+         assert_eq!(
+@@ -7970,7 +7971,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+                 data_dir,
+                 "owner-password-test",
+                 source,
+-                "reveal-proof-test",
++                "window-proof-test",
+                 "credential-key-test",
+                 "database-key-test",
+                 false,
+@@ -7982,7 +7983,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+                 "http://127.0.0.1:2",
+                 "owner-password-test",
+                 source,
+-                "reveal-proof-test",
++                "window-proof-test",
+                 data_dir,
+                 &crate::remote_access::off_remote_access_config(),
+                 crate::console_port::DEFAULT_CONSOLE_PORT,
+@@ -8033,7 +8034,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+             "http://127.0.0.1:2",
+             "owner-password",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             Path::new("/tmp/unified"),
+             &remote_access,
+             crate::console_port::DEFAULT_CONSOLE_PORT,
+@@ -8051,12 +8052,12 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+         let owner_password = "owner-password-test";
+         let credential_key = "credential-key-test";
+         let database_key = "database-key-test";
+-        let reveal_proof = "reveal-proof-test";
++        let desktop_window_proof = "window-proof-test";
+         let environment = ri_environment(
+             Path::new("/tmp/unified"),
+             owner_password,
+             OwnerPasswordSource::DesktopGenerated,
+-            reveal_proof,
++            desktop_window_proof,
+             credential_key,
+             database_key,
+             false,
+@@ -8072,7 +8073,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+         );
+         let debug = format!("{:?}", EnvironmentSpec::cleared(environment));
+         assert!(!debug.contains(owner_password));
+-        assert!(!debug.contains(reveal_proof));
++        assert!(!debug.contains(desktop_window_proof));
+         assert!(!debug.contains(credential_key));
+         assert!(!debug.contains(database_key));
+     }
+@@ -8083,7 +8084,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+             Path::new("/tmp/unified"),
+             "owner-password-test",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             "credential-key-test",
+             "database-key-test",
+             false,
+@@ -8102,7 +8103,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+                 Path::new("/tmp/unified"),
+                 "owner-password-test",
+                 OwnerPasswordSource::DesktopGenerated,
+-                "reveal-proof-test",
++                "window-proof-test",
+                 "credential-key-test",
+                 "database-key-test",
+                 revoke,
+@@ -8272,7 +8273,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
+             data_dir,
+             "owner-password-test-0927",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             credential_key,
+             database_key,
+             recovery.then_some(OwnerSessionReset::Recovery),
+@@ -8485,7 +8486,7 @@ setInterval(() => {}, 1000);
+             data_dir,
+             owner_password,
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             "credential-key-test",
+             "database-key-test-0928",
+             None,
+@@ -8586,7 +8587,7 @@ setInterval(() => {}, 1000);
+                 root.path(),
+                 "owner-password-test",
+                 OwnerPasswordSource::DesktopGenerated,
+-                "reveal-proof-test",
++                "window-proof-test",
+                 "credential-key-test",
+                 "database-key-test",
+                 Some(reset),
+@@ -8671,7 +8672,7 @@ setInterval(() => {}, 1000);
+             &data_dir,
+             &saved,
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             "credential-key-test",
+             "database-key-test-0928",
+             Some(OwnerSessionReset::PasswordChange),
+@@ -8789,7 +8790,7 @@ setInterval(() => {}, 1000);
+             &data_dir,
+             &saved,
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             "credential-key-test",
+             "wrong-database-key-0928",
+             reset,
+@@ -8814,7 +8815,7 @@ setInterval(() => {}, 1000);
+             &data_dir,
+             &saved,
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             "credential-key-test",
+             "database-key-test-0928",
+             reset,
+@@ -9060,7 +9061,7 @@ setInterval(() => {}, 1000);
+             "http://127.0.0.1:7663",
+             "owner-password-test",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             Path::new("/tmp/unified"),
+             &remote_access,
+             4310,
+@@ -9074,7 +9075,7 @@ setInterval(() => {}, 1000);
+             "http://127.0.0.1:7663",
+             "owner-password-test",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             Path::new("/tmp/unified"),
+             &off_remote_access_config(),
+             crate::console_port::DEFAULT_CONSOLE_PORT,
+@@ -9093,7 +9094,7 @@ setInterval(() => {}, 1000);
+             "http://127.0.0.1:7663",
+             "owner-password-test",
+             OwnerPasswordSource::DesktopGenerated,
+-            "reveal-proof-test",
++            "window-proof-test",
+             Path::new("/tmp/unified"),
+             &off_remote_access_config(),
+             38739,
+@@ -9650,7 +9651,7 @@ setInterval(() => {}, 1000);
+ 
+     /// The console webview must send both cookies the desktop sets on it.
+     /// wry turns a cookie with no domain into a WebKitGTK cookie with domain
+-    /// "", which WebKitGTK stores and never sends; the reveal cookie had no
++    /// "", which WebKitGTK stores and never sends; the desktop window cookie had no
+     /// domain until this test was written. This builds a real WebKitGTK
+     /// webview, sets the two cookies through wry, and records the Cookie header
+     /// at a local HTTP server.
+@@ -9660,12 +9661,12 @@ setInterval(() => {}, 1000);
+     ///
+     /// ```text
+     /// xvfb-run -a dbus-run-session -- cargo test --lib -- --ignored --exact \
+-    ///     unified::tests::the_console_webview_sends_the_session_and_reveal_cookies --nocapture
++    ///     unified::tests::the_console_webview_sends_the_session_and_desktop_window_cookies --nocapture
+     /// ```
+     #[cfg(target_os = "linux")]
+     #[test]
+     #[ignore = "needs a display: run under xvfb-run and dbus-run-session"]
+-    fn the_console_webview_sends_the_session_and_reveal_cookies() {
++    fn the_console_webview_sends_the_session_and_desktop_window_cookies() {
+         use gtk::prelude::*;
+         use std::io::{BufRead, BufReader, Write};
+         use std::sync::{
+@@ -9831,7 +9832,7 @@ setInterval(() => {}, 1000);
+         let url: tauri::Url = format!("http://127.0.0.1:{port}/").parse().expect("url");
+         for (index, cookie) in [
+             owner_session_cookie(&url, "session-value").expect("session cookie"),
+-            owner_credential_reveal_cookie(&url, "reveal-value").expect("reveal cookie"),
++            desktop_window_proof_cookie(&url, "window-value").expect("desktop window cookie"),
+         ]
+         .into_iter()
+         .enumerate()
+@@ -9885,8 +9886,8 @@ setInterval(() => {}, 1000);
+             "{cookie}"
+         );
+         assert!(
+-            pairs.contains(&format!("{OWNER_CREDENTIAL_REVEAL_COOKIE}=reveal-value").as_str()),
+-            "the reveal cookie was not sent: {cookie:?}"
++            pairs.contains(&format!("{DESKTOP_WINDOW_PROOF_COOKIE}=window-value").as_str()),
++            "the desktop window cookie was not sent: {cookie:?}"
+         );
+         mark(21);
+         mark(22);
+@@ -9902,11 +9903,11 @@ setInterval(() => {}, 1000);
+     }
+ 
+     #[test]
+-    fn owner_credential_reveal_cookie_sets_the_console_host_and_is_http_only() {
++    fn desktop_window_proof_cookie_sets_the_console_host_and_is_http_only() {
+         let url: tauri::Url = "http://127.0.0.1:4310/".parse().expect("test url");
+-        let cookie = owner_credential_reveal_cookie(&url, "reveal-proof").expect("reveal cookie");
+-        assert_eq!(cookie.name(), OWNER_CREDENTIAL_REVEAL_COOKIE);
+-        assert_eq!(cookie.value(), "reveal-proof");
++        let cookie = desktop_window_proof_cookie(&url, "window-proof").expect("desktop window cookie");
++        assert_eq!(cookie.name(), DESKTOP_WINDOW_PROOF_COOKIE);
++        assert_eq!(cookie.value(), "window-proof");
+         assert_eq!(cookie.domain(), Some("127.0.0.1"));
+         let session = owner_session_cookie(&url, "session").expect("session cookie");
+         assert_eq!(cookie.domain(), session.domain());
+diff --git a/src/lib/owner-password-dialog.test.ts b/src/lib/owner-password-dialog.test.ts
+index 31577db424..2fd3f46e03 100644
+--- a/src/lib/owner-password-dialog.test.ts
++++ b/src/lib/owner-password-dialog.test.ts
+@@ -35,21 +35,26 @@ function open(invoke = vi.fn(async () => undefined)) {
+ describe("the owner password window", () => {
+   it("asks the owner to set a password", () => {
+     const page = new DOMParser().parseFromString(html, "text/html");
+-    expect(page.title).toBe("DataConnect - Set a password");
+-    expect(page.querySelector("h1")?.textContent).toBe("Set a password");
++    expect(page.title).toBe("DataConnect - Choose a password");
++    expect(page.querySelector("h1")?.textContent).toBe("Choose a password");
+     const native = readFileSync(resolve(process.cwd(), "src-tauri/src/owner_credential.rs"), "utf8");
+-    expect(native).toContain('.title("DataConnect - Set a password")');
++    expect(native).toContain('.title("DataConnect - Choose a password")');
+   });
+ 
+-  it("uses Connect wording only for the Connect origin", () => {
++  it("says one thing", () => {
++    const said = "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.";
+     document.body.innerHTML = body;
+-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "connect" });
+-    expect(document.getElementById("password-explanation")?.textContent).toBe("Your assistant's sign-in page asks for this password. You also use it to sign in from a browser.");
+-    window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: "remote" }));
+-    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
++    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
++    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe(said);
++  });
++
++  it("says what choosing a password does, before the form", () => {
+     document.body.innerHTML = body;
+-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "unknown" });
+-    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
++    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
++    const effect = document.getElementById("password-effect");
++    expect(effect?.textContent?.trim()).toBe("Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.");
++    const form = document.getElementById("password-form")!;
++    expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+   });
+ 
+   it("does not leave the length check to the browser's own bubble", () => {
