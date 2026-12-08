@@ -107,5 +107,5 @@ export const rule: ScanRule = {
     visit(tree);
     return found;
   },
-  exempt: { "apps/console/src/app/(console)/components/notice.tsx": "Home for left-edged notice markup." },
+  exempt: { "reference-implementation/vendor/operator-ui/src/components/primitives.tsx": "Callout is the only home for left-edged notice markup." },
 };

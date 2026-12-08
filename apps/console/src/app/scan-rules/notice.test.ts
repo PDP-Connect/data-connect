@@ -21,7 +21,7 @@ test("source: an inset warning or danger and each sampled left-border notice are
   assert.deepEqual(rule.violations(source, file).map((match) => match.split(":")[0]), ["line 1", "line 2", "line 3", "line 4", "line 5"]);
 });
 
-test("source: comments, genuine live text, timeline rows, bevels and Notice usage stay clean", () => {
+test("source: comments, genuine live text, timeline rows, bevels and Callout usage stay clean", () => {
   const source = [
     '// <section className="shadow-[inset_3px_0_0_0_var(--warning)]" />',
     '/* <section className="shadow-[inset_3px_0_0_0_var(--warning)]" /> */',
@@ -29,7 +29,7 @@ test("source: comments, genuine live text, timeline rows, bevels and Notice usag
     '<p role="status">Syncing</p>',
     '<li className="rounded-md border border-border/70 border-l-4 border-l-blue-500/70 bg-muted/15 px-3 py-2" />',
     '<button className="shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]" />',
-    '<Notice tone="warning">Rejected records</Notice>',
+    '<Callout tone="warning">Rejected records</Callout>',
   ].join("\n");
   assert.deepEqual(rule.violations(source, file), []);
 });
@@ -68,4 +68,12 @@ test("source: a coloured event edge, plain prose and a lone width stay clean", (
 test("source: JSX inside a call is read on its own, not merged with its neighbours", () => {
   const source = 'items.map((item) => <li className="border-l-4 border-l-blue-500/70"><b className="border-l-border" /></li>);';
   assert.deepEqual(lines(source), []);
+});
+
+test("only the shared Callout file owns notice styling; a caller cannot recreate its edge", () => {
+  assert.deepEqual(Object.keys(rule.exempt ?? {}), [
+    "reference-implementation/vendor/operator-ui/src/components/primitives.tsx",
+  ]);
+  assert.deepEqual(lines('<Callout tone="warning" className="mb-6" />'), []);
+  assert.deepEqual(lines('<Callout tone="warning" className="mb-6 shadow-[inset_3px_0_0_0_var(--warning)]" />'), ["line 1"]);
 });
