@@ -17,7 +17,7 @@ import type {
   ExplorerPeekData,
 } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
-import { formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
+import { type DeclaredFieldTypes, formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
 import { browseKindLinkText } from "../lib/record-field-words.ts";
 import type { ParentBackLink, RelatedLink, ReverseChildListLink } from "../sources/lib/relationships.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
@@ -213,15 +213,16 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   const anyHidden = hiddenBodyFieldNames.size > 0 || withheldFieldNames.size > 0;
   const rawJson = shownRawJson(record.bodyJson, anyHidden, isShown);
   const visibleBody = Object.fromEntries(Object.entries(shownBody).filter(([name]) => !isIdentifierField(name)));
-  const declaredTypes: Record<string, string> = {};
-  for (const field of record.fields) {
-    if (field.type) {
-      declaredTypes[field.name] = field.type;
-    }
-  }
+  const declaredTypes: DeclaredFieldTypes = Object.fromEntries(
+    record.fields.flatMap((field) =>
+      field.type
+        ? [[field.name, field.currency || field.currencyField ? { currency: field.currency, currencyField: field.currencyField, type: field.type } : field.type] as const]
+        : []
+    )
+  );
   const readableBody = Object.fromEntries(
     Object.entries(visibleBody).map(([name, value]) => {
-      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name]);
+      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], shownBody);
       return [name, formatted?.kind === "plain" ? formatted.text : value];
     })
   );
@@ -247,7 +248,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
         {record.error ? (
           <p className="rr-x-warn__msg">{COULD_NOT_BE_LOADED} <TryAgain /></p>
         ) : (
-          <RecordBody blobAffordance={blob ?? undefined} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
+          <RecordBody blobAffordance={blob ?? undefined} context={shownBody} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
         )}
         {withheld.length > 0 ? <p>Some fields are hidden because this view does not allow access to them.</p> : null}
         {blob ? <BlobAffordanceView affordance={blob} mimeType={blobMime} /> : null}

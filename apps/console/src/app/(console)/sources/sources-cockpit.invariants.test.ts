@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const CSS_FILE = `${HERE}sources-view.css`;
@@ -15,11 +16,35 @@ const NEEDS_YOU_ROWS = /const needsRows = filteredRows\.filter\(instance => inst
 const OTHER_ROWS = /const otherRows = filteredRows\.filter\(instance => !instance\.statusWords\.needsYou\)/;
 const BOTH_GROUPS_RENDER = /<NeedsYou entries=\{sourceNeedsEntries\(needsRows,[\s\S]*?otherRows\.map\([\s\S]*?<SourceRow/;
 
+function hasSourceDetailRow(source: string): boolean {
+  const tree = ts.createSourceFile(VIEW_FILE, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  function scan(node: ts.Node): boolean {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        ts.isIdentifier(node.tagName) && node.tagName.text === "Row") {
+      const href = node.attributes.properties.find((prop): prop is ts.JsxAttribute =>
+        ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === "href");
+      const value = href?.initializer;
+      const expression = value && ts.isJsxExpression(value) ? value.expression : undefined;
+      if (expression && ts.isPropertyAccessExpression(expression) && !expression.questionDotToken &&
+          ts.isIdentifier(expression.expression) && expression.expression.text === "instance" &&
+          expression.name.text === "detailHref") return true;
+    }
+    return ts.forEachChild(node, scan) ?? false;
+  }
+  return scan(tree);
+}
+
+test("the row navigation assertion is insensitive to JSX formatting but checks the component and target", () => {
+  assert.ok(hasSourceDetailRow('<Row className="count"\n  href={ instance.detailHref } />'));
+  assert.equal(hasSourceDetailRow('<> <a href={instance.detailHref} /><Row href={instance.otherHref} /> </>'), false);
+  assert.equal(hasSourceDetailRow('<Row href="instance.detailHref" />'), false);
+});
+
 // DIRECTION.md, “Data sources /sources”: every screen uses one list, and each row opens its data source page.
 test("the sources page renders one list and no selected-source panel", async () => {
   const [view, css] = await Promise.all([readFile(VIEW_FILE, "utf8"), readFile(CSS_FILE, "utf8")]);
   assert.match(view, /aria-label="Data sources"[\s\S]*<ul className="rr-s-list">/);
-  assert.match(view, /<Row href=\{instance\.detailHref\}/);
+  assert.ok(hasSourceDetailRow(view), "a shared Row opens its own data source");
   assert.doesNotMatch(view, /SourcePassport|rr-s-passport|Streams on this source/);
   assert.doesNotMatch(css, /\.rr-s-(?:item|passport|detail)\b/);
 });

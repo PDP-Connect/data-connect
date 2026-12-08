@@ -29,6 +29,9 @@ type Trailing =
 export type RowProps = Trailing & Pick<AriaAttributes, "aria-current" | "aria-label"> & {
   name: ReactNode;
   second?: ReactNode;
+  /** Opt into a responsive stylesheet that flows the trailing value with the second line. */
+  timeInDetails?: boolean;
+  className?: string;
   /** Keep long record context on one line at desktop widths. */
   oneLine?: boolean;
   mark?: ReactNode;
@@ -67,15 +70,17 @@ export type RowProps = Trailing & Pick<AriaAttributes, "aria-current" | "aria-la
   disabled?: boolean | undefined;
 };
 
-function Inner({ mark, name, second, trail }: { mark?: ReactNode; name: ReactNode; second?: ReactNode; trail: ReactNode }) {
+function Inner({ mark, name, second, trail, timeInDetails }: { mark?: ReactNode; name: ReactNode; second?: ReactNode; trail: ReactNode; timeInDetails: boolean }) {
+  const detail = second ? <span className="rr-g-row__second">{second}</span> : null;
+  const trailing = trail ? <span className="rr-g-row__trail">{trail}</span> : <span />;
   return (
     <>
       {mark ? <span className="rr-g-row__mark">{mark}</span> : null}
       <span className="rr-g-row__text">
         <span className="rr-g-row__name">{name}</span>
-        {second ? <span className="rr-g-row__second">{second}</span> : null}
+        {timeInDetails ? <span className="rr-g-row__details">{detail}{trailing}</span> : detail}
       </span>
-      {trail ? <span className="rr-g-row__trail">{trail}</span> : <span />}
+      {timeInDetails ? null : trailing}
     </>
   );
 }
@@ -84,14 +89,16 @@ const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" /
 const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, oneLine, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
+  const { name, second, timeInDetails, className, oneLine, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   // A disabled row with a link is not a link: it is drawn as a plain row, marked unavailable.
   const linkDisabled = Boolean(disabled && href);
   const pressable = Boolean((href && !linkDisabled) || onClick || submit);
   const independentTrail = pressable && !add && !time ? action ?? control : null;
   const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external && !linkDisabled ? outward : pressable && showChevron ? chevron : null);
+  const flowingTime = Boolean(timeInDetails && time && !add);
   const common = {
-    className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
+    className: ["rr-g-row", add ? "rr-g-row--add" : null, className].filter(Boolean).join(" "),
+    "data-time-flow": flowingTime ? "" : undefined,
     "data-mark": mark ? "" : undefined,
     "data-row": label,
     "data-second": oneLine ? "one" : undefined,
@@ -101,7 +108,7 @@ export function Row(props: RowProps) {
     "aria-disabled": linkDisabled ? true : undefined,
     "aria-label": props["aria-label"],
   };
-  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
+  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} timeInDetails={flowingTime} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
   // that opens it does not remount the row (and the pressed control keeps its focus).
   let row: ReactNode;
