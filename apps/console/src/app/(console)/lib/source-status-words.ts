@@ -5,7 +5,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 import { joinHuman } from "./join-human.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, signInPageNeedsYou, startedBySchedule, stopRulesOutManualStart, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopRulesOutManualStart, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -244,7 +244,13 @@ export function connectorReinstallWords(name: string, installedFilesInvalid = fa
   return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
 }
 
-function syncingStatus(startedAt: string | null, now: Date): MatchedStatus {
+/** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
+export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
+
+function syncingStatus(startedAt: string | null, now: Date, waitingForSave = false): MatchedStatus {
+  if (waitingForSave) {
+    return { row: 11, words: WAITING_FOR_SAVE, tone: "accent", action: null, sentence: { text: WAITING_FOR_SAVE, slot: null }, problem: false };
+  }
   const started = startedAt ? formatWhen(startedAt, now) : null;
   return {
     row: 11,
@@ -298,7 +304,7 @@ function lifecycleRow(
       condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
   const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
   if (!projection.paused && activeRun && !waitingOnActiveRun) {
-    return syncingStatus(lastRun.started_at ?? null, options.now);
+    return syncingStatus(lastRun.started_at ?? null, options.now, Boolean(lastRun.waiting_for_save));
   }
 
   switch (source.terminal_setup_disposition) {
@@ -527,9 +533,9 @@ export function stopNeedsUpdate(source: Pick<RefConnectorSummary, "last_run">): 
   return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").stop?.needsUpdate === true;
 }
 
-/** A schedule is armed and this stop's entry lets it promise the retry (a run the schedule started, or a stop retried whenever one is armed). */
-function stopRetriesByItself(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, now: Date): boolean {
-  return !stop.connectorTerminal && scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
+/** A schedule is armed and this stop's entry lets it promise the retry: a run the schedule started, a stop retried whenever one is armed, or one the scheduler resumes whoever started it. */
+function stopRetriesByItself(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, now: Date, final = false): boolean {
+  return !stop.connectorTerminal && !final && scheduleArmed(source, now) && (stop.retryWhenArmed === true || stop.resumedByScheduler === true || startedBySchedule(run.trigger_kind));
 }
 
 /**
@@ -547,14 +553,31 @@ function newestStopForbidsManualSync(source: RefConnectorSummary, options: Sourc
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
   const { now } = options;
   if (stop.needsUpdate) return needsUpdateAnswer(source, stop, name, options);
-  const copied = recordCount(run.records_accepted);
-  const retryByItself = stopRetriesByItself(source, run, stop, now);
-  const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
-  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
+  // A bounded stop (DataConnect could not save) is tried again by the scheduler a few times, whoever started it; once the
+  // last try has failed none is coming and the page says so.
+  const final = stop.bounded === true && (source.saving_chain_spent === true || savingStopStep(source.saving_resume_tries ?? 0)?.final === true);
+  const retryByItself = stopRetriesByItself(source, run, stop, now, final);
+  // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
+  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
+  // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
+  // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
+  const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
+  // While a try is coming the stop is DataConnect's to fix, not a problem to show; the last failed try is a fault for Home.
+  const problem = stop.bounded === true && retryByItself ? false : stop.failure;
   // A stop whose own entry has no button means none anywhere. A retry the schedule has armed only clears this row's button:
   // the server still admits a manual start, so the page and the list keep theirs.
   const noManualSync = stopRulesOutManualStart(stop);
-  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, ...(noManualSync ? { noManualSync: true as const } : {}), sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
+  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, ...(noManualSync ? { noManualSync: true as const } : {}), sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
+}
+
+/**
+ * The newest run was the last automatic try of a chain of saving stops, and DataConnect closing cut it short. The
+ * server says so as its own fact (`saving_chain_spent`); this reads it before the run is worded as a plain interruption,
+ * which would hide that saving stopped and nothing will try again.
+ */
+function spentChainAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
+  const cutShort = run.status === "abandoned" || run.terminal_reason === CUT_OFF_REASON;
+  return source.saving_chain_spent === true && cutShort ? wordedStopAnswer(source, run, SPENT_SAVING_CHAIN_STOP, name, options) : null;
 }
 
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
@@ -562,6 +585,10 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
   const run = source.last_run;
   if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
     return null;
+  }
+  const spent = spentChainAnswer(source, run, name, options);
+  if (spent) {
+    return spent;
   }
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false });
   return stop ? wordedStopAnswer(source, run, stop, name, options) : null;
@@ -573,6 +600,10 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const failed = run.status === "failed";
+  const spent = failed ? spentChainAnswer(source, run, name, options) : null;
+  if (spent) {
+    return spent;
+  }
   // A run that finished with gaps has no failure, but each gap carries its own cause.
   const gaps = Array.isArray(run.known_gaps) ? run.known_gaps : [];
   if (!failed && gaps.length === 0) {
