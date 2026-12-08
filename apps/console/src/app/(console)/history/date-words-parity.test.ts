@@ -3,11 +3,14 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { personDate, personDateTime, personTime } from "@pdpp/display/date-words";
+import { personDate, personDateTime, personDateWithYear, personDayHeading, personTime } from "@pdpp/display/date-words";
 import {
   personDate as historyDate,
   personDateTime as historyDateTime,
   personTime as historyTime,
+  personDay,
+  personDateWithYear as historyDateWithYear,
+  personDayHeading as historyDayHeading,
 } from "./day-cut.ts";
 
 test("moving to shared date words preserves the accepted console output across languages and zones", () => {
@@ -29,6 +32,22 @@ test("moving to shared date words preserves the accepted console output across l
           [historyDate(at, zone, language, now), historyTime(at, zone, language), historyDateTime(at, zone, language, now)],
           JSON.stringify({ at, language, zone }),
         );
+        const day = personDay(at, zone);
+        const currentYear = personDay(now, zone).slice(0, 4);
+        const noon = Date.parse(day + "T12:00:00Z");
+        const year = day.slice(0, 4) === currentYear ? undefined : "numeric";
+        const legacyHeading = new Intl.DateTimeFormat(language, {
+          timeZone: "UTC", day: "numeric", month: "long", weekday: "long", year,
+        }).format(noon);
+        assert.equal(personDayHeading(day, language, currentYear), legacyHeading);
+        assert.equal(historyDayHeading(day, language, currentYear), legacyHeading);
+        for (const withYear of [true, false]) {
+          const legacyForced = new Intl.DateTimeFormat(language, {
+            timeZone: "UTC", day: "numeric", month: "short", year: withYear ? "numeric" : undefined,
+          }).format(noon);
+          assert.equal(personDateWithYear(day, language, withYear), legacyForced);
+          assert.equal(historyDateWithYear(day, language, withYear), legacyForced);
+        }
       }
     }
   }

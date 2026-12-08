@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { personDate, TIME_NOT_AVAILABLE } from "./date-words.ts";
+import { personDate, personDateTime, TIME_NOT_AVAILABLE } from "./date-words.ts";
 import { relativeTime } from "./relative-time.ts";
 
 const now = Date.parse("2026-03-15T12:00:00Z");
@@ -30,7 +30,9 @@ test("calendar labels cross local midnight and use a date on day seven even afte
   for (const language of ["en-US", "de-DE"]) {
     const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
     const midnight = Date.parse("2026-03-09T04:05:00Z");
-    assert.equal(relativeTime("2026-03-09T03:55:00Z", { now: midnight, zone, language }), format.format(-1, "day"));
+    assert.equal(relativeTime("2026-03-09T03:55:00Z", { now: midnight, zone, language }), format.format(-10, "minute"));
+    assert.equal(relativeTime("2026-03-09T02:30:00Z", { now: midnight, zone, language }), format.format(-1, "day"));
+    assert.equal(relativeTime("2026-03-15T13:00:00Z", { now: Date.parse("2026-03-15T15:30:00Z"), zone, language }), format.format(-2, "hour"));
     assert.equal(relativeTime("2026-03-12T12:00:00Z", { now, zone, language }), format.format(-3, "day"));
     assert.equal(relativeTime("2026-03-09T12:00:00Z", { now, zone, language }), format.format(-6, "day"));
     const seven = "2026-03-08T13:00:00Z";
@@ -67,4 +69,13 @@ test("a date with no time of day reads as a calendar day, never as hours", () =>
   assert.equal(relativeTime("2026-12-02", { now: Date.parse("2026-12-02T00:00:20Z"), zone: 0, language: "en-US" }), "today");
   const german = relativeTime("2026-12-01", { ...chicago, language: "de-DE" });
   assert.equal(german, new Intl.RelativeTimeFormat("de-DE", { numeric: "auto" }).format(0, "day"));
+});
+
+test("zone-free timestamps use absolute civil text, even inside the minute window", () => {
+  const at = "2026-12-01 15:00:00";
+  const now = Date.parse("2026-12-01T15:10:00Z");
+  const options = { now, zone: "UTC", language: "en-US" };
+  assert.equal(relativeTime(at, options), "Dec 1, 3:00 PM");
+  assert.equal(relativeTime(at, { ...options, zone }), personDateTime(at, zone, options.language, now));
+  assert.equal(relativeTime(now, { ...options, zone: "Not/A_Zone" }), TIME_NOT_AVAILABLE);
 });

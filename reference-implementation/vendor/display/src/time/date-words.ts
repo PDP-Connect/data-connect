@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export const TIME_NOT_AVAILABLE = "Time not available";
+/** A named zone or a fixed offset in minutes east of UTC. */
 export type PersonZone = string | number;
 export type PersonTimeValue = string | number | null | undefined;
 
@@ -35,6 +36,36 @@ export function personInstant(at: PersonTimeValue): number | null {
   return ms;
 }
 
+
+/** Parse a zone-free wall time without assigning it an instant. UTC is only a formatting frame. */
+function civilDateTime(at: PersonTimeValue): { day: string; wall: number } | null {
+  if (typeof at !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/u.exec(at);
+  if (!match) return null;
+  const [, day = "", hour = "", minute = "", second = "00"] = match;
+  if (personInstant(day) === null || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return null;
+  return { day, wall: Date.parse(day + "T" + hour + ":" + minute + ":" + second + "Z") };
+}
+
+export function isCivilDateTime(at: PersonTimeValue): boolean {
+  return civilDateTime(at) !== null;
+}
+
+export function isValidPersonZone(zone: PersonZone): boolean {
+  if (typeof zone === "number") return Number.isFinite(zone);
+  try {
+    dateFormatter("en-CA", zone, { day: "2-digit", month: "2-digit", year: "numeric" });
+    return true;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return false;
+  }
+}
+
+function canPlace(ms: number, zone: PersonZone): boolean {
+  return Number.isFinite(new Date(typeof zone === "number" ? ms + zone * 60_000 : ms).getTime());
+}
+
 function personDay(at: string | number, ms: number, zone: PersonZone): string {
   if (typeof at === "string" && CALENDAR_DAY.test(at)) return at;
   if (typeof zone === "number") return new Date(ms + zone * 60_000).toISOString().slice(0, 10);
@@ -45,35 +76,64 @@ function personDay(at: string | number, ms: number, zone: PersonZone): string {
 
 /** Count civil-day boundaries instead of 24-hour intervals, including daylight-saving changes. */
 export function personDayDistance(at: string | number, instant: number, now: number, zone: PersonZone): number {
+  if (!isValidPersonZone(zone) || !canPlace(now, zone) || !canPlace(instant, zone)) return NaN;
   const utcDay = (day: string) => Date.parse(day);
   return (utcDay(personDay(now, now, zone)) - utcDay(personDay(at, instant, zone))) / UTC_DAY;
 }
 
+
 /** In this locale: abbreviated month + day, plus the year when it differs from the person's current year. */
 export function personDate(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
-  const ms = personInstant(at);
-  if (at == null || ms === null) return TIME_NOT_AVAILABLE;
-  const day = personDay(at, ms, zone);
-  const year = day.slice(0, 4) === personDay(now, now, zone).slice(0, 4) ? undefined : "numeric";
-  return dateFormatter(language, "UTC", { day: "numeric", month: "short", year }).format(Date.parse(day + "T12:00:00Z"));
+  if (at == null || !isValidPersonZone(zone) || !canPlace(now, zone)) return TIME_NOT_AVAILABLE;
+  const civil = civilDateTime(at);
+  const ms = civil?.wall ?? personInstant(at);
+  if (ms === null || (!civil && !canPlace(ms, zone))) return TIME_NOT_AVAILABLE;
+  const day = civil?.day ?? personDay(at, ms, zone);
+  return personDateWithYear(day, language, day.slice(0, 4) !== personDay(now, now, zone).slice(0, 4));
+}
+
+function noonOf(day: string): number {
+  return isCalendarDay(day) && personInstant(day) !== null ? Date.parse(day + "T12:00:00Z") : NaN;
+}
+
+/** A civil date with the year forced on or off, so both ends of a range can read alike. */
+export function personDateWithYear(day: string, language: string, withYear: boolean): string {
+  const noon = noonOf(day);
+  return Number.isFinite(noon)
+    ? dateFormatter(language, "UTC", { day: "numeric", month: "short", year: withYear ? "numeric" : undefined }).format(noon)
+    : TIME_NOT_AVAILABLE;
+}
+
+/** A civil day heading, e.g. “Sunday, December 6”, with a year only outside the current year. */
+export function personDayHeading(day: string, language: string, currentYear: string): string {
+  const noon = noonOf(day);
+  return Number.isFinite(noon)
+    ? dateFormatter(language, "UTC", { day: "numeric", month: "long", weekday: "long", year: day.slice(0, 4) === currentYear ? undefined : "numeric" }).format(noon)
+    : TIME_NOT_AVAILABLE;
 }
 
 /** The locale's short time, e.g. “1:00 PM”. */
 export function personTime(at: PersonTimeValue, zone: PersonZone, language: string): string {
-  const ms = personInstant(at);
-  if (ms === null) return TIME_NOT_AVAILABLE;
+  const civil = civilDateTime(at);
+  const ms = civil?.wall ?? personInstant(at);
+  if (ms === null || !isValidPersonZone(zone) || (!civil && !canPlace(ms, zone))) return TIME_NOT_AVAILABLE;
   const options = { hour: "numeric", minute: "2-digit" } as const;
+  if (civil) return dateFormatter(language, "UTC", options).format(ms);
   return typeof zone === "number" ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
     : dateFormatter(language, zone, options).format(ms);
 }
 
 /** A date with no time of day is written as a date. */
 export function personDateTime(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
-  const ms = personInstant(at);
-  if (at == null || ms === null) return TIME_NOT_AVAILABLE;
-  if (typeof at === "string" && CALENDAR_DAY.test(at)) return personDate(at, zone, language, now);
-  const year = personDay(ms, ms, zone).slice(0, 4) === personDay(now, now, zone).slice(0, 4) ? undefined : "numeric";
+  if (at == null || !isValidPersonZone(zone) || !canPlace(now, zone)) return TIME_NOT_AVAILABLE;
+  if (isCalendarDay(at)) return personDate(at, zone, language, now);
+  const civil = civilDateTime(at);
+  const ms = civil?.wall ?? personInstant(at);
+  if (ms === null || (!civil && !canPlace(ms, zone))) return TIME_NOT_AVAILABLE;
+  const day = civil?.day ?? personDay(ms, ms, zone);
+  const year = day.slice(0, 4) === personDay(now, now, zone).slice(0, 4) ? undefined : "numeric";
   const options = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year } as const;
+  if (civil) return dateFormatter(language, "UTC", options).format(ms);
   return typeof zone === "number" ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
     : dateFormatter(language, zone, options).format(ms);
 }

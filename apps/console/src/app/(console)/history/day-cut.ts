@@ -1,3 +1,4 @@
+import { personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading } from "@pdpp/display/date-words";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 export const DAY_COOKIE = "dc-day-offset";
@@ -192,7 +193,6 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
   }
   return formatter;
 }
-const noonOf = (day: string) => Date.parse(`${day}T12:00:00Z`);
 const yearOf = (day: string) => day.slice(0, 4);
 
 /** "Sep 5" (en-US) or "5 Sept" (en-GB); the year follows only when it is not the current year. */
@@ -203,7 +203,7 @@ export function personDate(at: string | number, zone: PersonZone, language: stri
 
 /** The same date with the year forced on or off, for a range whose two ends must read alike. */
 export function personDateWithYear(day: string, language: string, withYear: boolean): string {
-  return dateFormatter(language, "UTC", { day: "numeric", month: "short", year: withYear ? "numeric" : undefined }).format(noonOf(day));
+  return sharedDateWithYear(day, language, withYear);
 }
 
 /** The locale's short time, "1:00 PM". */
@@ -227,6 +227,5 @@ export function personDateTime(at: string | number, zone: PersonZone, language: 
 
 /** A day heading, "Sunday, December 6" (en-US); the year follows only when it is not `currentYear`. */
 export function personDayHeading(day: string, language: string, currentYear: string): string {
-  const year = yearOf(day) === currentYear ? undefined : "numeric";
-  return dateFormatter(language, "UTC", { day: "numeric", month: "long", weekday: "long", year }).format(noonOf(day));
+  return sharedDayHeading(day, language, currentYear);
 }
