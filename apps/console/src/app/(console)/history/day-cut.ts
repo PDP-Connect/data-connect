@@ -1,8 +1,10 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { isCivilDateTime, personDate as sharedDate, personDateTime as sharedDateTime, personDateWithYear as sharedDateWithYear, personDayHeading as sharedDayHeading, personInstant, personTime as sharedTime } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { zoneDayOfMs } from "@pdpp/display/zone";
-// Copyright The PDP-Connect Contributors
-// SPDX-License-Identifier: Apache-2.0
+
 export const DAY_COOKIE = "dc-day-offset";
 export const TIME_ZONE_COOKIE = "dc-time-zone";
 

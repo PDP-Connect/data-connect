@@ -28,6 +28,7 @@ export function isCalendarDay(at: PersonTimeValue): at is string {
 /** Parse an instant, not a wall time that Date.parse would interpret differently on server and browser. */
 export function personInstant(at: PersonTimeValue): number | null {
   if (at == null) return null;
+  if (typeof at === "string") at = at.trim();
   if (typeof at === "string" && !CALENDAR_DAY.test(at)
       && !/(?:[tT ]\d{2}:\d{2}.*(?:[zZ]|[+-]\d{2}:?\d{2})|\b(?:UTC|GMT))$/u.test(at)) return null;
   const ms = new Date(at).getTime();
@@ -37,13 +38,15 @@ export function personInstant(at: PersonTimeValue): number | null {
 }
 
 
-/** Parse a zone-free wall time without assigning it an instant. UTC is only a formatting frame. */
-function civilDateTime(at: PersonTimeValue): { day: string; wall: number } | null {
+/** Parse a zone-free wall time without assigning it an instant. UTC is only a formatting frame.
+ *  `wall` is null when the date is readable but the clock is not; the date alone can still be shown. */
+function civilDateTime(at: PersonTimeValue): { day: string; wall: number | null } | null {
   if (typeof at !== "string") return null;
-  const match = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/u.exec(at);
+  const match = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/u.exec(at.trim());
   if (!match) return null;
   const [, day = "", hour = "", minute = "", second = "00"] = match;
-  if (personInstant(day) === null || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return null;
+  if (personInstant(day) === null) return null;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return { day, wall: null };
   return { day, wall: Date.parse(day + "T" + hour + ":" + minute + ":" + second + "Z") };
 }
 
@@ -82,14 +85,26 @@ export function personDayDistance(at: string | number, instant: number, now: num
 }
 
 
-/** In this locale: abbreviated month + day, plus the year when it differs from the person's current year. */
+/** The person's current year, or undefined when the zone or the clock cannot place it. */
+function currentYear(zone: PersonZone, now: number): string | undefined {
+  return isValidPersonZone(zone) && canPlace(now, zone) ? personDay(now, now, zone).slice(0, 4) : undefined;
+}
+
+/** In this locale: abbreviated month + day, plus the year when it differs from the person's current year,
+ *  or when that year is unavailable. A written wall time or calendar day needs neither zone nor clock. */
 export function personDate(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
-  if (at == null || !isValidPersonZone(zone) || !canPlace(now, zone)) return TIME_NOT_AVAILABLE;
+  if (at == null) return TIME_NOT_AVAILABLE;
+  if (typeof at === "string") at = at.trim();
   const civil = civilDateTime(at);
-  const ms = civil?.wall ?? personInstant(at);
-  if (ms === null || (!civil && !canPlace(ms, zone))) return TIME_NOT_AVAILABLE;
-  const day = civil?.day ?? personDay(at, ms, zone);
-  return personDateWithYear(day, language, day.slice(0, 4) !== personDay(now, now, zone).slice(0, 4));
+  let day: string;
+  if (civil) day = civil.day;
+  else if (isCalendarDay(at) && personInstant(at) !== null) day = at;
+  else {
+    const ms = personInstant(at);
+    if (ms === null || !isValidPersonZone(zone) || !canPlace(ms, zone) || !canPlace(now, zone)) return TIME_NOT_AVAILABLE;
+    day = personDay(at, ms, zone);
+  }
+  return personDateWithYear(day, language, day.slice(0, 4) !== currentYear(zone, now));
 }
 
 function noonOf(day: string): number {
@@ -114,24 +129,27 @@ export function personDayHeading(day: string, language: string, currentYear: str
 
 /** The locale's short time, e.g. “1:00 PM”. */
 export function personTime(at: PersonTimeValue, zone: PersonZone, language: string): string {
+  if (typeof at === "string") at = at.trim();
   const civil = civilDateTime(at);
+  if (civil && civil.wall === null) return TIME_NOT_AVAILABLE;
   const ms = civil?.wall ?? personInstant(at);
-  if (ms === null || !isValidPersonZone(zone) || (!civil && !canPlace(ms, zone))) return TIME_NOT_AVAILABLE;
+  if (ms === null || (!civil && (!isValidPersonZone(zone) || !canPlace(ms, zone)))) return TIME_NOT_AVAILABLE;
   const options = { hour: "numeric", minute: "2-digit" } as const;
   if (civil) return dateFormatter(language, "UTC", options).format(ms);
   return typeof zone === "number" ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
     : dateFormatter(language, zone, options).format(ms);
 }
 
-/** A date with no time of day is written as a date. */
+/** A date with no time of day is written as a date. A wall time needs neither zone nor clock; a bad clock leaves the date. */
 export function personDateTime(at: PersonTimeValue, zone: PersonZone, language: string, now: number): string {
-  if (at == null || !isValidPersonZone(zone) || !canPlace(now, zone)) return TIME_NOT_AVAILABLE;
-  if (isCalendarDay(at)) return personDate(at, zone, language, now);
+  if (at == null) return TIME_NOT_AVAILABLE;
+  if (typeof at === "string") at = at.trim();
   const civil = civilDateTime(at);
+  if (isCalendarDay(at) || (civil && civil.wall === null)) return personDate(at, zone, language, now);
   const ms = civil?.wall ?? personInstant(at);
-  if (ms === null || (!civil && !canPlace(ms, zone))) return TIME_NOT_AVAILABLE;
+  if (ms === null || (!civil && (!isValidPersonZone(zone) || !canPlace(ms, zone) || !canPlace(now, zone)))) return TIME_NOT_AVAILABLE;
   const day = civil?.day ?? personDay(ms, ms, zone);
-  const year = day.slice(0, 4) === personDay(now, now, zone).slice(0, 4) ? undefined : "numeric";
+  const year = day.slice(0, 4) === currentYear(zone, now) ? undefined : "numeric";
   const options = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year } as const;
   if (civil) return dateFormatter(language, "UTC", options).format(ms);
   return typeof zone === "number" ? dateFormatter(language, "UTC", options).format(ms + zone * 60_000)
