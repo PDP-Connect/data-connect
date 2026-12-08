@@ -20,7 +20,9 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -36,7 +38,9 @@ import {
 import {
   BASELINE_PATH,
   type PersonScopeListing,
+  registryKey,
   scanPersonScope,
+  scanRegistryUses,
   scanTypeScript,
   totals,
   unfilteredPersonalTables,
@@ -158,6 +162,60 @@ test("the scan lists every call of a scope maker", () => {
   );
   assert.deepEqual(renamed.serverWorkOwnerScopes, { "server/y.ts#(module)": 1 });
   assert.deepEqual(renamed.scopeMakers, { "server/y.ts#sweep": 1 });
+});
+
+test("a SystemScope in a union exempts no SQL", () => {
+  const listing = scanTypeScript(
+    "server/x.ts",
+    `function either(scope: PersonScope | SystemScope) { return db.prepare("SELECT * FROM grants").all(); }
+     function sweep(scope: SystemScope) { return db.prepare("SELECT * FROM grants").all(); }`
+  );
+  assert.deepEqual(listing.unscopedPersonalSql, { "server/x.ts#either": 1 });
+});
+
+test("a registry query leaves the listing only when every use is install-wide", () => {
+  assert.equal(registryKey("server/queries/auth/grants/list-active.sql"), "authGrantsListActive");
+  assert.deepEqual(
+    scanRegistryUses(
+      "server/x.ts",
+      `function sweep(scope: SystemScope) { return getMany(referenceQueries.grantsAll, []); }
+       function mine(scope: PersonScope) { return getMany(referenceQueries.grantsAll, []); }
+       function viaKey(key: string) { return referenceQueries[key]; }`
+    ),
+    { "*": { installWide: 0, other: 1 }, grantsAll: { installWide: 1, other: 1 } }
+  );
+
+  const root = mkdtempSync(join(tmpdir(), "person-scope-registry-"));
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  try {
+    for (const directory of ["lib", "runtime"]) {
+      mkdirSync(join(root, directory), { recursive: true });
+    }
+    write("server/queries/grants/sweep.sql", "SELECT * FROM grants");
+    write("server/queries/grants/shared.sql", "SELECT * FROM grants");
+    write("server/queries/grants/unused.sql", "SELECT * FROM grants");
+    write(
+      "server/store.ts",
+      `export function sweep(scope: SystemScope) { return getMany(referenceQueries.grantsSweep, []); }
+       export function both(scope: SystemScope) { return getMany(referenceQueries.grantsShared, []); }
+       export function mine(scope: PersonScope) { return getMany(referenceQueries.grantsShared, []); }`
+    );
+    assert.deepEqual(scanPersonScope(root).unscopedPersonalSql, {
+      "server/queries/grants/shared.sql#(file)": 1,
+      "server/queries/grants/unused.sql#(file)": 1,
+    });
+    write("server/any.ts", "export function pick(key: string) { return referenceQueries[key]; }");
+    assert.deepEqual(Object.keys(scanPersonScope(root).unscopedPersonalSql).sort(), [
+      "server/queries/grants/shared.sql#(file)",
+      "server/queries/grants/sweep.sql#(file)",
+      "server/queries/grants/unused.sql#(file)",
+    ]);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
 });
 
 const CLASSES = {
