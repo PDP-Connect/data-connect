@@ -162,10 +162,10 @@ test("three ways up front in a fixed order, the rest under More ways, no develop
 test("the first three ways read as the design says", () => {
   const [temporary, kept, own] = wayList(inv(tailscaleReady), caps, { assistant: "ChatGPT" }).featured;
   assert.equal(temporary!.title, "Temporary address");
-  assert.equal(temporary!.line, "Free. No account. The address changes when DataConnect restarts, and you then add it to ChatGPT again.");
+  assert.equal(temporary!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
+  assert.doesNotMatch(temporary!.line, /restarts/);
   assert.equal(kept!.line, "Free account. Keeps the same address.");
   assert.equal(own!.title, "Your own address");
-  assert.match(wayList(inv(tailscaleReady), caps).featured[0]!.line, /add it to your assistant again\./);
 });
 
 test("readiness never reorders the list", () => {
@@ -179,7 +179,7 @@ test("an assistant that runs on the internet is offered only ways that declare a
   assert.ok(!rows.some((row) => row.providerId === "lan" || row.providerId === "tailscale-private"), rows.map((row) => row.providerId).join());
   const own = way("own-address");
   const withOwn = inv({ ...tailscaleReady, providers: [way("localhost-run"), own, way("lan")] });
-  assert.deepEqual(allRows(withOwn, { assistantReach: "internet" }).map((row) => row.providerId), ["localhost-run", "own-address"], "an own address declares no reach and stays");
+  assert.deepEqual(allRows(withOwn, { assistantReach: "internet" }).map((row) => row.providerId), ["own-address", "localhost-run"], "an own address declares no reach and stays; the temporary address is last");
   assert.ok(allRows(withOwn).some((row) => row.providerId === "lan"), "with no assistant named, own-devices ways are listed");
   const lanOnly = inv({ ...tailscaleReady, providers: [way("lan")] });
   assert.equal(recommendedWay(lanOnly, caps, {}, { assistantReach: "internet" }), undefined, "never selected for an internet assistant");
@@ -588,3 +588,38 @@ for (const row of allRows(inv(tailscaleReady))) {
     })
   })
 }
+
+// R19: an assistant on the internet keeps the address it was given. The temporary address's name changes within minutes.
+const forAssistant = { assistantReach: "internet" } as const;
+
+test("for an internet assistant the temporary address is never recommended while a way that keeps its address is ready", () => {
+  const ready = withTailscaleFacts([...tailscaleFacts.signedIn]);
+  assert.equal(recommendedWay(ready, caps, {}, forAssistant)?.providerId, "tailscale-funnel");
+  assert.equal(recommendedWay(ready, caps)?.providerId, "localhost-run", "outside an assistant step nothing changes");
+});
+
+test("for an internet assistant with no ready way that keeps its address, nothing is recommended, not the temporary address", () => {
+  for (const catalog of [noTailscale, funnelBlocked]) {
+    const inventory = inv({ ...catalog, providers: catalog.providers.filter((item) => !["own-address", "cloudflare-named", "ngrok-https-edge", "tunnl-gg", "ngrok-tls-passthrough"].includes(item.providerId)) });
+    assert.equal(recommendedWay(inventory, caps, {}, forAssistant), undefined);
+    const rows = allRows(inventory, forAssistant);
+    assert.ok(rows.some((row) => row.providerId === "tailscale-funnel"), "the way that keeps an address is listed");
+    assert.equal(rows.at(-1)!.providerId, "localhost-run", "the temporary address is last");
+  }
+});
+
+test("for an internet assistant the temporary address sits last under Other ways with the long line, named from the page's own data", () => {
+  const { featured, more } = wayList(inv(tailscaleReady), caps, { ...forAssistant, assistant: "Claude" });
+  assert.ok(!featured.some((row) => row.providerId === "localhost-run"), "never up front");
+  assert.equal(featured.length, 3);
+  assert.equal(more.at(-1)!.providerId, "localhost-run");
+  assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Claude.");
+  const unnamed = wayList(inv(tailscaleReady), caps, forAssistant).more.at(-1)!;
+  assert.match(unnamed.line, /add a new one to your assistant\.$/);
+});
+
+test("in Settings the temporary address stays in the list with the short line", () => {
+  const { featured } = wayList(inv(tailscaleReady), caps, { assistant: "Claude" });
+  assert.equal(featured[0]!.providerId, "localhost-run");
+  assert.equal(featured[0]!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
+});

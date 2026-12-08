@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { slowDownCause } from "./source-status-words.ts";
+import { midSentenceKind, singularNoun } from "./source-record-label.ts";
 
 /** A recorded gap reason describes what happened during a sync. */
 export function gapReasonSentence(reason: string | undefined, sourceName: string): string | null {
@@ -45,28 +46,6 @@ export function gapSentence(
 }
 
 const SET_ASIDE_TAIL = "The rest keeps syncing.";
-
-/** "messages" -> "message". Null when the plain word has no safe singular here. */
-function singularNoun(plural: string): string | null {
-  if (/ies$/i.test(plural)) return plural.replace(/ies$/i, "y");
-  if (/[^s]s$/i.test(plural)) return plural.slice(0, -1);
-  return null;
-}
-
-/**
- * A kind label as it reads after a number mid-sentence: "Your USAA transactions" -> "USAA transactions",
- * "Your Google photos" on Google Takeout -> "Google photos", "Posts you liked on X" -> "posts you liked on X".
- * A first word that is one of the service's own name words keeps the heading's spelling; another plain
- * capitalized first word is lowered; the rest keeps its case.
- */
-function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
-  const noun = label?.trim().replace(/^your\s+/i, "");
-  if (!noun) return null;
-  const [first = "", ...rest] = noun.split(" ");
-  const own = source?.displayName.split(/\s+/u).find((word) => word.toLowerCase() === first.toLowerCase());
-  const word = own ?? (/^\p{Lu}\p{Ll}*$/u.test(first) ? first.toLowerCase() : first);
-  return [word, ...rest].join(" ");
-}
 
 /**
  * The owner's sentence for items DataConnect set aside after several failed
