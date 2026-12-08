@@ -26,7 +26,7 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-12-05T00:00:00.000Z";
@@ -119,7 +119,7 @@ test("a count behind a pending recount reads stale on the list and detail surfac
       "each stream's count reads stale with it"
     );
     invalidateConnectorSummariesCache();
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: personScopeFromCheckedSubject("owner_local", "owner_session") });
     assert.equal(detail.total_records_state, "stale", "the detail surface agrees with the list");
 
     // The recount publishes: the words go away.

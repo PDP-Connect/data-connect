@@ -40,7 +40,8 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -197,7 +198,7 @@ test("list + detail surfaces: a repair failure downgrades total_records_state to
       const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1);
       listSummary = summaryFor(await listBypassCache(), instanceId);
-      detail = await getConnectorDetail(connectorId);
+      detail = await getConnectorDetail(connectorId, null, { scope: defaultOwnerScope });
     } finally {
       getDb().exec("DROP TRIGGER fault_trs_nonzero_repair");
     }
@@ -280,7 +281,7 @@ test("list + detail surfaces: a repair failure on a prior-ZERO snapshot downgrad
       const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1);
       listSummary = summaryFor(await listBypassCache(), instanceId);
-      detail = await getConnectorDetail(connectorId);
+      detail = await getConnectorDetail(connectorId, null, { scope: defaultOwnerScope });
     } finally {
       getDb().exec("DROP TRIGGER fault_trs_zero_repair");
     }
@@ -309,7 +310,7 @@ test("getConnectorDetail: an unresolved connector (zero connections) reports tot
     const connectorId = "https://test.pdpp.dev/connectors/total-records-state-unresolved";
     seedConnector(connectorId, manifestFor(connectorId));
 
-    const detail = await getConnectorDetail(connectorId);
+    const detail = await getConnectorDetail(connectorId, null, { scope: defaultOwnerScope });
     assert.equal(detail.connection_resolution, "unresolved");
     assert.equal(detail.total_records, null);
     assert.equal(detail.total_records_state, "unobserved");

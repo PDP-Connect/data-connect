@@ -9699,8 +9699,8 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null,
-  options: { readonly scope?: PersonScope } = {}
+  controller: ControllerLike | null | undefined,
+  options: { readonly scope?: PersonScope }
 ): Promise<ConnectorDetail> {
   // The person whose connection this is; a caller without a request keeps the
   // install owner it always read.
@@ -9971,8 +9971,8 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
-  controller?: ControllerLike | null,
-  options: { readonly scope?: PersonScope } = {}
+  controller: ControllerLike | null | undefined,
+  options: { readonly scope?: PersonScope }
 ): Promise<OwnerConnectionDiagnostics | null> {
   const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {

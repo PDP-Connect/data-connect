@@ -43,7 +43,7 @@ import {
   readStoredCollectionScope,
 } from "../server/local-collection-scope.ts";
 import { __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
@@ -67,7 +67,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { detachFromRequest, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 type Backend = "postgres" | "sqlite";
@@ -992,7 +992,7 @@ laneTest("every projection that shows a connector's collected report carries its
   assert.equal(reportsCollected(summary?.connection_health), true, "summary connection health names the report");
   assert.deepEqual(pick(summary?.coverage_as_of), expected, "summary");
 
-  const detail = await getConnectorDetail(CONNECTOR_ID);
+  const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
   const detailRecord = detail as unknown as Record<string, unknown>;
   assert.equal(
     (detailRecord.connection_health as { axes: { coverage: string } }).axes.coverage,
@@ -1002,7 +1002,7 @@ laneTest("every projection that shows a connector's collected report carries its
   assert.equal(reportsCollected(detailRecord.connection_health), true, "detail connection health names the report");
   assert.deepEqual(pick(detailRecord.coverage_as_of), expected, "detail");
 
-  const diagnostics = await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id);
+  const diagnostics = await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id, null, { scope: defaultOwnerScope });
   assert.ok(diagnostics, "diagnostics resolve the connection");
   assert.equal(diagnostics.health.axes.coverage, "unknown", "diagnostics health");
   assert.deepEqual(
@@ -2251,7 +2251,7 @@ laneTest(
       UNKNOWN_CONDITIONS,
       "the list read credits no stream from a cache an older fold built"
     );
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
     assert.deepEqual(
       Object.fromEntries(detail.collection_report.map((entry) => [entry.stream, entry.coverage_condition])),
       UNKNOWN_CONDITIONS,
@@ -2287,10 +2287,10 @@ laneTest(
     assert.ok(evidence, "the connection has shaped evidence");
     const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === id);
     assert.ok(summary, "the list path projects the connection");
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
     const detailHealth = detail.connection_health;
     assert.ok(detailHealth, "the detail path projects connection health");
-    const diagnostics = await getOwnerConnectionDiagnostics(id);
+    const diagnostics = await getOwnerConnectionDiagnostics(id, null, { scope: defaultOwnerScope });
     assert.ok(diagnostics, "the diagnostics path projects the connection");
 
     assert.deepEqual(
@@ -2507,7 +2507,7 @@ laneTest("contract: owner diagnostics and connector detail validate against @pdp
   await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
   const diagnostics = JSON.parse(
-    JSON.stringify(await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id))
+    JSON.stringify(await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id, null, { scope: defaultOwnerScope }))
   ) as Record<string, unknown>;
   const diagnosticsResult = validateResponse("ownerInspectConnectionDiagnostics", { body: diagnostics, status: 200 });
   assert.deepEqual(diagnosticsResult, { ok: true, skipped: false }, "diagnostics match the contract");
@@ -2515,7 +2515,7 @@ laneTest("contract: owner diagnostics and connector detail validate against @pdp
   // The connector summary schema admits additional members, so the as-of is valid there. The
   // vendored schema still types `streams` as names while the detail returns stream objects; that
   // mismatch predates this change and is the only one allowed here.
-  const detail = JSON.parse(JSON.stringify(await getConnectorDetail(CONNECTOR_ID))) as Record<string, unknown>;
+  const detail = JSON.parse(JSON.stringify(await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope }))) as Record<string, unknown>;
   assert.ok(detail.coverage_as_of, "the detail carries its as-of");
   const detailResult = validateResponse("refGetConnector", { body: detail, status: 200 });
   const detailErrors = detailResult.ok
