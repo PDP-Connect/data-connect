@@ -35,3 +35,19 @@ test("hosted review of a shipped manifest shows the shared section order before 
   assert.deepEqual(headings, APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]));
   assert.ok(html.indexOf(approvalLabels.read) < html.indexOf(`>${approvalLabels.allow}</button>`));
 });
+
+test("the approve-all disclosure of an unreviewed batch shows duration and after-you-allow before what it can read", async () => {
+  const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
+  const pending = {
+    batch: true,
+    request: { client: { client_id: "example-client", client_display: { name: "Example App" } }, selection: {} },
+    cards: [{ index: 0, resolvedStreams: [{ name: "saved_tracks" }], source: { id: "source-a", kind: "connector" } }],
+  } as unknown as Parameters<typeof renderPendingGrantConsentHtml>[0];
+  const html = renderPendingGrantConsentHtml(pending, "request-uri", null, "csrf", "Example", ui, ["Source A"]);
+  const start = html.indexOf("<details class=\"hosted-ui-details\"><summary>Allow every data source</summary>");
+  assert.ok(start >= 0, "the approve-all disclosure renders");
+  const disclosure = html.slice(start, html.indexOf("</details>", start));
+  const at = [approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(label => disclosure.indexOf(label));
+  assert.ok(at.every(index => index >= 0), `all three sections appear: ${at}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+});
