@@ -80,13 +80,13 @@ const RELAY_ORIGIN = "https://relay.example";
 const RESOURCE_METADATA_PARAM_RE = /resource_metadata="([^"]+)"/;
 type ServerOptions = NonNullable<Parameters<typeof startServer>[0]>;
 
-function relayReachability(activeOrigin: string): ServerOptions["reachability"] {
+function relayReachability(activeOrigin: string): NonNullable<ServerOptions["reachability"]> {
   const activeHost = new URL(activeOrigin).host;
   const service = {
     approvesChallengeAuthority: (authority: string) => authority === activeHost,
     reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
   };
-  return { service } as unknown as ServerOptions["reachability"];
+  return { service } as unknown as NonNullable<ServerOptions["reachability"]>;
 }
 
 type DiscoveryResult = { label: string; status: number; body: string; challenge: string | null };
