@@ -10,7 +10,7 @@ import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } 
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
+export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false, hideSource = false }: {
   entry: ExplorerFeedEntry;
   /** The person's language: the date a record is from is written in it. */
   language: string;
@@ -24,24 +24,26 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   account?: string | null | undefined;
   /** A list of one source's records says whose they are once; its rows carry no icon. Mixed lists keep it. */
   hideMark?: boolean;
+  /** The list explicitly limits all its rows to one connection. */
+  hideSource?: boolean;
   /** The page already says which kind this is (a kind is chosen), so the second line does not. */
   hideKind?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
-  const row = exploreRecordRow({ ...entry, displayAt }, now, zone, language);
+  const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
   const relativeTime = Number.isFinite(Date.parse(displayAt))
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
   const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
   const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
-  const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const second = detail ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = detail === undefined ? recordLead(entry) : undefined;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
       second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
       oneLine
-      mark={hideMark ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
+      mark={hideMark || hideSource ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}
       time={
         <span>

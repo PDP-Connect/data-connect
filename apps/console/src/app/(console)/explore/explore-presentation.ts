@@ -82,6 +82,7 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> 
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
+  hideSource?: boolean;
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
@@ -100,11 +101,11 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number };
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
   const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
   if (named) return { fromKind: false, title: named };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
-  if (!from) return { fromKind: true, title: "Untitled record" };
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (!hideSource ? connectionDisplayName?.trim() : "");
+  if (!from) return { fromKind: true, title: hideSource ? recordLabel ?? singularKind(humanizeFieldLabel(stream)) : "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
 }
 
@@ -156,7 +157,7 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined; hideSource?: boolean }, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
@@ -253,15 +254,22 @@ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: stri
  * A single one stays as it is, and so does every record that has a name. A run never crosses
  * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
  */
+export function dateFallbackRunLabel(run: readonly FallbackSource[], hideSource = false): string {
+  const first = run[0];
+  if (!first) return "";
+  const label = `${run.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()}`;
+  const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+  return hideSource ? label : `${label} from ${source}`;
+}
+
 export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => ""): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
       items.push({
-        label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        label: dateFallbackRunLabel(open),
         run: open,
       });
     } else {

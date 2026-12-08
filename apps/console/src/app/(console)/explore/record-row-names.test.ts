@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
+import { dateFallbackRunLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -225,4 +225,26 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   assert.match(canvas, /open=\{selectedPeekParam !== null && run\.some\(\(member\) => explorerPeekParam\(member\) === selectedPeekParam\) \? true : undefined\}/);
   assert.equal((canvas.match(/<FeedRunRow /g) ?? []).length, 2);
   assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
+});
+
+test("a record from a single filtered source omits that source; the otherwise identical unfiltered row keeps it", async () => {
+  const React = await import("react");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  const entry = {
+    connectionId: "fixture-connection", connectorId: "fixture-connector", connectionDisplayName: "Northwind Workspace",
+    displayAt: "2026-12-01T20:00:00Z", emittedAt: "2026-12-01T20:00:00Z", recordId: "entry-1", stream: "messages",
+    preview: { kind: "titled", title: "Plan for Friday" },
+  } as ExplorerFeedEntry;
+  const renderRow = (hideSource: boolean) => renderToStaticMarkup(React.createElement(RecordRow, {
+    account: "Northwind Workspace", entry, hideSource, language: "en-US", now: NOW_ROW, zone: 0,
+  }));
+  assert.match(renderRow(false), /Northwind Workspace/u);
+  assert.doesNotMatch(renderRow(true), /Northwind Workspace/u);
+  assert.match(renderRow(true), /Plan for Friday/u);
+  const run = groupDateFallbackRuns([{ ...entry, preview: undefined }, { ...entry, recordId: "entry-2", preview: undefined }])[0];
+  assert.ok(run && "run" in run);
+  assert.equal(run.label, "2 messages from Northwind Workspace");
+  assert.equal(dateFallbackRunLabel(run.run, true), "2 messages");
 });
