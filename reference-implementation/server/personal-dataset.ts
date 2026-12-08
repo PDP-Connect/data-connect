@@ -63,7 +63,7 @@ async function runRefresh(scope: PersonScope, options: ReconcileOptions): Promis
     }
     // Work is left, but this run is over: its budget is spent, or no step published anything because a write
     // keeps getting there first. The page stays stale and the next request starts the job again.
-    if (budget.exhausted() || step.streams === 0) {
+    if (budget.exhausted() || (step.streams === 0 && step.connections === 0)) {
       return { ...total, residual: 1 };
     }
     // biome-ignore lint/performance/noAwaitInLoops: The pause is between steps.

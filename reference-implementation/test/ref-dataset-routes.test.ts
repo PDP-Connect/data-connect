@@ -348,7 +348,7 @@ test("POST /_ref/dataset/summary/reconcile passes the job's residual on, on Post
       ctx
     );
     const sent: { body: DatasetSummaryReconcileEnvelope & { residual: number } | null } = { body: null };
-    await capture.handler?.({}, { json: (value: unknown) => { sent.body = value as typeof sent.body; } });
+    await capture.handler?.({ readAuthority: await mintReadAuthority("person_session", "owner_local") }, { json: (value: unknown) => { sent.body = value as typeof sent.body; } });
     assert.equal(sent.body?.residual, 1, postgres ? "PostgreSQL route" : "SQLite route");
     assert.equal(sent.body?.reconciled, 3);
   }

@@ -2596,6 +2596,14 @@ CREATE TABLE IF NOT EXISTS retained_size_record_family (
   PRIMARY KEY(connector_instance_id, stream, record_family)
 );
 
+-- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does not.
+-- A refresh pass reads it before it reads anything and publishes only if it is unchanged, so a pass that began
+-- before a rebuild can never publish into the rows the rebuild wrote.
+CREATE TABLE IF NOT EXISTS retained_size_epoch (
+  id    INTEGER PRIMARY KEY CHECK (id = 1),
+  epoch INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS retained_size_top_rows (
   scope                         TEXT NOT NULL,
   measure                       TEXT NOT NULL,
