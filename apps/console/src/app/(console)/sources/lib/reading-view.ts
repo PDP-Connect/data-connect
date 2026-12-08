@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { attachmentFields, attachmentsText, type DeclaredAttachment, parseTimestampValue } from "@pdpp/display";
+import { attachmentFields, attachmentsText, type DeclaredAttachment, isPageCode, parseTimestampValue } from "@pdpp/display";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
 import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
@@ -222,10 +222,11 @@ export function readingEntries(
   edge: ReadingEdge,
 ): ReadingItem[] {
   const items: ReadingItem[] = [];
+  const bodySchema = edge.bodyMarkdown ? { contentMediaType: "text/markdown" } : undefined;
   for (const record of records) {
     const raw = record.data[edge.bodyField];
     const body = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
-    const hasBody = Boolean(body.trim());
+    const hasBody = Boolean(body.trim()) && !isPageCode(body, bodySchema);
     const text = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []) ?? "";
     if (!text) {
       continue;

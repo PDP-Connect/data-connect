@@ -408,3 +408,20 @@ test("an old link with a cursor and the opened message but no bound restarts at 
   assert.ok(html.includes("message-number-4321"));
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
 });
+
+test("the conversation skips page code and shows a standalone address as a host link", async () => {
+  const code = messages[1]!;
+  const link = messages[2]!;
+  const originalCode = code.data.content;
+  const originalLink = link.data.content;
+  try {
+    code.data.content = "// Page loader\nwindow.pageData={ready:true};";
+    link.data.content = "https://workshops.example.test/guide#message";
+    const html = await render("conversations", conversation.id);
+    assert.doesNotMatch(html, /Page loader|window\.pageData/);
+    assert.match(html, /<a href="https:\/\/workshops\.example\.test\/guide#message">workshops\.example\.test<\/a>/);
+  } finally {
+    code.data.content = originalCode;
+    link.data.content = originalLink;
+  }
+});

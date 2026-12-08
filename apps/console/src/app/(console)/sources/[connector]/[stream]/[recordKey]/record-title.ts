@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanRecordTitle, humanizeFieldLabel, isPageCode, parseFieldRole, type PreviewKind, type RecordPreview, recordWebUrl, rowPrimary } from "@pdpp/display";
 import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
@@ -66,6 +66,7 @@ export function recordDetailModel(
       granted: isFieldGranted(capability),
       name,
       role: typeof capability?.role === "string" ? capability.role : typeof declared === "string" ? declared : undefined,
+      schema: property ?? capability?.schema,
       type: typeof capability?.type === "string" ? capability.type : undefined,
     };
   });
@@ -83,9 +84,12 @@ export function recordDetailModel(
       schema: live?.[field.name]?.schema ?? properties?.[field.name],
     }]),
   ) });
-  const preview = recordTitlePreview(buildRecordPreview(kind, visible, fieldTypes, declaredRoles, attachments), kind, stream, recordLabel, from);
+  // Standalone addresses belong in the fields, where they can be opened as links.
+  const text = Object.fromEntries(Object.entries(visible).filter(([, value]) => !recordWebUrl(value)));
+  const schemas = Object.fromEntries(fieldCapabilities.map(({ name, schema }) => [name, schema]));
+  const preview = recordTitlePreview(buildRecordPreview(kind, text, fieldTypes, declaredRoles, attachments, from.language, schemas), kind, stream, recordLabel, from);
   const firstText = (role: string) => fieldCapabilities.find(field => field.granted && field.role === role &&
-    typeof visible[field.name] === "string" && Boolean((visible[field.name] as string).trim()));
+    typeof text[field.name] === "string" && Boolean((text[field.name] as string).trim()) && !isPageCode(text[field.name], schemas[field.name]));
   const bodyField = firstText("secondary")?.name;
   const senderField = firstText("actor")?.name;
   // A declared actor with readable content is attribution. Other records' grey

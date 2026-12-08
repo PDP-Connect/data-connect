@@ -43,6 +43,7 @@ import { attachmentsText, type DeclaredAttachment } from "./attachments-text.ts"
 import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
+import { isPageCode } from "./record-text.ts";
 
 /** One humanized key/value row of the honest generic card (design.md §5.4). */
 export interface GenericField {
@@ -452,15 +453,17 @@ export function buildRecordPreview(
   roles: DeclaredFieldRoles = EMPTY_DECLARED_FIELD_ROLES,
   attachments: readonly DeclaredAttachment[] = [],
   language = "en-US",
+  properties?: Readonly<Record<string, unknown>>,
 ): RecordPreview | null {
-  const preview = buildDeclaredPreview(kind, data, fieldTypes, roles, language);
-  if (!data) return preview;
+  if (!data) return null;
+  const readable = Object.fromEntries(Object.entries(data).filter(([name, value]) => !isPageCode(value, properties?.[name])));
+  const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
   const files = attachmentsText(data, attachments);
   if (!files) return preview;
   // Inspect the whole declared value, before first-line truncation or title screening.
   const hasDeclaredText = (["primary-title", "secondary"] as const).some((role) => {
     const field = fieldForRole(roles, role);
-    const value = field === undefined ? undefined : data[field];
+    const value = field === undefined ? undefined : readable[field];
     return typeof value === "string" && value.trim() !== "";
   });
   return { ...(preview ?? { kind }), attachments: files, hasDeclaredText };

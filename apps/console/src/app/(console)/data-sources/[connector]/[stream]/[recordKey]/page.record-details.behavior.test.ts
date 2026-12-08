@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -18,7 +19,35 @@ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", 
 });
 mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
 
+// Published channel schema excerpt with a Markdown declaration added for the synthetic records.
+const channel = {
+  id: "channel-1",
+  title: "Weekend workshops",
+  channel_url: "https://workshops.example.test/channel?source=export#details",
+  avatar_url: "https://withheld.example.test/private",
+  description: `<script type="application/json">{"ready":true}</script>`,
+  handle: "window.pageData={ready:true};",
+  country: "See https://workshops.example.test/guide#start for the schedule.",
+};
+const markdownChannel = { ...channel, id: "channel-2", title: "<details>Workshop notes</details>" };
 const streams = [
+  {
+    name: "channels",
+    primary_key: ["id"],
+    schema: {
+      type: "object",
+      properties: {
+        id: { title: "ID", type: ["string", "null"] },
+        title: { title: "Title", type: ["string", "null"], x_pdpp_role: "primary-title", contentMediaType: "text/markdown" },
+        channel_url: { title: "Channel link", type: ["string", "null"], format: "uri" },
+        avatar_url: { title: "Avatar link", type: ["string", "null"], format: "uri" },
+        description: { title: "Description", type: ["string", "null"] },
+        handle: { title: "Handle", type: ["string", "null"] },
+        country: { title: "Country", type: ["string", "null"] },
+      },
+      required: ["id"],
+    },
+  },
   {
     name: "messages",
     primary_key: ["id"],
@@ -93,7 +122,8 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 });
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
-    getRecord: async (_c: string, stream: string) => {
+    getRecord: async (_c: string, stream: string, id: string) => {
+      if (stream === "channels") return { data: id === markdownChannel.id ? markdownChannel : channel, emitted_at: data.received_at, expanded: {}, id, object: "record", stream, warnings: [] };
       if (stream === "mail_bodies") return body;
       if (stream === "hrv") return { data: statusData, emitted_at: statusAt, expanded: {}, id: statusData.id, object: "record", stream, warnings: [] };
       return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
@@ -101,6 +131,8 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     getStreamMetadata: async (_c: string, stream: string) =>
       stream === "hrv"
         ? { expand_capabilities: [], field_capabilities: {}, consent_time_field: "date", cursor_field: "date" }
+        : stream === "channels"
+        ? { expand_capabilities: [], field_capabilities: { avatar_url: { granted: false }, channel_url: { granted: true } } }
         : stream === "messages"
         ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" }, ...liveOverrides } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
@@ -305,5 +337,66 @@ test("an author value the manifest does not list, or lists as a step, names nobo
   } finally {
     actorNames = ["from_name"];
     data.author_kind = "user";
+  }
+});
+
+test("page code is absent from the readable record and retained verbatim in Technical details", async () => {
+  const html = await render("channels", {}, channel.id);
+  const ordinary = new JSDOM(html).window.document;
+  assert.ok(!ordinary.body.textContent?.includes(channel.description));
+  assert.ok(!ordinary.body.textContent?.includes(channel.handle));
+
+  const technical = new JSDOM(await render("channels", { technical: "1" }, channel.id)).window.document;
+  const raw = [...technical.querySelectorAll("details")].find(details => details.querySelector("summary")?.textContent?.startsWith("Raw JSON"));
+  const values = JSON.parse(raw?.querySelector("pre")?.textContent ?? "null");
+  assert.equal(values.description, channel.description);
+  assert.equal(values.handle, channel.handle);
+  assert.equal(values.channel_url, channel.channel_url);
+  assert.ok(!("avatar_url" in values));
+});
+
+test("a record field containing only a URL links by host and preserves field access and URL fragments in prose", async () => {
+  const html = await render("channels", {}, channel.id);
+  const document = new JSDOM(html).window.document;
+  const links = [...document.querySelectorAll("a")];
+  const link = links.find(anchor => anchor.textContent === "workshops.example.test");
+  assert.equal(link?.getAttribute("href"), channel.channel_url);
+  assert.ok(document.body.textContent?.includes(channel.country));
+  assert.ok(!links.some(anchor => anchor.href.includes("/guide#start")));
+  assert.ok(!html.includes("withheld.example.test"));
+});
+
+test("the same record keeps its declared Markdown title in its recent preview and on its detail page", async () => {
+  const { presentTimelineRecords } = await import("@pdpp/operator-ui/explore/explore-data-assembler");
+  const [entry] = await presentTimelineRecords([{
+    connector_id: "c", connector_instance_id: "inst-1", data: markdownChannel,
+    emitted_at: "2026-12-04T09:00:00.000Z", semantic_time: "2026-12-04T09:00:00.000Z",
+    object: "timeline_record", record_key: markdownChannel.id, stream: "channels",
+  }], [], {
+    listConnectorManifests: async () => [{ connector_id: "c", streams }],
+  } as Parameters<typeof presentTimelineRecords>[2]);
+  const dom = new JSDOM(await render("channels", {}, markdownChannel.id));
+  try {
+    const title = dom.window.document.querySelector("h1")?.textContent;
+    assert.equal(title, "<details>Workshop notes</details>");
+    assert.equal(entry?.preview?.title, title);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("expanded parts keep code on the part's technical page and open standalone addresses by host", async () => {
+  withBody = true;
+  const original = body.data.text;
+  try {
+    body.data.text = "// Page setup\nwindow.pageData={ready:true};";
+    const ordinary = await render();
+    assert.doesNotMatch(ordinary, /Page setup|window\.pageData/);
+    assert.match(await render("mail_bodies", { technical: "1" }, body.id), /window\.pageData/);
+
+    body.data.text = "https://workshops.example.test/guide#part";
+    assert.match(await render(), /<a href="https:\/\/workshops\.example\.test\/guide#part">workshops\.example\.test<\/a>/);
+  } finally {
+    body.data.text = original;
   }
 });

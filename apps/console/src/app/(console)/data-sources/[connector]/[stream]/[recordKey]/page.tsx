@@ -15,10 +15,13 @@ import {
   formatRecordFieldValue,
   type StreamManifestEntry,
   streamSingularLabel,
+  isPageCode,
+  recordWebUrl,
 } from "@pdpp/display";
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
 import { RecordBodyText } from "../../../../components/record-body-text.tsx";
 import { RecordRow } from "../../../../components/record-row.tsx";
+import { RecordWebLink } from "../../../../components/record-web-link.tsx";
 import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
 import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
 import { readPersonLanguage, readPersonZone } from "../../../../history/server-day.ts";
@@ -358,6 +361,10 @@ export default async function RecordDetailPage({
     if (typeof value === "boolean") {
       return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
     }
+    const url = recordWebUrl(value);
+    if (url) {
+      return <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}><p className="rr-g-record-text"><RecordWebLink href={url.href} host={url.host} /></p></Field>;
+    }
     const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone, language);
     return (
       <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
@@ -376,6 +383,7 @@ export default async function RecordDetailPage({
   // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
   const authorOf = ([name, value]: readonly [string, unknown]): string | undefined => {
     if (typeof value !== "string" || !value.trim() || placed([name, value]) === "technical") return undefined;
+    if (isPageCode(value, fieldCapabilities.find(field => field.name === name)?.schema) || recordWebUrl(value)) return undefined;
     const classes = declaredActorValues((fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined)?.x_pdpp_actor_values);
     const by = classes ? readingAuthorOf(classes, value) : null;
     return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
@@ -443,6 +451,10 @@ export default async function RecordDetailPage({
             const metadata = partMetadata[part.stream];
             const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: isFieldGranted(field), role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
             const fieldTypes = deriveDeclaredFieldTypes(metadata);
+            const properties = {
+              ...Object.fromEntries(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
+              ...connectorStreams.find(item => item.name === part.stream)?.schema?.properties,
+            };
             const kind = classifyRecordKind(part.stream, child.data, fieldTypes, undefined, roles).kind;
             const display = pickSearchDisplayTimestamp({
               data: child.data,
@@ -454,7 +466,7 @@ export default async function RecordDetailPage({
             });
             const childTime = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : child.emitted_at;
             const displayAt = recordEventTime(childTime, child.data, roles);
-            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles, declaredAttachmentsFromMetadata(metadata)) ?? undefined}} />;
+            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles, declaredAttachmentsFromMetadata(metadata), language, properties) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
