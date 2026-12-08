@@ -26,6 +26,7 @@ let revealProof = false
 // server actions). What this pins is which widgets the page composes per host.
 function loadPage(): Promise<Page> {
   loaded ??= (async () => {
+    mock.module("server-only", { namedExports: {} })
     const stub = (path: string, exportName: string, marker: string) =>
       mock.module(new URL(path, import.meta.url).href, {
         namedExports: {

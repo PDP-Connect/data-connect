@@ -15,7 +15,7 @@ test("every Settings group has a heading", () => {
 });
 
 test("Notifications sits in the first group, not alone", () => {
-  assert.match(page, /<RowGroup label="Access and alerts">[\s\S]*<NotificationsRow[\s\S]*<\/RowGroup>\s*<RowGroup label="Updates">/);
+  assert.match(page, /<RowGroup label="Access and alerts">[\s\S]*<NotificationsRow[\s\S]*<\/RowGroup>\s*(?:\{isInvitedPerson\(ownerSessions\) \? null : \(\s*)?<RowGroup label="Updates">/);
 });
 
 // GRAMMAR.md 3: a row's status is its one second line, under the name, at every width.
