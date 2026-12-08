@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
-import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
+import { createPeopleInvite, createPeopleStore, redeemPeopleInvite, sqlAll } from "../server/stores/people-store.ts";
 import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -42,7 +42,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   const ownerSessionHash = sessionHash(A.sessionCookie);
   assert.equal(await recordOidcTest({
     revision,
-    identity: { issuer, subject: "people-admin-owner", email: null },
+    identity: { issuer, subject: "people-admin-owner", email: "owner@provider.example.test", name: "Owner At Pocket", contact: "owner@provider.example.test" },
     personId: owner.personId,
     sessionHash: ownerSessionHash,
     testedUntil: Date.now() + 60_000,
@@ -61,7 +61,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   assert.ok(invite);
   const joined = await redeemPeopleInvite({
     token: invite.token,
-    provider: { issuer, subject: "people-admin-provider-guest", revision },
+    provider: { issuer, subject: "people-admin-provider-guest", revision, contact: "guest@provider.example.test" },
   });
   assert.equal(joined.kind, "joined");
   if (joined.kind !== "joined") throw new Error("provider invite fixture must create its person");
@@ -85,7 +85,9 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     const stored = await people.findBySubject(person.subject);
     const entry = entries.find((candidate: { name: string }) => candidate.name === stored?.name);
     assert.ok(entry, person.id);
-    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInMethod", "signInName", "state", "storageBytes"]);
+    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInContact", "signInMethod", "signInName", "state", "storageBytes"]);
+    assert.equal(entry.signInContact, person.id === "A" ? "owner@provider.example.test" : null, "the service's email shows only for a person linked to it");
+    assert.equal(stored?.name, person.id === "A" ? "Owner At Pocket" : "B", "linking gives a person on the default name the service's name; nobody else changes");
     assert.equal(entry.signInName, stored?.signInName);
     assert.equal(entry.signInMethod, person.id === "A" ? "Password and Pocket ID" : "Password");
     assert.equal(entry.role, person.admin ? "admin" : "person");
@@ -99,6 +101,22 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   assert.ok(providerPerson);
   const providerEntry = entries.find((candidate: { name: string }) => candidate.name === providerPerson.name);
   assert.equal(providerEntry?.signInMethod, "Pocket ID", "a person without a password uses the active linked provider");
+  assert.equal(providerEntry?.signInContact, "guest@provider.example.test");
+  assert.equal(providerPerson.name, "Provider guest", "the invitation's name stays the person's name");
+  const [source] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE subject_id = ?", [providerPerson.subjectId]);
+  assert.equal(source?.name_source, "invite", "an invitation's name is the admin's, not the person's own choice");
+  // The first redemption through the service takes the service's verified name at once.
+  const named = await createPeopleInvite(A.subject, "Named guest");
+  assert.ok(named);
+  const namedJoin = await redeemPeopleInvite({
+    token: named.token,
+    provider: { issuer, subject: "people-admin-named-guest", revision, contact: "named@provider.example.test", name: "Guest At Pocket" },
+  });
+  assert.equal(namedJoin.kind, "joined");
+  if (namedJoin.kind !== "joined") throw new Error("provider invite fixture must create its person");
+  assert.equal(namedJoin.person.name, "Guest At Pocket", "the person's first visit already shows the service's name");
+  const [namedSource] = await sqlAll<{ name_source: string }>("SELECT name_source FROM people WHERE subject_id = ?", [namedJoin.person.subjectId]);
+  assert.equal(namedSource?.name_source, "provider");
 
   const aId = (await people.findBySubject(A.subject))?.name;
   const bId = (await people.findBySubject(B.subject))?.name;
@@ -127,6 +145,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   assert.match(page, /Sign-in method/u);
   assert.match(page, /Password and Pocket ID/u);
   assert.match(page, /Pocket ID/u);
+  assert.match(page, /owner@provider\.example\.test/u);
   assert.match(page, /Make admin/u);
   assert.match(page, /queued events are dropped/iu);
   assert.match(page, /already under way may still be sent/iu);
