@@ -2,7 +2,7 @@
   "bundle": {
     "windows": {
       "nsis": {
-        "compression": "zlib"
+        "compression": "none"
       }
     }
   }
