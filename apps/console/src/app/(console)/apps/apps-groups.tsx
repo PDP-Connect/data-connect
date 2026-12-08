@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
+import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
@@ -38,7 +39,7 @@ export function AppsForSource({
       {apps.length ? (
         <AppAccessList apps={sortAppsByRecentReading(apps)} clock={clock} demo={demo} language={language} now={now} />
       ) : (
-        <EmptyRows note="No app can read this yet." />
+        <EmptyRows note={NO_APP_CAN_READ_YET} />
       )}
     </RowGroup>
   );

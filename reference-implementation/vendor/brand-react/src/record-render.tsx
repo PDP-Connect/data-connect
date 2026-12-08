@@ -100,6 +100,8 @@ interface RecordBodyProps {
   data: Record<string, unknown>;
   /** Declared field types from `field_capabilities` (money detection). */
   declaredTypes?: DeclaredFieldTypes;
+  /** The whole record, when `data` shows only some of it: a money field reads its currency from here. */
+  context?: Record<string, unknown>;
   language?: string;
   /** Labels the source's manifest declares, by field name. */
   fieldLabels?: Record<string, string>;
@@ -107,7 +109,7 @@ interface RecordBodyProps {
   stream: string;
 }
 
-export function RecordBody({ data, declaredTypes = {}, className, blobAffordance, fieldLabels = {}, language = "en-US" }: RecordBodyProps) {
+export function RecordBody({ data, declaredTypes = {}, className, blobAffordance, context, fieldLabels = {}, language = "en-US" }: RecordBodyProps) {
   const fields = Object.entries(data).filter(([key]) => key !== blobAffordance?.fieldName);
   if (fields.length === 0) {
     return <div className={["rr-recbody", className].filter(Boolean).join(" ")}><p className="rr-recbody__empty">No fields to show.</p></div>;
@@ -115,7 +117,7 @@ export function RecordBody({ data, declaredTypes = {}, className, blobAffordance
   return (
     <div className={["rr-recbody", className].filter(Boolean).join(" ")}>
       <div className="rr-flds">
-        {fields.map(([key, value]) => <RecordField declaredType={declaredTypes[key]} fieldKey={key} key={key} label={fieldLabels[key]} language={language} recordData={data} value={value} />)}
+        {fields.map(([key, value]) => <RecordField declaredType={declaredTypes[key]} fieldKey={key} key={key} label={fieldLabels[key]} language={language} recordData={context ?? data} value={value} />)}
       </div>
     </div>
   );

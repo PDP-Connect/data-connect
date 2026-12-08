@@ -182,7 +182,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   const readableBody = Object.fromEntries(
     Object.entries(visibleBody).map(([name, value]) => {
       const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], body);
-      return [name, formatted?.kind === "plain" || formatted?.kind === "amount" ? formatted.text : value];
+      return [name, formatted?.kind === "plain" ? formatted.text : value];
     })
   );
   const withheld = record.fields.filter((field) => field.state === "withheld");
@@ -207,7 +207,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
         {record.error ? (
           <p className="rr-x-warn__msg">This could not be loaded. Reload this page to try again.</p>
         ) : (
-          <RecordBody blobAffordance={blob ?? undefined} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
+          <RecordBody blobAffordance={blob ?? undefined} context={body} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
         )}
         {withheld.length > 0 ? <p>Some fields are hidden because this view does not allow access to them.</p> : null}
         {blob ? <BlobAffordanceView affordance={blob} mimeType={blobMime} /> : null}

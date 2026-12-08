@@ -160,4 +160,20 @@ test("record inspector reads a declared money field the same as its card, fixed 
   const visible = markup.slice(0, markup.indexOf("<details"));
   assert.match(visible, /\$1,234\.56/);
   assert.match(visible, /€2\.50/);
+  assert.match(visible, /class="rr-fld__val is-num">\$1,234\.56</);
+  assert.match(visible, /class="rr-fld__val is-num">€2\.50</);
+});
+
+test("record inspector reads a sibling currency even when that field is hidden from the body", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const record: ExplorerPeekData = {
+    ...RECORD,
+    bodyJson: JSON.stringify({ fee_cents: 250, fee_currency: "EUR" }),
+    fields: [
+      { currencyField: "fee_currency", name: "fee_cents", state: "visible", type: "currency_minor_units", valueJson: "250" },
+      { name: "fee_currency", state: "visible", type: "string", valueJson: '"EUR"' },
+    ],
+  };
+  const markup = renderToStaticMarkup(createElement(RecordInspector, { hiddenBodyFields: ["fee_currency"], record }));
+  assert.match(markup.slice(0, markup.indexOf("<details")), /class="rr-fld__val is-num">€2\.50</);
 });

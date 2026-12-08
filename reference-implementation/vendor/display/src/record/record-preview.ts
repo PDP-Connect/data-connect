@@ -6,8 +6,8 @@
  *
  * `record-kind.ts` already derives a coarse presentation `kind` (message /
  * money / event / titled / generic) from the `connector::stream` pair and the
- * record body's field names, and `timeline-summaries.ts` derives a one-line
- * `summary`. Both are honest, hand-picked reads — not protocol claims.
+ * record body's field names, and the summary path in this module derives a
+ * one-line `summary`. Both are honest, hand-picked reads — not protocol claims.
  *
  * This module goes one small step further for the lenses that hold the record
  * body (recency and time-range): it pulls a handful of kind-specific preview

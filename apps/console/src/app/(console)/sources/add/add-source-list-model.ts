@@ -26,7 +26,9 @@ export interface AddSourceRow {
   readonly collisionWay?: {
     readonly title: string;
     readonly accessibleName: string;
-    /** Set only when name and way both repeat: what the catalog calls this row, so the rows differ. */
+    /** What the catalog calls this row. */
+    readonly catalogLabel?: string;
+    /** Set by a search, only when name and way both repeat among the rows it shows: a line that tells the rows apart. */
     readonly distinguisher?: string;
   };
   readonly group: SetupGroup;
@@ -360,24 +362,14 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     : SETUP_GROUP_ORDER[row.group];
   const nameThenWay = (a: AddSourceRow, b: AddSourceRow) => compareByName(a, b) || wayRank(a) - wayRank(b);
   rows.sort((a, b) => position(a) - position(b) || nameThenWay(a, b));
-  // Name and way can both repeat (two variants of one service in developer mode): add the catalog's own label.
+  // Name and way can both repeat (two variants of one service in developer mode): keep the catalog's own
+  // label so a search can tell the rows apart, once it knows which rows are shown.
   const catalogLabelByKey = new Map(input.catalog.map((entry) => [entry.connectorKey, entry.displayName.trim() || entry.connectorKey]));
-  const nameAndWay = (row: AddSourceRow) => `${visibleNameKey(row.displayName)}\u0000${row.collisionWay?.title}`;
-  const rowsPerNameAndWay = new Map<string, number>();
-  for (const row of [...rows, ...blocked]) {
-    if (row.collisionWay) rowsPerNameAndWay.set(nameAndWay(row), (rowsPerNameAndWay.get(nameAndWay(row)) ?? 0) + 1);
-  }
-  const distinguished = (row: AddSourceRow): AddSourceRow => {
-    if (!row.collisionWay || (rowsPerNameAndWay.get(nameAndWay(row)) ?? 0) < 2) return row;
-    const raw = catalogLabelByKey.get(row.connectorKey) ?? row.connectorKey;
-    const distinguisher = raw === row.displayName ? row.connectorKey : raw;
-    return {
-      ...row,
-      collisionWay: { ...row.collisionWay, accessibleName: `${row.collisionWay.accessibleName}, ${distinguisher}`, distinguisher },
-    };
-  };
-  rows.splice(0, rows.length, ...rows.map(distinguished));
-  blocked.splice(0, blocked.length, ...blocked.map(distinguished));
+  const withCatalogLabel = (row: AddSourceRow): AddSourceRow => row.collisionWay
+    ? { ...row, collisionWay: { ...row.collisionWay, catalogLabel: catalogLabelByKey.get(row.connectorKey) ?? row.connectorKey } }
+    : row;
+  rows.splice(0, rows.length, ...rows.map(withCatalogLabel));
+  blocked.splice(0, blocked.length, ...blocked.map(withCatalogLabel));
   blocked.sort(nameThenWay);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
@@ -394,6 +386,31 @@ export type AddSourceSearchResult =
   | { readonly kind: "rows"; readonly rows: readonly AddSourceRow[]; readonly blocked: readonly AddSourceRow[] }
   | { readonly kind: "no-match"; readonly query: string };
 
+/**
+ * Rows of one name and way that are all shown need a line that tells them apart: the catalog's own label,
+ * or the connector key when those labels repeat or only restate the name.
+ */
+function distinguishRepeatedWays(shownRows: readonly AddSourceRow[]): (row: AddSourceRow) => AddSourceRow {
+  const nameAndWay = (row: AddSourceRow) => `${visibleNameKey(row.displayName)}\u0000${row.collisionWay?.title}`;
+  const groups = new Map<string, AddSourceRow[]>();
+  for (const row of shownRows) {
+    if (row.collisionWay) groups.set(nameAndWay(row), [...(groups.get(nameAndWay(row)) ?? []), row]);
+  }
+  const labels = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const raw = group.map((row) => row.collisionWay?.catalogLabel ?? row.connectorKey);
+    const usable = raw.every((label, index) => label !== group[index]?.displayName) && new Set(raw).size === raw.length;
+    group.forEach((row, index) => labels.set(row.connectorKey, usable ? raw[index] ?? row.connectorKey : row.connectorKey));
+  }
+  return (row) => {
+    const distinguisher = labels.get(row.connectorKey);
+    return row.collisionWay && distinguisher
+      ? { ...row, collisionWay: { ...row.collisionWay, accessibleName: `${row.collisionWay.accessibleName}, ${distinguisher}`, distinguisher } }
+      : row;
+  };
+}
+
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => {
@@ -409,7 +426,10 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
+  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const distinguish = distinguishRepeatedWays([...model.rows, ...model.blocked].filter(shown));
+  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
+    .map(distinguish)
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
