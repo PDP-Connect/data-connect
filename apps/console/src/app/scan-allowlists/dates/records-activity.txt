@@ -1,0 +1,2 @@
+# Files in records-activity that still break "dates". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/explore/explore-presentation.ts

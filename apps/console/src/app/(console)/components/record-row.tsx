@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatRelative } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
@@ -29,10 +29,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
 }) {
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt }, now, zone, language);
-  const relativeTime = Number.isFinite(Date.parse(displayAt))
-    ? formatRelative(new Date(displayAt), now)
-    : "Unknown time";
-  const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
+  const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime(displayAt, { now, language, zone });
   const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
   const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = detail === undefined ? recordLead(entry) : undefined;

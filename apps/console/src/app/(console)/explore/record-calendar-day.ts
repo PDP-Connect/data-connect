@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { parseTimestampValue } from "@pdpp/display";
+import { readStoredTime } from "@pdpp/display/date-words";
 import { clockLabel, DEFAULT_LANGUAGE, personDateWithYear, personDay, personOffsetAt, personTime, type PersonClock, type PersonZone } from "../history/day-cut.ts";
 
 export type ViewerTimeZone = PersonZone;
@@ -38,10 +39,11 @@ export function recordClockLabel(value: string, clock: PersonClock): string | nu
   return Number.isFinite(Date.parse(value)) ? clockLabel(value, personOffsetAt(value, clock)) : null;
 }
 
-/** A declared instant as an absolute date and clock in the reader's zone, not the import time. */
+/** A declared time as an absolute date and clock in the reader's zone, not the import time. A written time keeps its written day and clock. */
 export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = DEFAULT_LANGUAGE): { dateTime: string; label: string } | null {
-  const parsed = parseTimestampValue(value);
-  if (parsed?.kind !== "instant") return null;
-  const date = personDateWithYear(personDay(parsed.dateTime, zone), language, true);
-  return { dateTime: parsed.dateTime, label: `${date}, ${personTime(parsed.dateTime, zone, language)}` };
+  const read = readStoredTime(value);
+  if (read.kind !== "instant" && read.kind !== "wall-time") return null;
+  const dateTime = read.kind === "instant" ? new Date(read.ms).toISOString() : new Date(read.wallMs).toISOString().slice(0, 19);
+  const date = personDateWithYear(personDay(value as string, zone), language, true);
+  return { dateTime, label: `${date}, ${personTime(value, zone, language)}` };
 }

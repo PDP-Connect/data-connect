@@ -86,8 +86,9 @@ export function buildRecoveryDemoModel(
   const collectionFactsByStream = new Map<string, StreamCollectionFacts>(
     collectionReport.map((entry) => [entry.stream, formatStreamCollectionFacts(entry)])
   );
+  const checkedNow = Date.now();
   const renderedVerdict: RefRenderedVerdict = {
-    annotations: [{ kind: "freshness", text: `collector checked in ${relativeTime(Date.now() - 12 * 60_000, { now: Date.now(), language: DEFAULT_LANGUAGE, zone: 0 })}` }],
+    annotations: [{ kind: "freshness", text: `collector checked in ${relativeTime(checkedNow - 12 * 60_000, { now: checkedNow, language: DEFAULT_LANGUAGE, zone: 0 })}` }],
     channel: "attention",
     detail: { suppressed: [] },
     forward_statement: "The local collector has saved records that did not upload to this server.",

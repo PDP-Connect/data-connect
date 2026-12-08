@@ -480,7 +480,7 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
 test("Explore rows use Today's relative time and amount presentation", async () => {
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(row.includes("recordTimeValue(entry)"));
-  assert.ok(row.includes("formatRelative(new Date(displayAt), now)"));
+  assert.ok(row.includes("relativeTime(displayAt, { now, language, zone })"));
   assert.ok(row.includes("rr-g-record-figure"));
   assert.ok(row.includes("entry.preview.amount"));
 });

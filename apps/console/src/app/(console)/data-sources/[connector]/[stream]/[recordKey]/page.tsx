@@ -272,7 +272,7 @@ export default async function RecordDetailPage({
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
-  const updatedAt = <RecordDate language={language} zone={zone} value={sourceUpdatedAt} />;
+  const updatedAt = <RecordDate language={language} zone={zone} now={now} value={sourceUpdatedAt} />;
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
