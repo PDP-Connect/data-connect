@@ -70,7 +70,7 @@ function canonicalValue(value: unknown): unknown {
     return value.map(canonicalValue);
   }
   const canonical: Record<string, unknown> = {};
-  // String keys intentionally use UTF-16 code-unit order.
+  // biome-ignore lint/suspicious/useArraySortCompare: String keys intentionally use UTF-16 code-unit order.
   for (const key of Object.keys(value).sort()) {
     const item = (value as Record<string, unknown>)[key];
     if (item !== undefined) {
