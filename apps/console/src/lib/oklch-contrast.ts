@@ -27,6 +27,10 @@ function srgbToLinear(channel: number): number {
   return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
 }
 
+function linearToSrgb(channel: number): number {
+  return channel <= 0.0031308 ? channel * 12.92 : 1.055 * channel ** (1 / 2.4) - 0.055;
+}
+
 function parseNumber(token: string, percentOf = 1): number {
   const text = token.trim();
   if (text === "none") return 0;
@@ -74,9 +78,12 @@ export function parseColor(css: string): Rgba {
   throw new Error(`Unsupported colour: "${css}"`);
 }
 
-/** `top` painted over an opaque `bottom`. */
+/**
+ * `top` painted over an opaque `bottom`. Browsers blend see-through colours on
+ * the gamma-encoded sRGB values, not on linear light, so this does the same.
+ */
 export function compositeOver(top: Rgba, bottom: Rgba): Rgba {
-  const mix = (t: number, u: number) => t * top.a + u * (1 - top.a);
+  const mix = (t: number, u: number) => srgbToLinear(linearToSrgb(t) * top.a + linearToSrgb(u) * (1 - top.a));
   return { a: 1, b: mix(top.b, bottom.b), g: mix(top.g, bottom.g), r: mix(top.r, bottom.r) };
 }
 

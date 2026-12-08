@@ -126,15 +126,11 @@ function measure(theme: Theme, pairs: readonly Pair[] = PAIRS): PairResult[] {
  * moved, delete its line here in the same change.
  */
 const FAILING_TODAY: readonly string[] = [
-  "dark: danger-badge-foreground on destructive-tint over background",
-  "dark: danger-badge-foreground on destructive-tint over card",
   "dark: on-primary-emphasis on primary-emphasis",
   "dark: on-primary-emphasis-label on primary-emphasis",
   "dark: on-primary-emphasis-soft on primary-emphasis",
   "dark: status-disabled-fg on status-disabled-bg over background",
   "dark: status-disabled-fg on status-disabled-bg over card",
-  "dark: success-badge-foreground on success-wash over background",
-  "dark: success-badge-foreground on success-wash over card",
   "light: on-primary-emphasis-label on primary-emphasis",
   "light: status-disabled-fg on status-disabled-bg over background",
   "light: status-disabled-fg on status-disabled-bg over card",
@@ -147,7 +143,9 @@ test("oklch ratio: black on white is 21:1 and #777 on white is 4.48:1 (the known
 
 test("oklch ratio: a see-through colour is painted over its surface before it is measured", () => {
   const faint = compositeOver(parseColor("oklch(0 0 0 / 0.5)"), parseColor("oklch(1 0 0)"));
-  assert.ok(contrastRatio(parseColor("oklch(0 0 0)"), faint) < 21);
+  // Browsers blend on the encoded values: half black over white is the mid-grey of encoded 0.5 (luminance 0.214), not the lighter mid-grey of linear light (0.5).
+  assert.ok(Math.abs(contrastRatio(parseColor("#808080"), faint) - 1) < 0.01);
+  assert.ok(Math.abs(contrastRatio(parseColor("oklch(0 0 0)"), faint) - 5.281) < 0.005);
   assert.throws(() => contrastRatio(parseColor("oklch(0 0 0 / 0.5)"), parseColor("oklch(1 0 0)")), /opaque/);
 });
 
