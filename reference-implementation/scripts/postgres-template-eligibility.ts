@@ -192,6 +192,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
   "test/people-server-isolation.test.ts",
+  // Consent visibility and refusals over fresh seeded people; does not observe schema bootstrap.
+  "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
   "test/record-field-window-substrate.test.ts",

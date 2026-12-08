@@ -22,11 +22,15 @@ test("an approved request renders its outcome with no server error", {
   try {
     const exitCode = await runOwnedHarness(async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
       const stack = await startStack({ launch, root, signal })
-      const owner = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin) })
+      // Seed over the stack's own plain HTTP, as the scene shooter does; only the rendered page
+      // carries the simulated public proxy's headers, so its HTTPS-only cookies never meet plain HTTP.
+      const seeder = await browser.newContext()
+      let owner: Awaited<ReturnType<typeof browser.newContext>> | undefined
       try {
+        await signIn(seeder, stack)
+        const seeded = await seedScene(scene, stack, seeder)
+        owner = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), storageState: await seeder.storageState() })
         await simulatePublicPostOrigin(owner, stack.baseUrl, scene.publicOrigin)
-        await signIn(owner, stack)
-        const seeded = await seedScene(scene, stack, owner)
         const page = await owner.newPage()
         const failed: string[] = []
         page.on("response", response => {
@@ -39,8 +43,9 @@ test("an approved request renders its outcome with no server error", {
         await expect(page.getByRole("heading", { name: "ChatGPT can read your data now" })).toBeVisible()
         assert.deepEqual(failed, [])
       } finally {
-        await owner.unrouteAll({ behavior: "wait" })
-        await owner.close()
+        await owner?.unrouteAll({ behavior: "wait" })
+        await owner?.close()
+        await seeder.close()
         for (const proxy of stack.proxies) {
           await new Promise<void>(resolve => proxy.server.close(() => resolve()))
         }

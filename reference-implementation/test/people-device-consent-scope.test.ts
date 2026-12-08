@@ -53,8 +53,10 @@ test("a device authorization or consent request for one person is invisible and 
     assert.equal(await getConsentRequestOutcome(approvalId, B, both.allowUnbound), null);
     const listedForB = await listPendingApprovals(B, both.allowUnbound);
     assert.equal(listedForB.some((approval) => approval.approval_id === approvalId), false, "B's list shows A's request");
+    // A can open their own link, but an unreviewed named request is not a waiting item.
     const listedForA = await listPendingApprovals(A, both.allowUnbound);
-    assert.equal(listedForA.some((approval) => approval.approval_id === approvalId), true, "A's list shows A's request");
+    assert.equal(listedForA.some((approval) => approval.approval_id === approvalId), false);
+    assert.equal(await getPendingApprovalDetail(approvalId, A, both.allowUnbound), null);
   } finally {
     await world.close();
   }
