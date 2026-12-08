@@ -247,7 +247,9 @@ export async function startOidc(
 				payload.nonce !== nonce || !payload.sub || !isAsciiSubject(payload.sub)) {
 				throw new Error("ID token did not match the sign-in");
 			}
-			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload) };
+			// An email counts as who this is only when the service says it checked it; the contact shown under a name is display only.
+			const email = typeof payload.email === "string" && payload.email_verified === true ? payload.email : null;
+			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email };
 		},
 	};
 }

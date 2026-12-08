@@ -1309,8 +1309,13 @@ async function joinThroughProvider(world: World, name: string, person: Person): 
 	assert.equal(joined.status, 303);
 	const session = cookieOf(joined, SESSION_COOKIE);
 	assert.ok(session);
+	// A person who joins takes the name the service gives them in place of the one on their invitation.
+	joinedAs.set(name, SERVICE_NAMES[person] ?? name);
 	return session;
 }
+
+const SERVICE_NAMES: Record<string, string> = { maya: "Maya Rivera", "maya-other": "Maya Other" };
+const joinedAs = new Map<string, string>();
 
 const FIRST_PASSWORD = "a first password for a provider person";
 
@@ -1321,7 +1326,7 @@ function addPassword(world: World, session: string | undefined, body: Record<str
 }
 
 async function readPerson(world: World, name: string) {
-	const person = (await world.people.list()).find((candidate) => candidate.name === name);
+	const person = (await world.people.list()).find((candidate) => candidate.name === (joinedAs.get(name) ?? name));
 	assert.ok(person, `${name} exists`);
 	return person;
 }
