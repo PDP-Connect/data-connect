@@ -68,7 +68,7 @@ async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
   while (!waiting && Date.now() < deadline) {
     // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
     const activity = await pool.query(
-      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
+      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type = 'Lock'`
     );
     waiting = (activity.rowCount ?? 0) > 0;
     if (!waiting) {
@@ -112,7 +112,7 @@ if (POSTGRES_URL) {
           while (!waiting && Date.now() < deadline) {
             // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
             const activity = await pool.query(
-              `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
+              `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type = 'Lock'`
             );
             waiting = (activity.rowCount ?? 0) > 0;
             if (!waiting) {
@@ -205,7 +205,7 @@ if (POSTGRES_URL) {
         while (!waiting && Date.now() < deadline) {
           // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
           const activity = await pool.query(
-            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type = 'Lock'`
           );
           waiting = (activity.rowCount ?? 0) > 0;
           if (!waiting) {
