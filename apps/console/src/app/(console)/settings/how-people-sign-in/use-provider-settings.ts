@@ -336,9 +336,9 @@ export function useProviderSettings(testResult?: string) {
     clearResultFromAddress();
   }
 
-  function refuse(message: string | ProviderProblemMessage) {
+  function refuse(message: string | ProviderProblemMessage, currentConfig = config) {
     setFeedback(message);
-    if (config?.active) dispatchFold({ type: "refused" });
+    if (currentConfig?.active) dispatchFold({ type: "refused" });
   }
 
   function edit(nextFields: Fields, nextSecretPresent: boolean, nextClearSecret: boolean) {
@@ -400,7 +400,7 @@ export function useProviderSettings(testResult?: string) {
       }
       setLoaded(current);
       if (current.draft?.revision !== revision) {
-        refuse("The provider settings changed. Check them before testing again.");
+        refuse("The provider settings changed. Check them before testing again.", current);
         return;
       }
       setProof(true);
