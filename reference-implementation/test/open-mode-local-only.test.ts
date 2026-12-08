@@ -189,7 +189,12 @@ test("with no owner password, a request that does not come from this device gets
 test("with an owner password, the same requests reach the password gate and not the local-only refusal", async () => {
   await withServer({ ownerAuthPassword: "open-mode-local-only password 4231" }, async ({ asPort }) => {
     for (const { headers, name } of NOT_THIS_DEVICE) {
-      const answer = await send(asPort, "GET", "/_ref/records/timeline?limit=1", { ...headers(asPort), Accept: "application/json" });
+      // A bearer is no stand-in for the owner's session: an app's token changes nothing here.
+      const answer = await send(asPort, "GET", "/_ref/records/timeline?limit=1", {
+        ...headers(asPort),
+        Accept: "application/json",
+        Authorization: "Bearer not-an-owner-session",
+      });
       assert.equal(answer.status, 401, `${name}: ${answer.body.slice(0, 200)}`);
       assert.equal((JSON.parse(answer.body) as { error?: { code?: string } }).error?.code, "owner_session_required", name);
     }
