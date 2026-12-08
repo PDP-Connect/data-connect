@@ -25,6 +25,7 @@
  * a process crash, not fsync or power-loss durability.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -483,16 +484,16 @@ test("killed after the registry commit: pointer and registry agree and the deriv
       agree: true,
       registeredVersion: UPDATE_VERSION,
     });
-    const queued = await listPendingRecordDerivedRepairs({
+    const queued = await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), {
       connectorId: "gmail",
     });
     assert.ok(queued.length > 0, "the repair queued with the manifest is still there after the kill");
     assert.ok(queued.every((repair) => repair.connectorInstanceId === "cin_gmail_crash"));
 
     // The maintenance sweep drains it; startup reconcile has nothing to change.
-    const round = await runRecordDerivedRepairRound({ connectorId: "gmail" });
+    const round = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: "gmail" });
     assert.equal(round.failed, 0);
-    assert.deepEqual(await listPendingRecordDerivedRepairs({ connectorId: "gmail" }), []);
+    assert.deepEqual(await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), { connectorId: "gmail" }), []);
     assert.equal((await startupReconcile(dir)).unchanged, 1);
   });
 });
