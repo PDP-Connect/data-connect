@@ -7,6 +7,7 @@ import * as React from "react";
 import { createElement, Suspense } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
+import { parseConnectorAutoUpdate } from "../../lib/connector-auto-update-contract.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 
@@ -70,9 +71,37 @@ test("the update read uses connector identity and names only other data sources"
   assert.deepEqual(model, {
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
+    held: null,
     otherSources: ["Claude Code personal", "Claude Code work"],
     targetVersion: "1.5.0",
   });
+});
+
+test("with automatic updates on, only a hold on the current target is shown as needing you", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const target = SNAPSHOT.catalog[0];
+  assert.ok(target);
+  const held = { at: "2026-12-07T00:00:00Z", digest: target.digest, kinds: [], reason: "sign_in", version: target.version };
+  const buildWithHold = (digest: string) => buildSourceUpdateModel("claude_code", "Claude Code workstation", async () => updateRead({
+    autoUpdate: parseConnectorAutoUpdate({
+      object: "connector_auto_update",
+      data: { connectors: { "claude-code": { held: { ...held, digest } } }, enabled: true },
+    }),
+  }));
+  const model = await buildWithHold(held.digest);
+  assert.ok(model && model !== "unavailable");
+  assert.deepEqual(model.held, held);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
+    demoModel: model,
+    displayName: "Claude Code workstation",
+    version: "1.4.0",
+  }));
+  assert.match(html, /An update for Claude Code workstation needs you: it asks you to sign in again\./);
+  assert.match(html, /aria-label="Update Claude Code workstation"/);
+  assert.doesNotMatch(html, /is ready\./);
+  const current = SNAPSHOT.status[0];
+  assert.ok(current);
+  assert.equal(await buildWithHold(current.digest), null);
 });
 
 test("a failed, truncated, ambiguous, or current update read produces no update", async () => {
