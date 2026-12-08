@@ -506,14 +506,12 @@
     "server/routes/ref-grants.ts#mountRefGrantPackagesRevoke.app.post(callback)": 2,
     "server/routes/ref-manual-upload-draft-connection.ts#publishManualImportSet": 1,
     "server/routes/ref-manual-upload-draft-connection.ts#sendValidationPreviewResponse": 1,
-    "server/routes/ref-record-rejections.ts#resolveOwnedConnection": 1,
     "server/routes/ref-run-observations.ts#mountRefRunObservations.app.get(callback)": 1,
     "server/routes/ref-static-secret-setup-status.ts#handleRefStaticSecretSetupStatus": 1,
     "server/routes/ref-sync-history.ts#mountRefSyncHistory.app.get(callback)": 1,
-    "server/routes/rs-mutation.ts#insertHostedRejectionReceipt": 1,
+    "server/routes/rs-mutation.ts#ingestOwnerScope": 1,
     "server/routes/rs-mutation.ts#mountRsEventSubscriptions.app.delete(callback)": 1,
     "server/routes/rs-mutation.ts#mountRsEventSubscriptions.app.patch(callback)": 1,
-    "server/routes/rs-mutation.ts#mountRsRecordsIngest.app.post(callback).markAcceptedRecordRejectionsStale": 1,
     "server/routes/rs-read.ts#buildClientSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildOwnerSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildRecordsListDeps.queryRecords": 1,
@@ -530,6 +528,7 @@
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
   "serverWorkOwnerScopes": {
+    "server/client-event-delivery-worker.ts#createDeliveryWorker.tick": 1,
     "server/index.ts#sweepExpiredPeople.deleteConnection": 1
   },
   "unscopedPersonalSql": {
@@ -1329,8 +1328,6 @@
     "server/stores/manual-upload-artifact-store.ts#createSqliteManualUploadArtifactStore.listByConnection": 1,
     "server/stores/manual-upload-artifact-store.ts#createSqliteManualUploadArtifactStore.listInFlightNotOwnedByEpoch": 1,
     "server/stores/manual-upload-artifact-store.ts#createSqliteManualUploadArtifactStore.update": 1,
-    "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.findSessionForRevocation": 2,
-    "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.readSession": 2,
     "server/stores/owner-session-store.ts#createDatabaseOwnerSessionStore.touchSession": 4,
     "server/stores/provider-invalidation-proof-store.ts#createPostgresStore.load": 1,
     "server/stores/provider-invalidation-proof-store.ts#createPostgresStore.markRepaired": 1,

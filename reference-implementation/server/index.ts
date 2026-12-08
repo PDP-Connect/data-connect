@@ -6635,9 +6635,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefRecordRejections(app, {
     createRequestConnectorInstanceStore,
     createRequestRecordRejectionStore,
-    getOwnerSubjectId,
     handleError,
     maxRecordRejectionPageSize: opts.maxRecordRejectionPageSize,
+    ownerScope: ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   } as unknown as Parameters<typeof mountRefRecordRejections>[1]);

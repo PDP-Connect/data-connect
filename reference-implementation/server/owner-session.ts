@@ -68,12 +68,17 @@ export interface OwnerSessionProviderProof {
   readonly revision: string;
 }
 
+export type OwnerSessionLookupIntent = "authenticate" | "sign_out";
+
+export interface OwnerSessionLookup {
+  readonly record: OwnerSessionRecord;
+  readonly active: boolean;
+}
+
 export interface OwnerSessionStore {
   createSession: (record: OwnerSessionRecord, expectedCredentialRevision?: string, providerProof?: OwnerSessionProviderProof) => MaybePromise<boolean | void>;
-  /** Finds the person a session belongs to, so no person exists yet: it takes the install-wide lookup scope. */
-  readSession: (system: SystemScope, idHash: string, nowSeconds: number) => MaybePromise<OwnerSessionRecord | null>;
-  /** Finds a session row in any state, for signing out with its cookie; the person is then known from the row. */
-  findSessionForRevocation: (system: SystemScope, idHash: string) => MaybePromise<OwnerSessionRecord | null>;
+  /** Authentication requires an active session. Sign-out may resolve any exact cookie match. */
+  readSession: (system: SystemScope, idHash: string, nowSeconds: number, intent?: OwnerSessionLookupIntent) => MaybePromise<OwnerSessionLookup | null>;
   revokeSession: (scope: PersonScope, idHash: string, nowSeconds: number) => MaybePromise<void>;
   touchSession: (
     scope: PersonScope,
@@ -305,17 +310,12 @@ export function createMemoryOwnerSessionStore(): OwnerSessionStore {
       sessions.set(record.idHash, record);
       return undefined;
     },
-    readSession(system: SystemScope, idHash: string, nowSeconds: number): OwnerSessionRecord | null {
+    readSession(system: SystemScope, idHash: string, nowSeconds: number, intent = "authenticate"): OwnerSessionLookup | null {
       requireSystemScope(system);
-      const record = sessions.get(idHash) ?? null;
-      if (!record || record.revokedAt !== null || record.exp <= nowSeconds) {
-        return null;
-      }
-      return record;
-    },
-    findSessionForRevocation(system: SystemScope, idHash: string): OwnerSessionRecord | null {
-      requireSystemScope(system);
-      return sessions.get(idHash) ?? null;
+      const record = sessions.get(idHash);
+      if (!record) return null;
+      const active = record.revokedAt === null && record.exp > nowSeconds;
+      return active || intent === "sign_out" ? { record, active } : null;
     },
     revokeSession(scope: PersonScope, idHash: string, nowSeconds: number): void {
       const record = sessions.get(idHash);
@@ -470,7 +470,7 @@ export function createOwnerSessionController({
       return null;
   }
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const record = await store.readSession(SESSION_LOOKUP_SCOPE, hashOwnerSessionId(raw), nowSeconds);
+    const record = (await store.readSession(SESSION_LOOKUP_SCOPE, hashOwnerSessionId(raw), nowSeconds))?.record ?? null;
     if (!record) {
       return null;
     }
@@ -497,7 +497,7 @@ export function createOwnerSessionController({
     if (!enabled) {
       return null;
     }
-    return (await store.readSession(SESSION_LOOKUP_SCOPE, idHash, Math.floor(Date.now() / 1000)))?.sub ?? null;
+    return (await store.readSession(SESSION_LOOKUP_SCOPE, idHash, Math.floor(Date.now() / 1000)))?.record.sub ?? null;
   }
 
   async function issueSessionToken(
@@ -548,11 +548,10 @@ export function createOwnerSessionController({
     }
     const now = Math.floor(Date.now() / 1000);
     const idHash = hashOwnerSessionId(raw);
-    const record = await store.readSession(SESSION_LOOKUP_SCOPE, idHash, now);
-    // Possessing the cookie is the checked credential: revoke the matching row whatever its state.
-    const row = record ?? (await store.findSessionForRevocation(SESSION_LOOKUP_SCOPE, idHash));
-    if (row) await store.revokeSession(sessionPerson(row.sub), idHash, now);
-    return record !== null;
+    const match = await store.readSession(SESSION_LOOKUP_SCOPE, idHash, now, "sign_out");
+    if (!match) return false;
+    await store.revokeSession(sessionPerson(match.record.sub), idHash, now);
+    return match.active;
   }
 
   async function revokeSessionFromCookieHeader(header?: string | null): Promise<boolean> {

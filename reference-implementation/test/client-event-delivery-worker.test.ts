@@ -41,7 +41,7 @@ import {
   getDefaultClientEventSubscriptionStore,
   listAttemptsForQueue,
 } from "../server/stores/client-event-subscription-store.ts";
-import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+import { personScopeForConnectionOwner, personScopeFromCheckedSubject, runAsRequest, systemScope } from "../server/person-scope.ts";
 
 const DELIVERY_SCOPE = systemScope("test: deliver queued client events");
 const scopeOf = (subjectId: string) => personScopeFromCheckedSubject(subjectId, "bearer");
@@ -456,7 +456,7 @@ test("inFlight guard: concurrent tick() calls do not double-process", async (t) 
   assert.equal(transportCallCount, 1, "transport called exactly once despite concurrent tick()");
 });
 
-test("happy path: enqueue test event, tick delivers it and logs attempt", async (t) => {
+test("a request-triggered tick delivers the event and logs the attempt outside the request context", async (t) => {
   await setup();
   t.after(teardown);
 
@@ -471,10 +471,13 @@ test("happy path: enqueue test event, tick delivers it and logs attempt", async 
   const worker = createDeliveryWorker({
     nowMs: () => Date.now() + 60_000,
     randomJitterFactor: () => 1,
-    transport: async () => ({ bodyText: "ok", errorMessage: null, latencyMs: 8, statusCode: 200 }),
+    transport: async () => {
+      personScopeForConnectionOwner(DELIVERY_SCOPE, actor.subjectId);
+      return { bodyText: "ok", errorMessage: null, latencyMs: 8, statusCode: 200 };
+    },
   });
 
-  const result = await worker.tick();
+  const result = await runAsRequest(() => worker.tick());
   assert.ok(result.attempted >= 1, "tick must attempt at least the test event");
   const testOutcome = result.outcomes.find((o) => o.kind === "delivered");
   assert.ok(testOutcome, "pdpp.subscription.test must result in delivered outcome");

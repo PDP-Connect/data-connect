@@ -554,6 +554,13 @@ export interface MountRsMutationContext {
   readonly toPublicConnectorStateProjection: (state: unknown) => unknown;
 }
 
+function ingestOwnerScope(ctx: MountRsMutationContext, req: RouteRequest): PersonScope | null {
+  // The route's requireToken middleware supplies the introspected subject,
+  // and requireOwner checks the token kind before either rejection callback runs.
+  const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
+  return ownerSubjectId ? personScopeFromCheckedSubject(ownerSubjectId, "owner_token") : null;
+}
+
 function insertHostedRejectionReceipt(
   ctx: MountRsMutationContext,
   req: RouteRequest,
@@ -565,15 +572,15 @@ function insertHostedRejectionReceipt(
   if (!ctx.insertOrReplayRecordRejection) {
     throw new Error("hosted rejection receipt persistence is not configured");
   }
-  const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
-  if (!ownerSubjectId) {
+  const scope = ingestOwnerScope(ctx, req);
+  if (!scope) {
     throw new Error("owner-token subject is not available for rejection receipt persistence");
   }
   if (!namespace.connectorInstanceId) {
     throw new Error("connector instance is required for rejection receipt persistence");
   }
   return ctx.insertOrReplayRecordRejection({
-    auditActorId: ownerSubjectId,
+    auditActorId: scope.personId,
     auditActorType: "subject",
     auditTraceId: traceId,
     code: input.code,
@@ -582,7 +589,7 @@ function insertHostedRejectionReceipt(
     inputIndex: input.inputIndex,
     rawLine: input.rawLine,
     runId,
-    scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_token"),
+    scope,
     stream: input.stream,
   });
 }
@@ -1238,12 +1245,12 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           return insertHostedRejectionReceipt(ctx, req, input, namespace, runId, mutationContext.traceId);
         },
         markAcceptedRecordRejectionsStale: async (input) => {
-          const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
-          if (!(ctx.markAcceptedRecordRejectionsStale && ownerSubjectId)) {
+          const scope = ingestOwnerScope(ctx, req);
+          if (!(ctx.markAcceptedRecordRejectionsStale && scope)) {
             return;
           }
           await ctx.markAcceptedRecordRejectionsStale({
-            auditActorId: ownerSubjectId,
+            auditActorId: scope.personId,
             auditActorType: "subject",
             auditTraceId: mutationContext.traceId,
             connectorId: input.connectorId,
@@ -1251,7 +1258,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
             rawLine: input.rawLine,
             recordKey: input.recordKey ?? null,
             runId: input.runId ?? runId,
-            scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_token"),
+            scope,
             stream: input.stream,
           });
         },

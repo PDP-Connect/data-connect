@@ -104,7 +104,7 @@ function makeContext(overrides: Partial<MountRefRecordRejectionsContext> = {}) {
         return { items: [baseMetadata], nextCursor: "opaque-next" };
       },
     }),
-    getOwnerSubjectId: () => "owner-1",
+    ownerScope: () => personScopeFromCheckedSubject("owner-1", "owner_session"),
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },

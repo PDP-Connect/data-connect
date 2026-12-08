@@ -3,13 +3,13 @@
 
 import { createHash } from "node:crypto";
 import { getDb } from "../db.ts";
-import { type PersonScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
+import { type PersonScope, type SystemScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
-import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
+import type { OwnerBearerSummary, OwnerSessionLookup, OwnerSessionLookupIntent, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 
 interface SessionRow {
@@ -209,27 +209,27 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         })
         .immediate();
     },
-    // A session is admitted only while its person exists and has not been removed.
-    async readSession(system, idHash, nowSeconds): Promise<OwnerSessionRecord | null> {
+    async readSession(
+      system: SystemScope,
+      idHash: string,
+      nowSeconds: number,
+      intent: OwnerSessionLookupIntent = "authenticate"
+    ): Promise<OwnerSessionLookup | null> {
       requireSystemScope(system);
+      // Possession of the exact cookie authorizes ending its session even when it cannot authenticate.
+      type LookupRow = SessionRow & { person_active: boolean | number };
       const row = isPostgresStorageBackend()
-        ? (await postgresQuery<SessionRow>(
-            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${ACTIVE_PERSON}`,
-            [idHash, nowSeconds]
+        ? (await postgresQuery<LookupRow>(
+            `SELECT *, ${ACTIVE_PERSON} AS person_active FROM owner_sessions WHERE id_hash = $1`,
+            [idHash]
           )).rows[0]
         : getDb()
-            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`)
-            .get<SessionRow>(idHash, nowSeconds);
-      return row ? toSessionRecord(row) : null;
-    },
-    // Holding the cookie is the credential for signing out, so the row is found whatever its state
-    // (live, expired, revoked, or of a person who is not active) and then revoked under its own person.
-    async findSessionForRevocation(system, idHash): Promise<OwnerSessionRecord | null> {
-      requireSystemScope(system);
-      const row = isPostgresStorageBackend()
-        ? (await postgresQuery<SessionRow>("SELECT * FROM owner_sessions WHERE id_hash = $1", [idHash])).rows[0]
-        : getDb().prepare("SELECT * FROM owner_sessions WHERE id_hash = ?").get<SessionRow>(idHash);
-      return row ? toSessionRecord(row) : null;
+            .prepare(`SELECT *, ${ACTIVE_PERSON} AS person_active FROM owner_sessions WHERE id_hash = ?`)
+            .get<LookupRow>(idHash);
+      if (!row) return null;
+      const record = toSessionRecord(row);
+      const active = Boolean(row.person_active) && record.revokedAt === null && record.exp > nowSeconds;
+      return active || intent === "sign_out" ? { record, active } : null;
     },
     async revokeSession(scope, idHash, nowSeconds): Promise<void> {
       const { personId } = requirePersonScope(scope);

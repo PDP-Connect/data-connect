@@ -28,7 +28,7 @@ import {
   listDueQueue,
   type QueueRow,
 } from "./stores/client-event-subscription-store.ts";
-import { systemScope } from "./person-scope.ts";
+import { detachFromRequest, systemScope } from "./person-scope.ts";
 import { sqlAll } from "./stores/people-store.ts";
 
 /** One sweep delivers the queued events of every person; each row is keyed by the delivery it claimed. */
@@ -417,7 +417,8 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       }
       await inFlightDone;
     },
-    tick: tickInternal,
+    // A request can wake the worker, but the sweep runs for the whole install.
+    tick: () => detachFromRequest(tickInternal),
   };
 }
 

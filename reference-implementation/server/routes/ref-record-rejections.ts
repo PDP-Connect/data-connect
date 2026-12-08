@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
-import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
+import type { PersonScope } from "../person-scope.ts";
 
 interface RouteRequest {
   readonly params: Readonly<Record<string, string>>;
@@ -78,7 +78,7 @@ interface RecordRejectionStore {
 export interface MountRefRecordRejectionsContext {
   createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
   createRequestRecordRejectionStore: () => RecordRejectionStore;
-  getOwnerSubjectId: (req: unknown) => string;
+  ownerScope: (req: unknown) => PersonScope;
   handleError: (res: unknown, err: unknown) => void;
   maxRecordRejectionPageSize?: number;
   pdppError: PdppErrorFn;
@@ -137,12 +137,13 @@ async function resolveOwnedConnection(
   req: RouteRequest,
   connectorInstanceId: string
 ): Promise<{ connectorInstanceId: string; scope: PersonScope } | null> {
-  const ownerSubjectId = ctx.getOwnerSubjectId(req);
+  // The host resolves the signed-in person before looking up the connection.
+  const scope = ctx.ownerScope(req);
   const instance = await ctx.createRequestConnectorInstanceStore().get(connectorInstanceId);
-  if (!instance || instance.ownerSubjectId !== ownerSubjectId) {
+  if (!instance || instance.ownerSubjectId !== scope.personId) {
     return null;
   }
-  return { connectorInstanceId: instance.connectorInstanceId, scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session") };
+  return { connectorInstanceId: instance.connectorInstanceId, scope };
 }
 
 function projectMetadata(item: RecordRejectionMetadata): Record<string, unknown> {

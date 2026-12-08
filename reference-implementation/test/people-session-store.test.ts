@@ -191,3 +191,30 @@ eachBackend("signing out with the cookie of a paused person's session still ends
 	await sql("UPDATE people SET paused_at = NULL WHERE subject_id = ?", ["owner_local"]);
 	assert.equal(await controller.readSessionRecordFromCookieHeader(cookie), null, "the signed-out cookie stays refused after the person is back");
 });
+
+eachBackend("cookie sign-out reports whether the matching session was active", async () => {
+	await createPeopleStore().adoptInstallOwner("owner_local");
+	const store = getOwnerSessionStore();
+	const controller = createOwnerSessionController({ enabled: true, sessionStore: store, subjectId: "owner_local" });
+	assert.equal(await controller.revokeSessionFromCookieHeader(), false);
+
+	const setCookie = await controller.issueSessionCookieHeader();
+	assert.ok(setCookie);
+	const cookie = setCookie.split(";")[0];
+	const session = await controller.readSessionRecordFromCookieHeader(cookie);
+	assert.ok(session);
+	assert.equal(await controller.revokeSessionFromCookieHeader(cookie), true);
+	assert.equal(await controller.revokeSessionFromCookieHeader(cookie), false, "already revoked");
+
+	const expiringSetCookie = await controller.issueSessionCookieHeader();
+	assert.ok(expiringSetCookie);
+	const expiringCookie = expiringSetCookie.split(";")[0];
+	const expiringSession = await controller.readSessionRecordFromCookieHeader(expiringCookie);
+	assert.ok(expiringSession);
+	const now = Math.floor(Date.now() / 1000);
+	await sql("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [now - 1, expiringSession.idHash]);
+	assert.equal(await controller.readSessionRecordFromCookieHeader(expiringCookie), null);
+	assert.equal(await controller.revokeSessionFromCookieHeader(expiringCookie), false, "expired");
+	const signedOut = await store.readSession(LOOKUP, expiringSession.idHash, now, "sign_out");
+	assert.ok(signedOut && signedOut.record.revokedAt !== null, "sign-out still revokes the expired session");
+});
