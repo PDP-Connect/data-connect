@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { type SystemScope, systemScope } from "./person-scope.ts";
+
 /** Server-owned issuance provenance. Resource compatibility is deliberately separate. */
 export const ISSUANCE_CUTOVER_VERSION = "legacy_expiry_v1";
 const TABLES = ["as_issuance_cutover", "as_issuance_cohort"];
@@ -17,7 +19,10 @@ const DDL = `
    enrollment TEXT NOT NULL CHECK (enrollment IN ('cutover', 'lineage')),
    PRIMARY KEY (kind, row_id)
  );`;
-const SNAPSHOT = `
+const CUTOVER_SCOPE = systemScope("issuance cutover enrolment across the install");
+/** Enrols every existing row install-wide, once; it only runs for the system. */
+function issuanceSnapshotSql(_system: SystemScope): string {
+	return `
  INSERT INTO as_issuance_cohort(kind, row_id, version, original_expires_at, enrollment)
  SELECT 'token', token_id, 'legacy_expiry_v1', expires_at, 'cutover' FROM tokens;
  INSERT INTO as_issuance_cohort(kind, row_id, version, original_expires_at, enrollment)
@@ -29,6 +34,7 @@ const SNAPSHOT = `
  SELECT 'grant', grant_id, 'legacy_expiry_v1', expires_at, 'cutover' FROM grants;
  INSERT INTO as_issuance_cohort(kind, row_id, version, original_expires_at, enrollment)
  SELECT 'package', package_id, 'legacy_expiry_v1', NULL, 'cutover' FROM grant_packages;`;
+}
 
 interface SqliteCutoverDatabase {
 	exec(sql: string): unknown;
@@ -77,7 +83,7 @@ export function migrateSqliteIssuanceCutover(db: SqliteCutoverDatabase): void {
 			ISSUANCE_CUTOVER_VERSION,
 			new Date().toISOString(),
 		);
-		db.exec(SNAPSHOT);
+		db.exec(issuanceSnapshotSql(CUTOVER_SCOPE));
 	}).immediate();
 }
 
@@ -109,7 +115,7 @@ export async function migratePostgresIssuanceCutover(
 				ISSUANCE_CUTOVER_VERSION,
 				new Date().toISOString(),
 			]);
-			await client.query(SNAPSHOT);
+			await client.query(issuanceSnapshotSql(CUTOVER_SCOPE));
 		}
 		await client.query("COMMIT");
 	} catch (error) {

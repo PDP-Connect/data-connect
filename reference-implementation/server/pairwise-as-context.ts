@@ -16,6 +16,7 @@ import {
 	type ValidatedPairwiseInstanceBindings,
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
+import { systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 
 export interface PairwiseAsResolvedInstance {
@@ -283,6 +284,9 @@ export async function verifyOidcSectorIdentifier(input: {
 	return sectorUrl.hostname.toLowerCase();
 }
 
+/** Install-wide on purpose: marking the legacy-client backfill complete reads every person's handles. */
+const PAIRWISE_SETUP_SCOPE = systemScope("pairwise identity setup across the install");
+
 /** Initialize immutable identity membership and key state before AS issuance. */
 export async function bootstrapPairwiseAsIdentityContext(input: {
 	clients: readonly PairwiseAsClientSectorInput[];
@@ -304,7 +308,7 @@ export async function bootstrapPairwiseAsIdentityContext(input: {
 		});
 		sectors.set(client.clientId, sector);
 	}
-	await completePairwiseIdentityLegacyBackfill(input.issuer);
+	await completePairwiseIdentityLegacyBackfill(PAIRWISE_SETUP_SCOPE, input.issuer);
 	return {
 		issuer: input.issuer,
 		resolveClientSector(clientId) {
