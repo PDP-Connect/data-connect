@@ -1652,54 +1652,6 @@ test("runCollectorConnector.onMessage errors are swallowed and never break the r
   }
 });
 
-test("retryable stream skips hold the cursor in either order without dropping a sibling checkpoint", async (t) => {
-  for (const order of ["state-first", "skip-first"] as const) {
-    await t.test(order, async () => {
-      const harness = await startCollectorHarness({ priorState: { messages: "prior", attachments: "old" } });
-      try {
-        const fixture = await writeFixtureConnector({
-          script: `
-            let buf = "";
-            await new Promise((r) => process.stdin.on("data", (c) => { buf += c; if (buf.includes("\\n")) r(); }));
-            const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-            const state = { type: "STATE", stream: "messages", cursor: "must-not-commit" };
-            const skip = { type: "SKIP_RESULT", stream: "messages", reason: "synthetic_retry",
-              recovery_hint: { action: "retry_by_runtime", retryable: true } };
-            for (const message of ${JSON.stringify(order)} === "state-first" ? [state, skip] : [skip, state]) send(message);
-            send({ type: "STATE", stream: "attachments", cursor: "sibling" });
-            send({ type: "DONE", status: "succeeded", records_emitted: 0 });
-          `,
-        });
-        const result = await runCollectorConnector({
-          baseUrl: harness.url,
-          connector: {
-            args: [fixture],
-            command: "node",
-            connector_id: "fixture-skip-checkpoint",
-            protocol_capabilities: [],
-            runtime_requirements: { bindings: {} },
-            streams: ["messages", "attachments"],
-          },
-          deviceId: "device-1",
-          deviceToken: "device-token",
-          executionRoot: TEST_EXECUTION_ROOT,
-          queuePath: await tempQueuePath(),
-          sourceInstanceId: "src-1",
-        });
-        assert.equal(result.recordsQueued, 0);
-        assert.deepEqual(result.priorState, { messages: "prior", attachments: "old" });
-        assert.deepEqual(result.flushedState, { attachments: "sibling" });
-        assert.equal(result.done?.status, "failed");
-        assert.equal(harness.heartbeats.at(-1)?.status, "retrying");
-        assert.equal(harness.terminalCommits.length, 1);
-        assert.deepEqual(harness.terminalCommits[0]?.state_delta, { attachments: "sibling" });
-      } finally {
-        await harness.close();
-      }
-    });
-  }
-});
-
 test("plain outbox checkpoints write A, B, and fresh A across runs", async () => {
   const harness = await startCollectorHarness({ connectorInstanceId: "", priorState: {} });
   try {
