@@ -1291,6 +1291,7 @@ test("not_retriable says retrying will not help and offers no step, whatever the
     assert.equal(answer.sentence.text, words, label);
     assert.equal(answer.action, null, label);
     assert.equal(answer.needsYou, false, label);
+    assert.equal(answer.noManualSync, true, label);
     assert.doesNotMatch(answer.sentence.text, /recognise|know why|try again at the next check|on its own/i, label);
   }
 });
@@ -1309,12 +1310,18 @@ test("retry_by_runtime says the source asked for a later retry, and promises one
     assert.equal(armed.sentence.text, `${head} ${RETRY_BY_ITSELF}`, trigger_kind);
     assert.equal(armed.action, null, trigger_kind);
     assert.equal(armed.needsYou, false, trigger_kind);
+    assert.equal(armed.noManualSync, true, trigger_kind);
   }
   // Nothing is scheduled: no promise, no step, and never "doesn't recognise".
   const unarmed = sourceAnswer(stoppedWithHint("retry_by_runtime", run("scheduled")), HINT_OPTIONS);
   assert.equal(unarmed.sentence.text, head);
   assert.equal(unarmed.action, null);
   assert.equal(unarmed.needsYou, false);
+  assert.equal(unarmed.noManualSync, true);
+  // A stop that does offer its button carries no such decision.
+  const offered = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }), HINT_OPTIONS);
+  assert.equal(offered.action?.label, "Sync again");
+  assert.equal(offered.noManualSync, undefined);
 });
 
 test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {

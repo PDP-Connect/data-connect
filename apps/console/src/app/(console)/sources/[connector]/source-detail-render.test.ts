@@ -322,6 +322,55 @@ test("the source page of a stop that needs an update holds the update control, o
   assert.doesNotMatch(html, /<a\b[^>]*>Update<\/a>/, "no second Update that only links");
 });
 
+// The words decide whether a manual start exists; the page never adds its own "Sync now" against them.
+async function renderStopPage(connector_error: unknown, { armed, updateReady }: { armed: boolean; updateReady?: boolean }) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, true);
+  const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } as never;
+  const schedule = armed
+    ? { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() } as never
+    : null;
+  // A source DataConnect starts itself (an account, not a device that pushes), so a manual start is possible at all.
+  const model = { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule } } as typeof base;
+  const updateDemo = updateReady ? { connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetVersion: "1.5.0" } : null;
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo, updateReady }));
+  const document = new JSDOM(html).window.document;
+  const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again)\b/.test(node.textContent?.trim() ?? ""));
+  return { document, manualStarts, text: document.body.textContent ?? "" };
+}
+
+test("the source page of a stop with no hint still offers its retry, so the checks below can fail", async () => {
+  const { manualStarts } = await renderStopPage({ code: "some_new_source_code", retryable: false }, { armed: false });
+  assert.ok(manualStarts.length > 0, "the baseline stop offers a manual start");
+});
+
+test("the source page adds no Sync now beside an armed runtime retry, and none after a source's own not_retriable", async () => {
+  const runtime = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "retry_by_runtime" } };
+  const armed = await renderStopPage(runtime, { armed: true });
+  assert.match(armed.text, /asked DataConnect to try again later\. DataConnect will try again on its own\./);
+  assert.deepEqual(armed.manualStarts.map((node) => node.textContent), []);
+  // Nothing scheduled: the page promises no retry and still starts none of its own, since the source said the runtime retries.
+  const unarmed = await renderStopPage(runtime, { armed: false });
+  assert.match(unarmed.text, /asked DataConnect to try again later\./);
+  assert.doesNotMatch(unarmed.text, /try again on its own/);
+  assert.deepEqual(unarmed.manualStarts.map((node) => node.textContent), []);
+  for (const armedSchedule of [true, false]) {
+    const terminal = await renderStopPage({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }, { armed: armedSchedule });
+    assert.match(terminal.text, /said this sync can.t succeed by trying again\./);
+    assert.doesNotMatch(terminal.text, /try again on its own|next check/);
+    assert.deepEqual(terminal.manualStarts.map((node) => node.textContent), [], `not_retriable, schedule ${armedSchedule ? "armed" : "off"}`);
+  }
+});
+
+test("a stop that needs an update shows the one Update control and no Sync now beside it", async () => {
+  for (const hint of ["update_selector", "retry_on_connector_upgrade"]) for (const armed of [true, false]) {
+    const page = await renderStopPage({ code: "some_new_source_code", retryable: false, recovery_hint: { action: hint } }, { armed, updateReady: true });
+    const updates = [...page.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update");
+    assert.equal(updates.length, 1, `${hint}: one Update`);
+    assert.deepEqual(page.manualStarts.map((node) => node.textContent), [], `${hint}: no Sync now beside Update`);
+  }
+});
+
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);

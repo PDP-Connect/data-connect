@@ -382,7 +382,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere) {
+  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.statusWords.noManualSync) {
     items.push({ kind: "sync", label: "Sync now" });
   }
   if (instance.manualUploadHref) {

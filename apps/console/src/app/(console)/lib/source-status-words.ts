@@ -50,6 +50,8 @@ export interface SourceStatusWords {
   action: SourceStatusAction | null;
   /** True when the shared answer offers a next step for the person. */
   needsYou: boolean;
+  /** The words decided no manual start is offered (the source said retrying will not help, a retry is already coming, or only an update helps): no surface adds a "Sync now" of its own. */
+  noManualSync?: true;
 }
 
 const FINAL_STOP = /\.$/;
@@ -187,7 +189,7 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
  */
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
   const words = finishedSyncWords(source, options);
-  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
+  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, noManualSync: undefined, words, sentence: { text: words, slot: null } };
   return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedKinds(source).length > 0 };
 }
 
@@ -501,10 +503,10 @@ function needsUpdateAnswer(source: RefConnectorSummary, stop: WordedStop, name: 
   const head = stop.head(name, false);
   const canUpdate = options.viewerCanUpdateConnectors !== false;
   if (options.updateReady === true && canUpdate && canUpdateConnectorFromHere(source)) {
-    return { row: 16, words: head, tone: "attention", action: action("update_connector", UPDATE_LABEL, true), needsOwner: true, sentence: { text: head, slot: null }, problem: true };
+    return { row: 16, words: head, tone: "attention", action: action("update_connector", UPDATE_LABEL, true), needsOwner: true, noManualSync: true, sentence: { text: head, slot: null }, problem: true };
   }
   const text = options.updateReady === true ? `${head} ${ASK_TO_UPDATE}` : options.updateReady === false ? `${head} ${NO_UPDATE_READY}` : head;
-  return { row: 16, words: text, tone: "plain", action: null, needsOwner: false, sentence: { text, slot: null }, problem: true };
+  return { row: 16, words: text, tone: "plain", action: null, needsOwner: false, noManualSync: true, sentence: { text, slot: null }, problem: true };
 }
 
 function canUpdateConnectorFromHere(source: RefConnectorSummary): boolean {
@@ -525,7 +527,9 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
   const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
-  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
+  // No button from the words means none anywhere: a page or list that added its own would contradict the sentence.
+  const noManualSync = !offersSyncAgain(stop, retryByItself);
+  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, ...(noManualSync ? { noManualSync: true as const } : {}), sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */

@@ -12,7 +12,7 @@ import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import { buildSourcesDemoSummaries, statusSampleConnectionId } from "./sources-demo-data.ts";
 import { SourcesView } from "./sources-view.tsx";
-import { filterSourcesForList, orderSourcesForList, toSourcesView } from "./sources-view-model.ts";
+import { filterSourcesForList, orderSourcesForList, sourceRowMenuItems, toSourcesView } from "./sources-view-model.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const BANNED_WORDS_RE =
@@ -513,4 +513,55 @@ test("a row whose stop needs an update links to the source's page instead of act
   assert.ok(link[0]!.includes(`href="${instance.detailHref}"`), "the link opens the source's own page");
   assert.doesNotMatch(html, /<button[^>]*>Update<\/button>/);
   assert.match(html, /Needs you/);
+});
+
+// The words decide whether a manual start exists: the list adds no "Sync now" row button or menu item against them.
+function stoppedInstance(connector_error: unknown, { armed, updateReady }: { armed: boolean; updateReady?: boolean }) {
+  const summary = buildSourcesDemoSummaries("healthy").find((candidate) => candidate.source_kind === "account" || candidate.source_kind === undefined) ?? buildSourcesDemoSummaries("healthy")[0]!;
+  const schedule = armed
+    ? { ...(summary.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
+    : null;
+  const stopped = { ...summary, schedule, last_run: { ...summary.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } } as never;
+  const [instance] = toSourcesView([stopped], { now: NOW, updateReadyFor: updateReady === undefined ? undefined : () => updateReady });
+  assert.ok(instance);
+  return instance;
+}
+
+function manualStarts(instance: ReturnType<typeof stoppedInstance>) {
+  const html = renderSourcesView([instance], false, true);
+  const controls = [...html.matchAll(/<(?:button|a)\b[^>]*>(Sync now|Sync again|Try again)<\/(?:button|a)>/g)].map((match) => match[1]);
+  const menu = sourceRowMenuItems(instance).filter((item) => item.kind === "sync").map((item) => item.label);
+  return { html, controls, menu };
+}
+
+test("a stop with no hint still lets the list start a sync, so the checks below can fail", () => {
+  const starts = manualStarts(stoppedInstance({ code: "some_new_source_code", retryable: false }, { armed: false }));
+  assert.ok(starts.controls.length + starts.menu.length > 0, "the baseline stop offers a manual start");
+});
+
+test("the list adds no Sync now beside an armed or unarmed runtime retry, or after not_retriable", () => {
+  const runtime = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "retry_by_runtime" } };
+  const armed = manualStarts(stoppedInstance(runtime, { armed: true }));
+  assert.match(armed.html, /asked DataConnect to try again later\. DataConnect will try again on its own\./);
+  assert.deepEqual([armed.controls, armed.menu], [[], []]);
+  const unarmed = manualStarts(stoppedInstance(runtime, { armed: false }));
+  assert.match(unarmed.html, /asked DataConnect to try again later\./);
+  assert.doesNotMatch(unarmed.html, /try again on its own/);
+  assert.deepEqual([unarmed.controls, unarmed.menu], [[], []]);
+  for (const armedSchedule of [true, false]) {
+    const terminal = manualStarts(stoppedInstance({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }, { armed: armedSchedule }));
+    assert.match(terminal.html, /said this sync can(?:&#x27;|')t succeed by trying again\./);
+    assert.doesNotMatch(terminal.html, /try again on its own|next check/);
+    assert.deepEqual([terminal.controls, terminal.menu], [[], []], `not_retriable, schedule ${armedSchedule ? "armed" : "off"}`);
+  }
+});
+
+test("a stop that needs an update shows one Update that opens the source, and no Sync now in the row or the menu", () => {
+  for (const hint of ["update_selector", "retry_on_connector_upgrade"]) for (const armed of [true, false]) {
+    const instance = stoppedInstance({ code: "some_new_source_code", retryable: false, recovery_hint: { action: hint } }, { armed, updateReady: true });
+    const starts = manualStarts(instance);
+    assert.equal(instance.statusWords.action?.kind, "update_connector", hint);
+    assert.equal([...starts.html.matchAll(/<a\b[^>]*>Update<\/a>/g)].length, 1, `${hint}: one Update`);
+    assert.deepEqual([starts.controls, starts.menu], [[], []], `${hint}, schedule ${armed ? "armed" : "off"}: no Sync now beside Update`);
+  }
 });

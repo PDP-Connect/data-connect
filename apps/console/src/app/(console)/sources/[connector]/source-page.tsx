@@ -891,7 +891,6 @@ export function ConnectorPageView({
   });
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
-  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync";
   const renderedAt = new Date(now);
   const signInRepairAvailable = credentialUpdateHref !== null;
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
@@ -899,6 +898,8 @@ export function ConnectorPageView({
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
   const statusOptions = { language, now: renderedAt, offset, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
+  // The status words decide whether any manual start is offered; this page adds none of its own against them.
+  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !sourceStatus.noManualSync;
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // The open set-aside rows per stream, read with the source's collection report (one read for
   // the page), so the line stays while an item is missing and goes when its row recovers.
@@ -935,7 +936,7 @@ export function ConnectorPageView({
             <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : <ConnectorHeaderActions
             browserSessionRepairHref={browserSessionRepairHref}
-            canStartSync={!archived && canStartSyncFromSummary(source) && !(sourceStatus.row === 16 && sourceStatus.action === null)}
+            canStartSync={!archived && canStartSyncFromSummary(source) && !(sourceStatus.row === 16 && sourceStatus.action === null) && !sourceStatus.noManualSync}
             connectionId={connectorInstanceId}
             connectorId={connectorId}
             credentialUpdateHref={credentialUpdateHref}
