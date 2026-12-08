@@ -19,6 +19,11 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
   return formatter;
 }
 
+/** A date with no time of day, e.g. "2026-12-01". */
+export function isCalendarDay(at: PersonTimeValue): at is string {
+  return typeof at === "string" && CALENDAR_DAY.test(at);
+}
+
 /** Parse an instant, not a wall time that Date.parse would interpret differently on server and browser. */
 export function personInstant(at: PersonTimeValue): number | null {
   if (at == null) return null;

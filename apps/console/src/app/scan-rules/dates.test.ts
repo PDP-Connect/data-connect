@@ -16,7 +16,11 @@ test("source: dates flags a second writer and misleading fallback wording, not t
     'at.toLocaleDateString(lang)',
     'at.toLocaleTimeString(lang)',
     'at.toLocaleString(lang, { dateStyle: "short" })',
-    '"en-GB"', '"en-CA"', '"Unknown time"', '"AN UNKNOWN TIME"', '"Time not known"', '"Date not known"', iso,
+    'new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at)',
+    'at.toLocaleDateString(["en-GB", "en-US"])',
+    'function show(at: number, language = "en-GB") { return language; }',
+    'function show({ at, language = "en-GB" }: Props) { return language; }',
+    '"Unknown time"', '"AN UNKNOWN TIME"', '"Time not known"', '"Date not known"', iso,
     "<td>{new Date(at).toISOString().slice(0, 10)}</td>",
     'new Date(at).toISOString().replace("T", " ")',
   ]) assert.ok(rule.violations(source, file).length, source);
@@ -24,6 +28,13 @@ test("source: dates flags a second writer and misleading fallback wording, not t
     'new Intl.DateTimeFormat("en-GB", { timeZone }).resolvedOptions().timeZone',
     'new Intl.DateTimeFormat().resolvedOptions().timeZone',
     'size.toLocaleString(lang, { maximumFractionDigits: 1 })',
+    // Reading numbers out of a date, a locale table and a number formatter write no date for a person.
+    'new Intl.DateTimeFormat("en-CA", { day: "2-digit", month: "2-digit", timeZone, year: "numeric" }).formatToParts(at)',
+    'new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "longOffset" }).formatToParts(date)',
+    'const labels = { "en-GB": "English (UK)", "en-CA": "English (Canada)" };',
+    'new Intl.NumberFormat("en-GB").format(count)',
+    'const supported = Intl.DateTimeFormat.supportedLocalesOf(["en-GB", "en-CA"]);',
+    'const dayKey = (ms: number) => new Date(ms).toISOString().replace(/\\.\\d+Z$/, "Z");',
     // Calendar math and query keys are not display: seen in the explorer's window and the day cut.
     "const since = new Date(now - 86_400_000).toISOString().slice(0, 10);",
     "const stamp = `${new Date(startMs).toISOString().slice(0, 19)}+00:00`;",

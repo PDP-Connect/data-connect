@@ -48,3 +48,23 @@ test("English phrases are the ones the wording rulings name, with no short forms
   assert.equal(relativeTime("2026-03-14T12:00:00Z", options), "yesterday");
   assert.equal(relativeTime("2026-03-08T13:00:00Z", options), "Mar 8");
 });
+
+test("a date with no time of day reads as a calendar day, never as hours", () => {
+  // 2026-12-02T04:30Z is 22:30 on 1 Dec in Chicago. The old code counted 28 hours from the date's UTC midnight
+  // and wrote "28 hours ago" for a date the person's own calendar calls today.
+  const evening = Date.parse("2026-12-02T04:30:00Z");
+  const chicago = { now: evening, zone: "America/Chicago", language: "en-US" };
+  assert.equal(relativeTime("2026-12-01", chicago), "today");
+  assert.equal(relativeTime("2026-11-30", chicago), "yesterday");
+  assert.equal(relativeTime("2026-11-28", chicago), "3 days ago");
+  assert.equal(relativeTime("2026-11-20", chicago), "Nov 20");
+  const utc = { now: evening, zone: 0, language: "en-US" };
+  assert.equal(relativeTime("2026-12-01", utc), "yesterday");
+  assert.equal(relativeTime("2026-12-02", utc), "today");
+  // A day later than the person's today is in the future: a date, not "just now" or a negative phrase.
+  assert.equal(relativeTime("2026-12-03", chicago), "Dec 3");
+  assert.equal(relativeTime("2026-12-02", { ...chicago, now: Date.parse("2026-12-02T00:00:20Z") }), "Dec 2");
+  assert.equal(relativeTime("2026-12-02", { now: Date.parse("2026-12-02T00:00:20Z"), zone: 0, language: "en-US" }), "today");
+  const german = relativeTime("2026-12-01", { ...chicago, language: "de-DE" });
+  assert.equal(german, new Intl.RelativeTimeFormat("de-DE", { numeric: "auto" }).format(0, "day"));
+});

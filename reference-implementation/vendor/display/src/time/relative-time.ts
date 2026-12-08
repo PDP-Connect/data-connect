@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDate, personDayDistance, personInstant, TIME_NOT_AVAILABLE, type PersonTimeValue, type PersonZone } from "./date-words.ts";
+import { isCalendarDay, personDate, personDayDistance, personInstant, TIME_NOT_AVAILABLE, type PersonTimeValue, type PersonZone } from "./date-words.ts";
 
 type RelativeTimeOptions = { now: number; language: string; zone: PersonZone };
 
@@ -9,9 +9,14 @@ type RelativeTimeOptions = { now: number; language: string; zone: PersonZone };
 export function relativeTime(at: PersonTimeValue, { now, language, zone }: RelativeTimeOptions): string {
   const instant = personInstant(at);
   if (at == null || instant === null || !Number.isFinite(new Date(now).getTime())) return TIME_NOT_AVAILABLE;
+  const formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+  if (isCalendarDay(at)) {
+    // No time of day: count calendar days in the person's zone. Never hours from the date's UTC midnight.
+    const days = personDayDistance(at, instant, now, zone);
+    return days < 0 || days >= 7 ? personDate(at, zone, language, now) : formatter.format(-days, "day");
+  }
   const elapsed = now - instant;
   if (elapsed < -60_000) return personDate(at, zone, language, now);
-  const formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
   if (elapsed < 60_000) {
     return new Intl.Locale(language).language === "en" ? "just now" : formatter.format(0, "second");
   }
