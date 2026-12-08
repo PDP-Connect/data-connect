@@ -23,7 +23,7 @@ const named = (id: string, hour: string, source = "Library", day = DAY): Explore
   preview: { title: id, kind: "generic" },
 });
 const show = (entries: ExplorerFeedEntry[], timezoneOffset = 0) => renderToStaticMarkup(
-  React.createElement(NewRecords, { entries, failed: false, now: NOW, timezoneOffset }),
+  React.createElement(NewRecords, { language: "en-US", entries, failed: false, now: NOW, timezoneOffset }),
 );
 const RECORD_NAMES = /rr-g-record-name/g;
 const FIGURE = /class="rr-g-record-figure">\$12\.34/;
@@ -102,7 +102,7 @@ test("parts, facets and accounts are never promoted to Today rows", () => {
   const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
   const html = show([...excluded, titleFallback]);
   assert.equal((html.match(RECORD_NAMES) ?? []).length, 1);
-  assert.ok(html.includes(">Book from Nov 30, 2026<"));
+  assert.ok(html.includes(">Book from Nov 30<"));
 });
 
 test("only an eligible lookahead from the same source and day proves an overflow is incomplete", () => {
@@ -144,7 +144,7 @@ test("'and N more from' uses the shared account label with any number of account
     named("Mail a", "12:00", "m1"), named("Mail b", "11:30", "m1"), named("Mail c", "11:00", "m1"),
   ].map(item => ({ ...item, connectorId: "gmail", connectionDisplayName: "Gmail - avery.rivera-with-a-long-account-name@example.com" }));
   const render = (sources: ReturnType<typeof mailAccount>[]) => renderToStaticMarkup(
-    React.createElement(NewRecords, { entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
+    React.createElement(NewRecords, { language: "en-US", entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
   assert.ok(one.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com<"), one);
@@ -155,7 +155,7 @@ test("'and N more from' uses the shared account label with any number of account
 
 test("a long timeline source label keeps its full text available", () => {
   const label = "Archive for weekly purchases and games across family accounts. ".repeat(3);
-  const html = renderToStaticMarkup(React.createElement(NewRecords, {
+  const html = renderToStaticMarkup(React.createElement(NewRecords, { language: "en-US",
     entries: [{ ...entry("first", "2026-11-29T12:00:00Z"), connectionDisplayName: label }],
     failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
   }));
@@ -166,10 +166,10 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   const ride = { ...named("Canal ride", "00:00", "Rides"), displayAt: "2026-11-27", eventAt: "2026-11-27T08:00:00-06:00" };
   const dateOnly = { ...named("Park ride", "00:00", "Rides"), displayAt: "2026-11-25" };
   const html = show([ride, dateOnly], 360);
-  assert.match(html, />Fri 27 Nov</);
+  assert.match(html, />Friday, November 27</);
   assert.match(html, />08:00</);
-  assert.match(html, />Wed 25 Nov</);
-  assert.doesNotMatch(html, />Thu 26 Nov<|>Tue 24 Nov<|>18:00</);
+  assert.match(html, />Wednesday, November 25</);
+  assert.doesNotMatch(html, />Thursday, November 26<|>Tuesday, November 24<|>18:00</);
 });
 
 test("the subtitle's count of today's records is exact only when the read returned every record", () => {

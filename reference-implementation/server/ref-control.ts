@@ -173,13 +173,15 @@ import {
 } from "./connector-outbox-axis.ts";
 import { listConnectorSummaryEvidence } from "./connector-summary-read-model.ts";
 import { filterRunGapsProvenCompleteByReport } from "./continuation-proof.ts";
-import { getSqliteStoreCacheIdentity } from "./db.ts";
+import { getDb, getSqliteStoreCacheIdentity } from "./db.ts";
 import { fingerprintDeviceAttemptManifest } from "./device-ingest-attempt-context.ts";
 import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
 import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { systemScope } from "./person-scope.ts";
+import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { readPostgresRecordLiveCountsBatch, readSqliteRecordLiveCountsBatch, type StreamLiveCount } from "./record-live-counts.ts";
 import {
   chooseDisplayTimestamp,
   compareTimestampValues,
@@ -6771,6 +6773,7 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly liveCounts: readonly StreamLiveCount[] | null;
   readonly scheduledFailureStreak: number | null;
   /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
   readonly scheduledFailureStreakSince: string | null;
@@ -7126,10 +7129,13 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ? lastDeviceRecord
     : lastDeviceRun;
   const declaredDeviceKinds = deviceKindNames(instance, manifest);
+  const { liveCounts } = input;
+  const liveTotal = liveCounts?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? null;
+  const measuredOlderKinds = liveCounts?.map(({ stream, liveCount }) => ({ stream, record_count: liveCount }));
   const olderRecordKinds = declaredDeviceKinds
-    ? (recordSnapshotCurrent && evidence
+    ? (measuredOlderKinds ?? (recordSnapshotCurrent && evidence
       ? evidence.stream_records
-      : projectStreamRecordSummaries(live.byStream))
+      : projectStreamRecordSummaries(live.byStream)))
       .flatMap(({ stream, record_count }) => record_count && record_count > 0 && !declaredDeviceKinds.has(stream)
         ? [{ stream, record_count }]
         : [])
@@ -7158,12 +7164,12 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   const ownerLiveTotalRecords = localDeviceBacked && manifest.streams
     ? ownerLiveStreamRecords.reduce((count, kind) => count + (kind.record_count ?? 0), 0)
     : live.totalRecords;
-  const retainedRecordsForVerdict: number | null = evidence
+  const retainedRecordsForVerdict: number | null = liveTotal ?? (evidence
     ? // biome-ignore lint/style/noNestedTernary: Mirrors the protocol's compact value selection contract used throughout this projection.
       recordSnapshotCurrent
       ? evidence.total_records
       : null
-    : liveRetainedRecordsOrNull({ ...live, totalRecords: ownerLiveTotalRecords });
+    : liveRetainedRecordsOrNull({ ...live, totalRecords: ownerLiveTotalRecords }));
   const builtRenderedVerdict = buildRenderedVerdictForSummary({
     // Read exactly as the writer stamped it (owner ruling 2026-08-22, the same
     // discipline as `deriveSetupFailedReason` below): if no record exists this
@@ -7278,7 +7284,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       manifestStreamsByName.get(stream)
     );
   const recordCountsCurrent = evidence ? recordCountsAreCurrent(evidence) : false;
-  const streamRecords: readonly StreamRecordSummary[] = evidence
+  const previousStreamRecords: readonly StreamRecordSummary[] = evidence
     ? ownerStreamRecords(instance, manifest, evidence.stream_records).map((entry) => ({
         count_state: downgradePersistedCountState({
           countState: entry.count_state,
@@ -7294,7 +7300,30 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
         stream: entry.stream,
       }))
     : ownerLiveStreamRecords;
-  const totalRecords = evidence ? evidence.total_records : ownerLiveTotalRecords;
+  const countsByStream = liveCounts === null ? null : new Map(liveCounts.map(({ stream, liveCount }) => [stream, liveCount]));
+  // A seeded connection's counts are exact now; a stream holding records the
+  // evidence row has not listed yet is added so the streams sum to the total.
+  const streamRecords = countsByStream === null
+    ? previousStreamRecords
+    : [
+        ...previousStreamRecords.map((entry) => {
+          const count = countsByStream.get(entry.stream) ?? 0;
+          return { ...entry, count_state: liveStreamCountState(count, entry.stream, retainsZeroProof), record_count: count };
+        }),
+        ...ownerStreamRecords(
+          instance,
+          manifest,
+          (liveCounts ?? []).filter(({ stream }) => !previousStreamRecords.some((entry) => entry.stream === stream))
+        ).map(({ stream, liveCount }): StreamRecordSummary => ({
+          count_state: "known",
+          declaration_state: manifestStreamsByName.has(stream) ? "declared" : "unexpected",
+          last_updated: null,
+          record_count: liveCount,
+          retained_record_count: null,
+          stream,
+        })),
+      ];
+  const totalRecords = liveTotal ?? (evidence ? evidence.total_records : ownerLiveTotalRecords);
   // Same downgrade `streamRecords` above already applies per-stream (Sol
   // P1.3): a non-current record_snapshot means the stored `totalRecords`
   // value predates the failure, so it must never read as an authoritative
@@ -7307,12 +7336,13 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // `streamRecords` rather than the raw `evidence.stream_records`, so a
   // per-stream `known_zero` withdrawn for want of coverage proof cannot be
   // re-asserted at the connection level by the aggregate.
-  const totalRecordsState: ConnectorSummary["total_records_state"] = evidence
+  const previousTotalState: ConnectorSummary["total_records_state"] = evidence
     ? // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
       recordCountsCurrent
       ? aggregateCountState(streamRecords, totalRecords)
       : "stale"
     : "unobserved";
+  const totalRecordsState = liveTotal === null ? previousTotalState : aggregateCountState(streamRecords, totalRecords);
   const retainedBytes = evidence ? evidence.retained_bytes : live.retainedBytes;
   let totalRetainedBytes: number | null;
   if (evidence) {
@@ -7397,7 +7427,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     source_visibility: sourceVisibility,
     source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
-    stream_count: evidence ? evidence.stream_count : streamRecords.length,
+    stream_count: liveCounts?.length ?? (evidence ? evidence.stream_count : streamRecords.length),
     stream_records: streamRecords,
     streams: (manifest.streams || []).map((stream) => stream.name),
     terminal_facts: evidence
@@ -7934,6 +7964,7 @@ async function projectConnectorSummaryForInstance(
   deps: ConnectorSummaryProjectionDeps,
   options: {
     readonly activeVisibleConnectionCount?: number;
+    readonly liveCounts?: readonly StreamLiveCount[] | null;
     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
   } = {}
 ): Promise<ConnectorSummary | null> {
@@ -8189,6 +8220,7 @@ async function projectConnectorSummaryForInstance(
     latestSettledRun,
     latestStreamFacts: deps.latestStreamFactsByInstanceId.get(connectorInstanceId) ?? null,
     live,
+    liveCounts: options.liveCounts ?? null,
     manifest,
     manifestDeclaration,
     nowIso,
@@ -9075,13 +9107,46 @@ function aggregateCountState(
     : "unobserved";
 }
 
+function liveStreamCountState(
+  count: number,
+  stream: string,
+  retainsZeroProof: (stream: string) => boolean
+): CountStateValue {
+  if (count > 0) return "known";
+  return retainsZeroProof(stream) ? "known_zero" : "unobserved";
+}
+
+// The caller has already authorized these instance IDs (a bounded page or one resolved connection).
+async function readSummaryPageLiveCounts(pageIds: readonly string[]) {
+  const scope = systemScope("live record counts for an authorized Sources summary page");
+  return isPostgresStorageBackend()
+    ? readPostgresRecordLiveCountsBatch(scope, getPostgresPool(), pageIds)
+    : readSqliteRecordLiveCountsBatch(scope, getDb(), pageIds);
+}
+
+function seededRetainedCountState(
+  evidence: ConnectorSummaryEvidenceRow | null,
+  totalRecords: number
+): ConnectorRetainedCountSummary["total_records_state"] {
+  if (totalRecords > 0) return "known";
+  if (!evidence) return "unobserved";
+  const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
+  const observed = parseObservedCheckpointStreams(evidence.record_checkpoint);
+  const retainsZeroProof = (stream: string) =>
+    observed.has(stream) || persistedZeroRetainsCoverageProof(facts.get(stream)?.fact ?? null, undefined);
+  return aggregateCountState(evidence.stream_records.map(({ stream }) => ({
+    count_state: liveStreamCountState(0, stream, retainsZeroProof),
+  })), totalRecords);
+}
+
 async function projectConnectorRetainedCountSummaryPage(
   rows: readonly ConnectorInstanceRow[]
 ): Promise<readonly ConnectorRetainedCountSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
-  const [connectorRows, summaryEvidenceRead, latestBatchByInstanceIdRaw] = await Promise.all([
+  const [connectorRows, summaryEvidenceRead, liveCounts, latestBatchByInstanceIdRaw] = await Promise.all([
     listRegisteredConnectorRows(),
     readSummaryEvidenceRowsOrFailure(pageIds),
+    readSummaryPageLiveCounts(pageIds),
     Promise.resolve(getAcquisitionBatchStore().listByConnectionIds(pageIds, { limit: 1 })).catch(
       () => new Map<string, AcquisitionBatchRow[]>()
     ),
@@ -9098,8 +9163,11 @@ async function projectConnectorRetainedCountSummaryPage(
     }
     const connectorDisplayName = manifest.display_name || instance.connectorId;
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
-    const totalRecords = evidence ? evidence.total_records : 0;
-    const totalRecordsState = deriveRetainedCountState(evidence, totalRecords);
+    const measured = liveCounts.get(instance.connectorInstanceId) ?? null;
+    const totalRecords = measured?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? evidence?.total_records ?? 0;
+    const totalRecordsState = measured === null
+      ? deriveRetainedCountState(evidence, totalRecords)
+      : seededRetainedCountState(evidence, totalRecords);
     const latestBatch = latestBatchByInstanceId.get(instance.connectorInstanceId)?.[0] ?? null;
     return [
       {
@@ -9148,8 +9216,9 @@ async function projectConnectorSummaryIdentityPage(
   }
 ): Promise<readonly ConnectorSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
-  const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
+  const [pageEvidence, liveCounts, deps, activeConnectionCounts] = await Promise.all([
     loadPageProductEvidence(pageIds),
+    readSummaryPageLiveCounts(pageIds),
     loadConnectorSummaryProjectionDeps(controller, {
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,
@@ -9189,6 +9258,7 @@ async function projectConnectorSummaryIdentityPage(
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
       const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
+        liveCounts: liveCounts.get(instance.connectorInstanceId) ?? null,
         onRuntimeProjected: (projectedRuntime) => {
           runtime = projectedRuntime;
         },
@@ -9543,8 +9613,10 @@ export async function getConnectorSummaryForRoute(
   // Plain active sibling cardinality, ungated: `match` is a connection the owner
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
+  const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
+    liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
   });
 }
 
@@ -9647,8 +9719,10 @@ export async function getConnectorDetail(
   const activeVisibleConnectionCounts = await Promise.resolve(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
   );
+  const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
+    liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
   });
   if (isNullish(summary)) {
     // The connection resolved unambiguously, but the barrier-backed
@@ -9938,7 +10012,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
+  // A damaged request admitted to the waiting surface is listed without a client or a preview.
   // Fixed text: nothing from the row is logged.
   const stored = readPendingConsentRequest(row.params_json);
   if (!stored) {
@@ -10065,7 +10139,7 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
   async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
     const [consentRows, deviceRows] = await Promise.all([
       Promise.all(consents.map(async (row) =>
-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound })) ? buildConsentApproval(row) : null
+        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null
       )),
       Promise.all(devices.map(async (row) => {
         if (!row.approval_id) {
@@ -10123,10 +10197,9 @@ function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "singl
  * the device-flow credentials it contains.
  */
 export async function getPendingApprovalDetail(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<RefApprovalDetail | null> {
-  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
+  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
   if (consent) {
-    const personalScope = { allowUnbound, scope };
-    const pending = await getPendingConsent(consent.device_code, { personalScope });
+    const pending = await getPendingConsent(consent.device_code, { personalScope: { allowUnbound, scope, surface: "link" } });
     return pending ? buildLiveConsentApprovalDetail(consent, pending) : null;
   }
   return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, scope));
@@ -10139,7 +10212,7 @@ export async function getConsentRequestOutcome(approvalId: string, scope: Person
   clientId: string | null;
   refusedByOwner?: true;
 } | null> {
-  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound });
+  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
   if (!row) return null;
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;

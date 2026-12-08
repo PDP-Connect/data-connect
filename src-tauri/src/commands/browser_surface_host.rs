@@ -2146,7 +2146,6 @@ wait "$server_pid"
             run_id: run_id.into(),
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
-            migrate_connector_profile: false,
             headless: true,
         };
 
@@ -2178,7 +2177,6 @@ wait "$server_pid"
             run_id: run_id.into(),
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
-            migrate_connector_profile: false,
             headless,
         };
 

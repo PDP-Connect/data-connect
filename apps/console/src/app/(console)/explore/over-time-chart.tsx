@@ -28,6 +28,7 @@ import {
   rangeToSelectedBars,
 } from "./explore-over-time-chart.ts";
 import { useExploreNow } from "./explore-clock.tsx";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { dateChipLabel } from "./explore-date.ts";
 
 interface OverTimeChartProps {
@@ -52,14 +53,15 @@ export function chartHeading(
   granularity: BucketSeries["granularity"],
   since: string,
   until: string,
-  timeZone = "UTC",
-  now: number = Date.now()
+  timeZone: string,
+  now: number,
+  language: string
 ): string {
   if (!(since || until)) {
     return `Records per ${granularity}, last month`;
   }
   // The window is worded by the date chip's own formatter, so the caption and the chip never disagree.
-  return `Records per ${granularity} · ${dateChipLabel(since, until, now, timeZone)}`;
+  return `Records per ${granularity} · ${dateChipLabel(since, until, now, timeZone, language)}`;
 }
 
 /**
@@ -101,6 +103,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   const { buckets: rawBuckets, granularity, total, unplaced } = series;
   const brushable = chartIsBrushable(descriptorKind);
   const exploreNow = useExploreNow();
+  const { language } = usePersonDate();
 
   // DOMAIN AUTO-FIT (see `fitBucketDomain`): trim leading/trailing buckets that
   // hold a negligible share so a single degenerate-timestamp outlier can't stretch
@@ -213,7 +216,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   return (
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
-        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until, timeZone, exploreNow)}</span>
+        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until, timeZone, exploreNow, language)}</span>
         <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
       </div>
       {unplaced ? (
@@ -227,7 +230,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
           focus+context band — the whole distribution stays visible. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a chart band is an ARIA grouping of bars, not a form fieldset; role="group" with an aria-label is the correct semantic. */}
       <div
-        aria-label={`${chartHeading(granularity, since, until, timeZone, exploreNow)}${brushable ? ", brush to filter" : ""}`}
+        aria-label={`${chartHeading(granularity, since, until, timeZone, exploreNow, language)}${brushable ? ", brush to filter" : ""}`}
         className={["rr-x-chart__band", brushable ? "is-brushable" : ""].filter(Boolean).join(" ")}
         onPointerLeave={() => {
           setHovered(null);

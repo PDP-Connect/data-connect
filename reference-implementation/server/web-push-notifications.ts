@@ -898,6 +898,29 @@ export function getDefaultWebPushSubscriptionStore(): WebPushSubscriptionStore {
   return defaultWebPushSubscriptionStore;
 }
 
+/**
+ * Stop push for the ending browser session. Older unbound rows cannot be attributed
+ * to a browser, so revoke this person's unbound rows; another active device can
+ * re-register. Match the binding in the update, not by a prior endpoint lookup:
+ * another session may have re-registered the same endpoint since that lookup.
+ */
+export async function revokeWebPushForSignedOutSession(subjectId: string, sessionIdHash: string): Promise<void> {
+  const timestamp = nowIso();
+  const args = [timestamp, timestamp, randomUUID(), subjectId, sessionIdHash];
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(
+      `UPDATE web_push_subscriptions
+         SET revoked_at = $1, updated_at = $2, registration_revision = $3
+       WHERE owner_subject_id = $4
+         AND revoked_at IS NULL
+         AND (owner_session_hash = $5 OR owner_session_hash IS NULL)`,
+      args
+    );
+    return;
+  }
+  exec(referenceQueries.webPushRevokeSignedOutSession, args);
+}
+
 export function buildTestPushPayload({ now = nowIso() }: { now?: string } = {}) {
   return {
     body: "This is a test. Notifications work on this device.",

@@ -26,7 +26,7 @@ test("'Today' at 23:30 on 4 Dec in Los Angeles starts at that day's own midnight
 
 test("the date chip reads 'Today' for that window, and counts the 23:30 record inside it", () => {
   const since = sinceForRange("today", NOW, LA);
-  assert.equal(dateChipLabel(since, "", NOW, LA), "Today");
+  assert.equal(dateChipLabel(since, "", NOW, LA, "en-US"), "Today");
   assert.equal(activeRangeKey({ since, until: "" }, NOW, LA), "today");
   assert.ok(RECORD >= Date.parse(since));
 });
@@ -36,7 +36,7 @@ test("a picked day in Los Angeles is that Los Angeles day, and the chip names it
   assert.equal(since, "2026-12-04T08:00:00.000Z");
   assert.equal(until, "2026-12-05T08:00:00.000Z");
   assert.ok(RECORD >= Date.parse(since) && RECORD < Date.parse(until));
-  assert.equal(dateChipLabel(since, until, NOW, LA), "Dec 4");
+  assert.equal(dateChipLabel(since, until, NOW, LA, "en-US"), "Dec 4");
   assert.deepEqual(customRangeInputs(since, until, LA), { from: "2026-12-04", to: "2026-12-04" });
 });
 

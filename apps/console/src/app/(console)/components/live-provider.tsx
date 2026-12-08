@@ -23,6 +23,8 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { LIVE_TOPICS, type LiveTopic } from "pdpp-reference-implementation/live-topics"
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react"
+import { personTime } from "../history/day-cut.ts"
+import { type PersonDateSettings, usePersonDate } from "../history/person-date-context.tsx"
 import { clearUnreachableMarker } from "./server-unreachable-state.ts"
 import {
   changedTopics,
@@ -225,8 +227,8 @@ export function useLiveStatus(): LiveState {
   return useContext(LiveContext)?.state ?? "connecting"
 }
 
-function formatReadAt(updatedAt: number): string {
-  return new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+function formatReadAt(updatedAt: number, { language, zone }: PersonDateSettings): string {
+  return personTime(updatedAt, zone, language)
 }
 
 const LIVE_TOPIC_SET: ReadonlySet<unknown> = new Set(LIVE_TOPICS)
@@ -252,7 +254,8 @@ export function LiveStatusStrip() {
 
 function LiveStatusNotice({ state }: { state: LiveState }) {
   const oldestRead = useOldestLiveRead()
-  const message = liveStatusMessage(state, oldestRead > 0 ? formatReadAt(oldestRead) : null)
+  const dates = usePersonDate()
+  const message = liveStatusMessage(state, oldestRead > 0 ? formatReadAt(oldestRead, dates) : null)
   if (!message) return null
   return (
     <p
@@ -269,10 +272,11 @@ function LiveStatusNotice({ state }: { state: LiveState }) {
 /** "Read at 10:42" next to a live surface's values, shown only while the channel is not live. */
 export function LiveReadAt({ updatedAt }: { updatedAt: number }) {
   const state = useLiveStatus()
+  const dates = usePersonDate()
   if (state === "live" || state === "connecting" || updatedAt === 0) return null
   return (
     <span className="pdpp-caption text-muted-foreground" data-testid="live-read-at">
-      Read at {formatReadAt(updatedAt)}
+      Read at {formatReadAt(updatedAt, dates)}
     </span>
   )
 }
