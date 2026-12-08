@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ALL_ENTRIES, installed, notInstalled } from "../../sources/add/add-flow-fixtures.ts";
 import { bannedCopyProblems } from "../../sources/add/banned-copy.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
-import { buildPackageRows } from "./package-rows-model.ts";
+import { buildPackageRows, canUpdateInBulk } from "./package-rows-model.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -63,7 +63,8 @@ test("closed package rows show update and version while uninstall stays in the d
 // Design "Data source packages": the same server actions as today move here.
 test("Update all excludes held and blocked rows without removing their individual Update buttons", async () => {
   const { PackageTable } = await tableModule;
-  const base = rows.find((row) => row.connectorKey === "chase");
+  const base = buildPackageRows({ ...packageInput, autoUpdate: { enabled: true, connectors: new Map() } })
+    .find((row) => row.connectorKey === "chase");
   assert.ok(base);
   const held = { ...base, connectorKey: "held", displayName: "Held", held: {
     at: "2026-12-08T00:00:00Z", digest: "sha256:held", version: "1.3.0", kinds: [], reason: "sign_in" as const,
@@ -73,6 +74,36 @@ test("Update all excludes held and blocked rows without removing their individua
   assert.doesNotMatch(html, />Update all</);
   assert.match(html, /aria-label="Update Held"/);
   assert.match(html, /aria-label="Update Blocked"/);
+});
+
+test("an unreadable automatic update status excludes rows from Update all without hiding individual updates", async () => {
+  const { PackageTable } = await tableModule;
+  const chase = (autoUpdate: Parameters<typeof buildPackageRows>[0]["autoUpdate"]) => {
+    const row = buildPackageRows({ ...packageInput, autoUpdate }).find((item) => item.connectorKey === "chase");
+    assert.ok(row);
+    return row;
+  };
+  const unknown = chase(null);
+  const known = chase({ enabled: false, connectors: new Map() });
+  assert.equal(unknown.canUpdate, true);
+  assert.equal(canUpdateInBulk(unknown), false);
+  assert.equal(canUpdateInBulk(known), true, "known-off is not an unreadable status");
+  const rowsFor = (row: typeof known) => [row, { ...row, connectorKey: "another", displayName: "Another" }];
+  assert.doesNotMatch(renderToStaticMarkup(createElement(PackageTable, { rows: rowsFor(unknown) })), />Update all</);
+  assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: rowsFor(known) })), />Update all</);
+});
+
+test("the automatic install failure line belongs only to the currently offered digest", () => {
+  const failed = (digest: string) => buildPackageRows({
+    ...packageInput,
+    formatDate: () => "8 Dec",
+    autoUpdate: { enabled: true, connectors: new Map([["chase", {
+      held: null, installFailed: { at: "2026-12-08T00:00:00Z", digest, version: "1.3.0" },
+      mayBeCause: null, skipped: null, skippedDigests: [], updatedAt: null, updatedVersion: null,
+    }]]) },
+  }).find((row) => row.connectorKey === "chase");
+  assert.equal(failed("sha256:older")?.failedLine, null);
+  assert.match(failed("sha256:bbbb")?.failedLine ?? "", /8 Dec/);
 });
 
 test("the table uses the same update and uninstall actions as before, and Settings links to the page", async () => {

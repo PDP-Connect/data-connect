@@ -22,6 +22,8 @@ export interface PackageRow {
   readonly canUninstall: boolean;
   readonly uninstallBlock: string | null;
   readonly canUpdate: boolean;
+  /** Bulk updates require a successful automatic-update status read. */
+  readonly autoUpdateKnown?: boolean;
   readonly targetDigest?: string;
   readonly blocked?: boolean;
   /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
@@ -93,11 +95,13 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       canUninstall: uninstallBlock === null,
       uninstallBlock,
       canUpdate: offered,
+      autoUpdateKnown: input.autoUpdate != null,
       ...(offered && model.action?.digest ? { targetDigest: model.action.digest } : {}),
       ...(auto?.blocked ? { blocked: true } : {}),
       needsYou: Boolean(auto?.blocked) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
       held,
-      failedLine: offered && auto?.installFailed && date ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
+      failedLine: offered && auto?.installFailed && auto.installFailed.digest === model.action?.digest && date
+        ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
       skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
       updateBlock: auto?.blocked ? UPDATE_NEEDS_REVIEW : updateBlock,
@@ -113,8 +117,8 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
-export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked">): boolean {
-  return row.canUpdate && !row.held && !row.blocked;
+export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked" | "autoUpdateKnown">): boolean {
+  return row.autoUpdateKnown === true && row.canUpdate && !row.held && !row.blocked;
 }
 
 export function countPackageUpdates(input: PackageRowsInput): number {
