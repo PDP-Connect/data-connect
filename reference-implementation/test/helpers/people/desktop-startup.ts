@@ -50,7 +50,7 @@ export async function seedSecondDesktopAdmin(
 		{ signInName: desktopOwnerSignInName },
 		admin,
 	);
-	assert.equal(firstInvite.status, 200);
+	assert.equal(firstInvite.status, 200, await firstInvite.clone().text());
 	const firstInviteBody = (await firstInvite.json()) as {
 		invitingAllowed: boolean;
 	};
