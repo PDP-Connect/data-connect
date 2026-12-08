@@ -81,11 +81,11 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-/** A closed form disclosure for settings already in use; an unset label leaves setup unfolded. */
-export function SettingsDisclosure({ label, children }: { label: string | undefined; children: ReactNode }) {
+/** A form disclosure for settings already in use, closed unless `open`; an unset label leaves setup unfolded. */
+export function SettingsDisclosure({ label, open, children }: { label: string | undefined; open?: boolean; children: ReactNode }) {
   if (label === undefined) return <>{children}</>;
   return (
-    <details>
+    <details open={open || undefined}>
       <summary>{label}</summary>
       <div className="rr-g-stack">{children}</div>
     </details>

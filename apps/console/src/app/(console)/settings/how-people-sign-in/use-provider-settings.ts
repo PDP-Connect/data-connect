@@ -154,12 +154,18 @@ async function readConfig(signal?: AbortSignal): Promise<Config> {
 class UnconfirmedWrite extends Error {}
 
 async function saveDraft(fields: Fields, clientSecret: string): Promise<string> {
-  const saved = await request("/config", {
-    issuer: fields.issuer.trim(),
-    clientId: fields.clientId.trim(),
-    label: fields.label.trim(),
-    clientSecret,
-  });
+  // A rejected request may still have reached the server, so it is unconfirmed, not a plain failure.
+  let saved: Response;
+  try {
+    saved = await request("/config", {
+      issuer: fields.issuer.trim(),
+      clientId: fields.clientId.trim(),
+      label: fields.label.trim(),
+      clientSecret,
+    });
+  } catch {
+    throw new UnconfirmedWrite(unconfirmedMessage);
+  }
   if (!saved.ok) {
     throw await problem(saved, "Couldn’t save the sign-in settings. Try again.");
   }
@@ -325,6 +331,7 @@ export function useProviderSettings(testResult?: string) {
     changeField,
     changingRegistration,
     clearSecret,
+    edited: changed,
     enable,
     existingSecret,
     feedback,

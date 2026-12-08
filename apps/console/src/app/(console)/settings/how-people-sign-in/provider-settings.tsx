@@ -74,7 +74,11 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
         </section>
       ) : null}
 
-      <SettingsDisclosure label={active ? `Change ${active.label} settings` : undefined}>
+      {/* Closed on a plain visit; open while a result or the next step (Save) is waiting inside it. */}
+      <SettingsDisclosure
+        label={active ? `Change ${active.label} settings` : undefined}
+        open={Boolean(feedback) || settings.tested || settings.edited}
+      >
         <Field label={`Return address · copy this into ${providerLabel}`}>
           <CopyField label="Return address" value={callback} />
         </Field>

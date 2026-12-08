@@ -358,3 +358,56 @@ test("an unconfirmed turn-on offers only Check, which reads the saved settings a
     }
   );
 });
+
+test("an enabled service opens its fold when a passed test returns, with the result and Save inside", async () => {
+  const tested = { ...active, label: "Home ID", revision: "tested-draft", tested: true };
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: tested }),
+    (container) => {
+      const fold = container.querySelector("details");
+      assert.ok(fold);
+      assert.equal(fold.open, true);
+      assert.match(fold.querySelector('[role="status"]')?.textContent ?? "", testPassed);
+      assert.equal(button(container, "Save").disabled, false);
+    },
+    "?test=success"
+  );
+});
+
+test("an enabled service opens its fold when a failed test returns, with the reason inside", async () => {
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+    (container) => {
+      const fold = container.querySelector("details");
+      assert.ok(fold);
+      assert.equal(fold.open, true);
+      assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", discoveryFailure);
+    },
+    "?test=provider_discovery_failed"
+  );
+});
+
+test("a draft save that gets no answer offers only Check, which reads the saved settings again", async () => {
+  let reads = 0;
+  await withSettings(
+    (path, init) => {
+      assert.equal(path, configPath);
+      if (init.method === "POST") {
+        throw new TypeError("network down");
+      }
+      reads += 1;
+      return Response.json({ active, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => button(container, "Test sign-in").click());
+      assert.match(container.textContent ?? "", /Couldn’t confirm the change\. It may have been saved\./);
+      assert.deepEqual(
+        Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent),
+        ["Check"]
+      );
+      await act(async () => button(container, "Check").click());
+      assert.equal(reads, 2);
+      assert.doesNotMatch(container.textContent ?? "", /It may have been saved/);
+    }
+  );
+});
