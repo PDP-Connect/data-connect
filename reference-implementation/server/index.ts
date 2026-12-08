@@ -707,7 +707,7 @@ import {
   listAttemptsForSubscription,
 } from "./stores/client-event-subscription-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
-import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ConfirmCoverageHorizonInput, getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { getDefaultConnectorInstanceConfigStore } from "./stores/connector-instance-config-store.ts";
 import {
@@ -5917,7 +5917,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // Owner-only diagnostic read of a run's OBSERVATION record (Collection Profile 0.2.0 Section 5.10).
   mountRefRunObservations(app, {
     createRequestConnectorInstanceStore,
-    getOwnerSubjectId,
+    getOwnerScope: ownerPersonScope,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -6804,10 +6804,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,
-    confirmCoverageHorizon: (input: unknown) =>
-      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(
-        input as Parameters<ReturnType<typeof getDefaultConnectorCoverageHorizonStore>["confirmCoverageHorizon"]>[0]
-      ),
+    confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) =>
+      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(scope, input),
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
