@@ -5439,12 +5439,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
         resource,
         authorizationDetails,
       }: { clientId: string; resource: string; authorizationDetails: unknown },
-      opts2: { baseUrl: string }
+      opts2: { baseUrl: string },
+      req: ReqLike
     ) => {
       // RFC 8707: the only acceptable `resource` is this server's own MCP resource,
-      // the one its protected-resource metadata publishes. With no trusted address
-      // nothing is acceptable.
-      const trustedBase = trustedResourceBase();
+      // the one its protected-resource metadata publishes to this same request. With no
+      // trusted address nothing is acceptable.
+      const trustedBase = trustedResourceBase(req);
       if (!trustedBase || resource !== trustedMcpResource(trustedBase)) {
         const err = Object.assign(new Error("resource must be this server's hosted MCP protected resource"), {
           code: "invalid_target",
@@ -7568,8 +7569,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     ...(opts.referenceRevision === null ? {} : { referenceRevision: opts.referenceRevision }),
   });
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
-  const requireTrustedResource = (): string => {
-    const trustedBase = trustedResourceBase();
+  const requireTrustedResource = (req?: unknown): string => {
+    const trustedBase = trustedResourceBase(req);
     if (!trustedBase) {
       throw resourceUnconfiguredError();
     }
@@ -9885,11 +9886,12 @@ async function startServerOwned(
   }, pairwiseBindingLogHooks(logger));
   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
-  // The authorization server starts before the reachability service does; it reads the
-  // held routes through this reference once the service exists.
+  // The authorization server starts before the reachability service does; both servers read
+  // the held routes through this one accessor once the service exists.
   let reachability: StartedReachability | undefined = opts.reachability;
+  const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
   const asApp = buildAsApp({
-    publishedOrigins: () => reachability?.service?.publishedOrigins() ?? [],
+    publishedOrigins,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -10108,6 +10110,7 @@ async function startServerOwned(
     .catch(() => logger.warn("reachability restart reconcile failed"));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    publishedOrigins,
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,

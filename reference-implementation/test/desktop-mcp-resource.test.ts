@@ -246,3 +246,148 @@ test("when the route stops, its address stops counting at once", async () => {
     }
   });
 });
+
+// ChatGPT's whole path through a held route: read discovery at the public
+// address, sign in with the endpoints it names, redeem the code, then call
+// /mcp. Requests go straight to the two listeners carrying the console's
+// forwarding headers from loopback, which is how the console relays them.
+//
+// Token binding, by design: an access token is issued for this server's one
+// protected resource. Its introspected audience is the configured (loopback)
+// resource whichever address it was requested through, and both addresses
+// lead to the same server, grants and data. So a token minted through the
+// public address also works on loopback and the reverse, exactly as with a
+// restart-based route (PDPP_REFERENCE_ORIGIN), where every caller shares one
+// resource. What is bound to the address is the request: `resource` must name
+// the address the request arrived for, and once the route stops its address
+// answers 421 whatever token is presented.
+test("through a held route, discovery, authorization-code and device sign-in, and /mcp all work end to end", async () => {
+  const fixture = "./hosted-mcp-oauth.fixture.ts";
+  const {
+    fetchJson, hostedMcpAuthorizationDetails, mustExist, pkceChallenge, registerAuthorizedSpotify, reviewConsent, stringField,
+  } = (await import(fixture)) as typeof import("./hosted-mcp-oauth.fixture.ts");
+  const { buildPendingConsentRequestUri } = await import("../server/auth.ts");
+  const { randomBytes } = await import("node:crypto");
+  const held = [LOCALHOST_RUN.origin];
+  const names = ["CONSOLE_PUBLIC_URL", "PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL"];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  process.env.CONSOLE_PUBLIC_URL = "http://127.0.0.1:7664";
+  for (const name of names.slice(1)) delete process.env[name];
+  const server = await startServer({
+    asPort: 0, rsPort: 0, dbPath: ":memory:", ownerAuthPassword: "", quiet: true, ignoreAmbientPublicUrls: false,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+    publishedOrigins: () => held,
+  });
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
+  const rsUrl = `http://127.0.0.1:${server.rsPort}`;
+  const viaRoute = { "x-forwarded-host": new URL(LOCALHOST_RUN.origin).host, "x-forwarded-proto": "http" };
+  // A URL the server published is served by one of the two listeners.
+  const local = (url: string, listener: string) => {
+    const published = new URL(url);
+    assert.equal(published.origin, LOCALHOST_RUN.origin, `${url} names the route's address`);
+    return `${listener}${published.pathname}${published.search}`;
+  };
+  const form = (fields: Record<string, string>) => ({
+    body: new URLSearchParams(fields).toString(),
+    headers: { ...viaRoute, "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  const callMcp = (base: string, token: string, headers: Record<string, string>) =>
+    fetch(`${base}/mcp`, {
+      body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/list", params: {} }),
+      headers: { ...headers, Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      method: "POST",
+    });
+  try {
+    const resourceDoc = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource/mcp`, { headers: viaRoute });
+    assert.equal(resourceDoc.status, 200, JSON.stringify(resourceDoc.body));
+    const resource = stringField(resourceDoc.body, "resource");
+    assert.equal(resource, `${LOCALHOST_RUN.origin}/mcp`);
+    const issuer = (resourceDoc.body.authorization_servers as string[])[0] ?? "";
+    const asDoc = await fetchJson(local(`${issuer}/.well-known/oauth-authorization-server`, asUrl), { headers: viaRoute });
+    assert.equal(asDoc.status, 200, JSON.stringify(asDoc.body));
+    assert.equal(asDoc.body.issuer, LOCALHOST_RUN.origin);
+
+    const manifest = await registerAuthorizedSpotify(asUrl);
+    const registered = await fetchJson(local(stringField(asDoc.body, "registration_endpoint"), asUrl), {
+      body: JSON.stringify({
+        application_type: "web", client_name: "Relay client", grant_types: ["authorization_code"],
+        redirect_uris: ["https://client.example/callback"], response_types: ["code"], token_endpoint_auth_method: "none",
+      }),
+      headers: { ...viaRoute, "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    const clientId = stringField(registered.body, "client_id");
+    const details = JSON.stringify(hostedMcpAuthorizationDetails(manifest));
+
+    // Authorization code with PKCE, as ChatGPT runs it.
+    const verifier = randomBytes(32).toString("base64url");
+    const authorize = new URL(local(stringField(asDoc.body, "authorization_endpoint"), asUrl));
+    for (const [name, value] of Object.entries({
+      authorization_details: details, client_id: clientId, code_challenge: pkceChallenge(verifier), code_challenge_method: "S256",
+      redirect_uri: "https://client.example/callback", resource, response_type: "code", state: "relay",
+    })) authorize.searchParams.set(name, value);
+    const authorized = await fetch(authorize, { headers: viaRoute, redirect: "manual" });
+    assert.equal(authorized.status, 302, await authorized.clone().text());
+    const requestUri = mustExist(
+      new URL(mustExist(authorized.headers.get("location"), "consent redirect"), asUrl).searchParams.get("request_uri"),
+      "request_uri"
+    );
+    const approved = await fetch(`${asUrl}/consent/approve`, {
+      ...form({ approval_review_revision: await reviewConsent(asUrl, requestUri), request_uri: requestUri }),
+      redirect: "manual",
+    });
+    assert.equal(approved.status, 302, await approved.clone().text());
+    const callback = new URL(mustExist(approved.headers.get("location"), "callback"));
+    assert.equal(callback.searchParams.get("iss"), LOCALHOST_RUN.origin, "RFC 9207 iss matches the discovered issuer");
+    const codeToken = await fetchJson(local(stringField(asDoc.body, "token_endpoint"), asUrl), form({
+      client_id: clientId, code: mustExist(callback.searchParams.get("code"), "code"), code_verifier: verifier,
+      grant_type: "authorization_code", redirect_uri: "https://client.example/callback",
+    }));
+    assert.equal(codeToken.status, 200, JSON.stringify(codeToken.body));
+    const publicToken = stringField(codeToken.body, "access_token");
+    assert.equal((await callMcp(rsUrl, publicToken, viaRoute)).status, 200);
+    assert.equal((await callMcp(rsUrl, publicToken, {})).status, 200, "one resource: the same token works on loopback");
+
+    // Device authorization names the advertised resource and is accepted through the route.
+    const deviceEndpoint = local(`${issuer}/oauth/device_authorization`, asUrl);
+    const device = await fetchJson(deviceEndpoint, form({ authorization_details: details, client_id: clientId, resource }));
+    assert.equal(device.status, 200, JSON.stringify(device.body));
+    const deviceCode = stringField(device.body, "device_code");
+    const pendingUri = buildPendingConsentRequestUri(deviceCode);
+    const deviceApproved = await fetch(`${asUrl}/consent/approve`, {
+      ...form({ approval_review_revision: await reviewConsent(asUrl, pendingUri), request_uri: pendingUri }),
+      redirect: "manual",
+    });
+    assert.equal(deviceApproved.status, 200);
+    const deviceToken = await fetchJson(local(stringField(asDoc.body, "token_endpoint"), asUrl), form({
+      client_id: clientId, device_code: deviceCode, grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+    }));
+    assert.equal(deviceToken.status, 200, JSON.stringify(deviceToken.body));
+    assert.equal((await callMcp(rsUrl, stringField(deviceToken.body, "access_token"), viaRoute)).status, 200);
+
+    // `resource` must name the address the request arrived for.
+    const loopbackResource = "http://127.0.0.1:7664/mcp";
+    const wrongForRoute = await fetchJson(deviceEndpoint, form({ authorization_details: details, client_id: clientId, resource: loopbackResource }));
+    assert.equal(wrongForRoute.status, 400);
+    assert.equal(wrongForRoute.body.error, "invalid_target");
+    const wrongForLoopback = await fetchJson(`${asUrl}/oauth/device_authorization`, {
+      ...form({ authorization_details: details, client_id: clientId, resource }),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    assert.equal(wrongForLoopback.status, 400);
+    assert.equal(wrongForLoopback.body.error, "invalid_target");
+
+    // Once the route stops, its address is refused whatever token is presented.
+    held.length = 0;
+    assert.equal((await callMcp(rsUrl, publicToken, viaRoute)).status, 421);
+    assert.equal((await callMcp(rsUrl, publicToken, {})).status, 200);
+  } finally {
+    await closeTestServer(server);
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  }
+});

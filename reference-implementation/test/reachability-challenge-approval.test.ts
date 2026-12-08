@@ -295,14 +295,33 @@ test("a recovered unverified view grants no challenge authority", async () => {
   assert.deepEqual(service.publishedOrigins(), [])
 })
 
-// Discovery names a held route's address only while the route is usable and
-// verified. The next observed state of a lost route removes it.
-test("a held route's origin is published while it is verified and withdrawn once it is lost", async () => {
+// Discovery names a held route's address only while the cached row still proves
+// it: usable, verified, its proof inside its validity, and no failed observation
+// or check since. These drive the service's own transitions through a library
+// stand-in whose status read and change watch the test can fail.
+type FakeRoute = ReturnType<typeof import("@tnunamak/gozar/testing").fakeRouteScenarios>[number]
+
+async function heldRouteService(t: import("node:test").TestContext, validForMs = 60 * 60_000) {
   const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
-  const verified = fakeRouteScenarios().find(route =>
+  const scenario = fakeRouteScenarios().find(route =>
     route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
-  let current: typeof verified = verified
-  const service = new ReachabilityService({ routeStatus: async () => current } as never, {
+  const validUntil = new Date(Date.now() + validForMs).toISOString()
+  const fresh: FakeRoute = { ...scenario, verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } } }
+  const library = { current: fresh, statusError: null as Error | null, failWatch: (_error: Error) => {} }
+  const api = {
+    routeStatus: async () => {
+      if (library.statusError) throw library.statusError
+      return library.current
+    },
+    watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
+      await new Promise<never>((_, reject) => {
+        library.failWatch = reject
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+      })
+      yield undefined as never
+    })(),
+  }
+  const service = new ReachabilityService(api as never, {
     identity: { instanceId: "fixture-instance", bootId: "fixture-boot" },
     hostCapabilities: {},
     query: { home: "/fixture", owner: "fixture-owner", schemaVersion: 1, target: "127.0.0.1:18765", requirements: {
@@ -310,10 +329,53 @@ test("a held route's origin is published while it is verified and withdrawn once
     } },
     prepare: async () => {}, acknowledgeDisconnect: async () => {},
   })
-  await service.reconcileKnownHandle(verified.handle, false)
-  assert.deepEqual(service.publishedOrigins(), [new URL(verified.published!).origin])
-  current = { ...verified, state: "lost", published: null, verification: { ...verified.verification, status: "unverified" } }
-  await service.check(verified.handle.id, verified.handle.generation)
+  t.after(() => service.closeObservers())
+  await service.reconcileKnownHandle(fresh.handle, false)
+  return { fresh, library, origin: new URL(fresh.published!).origin, service, validUntil }
+}
+
+test("a held route's origin is published while its proof is current and withdrawn once it is lost", async (t) => {
+  const { fresh, library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.current = { ...fresh, state: "lost", published: null, verification: { ...fresh.verification, status: "unverified" } }
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [])
+})
+
+test("a cached verified row whose proof has passed its validity is not published", async (t) => {
+  const { origin, service, validUntil } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(Date.parse(validUntil) - 1), [origin])
+  assert.deepEqual(service.publishedOrigins(Date.parse(validUntil)), [])
+  const stale = await heldRouteService(t, -1)
+  assert.deepEqual(stale.service.publishedOrigins(), [])
+})
+
+test("when the change watch fails, the route's address is withdrawn until a fresh check proves it", async (t) => {
+  const { fresh, library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.failWatch(new Error("watch lost"))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [], "an unobservable route no longer vouches for its address")
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
+})
+
+test("a failed check withdraws the route's address", async (t) => {
+  const { fresh, library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
+  assert.deepEqual(service.publishedOrigins(), [])
+})
+
+test("a background proof refresh that throws withdraws the route's address with no caller involved", { timeout: 20_000 }, async (t) => {
+  const { library, origin, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  const deadline = Date.now() + 15_000
+  while (service.publishedOrigins().length > 0 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
   assert.deepEqual(service.publishedOrigins(), [])
 })
 
