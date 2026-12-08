@@ -4,13 +4,13 @@
 import type { ConnectorUpdateResult } from "../lib/connector-install-contract.ts";
 
 export async function runUpdatesSequentially(
-  targets: readonly { connectorId: string; connectorKey: string }[],
-  update: (connectorId: string) => Promise<ConnectorUpdateResult>
+  targets: readonly { connectorId: string; connectorKey: string; targetDigest?: string }[],
+  update: (connectorId: string, digest?: string) => Promise<ConnectorUpdateResult>
 ): Promise<Map<string, ConnectorUpdateResult>> {
   const results = new Map<string, ConnectorUpdateResult>();
-  for (const { connectorId, connectorKey } of targets) {
+  for (const { connectorId, connectorKey, targetDigest } of targets) {
     try {
-      results.set(connectorKey, await update(connectorId));
+      results.set(connectorKey, targetDigest === undefined ? await update(connectorId) : await update(connectorId, targetDigest));
     } catch {
       results.set(connectorKey, { ok: false, message: "", reason: "unknown" });
     }

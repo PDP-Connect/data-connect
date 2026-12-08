@@ -19,11 +19,28 @@
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
 
-export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "source_identity" | "source_collision" | "unknown";
+export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "release_changed" | "source_identity" | "source_collision" | "unknown";
 
 export type ConnectorUpdateResult =
   | { ok: true; version: string }
   | { ok: false; message: string; reason: ConnectorUpdateFailure };
+
+export type ConnectorUpdateBatchFailure = ConnectorUpdateFailure | "interrupted" | "not_started" | "not_allowed" | "timeout";
+
+export interface ConnectorUpdateBatchTarget {
+  readonly connector_id: string;
+  readonly digest?: string;
+}
+
+export type ConnectorUpdateBatchRow = ConnectorUpdateBatchTarget & (
+  | { readonly status: "waiting" | "updating" | "done" }
+  | { readonly status: "failed"; readonly reason: ConnectorUpdateBatchFailure }
+);
+
+export interface ConnectorUpdateBatch {
+  readonly id: string;
+  readonly rows: readonly ConnectorUpdateBatchRow[];
+}
 
 export interface ConnectorInstallCatalogEntry {
   readonly bindings: Readonly<Record<string, unknown>>;
@@ -326,6 +343,41 @@ export function parseConnectorInstallResponse(payload: unknown): ConnectorInstal
     throw new ConnectorInstallContractError("connector_install.data must be a status record.");
   }
   return status;
+}
+
+function readBatchFailure(value: unknown): ConnectorUpdateBatchFailure {
+  switch (value) {
+    case "registry": case "server": case "busy": case "verification": case "no_target":
+    case "release_changed": case "source_identity": case "source_collision": case "interrupted":
+    case "not_started": case "not_allowed": case "timeout":
+      return value;
+    default: return "unknown";
+  }
+}
+
+export function parseConnectorUpdateBatch(payload: unknown): ConnectorUpdateBatch | null {
+  const context = "connector_update_batch";
+  const envelope = asRecord(payload, context);
+  if (envelope.object !== context) throw new ConnectorInstallContractError(`${context}.object must be '${context}'.`);
+  if (envelope.data === null) return null;
+  const batch = asRecord(envelope.data, `${context}.data`);
+  if (!Array.isArray(batch.rows)) throw new ConnectorInstallContractError(`${context}.data.rows must be an array.`);
+  return {
+    id: readString(batch, "id", context),
+    rows: batch.rows.map((value: unknown, index: number): ConnectorUpdateBatchRow => {
+      const rowContext = `${context}.data.rows[${index}]`;
+      const row = asRecord(value, rowContext);
+      const target = {
+        connector_id: readString(row, "connector_id", rowContext),
+        ...(row.digest === undefined ? {} : { digest: readDigest(row, "digest", rowContext) }),
+      };
+      switch (row.status) {
+        case "waiting": case "updating": case "done": return { ...target, status: row.status };
+        case "failed": return { ...target, status: row.status, reason: readBatchFailure(row.reason) };
+        default: throw new ConnectorInstallContractError(`${rowContext}.status is unknown.`);
+      }
+    }),
+  };
 }
 
 export function parseConnectorLocalSourcesResponse(payload: unknown): readonly ConnectorLocalSource[] {

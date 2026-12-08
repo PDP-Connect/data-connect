@@ -10,8 +10,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ALL_ENTRIES, installed, notInstalled } from "../../sources/add/add-flow-fixtures.ts";
 import { bannedCopyProblems } from "../../sources/add/banned-copy.ts";
+import { parseConnectorUpdateBatch } from "../../lib/connector-install-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
-import { buildPackageRows } from "./package-rows-model.ts";
+import { buildPackageRows, canUpdateInBulk } from "./package-rows-model.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -61,10 +62,58 @@ test("closed package rows show update and version while uninstall stays in the d
 });
 
 // Design "Data source packages": the same server actions as today move here.
+test("Update all excludes held and blocked rows without removing their individual Update buttons", async () => {
+  const { PackageTable } = await tableModule;
+  const base = buildPackageRows({ ...packageInput, autoUpdate: { enabled: true, connectors: new Map() } })
+    .find((row) => row.connectorKey === "chase");
+  assert.ok(base);
+  const held = { ...base, connectorKey: "held", displayName: "Held", held: {
+    at: "2026-12-08T00:00:00Z", digest: "sha256:held", version: "1.3.0", kinds: [], reason: "sign_in" as const,
+  } };
+  const blocked = { ...base, connectorKey: "blocked", displayName: "Blocked", blocked: true };
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [base, held, blocked] }));
+  assert.doesNotMatch(html, />Update all</);
+  assert.match(html, /aria-label="Update Held"/);
+  assert.match(html, /aria-label="Update Blocked"/);
+});
+
+test("an unreadable automatic update status excludes rows from Update all without hiding individual updates", async () => {
+  const { PackageTable } = await tableModule;
+  const chase = (autoUpdate: Parameters<typeof buildPackageRows>[0]["autoUpdate"]) => {
+    const row = buildPackageRows({ ...packageInput, autoUpdate }).find((item) => item.connectorKey === "chase");
+    assert.ok(row);
+    return row;
+  };
+  const unknown = chase(null);
+  const known = chase({ enabled: false, connectors: new Map() });
+  assert.equal(unknown.canUpdate, true);
+  assert.equal(canUpdateInBulk(unknown), false);
+  assert.equal(canUpdateInBulk(known), true, "known-off is not an unreadable status");
+  const rowsFor = (row: typeof known) => [row, { ...row, connectorKey: "another", displayName: "Another" }];
+  assert.doesNotMatch(renderToStaticMarkup(createElement(PackageTable, { rows: rowsFor(unknown) })), />Update all</);
+  assert.match(renderToStaticMarkup(createElement(PackageTable, { rows: rowsFor(known) })), />Update all</);
+});
+
+test("the automatic install failure line belongs only to the currently offered digest", () => {
+  const failed = (digest: string) => buildPackageRows({
+    ...packageInput,
+    formatDate: () => "8 Dec",
+    autoUpdate: { enabled: true, connectors: new Map([["chase", {
+      held: null, installFailed: { at: "2026-12-08T00:00:00Z", digest, version: "1.3.0" },
+      mayBeCause: null, skipped: null, skippedDigests: [], updatedAt: null, updatedVersion: null,
+    }]]) },
+  }).find((row) => row.connectorKey === "chase");
+  assert.equal(failed("sha256:older")?.failedLine, null);
+  assert.match(failed("sha256:bbbb")?.failedLine ?? "", /8 Dec/);
+});
+
 test("the table uses the same update and uninstall actions as before, and Settings links to the page", async () => {
   const table = await readFile(new URL("./package-table.tsx", import.meta.url), "utf8");
   assert.match(table, /updateConnectorAction/);
   assert.match(table, /uninstallConnectorAction/);
+  assert.match(table, /startConnectorUpdateBatchAction/);
+  assert.match(table, /readConnectorUpdateBatchAction/);
+  assert.doesNotMatch(table, /runUpdatesSequentially/);
   const settings = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
   assert.match(settings, /href="\/settings\/data-source-updates"/);
 });
@@ -117,4 +166,82 @@ test("an update blocked by the server still shows its reported target and can ex
   assert.equal(blocked?.updateTo, "1.3.0");
   assert.equal(blocked?.updateBlock, "This server can't run the new version.");
   assert.equal(blocked?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
+});
+
+test("returning to Settings shows the running batch and all four row states without pressing Update all", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base);
+  const activeRows = ["Queued", "Installing", "Finished", "Stopped"].map((name) => ({
+    ...base,
+    connectorId: name.toLowerCase(),
+    connectorKey: name.toLowerCase(),
+    displayName: name,
+    targetDigest: `sha256:${"a".repeat(64)}`,
+    autoUpdateKnown: true,
+  }));
+  const initialBatch = parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "returning-owner-batch", rows: activeRows.map(({ connectorId, targetDigest }, i) => ({
+      connector_id: connectorId,
+      digest: targetDigest,
+      status: ["waiting", "updating", "done", "failed"][i],
+      ...(i === 3 ? { reason: "interrupted" } : {}),
+    })) },
+  });
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: activeRows, initialBatch }));
+  assert.match(html, /Updates are running on the server/);
+  assert.match(html, />Waiting</);
+  assert.match(html, /<button[^>]*disabled[^>]*>Updating…<\/button>/);
+  assert.match(html, />Up to date</);
+  assert.match(html, /Couldn(?:&#x27;|')t update Stopped\./);
+  assert.match(html, /DataConnect restarted while it was updating Stopped\./);
+  assert.match(html, /aria-label="Try again Stopped"/);
+  assert.doesNotMatch(html, /Nothing was changed\./);
+  assert.match(html, /<button[^>]*disabled[^>]*aria-label="Update Queued"|<button[^>]*aria-label="Update Queued"[^>]*disabled/);
+});
+
+test("a completed older batch doesn't hide the button for a newly offered digest", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base?.targetDigest);
+  const initialBatch = parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "previous-batch", rows: [{ connector_id: base.connectorId, digest: `sha256:${"0".repeat(64)}`, status: "done" }] },
+  });
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [base], initialBatch }));
+  assert.match(html, /aria-label="Update Chase"/);
+  assert.doesNotMatch(html, /Updates are running|Updated Chase/);
+});
+
+test("a malformed progress reply is not mistaken for a completed or empty batch", () => {
+  assert.equal(parseConnectorUpdateBatch({ object: "connector_update_batch", data: null }), null);
+  assert.throws(() => parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "batch", rows: [{ connector_id: "chase", status: "future" }] },
+  }), /status is unknown/);
+});
+
+test("finished Update all summarizes all-success or partial results without stale errors on current rows", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base);
+  const targetDigest = `sha256:${"a".repeat(64)}`;
+  const a = { ...base, targetDigest, upToDate: true, failedLine: "Old error must not leak" };
+  const b = { ...base, targetDigest, connectorId: "other", connectorKey: "other", displayName: "Other" };
+  const one = { connector_id: a.connectorId, digest: a.targetDigest, status: "done" };
+  const two = { connector_id: b.connectorId, digest: b.targetDigest, status: "done" };
+  const render = (batchRows: unknown[]) => {
+    const initialBatch = parseConnectorUpdateBatch({
+      object: "connector_update_batch", data: { id: "done", rows: batchRows },
+    });
+    return renderToStaticMarkup(createElement(PackageTable, { rows: [a, b], initialBatch }));
+  };
+  assert.match(render([one, two]), /All 2 data sources are up to date\./);
+  const html = render([{ ...one, status: "failed", reason: "unknown" }, { ...two, status: "failed", reason: "server" }]);
+  assert.match(html, /0 updated\. 2 couldn(?:&#x27;|')t update\./);
+  assert.doesNotMatch(html, /Old error must not leak|couldn(?:&#x27;|')t determine/);
+  assert.match(html, /The connection dropped while updating Other\./);
+  assert.match(html, /aria-label="Try again Other"/);
+  assert.match(render([one, { ...two, status: "failed", reason: "timeout" }]), /1 updated\. 1 couldn(?:&#x27;|')t update\./);
 });

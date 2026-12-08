@@ -6,12 +6,15 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
-import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
+import { createManualUpdateBatchRunner, MAX_MANUAL_UPDATE_ROWS, type ManualUpdateTarget } from "../connector-install/update-batch.ts";
+import { newestSkipped } from "../connector-install/auto-update-state.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
+  readonly readAuthority?: { readonly reader: { readonly subjectId: string } };
   readonly body?: Record<string, unknown>;
   readonly query?: Record<string, unknown>;
 }
@@ -60,6 +63,32 @@ function projectStatus(record: ConnectorInstallRecord): Record<string, unknown> 
     tier: record.tier,
     version: record.version,
   };
+}
+
+/** What the owner's pages may read of the automatic-update state. The history row (install paths, manifest) stays server-side. */
+async function projectAutoUpdate(service: ConnectorInstallService): Promise<Record<string, unknown>> {
+  const store = service.autoUpdateState;
+  const states = store ? await store.all() : {};
+  const connectors: Record<string, unknown> = {};
+  for (const [connectorId, state] of Object.entries(states)) {
+    const newest = newestSkipped(state);
+    connectors[connectorId] = {
+      blocked: state.blocked ? { at: state.blocked.at } : null,
+      install_failed: state.failedAttempt
+        ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
+        : null,
+      held: state.held
+        ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
+        : null,
+      may_be_cause: state.maybeCause ? { at: state.maybeCause.at } : null,
+      // `skipped` is the newest skipped release (the one the sentences date); `skipped_digests` is the whole set.
+      skipped: newest ? { at: newest.at, cause: newest.cause ?? "stopped_sync", digest: newest.digest, version: newest.version } : null,
+      skipped_digests: (state.skipped ?? []).map((entry) => ({ at: entry.at, cause: entry.cause ?? "stopped_sync", digest: entry.digest, version: entry.version })),
+      updated_at: state.updatedAt ?? null,
+      updated_version: state.updatedVersion ?? null,
+    };
+  }
+  return { connectors, enabled: store ? await store.enabled() : true };
 }
 
 function projectLocalSource(record: LocalConnectorSourceRecord): Record<string, unknown> {
@@ -121,6 +150,7 @@ export function mountOwnerConnectorInstall(
     readonly requirePerson: MiddlewareHandler;
     /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
     readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
+    readonly canContinueManualUpdate?: (person: string) => Promise<boolean>;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
@@ -141,6 +171,57 @@ export function mountOwnerConnectorInstall(
   const guarded = [options.requireToken, options.requireOwner] as const;
   const implementationChanged = (): void => {
     options.onImplementationChanged?.();
+  };
+  const manualBatchStore = options.service.autoUpdateState?.manualBatch;
+  const manualBatch = manualBatchStore && options.canContinueManualUpdate
+    ? createManualUpdateBatchRunner(
+      manualBatchStore,
+      (id, limits) => options.service.update(id, limits),
+      implementationChanged,
+      options.canContinueManualUpdate,
+    )
+    : undefined;
+  const batchHandler = (start: boolean): Handler => async (req, res) => {
+    const person = req.readAuthority?.reader.subjectId;
+    if (!person) {
+      options.pdppError(res, 403, "access_denied", "A signed-in person is required.");
+      return;
+    }
+    if (!manualBatch) {
+      options.pdppError(res, 501, "unsupported", "Update batches are unavailable.");
+      return;
+    }
+    try {
+      if (!start) {
+        res.json({ data: await manualBatch.read(person), object: "connector_update_batch" });
+        return;
+      }
+      const inputs: unknown = req.body?.connectors;
+      const targets: ManualUpdateTarget[] = [];
+      const seen = new Set<string>();
+      if (Array.isArray(inputs) && inputs.length <= MAX_MANUAL_UPDATE_ROWS) {
+        for (const input of inputs) {
+          if (typeof input !== "object" || input === null) break;
+          const { connector_id: id, digest } = input as Record<string, unknown>;
+          if (typeof id !== "string" || !id.trim() || id.length > 256 || seen.has(id.trim()) ||
+            (digest !== undefined && (typeof digest !== "string" || !DIGEST.test(digest)))) break;
+          seen.add(id.trim());
+          targets.push({ connector_id: id.trim(), ...(typeof digest === "string" ? { digest } : {}) });
+        }
+      }
+      if (!Array.isArray(inputs) || targets.length === 0 || targets.length !== inputs.length) {
+        options.pdppError(res, 400, "invalid_request", "Provide 1 to 100 distinct connector IDs and optional verified digests.", "connectors");
+        return;
+      }
+      const result = await manualBatch.start(person, targets);
+      if (result === "busy") {
+        options.pdppError(res, 409, "connector_update_batch_busy", "Another update batch is running.");
+        return;
+      }
+      res.status(202).json({ data: result, object: "connector_update_batch" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
   };
   const catalogHandler: Handler = async (req, res) => {
     const bounded = req.query?.bounded === "1";
@@ -173,6 +254,28 @@ export function mountOwnerConnectorInstall(
   const statusHandler: Handler = async (_req, res) => {
     try {
       res.json({ data: (await options.service.status()).map(projectStatus), object: "connector_install_status" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const autoUpdateHandler: Handler = async (_req, res) => {
+    try {
+      res.json({ data: await projectAutoUpdate(options.service), object: "connector_auto_update" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const autoUpdateSettingsHandler: Handler = async (req, res) => {
+    try {
+      const enabled = req.body?.enabled;
+      if (typeof enabled !== "boolean") {
+        options.pdppError(res, 400, "invalid_request", "enabled must be true or false", "enabled");
+      } else if (!options.service.autoUpdateState) {
+        options.pdppError(res, 501, "unsupported", "Automatic updates are unavailable.", "enabled");
+      } else {
+        await options.service.autoUpdateState.setEnabled(enabled);
+        res.json({ data: await projectAutoUpdate(options.service), object: "connector_auto_update" });
+      }
     } catch (error) {
       options.handleError(res, error);
     }
@@ -217,13 +320,21 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      const updated = await options.service.update(
-        connectorId,
-        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
-      );
+      const digest = req.body?.digest;
+      if (digest !== undefined && (typeof digest !== "string" || !DIGEST.test(digest))) {
+        options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
+        return;
+      }
+      // A person who is not an admin may install only the current version; choosing another is a rollback for everyone.
+      const limit = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
+      const updated = await options.service.update(connectorId, digest === undefined ? limit : { ...limit, expectDigest: digest });
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
+      if (error instanceof ConnectorUpdateReleaseChangedError) {
+        options.pdppError(res, 409, error.code, error.message, "digest");
+        return;
+      }
       if (isRegistryUnreachable(error)) {
         options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
         return;
@@ -364,10 +475,14 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/catalog", ...guarded, catalogHandler);
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
+  app.get("/v1/owner/connector-install/auto-update", ...guarded, autoUpdateHandler);
+  app.post("/v1/owner/connector-install/auto-update/settings", options.requireAdmin, autoUpdateSettingsHandler);
   app.get("/v1/owner/connector-install/local-sources", options.requireAdmin, localSourcesHandler);
   app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler("pinned"));
   app.post("/v1/owner/connector-install/install-for-add", options.requirePerson, installHandler("add"));
   app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
+  app.get("/v1/owner/connector-install/update-batch", options.requirePerson, batchHandler(false));
+  app.post("/v1/owner/connector-install/update-batch", options.requirePerson, batchHandler(true));
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
   app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
   app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);
