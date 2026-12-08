@@ -59,7 +59,7 @@ function singularNoun(plural: string): string | null {
  * A first word that is one of the service's own name words keeps the heading's spelling; another plain
  * capitalized first word is lowered; the rest keeps its case.
  */
-function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
+export function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
   const noun = label?.trim().replace(/^your\s+/i, "");
   if (!noun) return null;
   const [first = "", ...rest] = noun.split(" ");

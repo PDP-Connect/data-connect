@@ -4,9 +4,12 @@
 import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
 import { ServerReadTimeoutError } from "../lib/server-read.ts";
 import { existingSourcesByConnectorCatalog } from "../components/existing-sources-by-connector.ts";
-import { getConnectorInstallSnapshot } from "../lib/connector-install-client.ts";
+import { getConnectorAutoUpdate, getConnectorInstallSnapshot } from "../lib/connector-install-client.ts";
+import type { ConnectorAutoUpdateView } from "../lib/connector-auto-update-contract.ts";
 
 export interface ConnectorUpdatesRead {
+  /** The automatic-update switch and held updates; null when the server cannot say (updates then wait for the person). */
+  autoUpdate?: ConnectorAutoUpdateView | null;
   existingSources: {
     byConnector: Readonly<Record<string, readonly { displayName: string }[]>>;
     truncated: boolean;
@@ -37,7 +40,10 @@ export function withinDeadline<T>(read: Promise<T>, deadlineMs: number): Promise
 
 /** Keep package state and the full kind-to-data-source map in one isolated read. */
 export async function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_MS }: { deadlineMs?: number } = {}) {
-  const snapshot = await withinDeadline(getConnectorInstallSnapshot(), deadlineMs);
+  const [snapshot, autoUpdate] = await Promise.all([
+    withinDeadline(getConnectorInstallSnapshot(), deadlineMs),
+    withinDeadline(getConnectorAutoUpdate(), deadlineMs).catch(() => null),
+  ]);
   const connectorIds = snapshot
     ? [
         ...new Set(
@@ -53,5 +59,5 @@ export async function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_
       ]
     : [];
   const existingSources = await existingSourcesByConnectorCatalog(connectorIds);
-  return { existingSources, snapshot };
+  return { autoUpdate, existingSources, snapshot };
 }

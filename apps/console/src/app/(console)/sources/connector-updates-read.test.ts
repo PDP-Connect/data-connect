@@ -10,7 +10,7 @@ import { mock, test } from "node:test";
 const neverSettles = new Promise<never>(() => {});
 const updatesRead = (async () => {
   mock.module("../lib/connector-install-client.ts", {
-    exports: { getConnectorInstallSnapshot: () => neverSettles },
+    exports: { getConnectorAutoUpdate: async () => null, getConnectorInstallSnapshot: () => neverSettles },
   });
   mock.module("../components/existing-sources-by-connector.ts", {
     exports: {

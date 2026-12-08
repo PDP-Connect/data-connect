@@ -2480,6 +2480,55 @@
 			"readAuthority": "function",
 			"adminGate": "session"
 		},
+		"RS GET /v1/owner/connector-install/auto-update": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Install-wide: whether automatic connector updates are on for this install and which offered versions were skipped or rolled back. It shows nothing tied to a person."
+		},
+		"RS POST /v1/owner/connector-install/auto-update/settings": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": {
+			"class": "admin",
+			"evidence": "seam",
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+		},
+		"console action (console)/sources/add/approve-offered-connector-update.ts#approveOfferedConnectorUpdate": {
+			"class": "admin",
+			"evidence": "seam",
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+		},
+		"job interval server/connector-auto-update-runtime.ts#every": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Install-wide: checks the catalog for newer connector versions and updates or rolls back the installed package for every connection of that connector; no subject chosen.",
+			"kind": "install_maintenance"
+		},
+		"RS GET /v1/owner/connector-install/update-batch": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "needs_install_service",
+			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
+			"readAuthority": "function"
+		},
+		"RS POST /v1/owner/connector-install/update-batch": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "needs_install_service",
+			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
+			"readAuthority": "function"
+		},
 		"RS POST /v1/owner/connector-install/update": {
 			"class": "person",
 			"evidence": "read",
@@ -3312,6 +3361,18 @@
 			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
+			"class": "admin",
+			"evidence": "seam",
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#readConnectorUpdateBatchAction": {
+			"class": "admin",
+			"evidence": "seam",
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#startConnectorUpdateBatchAction": {
 			"class": "admin",
 			"evidence": "seam",
 			"result": "green_guard",

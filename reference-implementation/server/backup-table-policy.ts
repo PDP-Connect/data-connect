@@ -114,6 +114,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Verified connector catalog high-water state prevents catalog rollback after restore.",
   },
+  connector_auto_update_state: {
+    classification: "backup_required",
+    reason: "The owner's automatic-update switch, the skipped releases and the rollback history are install state; losing them would install a release again that stopped a sync.",
+  },
   connector_lifecycle_locks: {
     classification: "backup_required",
     reason: "Lifecycle fences remain durable until their owning process exits and stale owners are reclaimed.",
