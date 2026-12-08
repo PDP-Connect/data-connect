@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Runs the automatic connector updater on a timer, reading syncs from the run tables. */
-import { createAutoUpdater, type SettledRun } from "./connector-install/auto-updater.ts";
+import { createAutoUpdater, previousSucceededPerSource, type SettledRun } from "./connector-install/auto-updater.ts";
 import type { ConnectorInstallService } from "./connector-install/index.ts";
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
@@ -79,6 +79,11 @@ export async function settledRunsOfConnector(
     if (Number.isNaN(startedAt.getTime()) || (row.status !== "succeeded" && row.status !== "failed")) return [];
     return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status }];
   });
+}
+
+/** Per source: did its newest settled sync before now succeed. The installer reads this inside the fence that starts an unattended swap. */
+export async function previousSyncsOfConnector(connectorId: string): Promise<Record<string, boolean>> {
+  return previousSucceededPerSource(await settledRunsOfConnector(connectorId, null, { before: new Date().toISOString() }));
 }
 
 /** The people who own these sources (connector instances). */

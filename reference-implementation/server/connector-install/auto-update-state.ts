@@ -143,6 +143,13 @@ export interface AutoUpdateStateStore {
   connector: (connectorId: string) => Promise<ConnectorAutoUpdateState>;
   /** The owner's switch. An unreadable switch reads as off: nothing installs unattended on a guess. */
   enabled: () => Promise<boolean>;
+  /**
+   * Runs `activate` only while the switch is on, and keeps `setEnabled` from finishing in the middle of it. Once
+   * `setEnabled(false)` has returned, no activation that this admitted is still to come: it either ran before the
+   * switch was changed or sees it off and does not run. Resolves `{ admitted: false }` without running when it is off.
+   * One process: the gate is in memory.
+   */
+  admitWhileEnabled: <T>(activate: () => Promise<T>) => Promise<{ readonly admitted: true; readonly value: T } | { readonly admitted: false }>;
   /** Read-modify-write with retry on conflict. The mutation sees the freshest state and may return `undefined` to remove it. */
   mutate: (
     connectorId: string,
@@ -237,6 +244,13 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
 }
 
 function createStore(rows: RowBackend): AutoUpdateStateStore {
+  // The owner switch and an activation take turns, so an acknowledged Off is not followed by a new activation.
+  let gate: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
+    const turn = gate.then(run, run);
+    gate = turn.catch(() => undefined);
+    return turn;
+  };
   const read = async (connectorId: string): Promise<VersionedAutoUpdateState> => {
     const key = `${CONNECTOR_PREFIX}${connectorId}`;
     try {
@@ -253,7 +267,7 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
   };
   const compareAndWrite: AutoUpdateStateStore["compareAndWrite"] = (connectorId, expectedVersion, state) =>
     rows.put(`${CONNECTOR_PREFIX}${connectorId}`, state === undefined ? null : JSON.stringify(state), expectedVersion);
-  return {
+  const store: AutoUpdateStateStore = {
     manualBatch: {
       async read() {
         const row = await rows.get(MANUAL_BATCH_KEY);
@@ -294,6 +308,8 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
     async connector(connectorId) {
       return (await read(connectorId)).state;
     },
+    admitWhileEnabled: <T>(activate: () => Promise<T>) =>
+      inTurn(async () => ((await store.enabled()) ? { admitted: true as const, value: await activate() } : { admitted: false as const })),
     async enabled() {
       try {
         const row = await rows.get(OWNER_KEY);
@@ -318,15 +334,17 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
       throw new AutoUpdateStateConflictError(connectorId);
     },
     read,
-    async setEnabled(enabled) {
-      for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
-        // biome-ignore lint/performance/noAwaitInLoops: Each retry must see the freshest row.
-        const row = await rows.get(OWNER_KEY);
-        if (await rows.put(OWNER_KEY, JSON.stringify({ autoInstall: enabled }), row?.version ?? 0)) return;
-      }
-      throw new AutoUpdateStateConflictError(OWNER_KEY);
-    },
+    setEnabled: (enabled) =>
+      inTurn(async () => {
+        for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+          // biome-ignore lint/performance/noAwaitInLoops: Each retry must see the freshest row.
+          const row = await rows.get(OWNER_KEY);
+          if (await rows.put(OWNER_KEY, JSON.stringify({ autoInstall: enabled }), row?.version ?? 0)) return;
+        }
+        throw new AutoUpdateStateConflictError(OWNER_KEY);
+      }),
   };
+  return store;
 }
 
 interface FileShape {

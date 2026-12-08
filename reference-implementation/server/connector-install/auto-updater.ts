@@ -100,7 +100,7 @@ function firstPerSource(runs: readonly SettledRun[]): Map<string, FirstRunEviden
 }
 
 /** Did the sync before the swap succeed, per source: the newest settled run of each. */
-function previousSucceededPerSource(runs: readonly SettledRun[]): Record<string, boolean> {
+export function previousSucceededPerSource(runs: readonly SettledRun[]): Record<string, boolean> {
   const latest = new Map<string, SettledRun>();
   for (const run of runs) latest.set(run.sourceId, run);
   return Object.fromEntries([...latest].map(([sourceId, run]) => [sourceId, run.status === "succeeded"]));
@@ -308,20 +308,20 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null, { before: now() }));
     try {
-      const installed = await deps.update(connectorId, candidate.digest, { fromDigest: record.digest, previousSucceeded });
+      // The installer checks the staged bytes against this manifest before it activates anything.
+      await deps.update(connectorId, candidate.digest, { approvedManifest: manifest as Record<string, unknown>, fromDigest: record.digest, previousSucceeded });
       changed(connectorId);
-      if (installed.digest !== candidate.digest || !isDeepStrictEqual(installed.manifest, manifest)) {
-        // What installed is not what was classified. Go back at once; the release is not tried again.
+      return { connectorId, outcome: "installed" };
+    } catch (error) {
+      if (error instanceof UnattendedSwapRefusedError && error.why === "manifest_changed") {
+        // What the registry served is not what was classified. Nothing was activated; the release is not tried again.
         await deps.state.mutate(connectorId, (fresh) => ({
           ...fresh,
           failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
         }));
-        await deps.rollback(connectorId, installed.digest).catch(() => undefined);
         changed(connectorId);
         return { connectorId, outcome: "skipped", why: "installed bytes differ from the classified manifest" };
       }
-      return { connectorId, outcome: "installed" };
-    } catch (error) {
       if (error instanceof UnattendedSwapRefusedError) return { connectorId, outcome: "skipped", why: error.why };
       if (error instanceof ConnectorUpdateReleaseChangedError) return { connectorId, outcome: "skipped", why: "release changed" };
       // A busy lock or an unreachable registry only postpones this round. Any other failure is remembered by digest:

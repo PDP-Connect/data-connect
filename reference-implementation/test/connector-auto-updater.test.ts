@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, type SettledRun } from "../server/connector-install/auto-updater.ts";
+import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, previousSucceededPerSource, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
 import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
@@ -88,6 +88,13 @@ interface World {
   running: boolean;
   readDbRuns?: boolean;
   failReadFor?: string;
+  /** Every digest the install store activated, in order. */
+  activations: string[];
+  /** Runs while a package is being downloaded, after the swap was admitted and before it is activated. */
+  duringInstall?: () => Promise<void>;
+  /** Runs inside the fence, before the service asks whether a sync is running. */
+  beforeRunCheck?: () => void;
+  failRegister: boolean;
   /** Who owns each source id. */
   owners: Record<string, string>;
   syncs: SettledRun[];
@@ -103,6 +110,8 @@ function world(): World {
     dataDir: mkdtempSync(join(tmpdir(), "pdpp-auto-update-")),
     fresh: true,
     installBytes: new Map(),
+    activations: [],
+    failRegister: false,
     manifests: new Map(),
     owners: {},
     repaired: [],
@@ -122,8 +131,13 @@ function build(w: World, failRollback = false, allowUninstall = false) {
       assertUninstallAllowed: () => Promise.resolve(),
       removeActivation: () => Promise.resolve(),
     } : {}),
-    hasActiveRun: () => Promise.resolve(w.running),
-    installArtifact: (root, target) => {
+    hasActiveRun: () => {
+      w.beforeRunCheck?.();
+      return Promise.resolve(w.running);
+    },
+    previousSyncs: () => Promise.resolve(previousSucceededPerSource([...w.syncs].sort((a, b) => a.startedAt.localeCompare(b.startedAt)))),
+    installArtifact: async (root, target) => {
+      await w.duringInstall?.();
       const manifest = w.installBytes.get(target.digest) ?? w.manifests.get(target.digest);
       assert.ok(manifest, "the fake registry holds the manifest");
       mkdirSync(join(root, "profile"), { recursive: true });
@@ -132,13 +146,17 @@ function build(w: World, failRollback = false, allowUninstall = false) {
       writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
       writeFileSync(join(root, "provenance.json"), "{}\n");
     },
-    registerManifest: () => Promise.resolve(),
+    registerManifest: () => (w.failRegister ? Promise.reject(new Error("registry briefly unavailable")) : Promise.resolve()),
     repairManifestDerivedState: (manifest) => {
       w.repaired.push(String(manifest.version));
       return Promise.resolve();
     },
     store: {
       ...store,
+      activate: (record) => {
+        w.activations.push(record.digest);
+        return store.activate(record);
+      },
       getActive: (id) => id === w.failReadFor ? Promise.reject(new Error("unreadable synthetic connector")) : store.getActive(id),
     },
   });
@@ -699,7 +717,7 @@ test("rollbackToPrevious reuses the kept install root: no download, same digest 
   withWorld(async (w) => {
     const { service, state } = await installedV1ThenPublish(w);
     const v1 = (await service.status())[0];
-    await service.update(ID, { unattended: { fromDigest: digestOf(1), previousSucceeded: { main: true } } });
+    await service.update(ID, { unattended: { approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(1), previousSucceeded: { main: true } } });
     const before = w.manifests.get(digestOf(1));
     w.manifests.delete(digestOf(1));
     try {
@@ -850,7 +868,7 @@ test("a failed automatic install is also cleared when the owner installs that ve
 
 // ---- Properties of the formal model (see the PR): fence, compare-and-swap, crash points, evidence, exact bytes ----
 
-const PLAN_V1 = { fromDigest: digestOf(1), previousSucceeded: { main: true } };
+const PLAN_V1 = { approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(1), previousSucceeded: { main: true } };
 
 test("fence: a swap re-checks under the lifecycle lock; a stale plan, a running sync, a switch turned off or a pending swap refuse it and leave no intent", () =>
   withWorld(async (w) => {
@@ -863,7 +881,7 @@ test("fence: a swap re-checks under the lifecycle lock; a stale plan, a running 
       assert.equal((await state.connector(ID)).intent, undefined);
       assert.equal((await service.status())[0]?.digest, digestOf(1));
     };
-    await refused("stale", { fromDigest: digestOf(9), previousSucceeded: { main: true } });
+    await refused("stale", { approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(9), previousSucceeded: { main: true } });
     w.running = true;
     await refused("sync_running");
     w.running = false;
@@ -1009,6 +1027,97 @@ test("exact bytes: the manifest classified is the one of the digest installed, f
     assert.deepEqual(whys(rounds), ["installed bytes differ from the classified manifest"]);
     assert.equal((await service.status())[0]?.digest, digestOf(1));
     assert.equal((await state.connector(ID)).failedAttempt?.digest, digestOf(2));
+    assert.ok(!w.activations.includes(digestOf(2)), "the unclassified bytes were never active, not even for a moment");
+    assert.equal(w.calls.rollback, 0, "so there was nothing to go back from");
+  }));
+
+// ---- Facts read before the install fence are read again inside it, where the package changes ----
+
+test("an acknowledged Off is not followed by a new activation: the switch is read again where the package changes", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w);
+    // The owner turns the switch off while the release is being downloaded, after the swap was admitted.
+    w.duringInstall = () => state.setEnabled(false);
+    await assert.rejects(
+      service.update(ID, { unattended: PLAN_V1 }),
+      (error: unknown) => error instanceof UnattendedSwapRefusedError && error.why === "switch_off"
+    );
+    assert.ok(!w.activations.includes(digestOf(2)), "the new release was not activated");
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    assert.equal((await state.connector(ID)).intent, undefined, "the refused swap leaves no intent");
+  }));
+
+test("turning the switch off waits for an activation already admitted, and admits none after it", () =>
+  withWorld(async (w) => {
+    const { state } = await installedV1ThenPublish(w);
+    const order: string[] = [];
+    const record = (name: string): Promise<void> => { order.push(name); return Promise.resolve(); };
+    let finish: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    const admitted = state.admitWhileEnabled(async () => { await slow; await record("activated"); });
+    const off = state.setEnabled(false).then(() => record("Off acknowledged"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, [], "Off is not acknowledged while an admitted activation is running");
+    finish();
+    await Promise.all([admitted, off]);
+    assert.deepEqual(order, ["activated", "Off acknowledged"]);
+    assert.deepEqual(await state.admitWhileEnabled(() => record("late activation")), { admitted: false });
+    assert.deepEqual(order, ["activated", "Off acknowledged"], "no later activation ran");
+  }));
+
+test("a person who stopped being allowed during the download does not change the package", () =>
+  withWorld(async (w) => {
+    const { service } = await installedV1ThenPublish(w);
+    let allowed = true;
+    w.duringInstall = () => { allowed = false; return Promise.resolve(); };
+    await assert.rejects(service.update(ID, { expectDigest: digestOf(2), mayChange: () => Promise.resolve(allowed) }), /may no longer make it/);
+    assert.ok(!w.activations.includes(digestOf(2)), "asked again right before the swap, not only before the download");
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+  }));
+
+test("Update all installs only what the classifier would install: a release that removes a stream is refused on the staged bytes and recorded as held", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w, (m) => { m.streams = []; });
+    // No automatic round has looked at this release: the absence of a hold is not a review.
+    assert.equal((await state.connector(ID)).held, undefined);
+    await assert.rejects(service.update(ID, { bulk: true, expectDigest: digestOf(2) }), ConnectorUpdateReleaseChangedError);
+    assert.ok(!w.activations.includes(digestOf(2)));
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    assert.equal((await state.connector(ID)).held?.digest, digestOf(2), "the owner's pages now show it as waiting for review");
+    // The person who looks at that release and updates it by name is not stopped.
+    assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
+  }));
+
+test("the evidence that the old version worked is read inside the fence: a run that failed after the updater looked is counted", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w);
+    // The updater planned on "main synced fine", then a sync of the old version started and failed before the fence.
+    w.beforeRunCheck = () => { w.syncs.push(run(w, w.clock - 1000, "failed")); };
+    await service.update(ID, { unattended: PLAN_V1 });
+    assert.deepEqual((await state.connector(ID)).phase?.previousSucceeded, { main: false }, "the swap is judged on the newest run, not the plan's");
+  }));
+
+test("an interrupted swap whose manifest could not be registered is finished by a later reconcile, with nothing for the owner to do", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await installedV1ThenPublish(w);
+    const replaced = (await service.status())[0]!;
+    await service.update(ID); // activates v2; the process then stops before the phase is written
+    const intent: SwapIntent = {
+      fromDigest: digestOf(1), kind: "auto", previousSucceeded: { main: true }, replaced, startedAt: new Date(w.clock).toISOString(),
+      toDigest: digestOf(2), toVersion: "2.0.0",
+    };
+    await state.mutate(ID, (s) => ({ ...s, attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: 1 } }, intent, phase: undefined, previous: undefined }));
+    w.failRegister = true;
+    await service.reconcileAutoUpdate!();
+    assert.ok((await state.connector(ID)).intent, "the unfinished swap is kept");
+    w.failRegister = false;
+    await service.reconcileAutoUpdate!();
+    const after = await state.connector(ID);
+    assert.equal(after.intent, undefined);
+    assert.equal(after.blocked, undefined, "the block that only said it could not finish is gone");
+    assert.equal(after.phase?.name, "verifying-first-sync");
+    sync(w, "failed");
+    assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
   }));
 
 test("dormant sources stop holding first-sync settlement open at the durable deadline", () =>
@@ -1064,7 +1173,7 @@ test("well-formed JSON with malformed nested update state refuses an unattended 
     }));
     await assert.rejects(state.connector(ID), AutoUpdateStateUnreadableError);
     await assert.rejects(service.update(ID, { expectDigest: digestOf(2), unattended: {
-      fromDigest: digestOf(1), previousSucceeded: { main: true },
+      approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(1), previousSucceeded: { main: true },
     } }), AutoUpdateStateUnreadableError);
     assert.equal((await service.status())[0]?.digest, digestOf(1));
   }));
