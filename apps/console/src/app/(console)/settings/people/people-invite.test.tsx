@@ -16,7 +16,9 @@ for (const name of Object.getOwnPropertyNames(dom.window)) {
 }
 for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value, writable: true });
 
-mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh: () => undefined }) } });
+mock.module("next/navigation", {
+  namedExports: { usePathname: () => "/settings/people", useRouter: () => ({ refresh: () => undefined }), useSearchParams: () => new URLSearchParams() },
+});
 mock.module("next/link", {
   defaultExport: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
 });
