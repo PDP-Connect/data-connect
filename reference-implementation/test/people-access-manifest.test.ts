@@ -548,6 +548,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"RS GET /v1/owner/show-on-today",
 		"RS POST /v1/owner/app-config",
 		"RS POST /v1/owner/autostart",
+		"RS POST /v1/owner/connector-install/auto-update/settings",
 		"RS POST /v1/owner/connector-install/install",
 		"RS POST /v1/owner/connector-install/install-for-add",
 		"RS POST /v1/owner/connector-install/local-sources/add",
