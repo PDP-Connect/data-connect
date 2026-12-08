@@ -14207,6 +14207,11 @@ export async function introspect(
  * Revoke a grant
  */
 interface GrantRevocationContext {
+  /**
+   * Set when an owner token revokes: the person the token belongs to. A grant of another person,
+   * or no grant at all, is then refused as not found (and so never reveals that it exists).
+   */
+  owner_subject_id?: string;
   request_id?: string | null;
   scenario_id?: string | null;
   trace_id?: string | null;
@@ -14288,6 +14293,11 @@ export async function revokeGrant(
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
 
+  if (context.owner_subject_id !== undefined && row0?.subject_id !== context.owner_subject_id) {
+    const refusal: AuthError = new Error("Grant not found");
+    refusal.code = "not_found";
+    throw refusal;
+  }
   await revokeGrantStorage(grantId);
   if (row0) {
     await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);

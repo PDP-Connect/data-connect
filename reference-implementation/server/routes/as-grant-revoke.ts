@@ -7,7 +7,7 @@
 // change `split-reference-server-by-route-family` section 6 continuation.
 //
 // Covers:
-import { type PersonScope, personScopeFromBearer } from "../person-scope.ts";
+import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 //
 // The `requireRevokeAuth` middleware is also extracted here because it is
 // solely a gate for this one route and has no callers in index.js after the
@@ -70,7 +70,7 @@ export interface MountAsGrantRevokeContext {
   /** Revokes the grant row, returns trace_id for header propagation. */
   revokeGrant: (
     grantId: string,
-    context: { request_id: string }
+    context: { request_id: string; owner_subject_id?: string }
   ) => Promise<{ trace_id?: string | null; [extra: string]: unknown }>;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
 }
@@ -140,9 +140,16 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
     try {
       const requestId = ctx.ensureRequestId(res) as string;
       const grantId = req.params.grantId as string;
+      // An owner token acts for its own person only; a client token acts through the grant it is bound to.
+      const tokenInfo = req.tokenInfo as Parameters<typeof personScopeFromBearer>[0] & { pdpp_token_kind?: string };
+      const ownerToken = tokenInfo.pdpp_token_kind === "owner";
+      const scope = ownerToken ? personScopeFromOwnerToken({ tokenInfo }) : personScopeFromBearer(tokenInfo);
       const output: AsGrantRevokeOutput = await executeAsGrantRevoke(
         { grantId, requestId },
-        { revokeGrant: ctx.revokeGrant }
+        {
+          revokeGrant: (id, context) =>
+            ctx.revokeGrant(id, ownerToken ? { ...context, owner_subject_id: scope.personId } : context),
+        }
       );
       if (output.traceId) {
         ctx.setReferenceTraceId(res, output.traceId);
@@ -151,13 +158,17 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       // grant row has transitioned. Failures here MUST NOT leak through to
       // the revoke envelope or retroactively undo the revocation.
       try {
-        await ctx.applyGrantRevokeSideEffects(grantId, personScopeFromBearer(req.tokenInfo as Parameters<typeof personScopeFromBearer>[0]));
+        await ctx.applyGrantRevokeSideEffects(grantId, scope);
       } catch (hookErr) {
         const e = hookErr as { message?: string } | null;
         ctx.logger?.warn?.({ err: String(e?.message ?? hookErr) }, "client-event-subscriptions: revoke hook failed");
       }
       res.json(output.envelope);
     } catch (err) {
+      if ((err as { code?: string } | null)?.code === "not_found") {
+        ctx.pdppError(res, 404, "not_found", "Grant not found");
+        return;
+      }
       ctx.handleError(res, err);
     }
   };

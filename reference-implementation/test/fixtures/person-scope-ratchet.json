@@ -473,7 +473,7 @@
     "server/routes/as-device-ui.ts#mountAsDeviceUi.denyHandler": 1,
     "server/routes/as-device-ui.ts#mountAsDeviceUi.lookupHandler": 1,
     "server/routes/as-device-ui.ts#mountAsDeviceUi.ownerBearerHandler": 1,
-    "server/routes/as-grant-revoke.ts#mountAsGrantRevoke.handler": 2,
+    "server/routes/as-grant-revoke.ts#mountAsGrantRevoke.handler": 3,
     "server/routes/client-metadata.ts#mountClientMetadata.handler": 1,
     "server/routes/owner-connection-delete.ts#buildDeleteHandler.(anonymous)": 1,
     "server/routes/ref-connectors.ts#mountRefConnectionDelete.app.delete(callback)": 1,
