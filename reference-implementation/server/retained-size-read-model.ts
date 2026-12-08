@@ -2183,7 +2183,7 @@ async function refreshRetainedSizeTopRowsPostgres(client: PoolClient, computedAt
  */
 export interface ReconcileOptions {
   /** Runs after a row is recomputed and before it is published: the point a concurrent write could land. */
-  beforePublish?: () => void | Promise<void>;
+  beforePublish?: (row: { kind: "stream" | "connection" }) => void | Promise<void>;
   /** The work this run may do before it stops and leaves the rest for the next run. Without one, a run is unbounded. */
   budget?: WorkBudget;
   limit?: number;
@@ -2502,7 +2502,7 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions, d
       return { ...result, residual: 1 };
     }
     // biome-ignore lint/performance/noAwaitInLoops: Each row is read, recomputed and published as one step.
-    if (await refreshStoredConnection(scope, row, db)) {
+    if (await refreshStoredConnection(scope, row, db, options)) {
       result.connections += 1;
     }
   }
@@ -2676,7 +2676,7 @@ async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, op
   if (sets.length === 0) {
     return false;
   }
-  await options.beforePublish?.();
+  await options.beforePublish?.({ kind: "stream" });
   const published = await db.run(
     `UPDATE retained_size_stream
         SET ${sets.join(", ")}, computed_at = ?, generation = generation + 1
@@ -2688,7 +2688,12 @@ async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, op
 }
 
 /** A connection's figures are the sum of its streams, plus the blobs it stored itself. */
-async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow, db: RefreshSql): Promise<boolean> {
+async function refreshStoredConnection(
+  scope: StorageScope,
+  row: RetainedSizeRow,
+  db: RefreshSql,
+  options: ReconcileOptions
+): Promise<boolean> {
   const owner = ownerOf(scope);
   const id = row.connector_instance_id;
   const [current] = await db.all<RetainedSizeRow>(
@@ -2701,7 +2706,8 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
     return false;
   }
   const [sums] = await db.all<RetainedSizeRow>(
-    `SELECT ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `COALESCE(SUM(${field}), 0) AS ${field}`).join(", ")}
+    `SELECT ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `COALESCE(SUM(${field}), 0) AS ${field}`).join(", ")},
+            COALESCE(SUM(generation), 0) AS stream_generations
        FROM retained_size_stream
       WHERE connector_instance_id = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
@@ -2718,6 +2724,9 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
   // measured. Then the sum is a full measurement and People may show it; otherwise the last one stays.
   const noDirtyStream = "NOT EXISTS (SELECT 1 FROM retained_size_stream WHERE connector_instance_id = ? AND dirty <> 0)";
   const at = nowIso();
+  // The streams' generations were read with the sums. A stream another pass refreshed since then (it clears the
+  // stream's dirty flag without moving the connection's generation) makes the sums old, so the publish must miss.
+  await options.beforePublish?.({ kind: "connection" });
   const published = await db.run(
     `UPDATE retained_size_connection
         SET ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `${field} = ?`).join(", ")},

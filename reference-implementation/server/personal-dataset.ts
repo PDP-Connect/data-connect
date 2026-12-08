@@ -222,8 +222,8 @@ export function personalDatasetReads(
       return total;
     },
     reconcileDirtyDatasetSummaryRecordTimeBounds: async () => {
-      // One bounded step: the caller sees how much work is left and asks again.
-      const result = await reconcilePersonalRetainedSize(scope, { limit: 256 });
+      // The same per-person job as every other refresh: a second pass beside it could publish old sums.
+      const result = await refreshStoredFigures();
       return { deferred: 0, reconciled: result.streams, residual: result.residual ?? 0 };
     },
     reconcileDirtyRetainedSize: async () => ({ ...(await refreshStoredFigures()) }),
