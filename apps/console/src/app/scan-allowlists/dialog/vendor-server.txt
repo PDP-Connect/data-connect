@@ -2,3 +2,4 @@
 reference-implementation/vendor/operator-ui/src/components/command-palette.tsx
 reference-implementation/vendor/operator-ui/src/components/mobile-drawer.tsx
 reference-implementation/vendor/operator-ui/src/ui/dialog.tsx
+reference-implementation/vendor/brand-react/src/popover.tsx

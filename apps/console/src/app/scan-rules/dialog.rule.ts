@@ -26,9 +26,23 @@ function attrValue(attribute: ts.JsxAttribute) {
   return value && ts.isJsxExpression(value) ? value.expression : value;
 }
 
+function roleOf(element: ts.JsxOpeningLikeElement): string | undefined {
+  for (const attr of element.attributes.properties) {
+    if (ts.isJsxAttribute(attr) && attr.name.getText() === "role") {
+      const value = attrValue(attr);
+      return value && ts.isStringLiteralLike(value) ? value.text : undefined;
+    }
+  }
+  return undefined;
+}
+
 export const rule: ScanRule = {
   rule: "dialog",
-  scope: ["apps/console/src", "reference-implementation/vendor/operator-ui/src"],
+  scope: [
+    "apps/console/src",
+    "reference-implementation/vendor/operator-ui/src",
+    "reference-implementation/vendor/brand-react/src",
+  ],
   exempt: {
     "reference-implementation/vendor/brand-react/src/dialog.tsx": "The shared brand-react dialog home.",
   },
@@ -60,6 +74,9 @@ export const rule: ScanRule = {
             : "dialog from the Tailwind skin, not the shared dialog"
         );
       }
+      if (ts.isJsxOpeningLikeElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "dialog") {
+        report(node, "native <dialog> element");
+      }
       if (ts.isJsxAttribute(node)) {
         const name = node.name.getText(tree);
         const value = attrValue(node);
@@ -69,17 +86,11 @@ export const rule: ScanRule = {
         if (name === "role" && value && ts.isStringLiteralLike(value) && value.text === "dialog") {
           report(node, "hand-built role=dialog");
         }
+        if (name === "role" && value && ts.isStringLiteralLike(value) && value.text === "alertdialog") {
+          report(node, "hand-built role=alertdialog");
+        }
         // A full-screen role="status" element is a loading screen or a wait notice, not a dialog.
-        const isStatus =
-          ts.isJsxOpeningLikeElement(node.parent.parent) &&
-          node.parent.parent.attributes.properties.some(
-            (attr) =>
-              ts.isJsxAttribute(attr) &&
-              attr.name.getText(tree) === "role" &&
-              attr.initializer &&
-              ts.isStringLiteral(attr.initializer) &&
-              attr.initializer.text === "status"
-          );
+        const isStatus = ts.isJsxOpeningLikeElement(node.parent.parent) && roleOf(node.parent.parent) === "status";
         if (name === "className" && value && !isStatus) {
           const classes = withoutComments(value.getText(tree));
           if (

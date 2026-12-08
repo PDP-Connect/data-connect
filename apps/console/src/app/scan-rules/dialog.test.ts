@@ -14,6 +14,10 @@ test("source: a hand-built dialog or layered full-screen overlay is flagged", ()
   for (const [source, reason] of [
     ['<div role="dialog" />', /role=dialog/u],
     ['<div role={"dialog"} />', /role=dialog/u],
+    ['<section role="alertdialog" />', /alertdialog/u],
+    ['<div role={"alertdialog"} />', /alertdialog/u],
+    ["<dialog open />", /native <dialog>/u],
+    ["<dialog>Hi</dialog>", /native <dialog>/u],
     ["<aside aria-modal={true} />", /aria-modal/u],
     ['<div className={cn("fixed inset-0", "z-50")} />', /overlay/u],
     ['<div className="inset-0 bg-black/40 fixed" />', /overlay/u],
@@ -34,7 +38,7 @@ test("source: a hand-built dialog or layered full-screen overlay is flagged", ()
 test("source: shared dialogs, unrelated imports and nonmodal layout are not flagged", () => {
   for (const source of [
     "<IcDialog><IcDialogPopup>Details</IcDialogPopup></IcDialog>",
-    'import { IcDialog } from "@pdpp/brand-react/dialog"',
+    'import { IcDialog } from "@pdpp/brand-react"',
     'import { Menu } from "@base-ui/react/menu"',
     'import { Popover } from "@base-ui/react/popover"',
     'import { Dialogue } from "./dialogue.tsx"',
@@ -43,6 +47,7 @@ test("source: shared dialogs, unrelated imports and nonmodal layout are not flag
     '<div className="absolute inset-0 bg-black/40" />',
     '<div className="fixed inset-0 bg-transparent" />',
     '<div aria-busy="true" className="fixed inset-0 z-50 flex flex-col bg-background" role="status" />',
+    '<div className={"fixed inset-0 z-50 bg-scrim"} role={"status"} />',
     '<div className="fixed inset-0 z-50 bg-scrim" role="status">Set your password in the other window.</div>',
     '/* <div role="dialog" className="fixed inset-0 z-50" /> */',
     '<div className={/* fixed inset-0 z-50 */ "relative"} />',
