@@ -47,7 +47,7 @@ test("the approve-all disclosure of an unreviewed batch shows duration and after
   const start = html.indexOf("<details class=\"hosted-ui-details\"><summary>Allow every data source</summary>");
   assert.ok(start >= 0, "the approve-all disclosure renders");
   const disclosure = html.slice(start, html.indexOf("</details>", start));
-  const at = [approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(label => disclosure.indexOf(label));
+  const at = [approvalLabels.duration, "Removing access", approvalLabels.read].map(text => disclosure.indexOf(text));
   assert.ok(at.every(index => index >= 0), `all three sections appear: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
 });

@@ -2790,7 +2790,7 @@ function renderBatchConsentHtml(
     }),
     actions,
     sourceFormId && !approveAllSuppressed
-      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
+      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${renderConsentKinds(sourcesWithoutIndex(sources), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
       : "",
     renderConsentDetails(batchDetails),
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -2804,6 +2804,14 @@ function renderBatchConsentHtml(
     consoleStyle: true,
     providerName,
     title,
+  });
+}
+
+function sourcesWithoutIndex(sources: ConsentSummarySource[]): ConsentSummarySource[] {
+  return sources.map(source => {
+    const copy = { ...source };
+    delete copy.index;
+    return copy;
   });
 }
 
