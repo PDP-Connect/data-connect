@@ -12,7 +12,8 @@
     "lg": 1024,
     "desktop-narrow": 1200,
     "xl": 1280,
-    "wide": 1440
+    "wide": 1280,
+    "ultrawide": 1440
   },
   "container": {
     "chip": 308,
