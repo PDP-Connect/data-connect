@@ -12,7 +12,11 @@
 set -euo pipefail
 event="$1"
 base="$2"
-if [[ "$event" != pull_request || "$base" == integration || "$base" == design/set1-on-integration-* ]]; then
+head="${3:-}"
+# The batch PR from integration into main is the last full PostgreSQL run
+# before main, because PRs into integration may run only affected files.
+if [[ "$event" != pull_request || "$base" == integration || "$base" == design/set1-on-integration-* ||
+  ("$base" == main && "$head" == integration) ]]; then
   echo run=true
   exit 0
 fi

@@ -84,6 +84,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
           FULL_CI: ${{ steps.full-ci.outputs.full }}
         run: |
           set -euo pipefail
@@ -91,7 +92,7 @@ jobs:
           if [[ "$EVENT" == merge_group || "$FULL_CI" == true ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" >> "$GITHUB_OUTPUT"
+            bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" "${HEAD_REF}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup Node.js for the classifier
