@@ -5,6 +5,6 @@ apps/console/src/app/(console)/settings/desktop-settings-setting.tsx 8
 apps/console/src/app/(console)/settings/diagnostics.tsx 5
 apps/console/src/app/(console)/settings/on-card.tsx 2
 apps/console/src/app/(console)/settings/reachability-consent.tsx 8
-apps/console/src/app/(console)/settings/remote-access-setting.tsx 3
+apps/console/src/app/(console)/settings/remote-access-setting.tsx 2
 apps/console/src/app/(console)/settings/signed-in-sessions.tsx 1
 apps/console/src/app/(console)/settings/turn-on.tsx 5
