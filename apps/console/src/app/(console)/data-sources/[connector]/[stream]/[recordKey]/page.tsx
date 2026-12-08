@@ -378,6 +378,7 @@ export default async function RecordDetailPage({
       fromStartHref={reading.farIn ? recordPath : undefined}
       parentKind={singularKind(sourceRecordLabel(streamName, connectorStreams as never))}
       laterHref={reading.nextCursor ? `${recordPath}?${reading.bound ? `from=${encodeURIComponent(reading.bound)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
+      language={language}
       zone={zone}
     />
   ) : null;
