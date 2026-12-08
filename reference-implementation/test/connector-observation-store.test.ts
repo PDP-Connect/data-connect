@@ -1104,3 +1104,50 @@ test("Postgres connector observation store: a put behind a stalled writer fails 
 }, async () => {
   await withPostgres(contractWriteWaitIsBounded);
 });
+
+/** Seeds a connection owned by `ownerSubjectId` on whichever backend is open. */
+async function seedOwnedConnection(postgres: boolean, connectorId: string, connectorInstanceId: string, ownerSubjectId: string): Promise<void> {
+  if (postgres) {
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES ($1, $2::jsonb) ON CONFLICT DO NOTHING", [connectorId, "{}"]);
+    await postgresQuery(
+      `INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES ($1, $4, $2, 'x', 'active', 'account', $1, '{}'::jsonb, $3, $3, NULL)`,
+      [connectorInstanceId, connectorId, NOW, ownerSubjectId]
+    );
+    return;
+  }
+  getDb().prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)").run(connectorId, NOW);
+  getDb()
+    .prepare(
+      `INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES (?, ?, ?, 'x', 'active', 'account', ?, '{}', ?, ?, NULL)`
+    )
+    .run(connectorInstanceId, ownerSubjectId, connectorId, connectorInstanceId, NOW, NOW);
+}
+
+// Two people connect the same connector. Retention is a per-connector cap, so one
+// person's new run must never push out the other person's records.
+async function otherPersonRunKeepsRecords(postgres: boolean): Promise<void> {
+  const c = uniq("shared-connector");
+  const mine = uniq("person-a-connection");
+  const theirs = uniq("person-b-connection");
+  await seedOwnedConnection(postgres, c, mine, "person_a");
+  await seedOwnedConnection(postgres, c, theirs, "person_b");
+  const myRuns = Array.from({ length: CAP }, (_, n) => `a-run-${pad(n)}`);
+  await inOrder(myRuns, (runId) => storeOf().put(runInput(c, mine, runId)));
+  await storeOf().put(runInput(c, theirs, "b-run-00"));
+
+  const kept = await storeOf().list({ connectorId: c, connectorInstanceId: mine });
+  assert.deepEqual(
+    kept.map((record) => record.runId).sort(),
+    [...myRuns].sort(),
+    "person B's run deleted person A's run records"
+  );
+}
+
+test("SQLite connector observation store: another person's run never prunes my records", () => withSqlite(() => otherPersonRunKeepsRecords(false)));
+test("Postgres connector observation store: another person's run never prunes my records", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => withPostgres(() => otherPersonRunKeepsRecords(true)));
