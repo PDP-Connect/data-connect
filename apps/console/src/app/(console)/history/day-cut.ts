@@ -83,10 +83,18 @@ export function zoneName(zone: PersonZone): string {
 function previousDay(day: string): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
+/** Relative words use the same language as the other dates shown to the person. */
+export function relativeDayWord(delta: -1 | 0 | 1, language: string, heading = false): string {
+  const word = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(delta, "day");
+  if (!heading) { return word; }
+  const [first = "", ...rest] = Array.from(word);
+  return first.toLocaleUpperCase(language) + rest.join("");
+}
+
 export function dayLabel(day: string, offset: PersonZone, language: string, now = Date.now()): string {
   const today = personDay(now, offset);
-  if (day === today) { return "Today"; }
-  if (day === previousDay(today)) { return "Yesterday"; }
+  if (day === today) { return relativeDayWord(0, language, true); }
+  if (day === previousDay(today)) { return relativeDayWord(-1, language, true); }
   return personDayHeading(day, language, today.slice(0, 4));
 }
 export function clockLabel(at: string, offset: number): string {
@@ -129,8 +137,8 @@ export function historyHref(path: string, params: Record<string,string | undefin
 
 export function sentenceDayLabel(day: string, offset: PersonZone, language: string, now = Date.now()): string {
   const today = personDay(now, offset);
-  if (day === today) { return "today"; }
-  if (day === previousDay(today)) { return "yesterday"; }
+  if (day === today) { return relativeDayWord(0, language); }
+  if (day === previousDay(today)) { return relativeDayWord(-1, language); }
   return personDate(day, offset, language, now);
 }
 export function startedAgo(at: string, now = Date.now()): string {
