@@ -54,7 +54,7 @@ export interface Computed {
 	routes: ForwardMap;
 	/** Entry key to paths the walk found that no server route, console page or file serves. */
 	other: ForwardMap;
-	/** Entry key to the functions it reaches that build a Cookie header (a place the session is attached to a request). */
+	/** Entry key to the functions it reaches that call `fetch` with headers that may hold a session (a place a session is sent). */
 	sites: ForwardMap;
 }
 
@@ -89,13 +89,13 @@ export interface StoredMap {
 	 * name, so it stays unproven until each path is read and moved to `reviewed` with a reason, or to a mapped route.
 	 */
 	unread: ForwardMap;
-	/** Entry key to the functions it reaches that build a Cookie header; each must be one the cookie check drove. */
-	cookieSites: ForwardMap;
+	/** Entry key to the functions it reaches that send a request that may carry a session; each must be one the cookie check saw send exactly the caller's own. */
+	sendSites: ForwardMap;
 }
 
 export function loadMap(): StoredMap {
 	const stored = JSON.parse(readFileSync(MAP_PATH, "utf8")) as Partial<StoredMap>;
-	return { reviewed: stored.reviewed ?? {}, routes: stored.routes ?? {}, unread: stored.unread ?? {}, cookieSites: stored.cookieSites ?? {} };
+	return { reviewed: stored.reviewed ?? {}, routes: stored.routes ?? {}, unread: stored.unread ?? {}, sendSites: stored.sendSites ?? {} };
 }
 
 const DOC =
@@ -112,5 +112,5 @@ if (process.argv.includes("--write") && process.argv[1]?.endsWith("console-forwa
 		const rest = paths.filter((path) => !kept.includes(path));
 		if (rest.length > 0) unread[key] = rest;
 	}
-	writeFileSync(MAP_PATH, `${JSON.stringify({ _doc: DOC, reviewed, routes: computed.routes, unread, cookieSites: computed.sites }, null, "\t")}\n`);
+	writeFileSync(MAP_PATH, `${JSON.stringify({ _doc: DOC, reviewed, routes: computed.routes, unread, sendSites: computed.sites }, null, "\t")}\n`);
 }

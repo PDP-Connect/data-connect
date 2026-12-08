@@ -55,10 +55,10 @@ interface FunctionInfo {
 	range: { start: number; end: number } | null;
 	/** Parameters that appear in the address a `fetch` in this function sends to: the caller chooses the path. */
 	readonly fetchParams: Set<string>;
-	/** The function builds a `Cookie` header: a place a person's session is attached to a request. */
-	cookieSite: boolean;
-	/** `fetch` calls in this function whose address the walk cannot read; `carries` when what they send may hold a session. */
-	readonly fetchHoles: { text: string; carries: boolean }[];
+	/** The function calls `fetch`: a place a request leaves the console. */
+	sends: boolean;
+	/** `fetch` calls in this function whose address or options the walk cannot read (a `Request` object, a value it cannot follow). */
+	readonly fetchHoles: string[];
 	/** Some `fetch` in this function sends headers that may hold a session (see `initCarriesSession`). */
 	fetchCarries: boolean;
 	/** Other things in this function the walk cannot follow (a dynamic import, a computed call). */
@@ -151,6 +151,40 @@ function initCarriesSession(init: ts.Expression | undefined): boolean {
 		return false;
 	};
 	return ts.isObjectLiteralExpression(init) ? objectCarries(init, false) : true;
+}
+
+/**
+ * Whether the walk can read where a `fetch`'s headers come from: no options; an object literal whose spreads are
+ * themselves literals (or a condition between literals), with no computed key and a `headers` that is a literal of the
+ * same kind; or the shared session helper called on such literals. A variable, a parameter, `...init`, `...init.headers`
+ * or another call is a header source it cannot resolve.
+ */
+function initIsReadable(init: ts.Expression | undefined): boolean {
+	const literalReadable = (literal: ts.ObjectLiteralExpression, isHeaders: boolean): boolean =>
+		literal.properties.every((property) => {
+			if (ts.isSpreadAssignment(property)) return spreadReadable(property.expression, isHeaders);
+			if (!(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))) return true;
+			if (ts.isComputedPropertyName(property.name)) return false;
+			const name = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text.toLowerCase() : "";
+			if (!isHeaders && name === "headers") return ts.isPropertyAssignment(property) && ts.isObjectLiteralExpression(property.initializer) && literalReadable(property.initializer, true);
+			return true;
+		});
+	const spreadReadable = (expression: ts.Expression, isHeaders: boolean): boolean => {
+		if (ts.isParenthesizedExpression(expression)) return spreadReadable(expression.expression, isHeaders);
+		if (ts.isObjectLiteralExpression(expression)) return literalReadable(expression, isHeaders);
+		if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return spreadReadable(expression.right, isHeaders);
+		if (ts.isConditionalExpression(expression)) return spreadReadable(expression.whenTrue, isHeaders) && spreadReadable(expression.whenFalse, isHeaders);
+		return false;
+	};
+	if (!init) return true;
+	if (ts.isObjectLiteralExpression(init)) return literalReadable(init, false);
+	const call = ts.isAwaitExpression(init) ? init.expression : init;
+	return (
+		ts.isCallExpression(call) &&
+		ts.isIdentifier(call.expression) &&
+		call.expression.text === "withOwnerSessionCookie" &&
+		call.arguments.every((argument) => ts.isObjectLiteralExpression(argument) && literalReadable(argument, false))
+	);
 }
 
 function isFunctionLike(node: ts.Node | undefined): node is ts.FunctionLikeDeclaration {
@@ -273,7 +307,7 @@ export class ForwardAnalyzer {
 		const unit = (name: string): FunctionInfo => {
 			let found = info.functions.get(name);
 			if (!found) {
-				found = { calls: [], cookieSite: false, fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchCarries: false, fetchHoles: [], holes: [], range: null, sessionCapable: false };
+				found = { calls: [], sends: false, fetchParams: new Set(), params: [], paths: [], refs: new Set(), fetchCarries: false, fetchHoles: [], holes: [], range: null, sessionCapable: false };
 				info.functions.set(name, found);
 			}
 			return found;
@@ -395,13 +429,17 @@ export class ForwardAnalyzer {
 				if (ts.isElementAccessExpression(callee)) into.holes.push("a call through a computed property");
 				const isFetch = (ts.isIdentifier(callee) && callee.text === "fetch") || (ts.isPropertyAccessExpression(callee) && callee.name.text === "fetch");
 				if (isFetch) {
+					into.sends = true;
 					const address = node.arguments[0] ? addressOf(node.arguments[0], owner) : { readable: false };
-					const carries = initCarriesSession(node.arguments[1]);
-					if (carries) into.fetchCarries = true;
-					if (!address.readable) into.fetchHoles.push({ carries, text: "a fetch to an address the walk cannot read" });
-					else if (address.pathParam && into.params.includes(address.pathParam)) into.fetchParams.add(address.pathParam);
+					if (initCarriesSession(node.arguments[1])) into.fetchCarries = true;
+					// An address that is not readable may be a prebuilt `Request`, which carries its own headers: not proof of anonymous transport.
+					if (!address.readable) into.fetchHoles.push("a fetch to an address the walk cannot read (it may be a Request with its own headers)");
+					if (!initIsReadable(node.arguments[1])) into.fetchHoles.push("a fetch whose headers come from a source the walk cannot resolve");
+					if (address.pathParam && into.params.includes(address.pathParam)) into.fetchParams.add(address.pathParam);
 				}
 			}
+			if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Request")
+				into.holes.push("a Request object built here, whose headers the walk does not read");
 			if (ts.isIdentifier(node)) {
 				into.refs.add(node.text);
 				if (node.text === "withOwnerSessionCookie" || node.text === "getOwnerSessionCookieHeader") into.sessionCapable = true;
@@ -428,7 +466,7 @@ export class ForwardAnalyzer {
 					ts.isStringLiteralLike(node.arguments[0]) &&
 					node.arguments[0].text.toLowerCase() === "cookie")
 			)
-				{ into.cookieSite = true; into.sessionCapable = true; }
+				into.sessionCapable = true;
 			ts.forEachChild(node, (child) => collect(child, into, owner));
 		};
 		const collectFunction = (node: ts.FunctionLikeDeclaration, into: FunctionInfo): void => {
@@ -743,8 +781,8 @@ export class ForwardAnalyzer {
 			const fn = module.functions.get(node.name);
 			// A client component runs in the person's own browser: its calls carry the browser's own cookies.
 			if (!fn || module.client) continue;
-			// An unknown destination counts where the function that sends it may carry a session, wherever that session was built.
-			for (const found of fn.fetchHoles) if (found.carries || fn.sessionCapable) other.add(`${found.text} (${where(node)})`);
+			// A send whose address or headers the walk cannot read keeps the entry open: unresolved is not proof of anonymous.
+			for (const found of fn.fetchHoles) other.add(`${found} (${where(node)})`);
 			for (const found of fn.holes) other.add(`${found} (${where(node)})`);
 			for (const call of fn.calls) {
 				if (module.unresolvedImports.has(call.callee))
@@ -764,8 +802,14 @@ export class ForwardAnalyzer {
 			if (!callsWithin(node, 2) && reachesCall(node) && fn.paths.some((path) => this.isPathLike(path)))
 				other.add(`a path that reaches a server call only beyond the walk's two-call limit (${where(node)})`);
 		}
+		// The sends that may carry a session: functions that call `fetch` with headers that may hold one, or that name the
+		// session helper. A client component sends from the person's own browser.
 		const sites = [...nodes.values()]
-			.filter((node) => this.load(node.file).functions.get(node.name)?.cookieSite)
+			.filter((node) => {
+				const module = this.load(node.file);
+				const fn = module.functions.get(node.name);
+				return !!fn && !module.client && fn.sends && (fn.fetchCarries || fn.sessionCapable);
+			})
 			.map(where)
 			.sort();
 		return { other: [...other].sort(), routes: [...routes].sort(), sites };

@@ -1381,49 +1381,147 @@
 		]
 	},
 	"unread": {
+		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": [
-			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/activity/activity-view.tsx#readSourcesPhrase)"
+			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/activity/activity-view.tsx#readSourcesPhrase)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getGrantTimeline)"
+		],
+		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)"
+		],
+		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/apps/page.tsx#denyPracticeAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)"
+		],
+		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)"
+		],
+		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)"
+		],
+		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)"
+		],
+		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-grant-request.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)"
+		],
+		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)"
+		],
+		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-grant-request.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)"
+		],
+		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
 			"/run",
-			"/sources"
+			"/sources",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": [
 			"/run",
-			"/sources"
+			"/sources",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": [
 			"/resume",
 			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
+		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-bootstrap.ts#fetchAs)"
+		],
+		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#revokeDeviceExporter)"
 		],
 		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#revokeDeviceExporter)"
+		],
+		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": [
 			"/schedule",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule)"
 		],
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": [
-			"/schedule/pause"
+			"/schedule/pause",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
 		"console action (console)/schedules/actions.ts#resumeScheduleAction": [
-			"/schedule/resume"
+			"/schedule/resume",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": [
-			"/schedule"
+			"/schedule",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)"
+		],
+		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)"
 		],
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-credential-client.ts#revealOwnerCredential)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
@@ -1447,132 +1545,322 @@
 		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction)"
 		],
+		"console action (console)/settings/people/people-actions.ts#cancelInvite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+		],
+		"console action (console)/settings/people/people-actions.ts#changePerson": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+		],
+		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+		],
+		"console action (console)/settings/people/people-actions.ts#createInvite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/show-on-today.ts#request)"
+		],
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": [
 			"/schedule",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": [
 			"/pause",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": [
-			"/schedule/pause"
+			"/schedule/pause",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": [
 			"/browser-profile/purge",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
 			"/reactivate",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnection)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#setConnectionDisplayName)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": [
 			"/reset-state",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resetConnectionState)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": [
 			"/resume",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
-			"/schedule/resume"
+			"/schedule/resume",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
 			"/reactivate",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": [
-			"/run"
+			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": [
-			"/schedule"
+			"/schedule",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)"
+		],
+		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": [
 			"/acknowledge-loss",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#acknowledgeConnectionLoss)"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": [
 			"/coverage-horizon",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#confirmCoverageHorizon)"
 		],
+		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
 		"console action (console)/sources/actions.ts#runConnectorNowAction": [
-			"/run"
+			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		],
+		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action consent/actions.ts#acceptConsentChallenge": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)"
+		],
+		"console action consent/actions.ts#rejectConsentChallenge": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)"
+		],
+		"console action consent/page.tsx#acceptAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
+		],
+		"console action consent/page.tsx#acceptDemoAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
+		],
+		"console action consent/page.tsx#demoForm": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
+		],
+		"console action consent/page.tsx#rejectAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
+		],
+		"console action consent/page.tsx#rejectDemoAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
 		],
 		"console page /": [
-			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/components/views/new-records.tsx#moreFromName)"
+			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/components/views/new-records.tsx#moreFromName)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/show-on-today.ts#request)"
 		],
 		"console page /activity": [
-			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/activity/activity-view.tsx#readSourcesPhrase)"
+			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/activity/activity-view.tsx#readSourcesPhrase)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /activity/:traceId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getTraceTimeline)"
+		],
+		"console page /activity/day": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /activity/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getTraceTimeline)"
 		],
+		"console page /apps": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console page /apps/:grantId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console page /apps/:grantId/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getGrantTimeline)"
 		],
 		"console page /apps/approvals/:approvalId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/apps/approvals/[approvalId]/approval-review.tsx#ApprovalReview)"
 		],
+		"console page /apps/grant-packages": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /apps/grant-packages/:packageId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
 		"console page /apps/request": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-grant-request.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/apps/request/page.tsx#DriveConsentSection)"
 		],
 		"console page /apps/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getGrantTimeline)"
 		],
 		"console page /chat": [
 			"a call through a computed property (lib/ask/harness/agent-loop.ts#abortable)",
 			"a dynamic import() the walk does not follow (lib/ask/engine/engine-host.ts#createWebgllmHost)",
-			"a fetch to an address the walk cannot read (lib/ask/harness/mcp-client.ts#createMcpClient)"
+			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (lib/ask/engine/index.ts#headSize)",
+			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (lib/ask/engine/storage-names.ts#checkResume)",
+			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (lib/ask/harness/mcp-client.ts#createMcpClient)",
+			"a fetch whose headers come from a source the walk cannot resolve (lib/ask/harness/mcp-client.ts#createMcpClient)"
 		],
 		"console page /connect-an-app": [
 			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
+		"console page /connect-an-app/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
 		"console page /connect/browser-session/:connectorId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/browser-session/:connectorId/launch": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/manual-upload/:connectorId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/provider-auth/:connectorId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/connect/provider-auth/[connectorId]/provider-auth-body.tsx#ProviderAuthBody)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/static-secret/:connectorId": [
 			"/run",
 			"/sources",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/status/:connectionId": [
 			"/resume",
 			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
+		"console page /consent": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/actions.ts#postChallenge)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/consent/page.tsx#loadChallenge)"
+		],
 		"console page /data-sources": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
@@ -1580,6 +1868,11 @@
 		],
 		"console page /data-sources/:connector": [
 			"a dynamic import() the walk does not follow (app/(console)/sources/[connector]/source-page.tsx#ConnectorPage)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path handed to configFetch that the walk cannot read (app/(console)/lib/connection-config-client.ts#getConnectionConfig)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#acknowledgeConnectionLoss)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#confirmCoverageHorizon)",
@@ -1592,667 +1885,1050 @@
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#setConnectionDisplayName)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)"
 		],
+		"console page /data-sources/:connector/:stream": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/show-on-today.ts#request)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /data-sources/:connector/:stream/:recordKey": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /data-sources/:connector/:stream/health": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
 		"console page /data-sources/:connector/technical": [
 			"/acknowledge-loss",
 			"/coverage-horizon",
 			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to configFetch that the walk cannot read (app/(console)/lib/connection-config-client.ts#getConnectionConfig)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#acknowledgeConnectionLoss)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#confirmCoverageHorizon)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)"
 		],
 		"console page /data-sources/add": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/add-source-header.tsx#AddSourceTask)"
 		],
 		"console page /data-sources/add/:connector": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/add-source-header.tsx#AddSourceTask)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
+		],
+		"console page /data-sources/technical/history": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
 		"console page /device-exporters": [
 			"/sources/:x",
 			"/sources/add",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#revokeDeviceExporter)"
 		],
 		"console page /explore": [
 			"a call to calendarDayAt, imported by a name the walk cannot resolve to a function (app/(console)/explore/explore-feed-grouping.ts#dayLabel)",
-			"a call to calendarDayAt, imported by a name the walk cannot resolve to a function (app/(console)/explore/explore-feed-grouping.ts#todayKey)"
+			"a call to calendarDayAt, imported by a name the walk cannot resolve to a function (app/(console)/explore/explore-feed-grouping.ts#todayKey)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /notifications": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console page /privacy": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
 		"console page /schedules": [
 			"/schedule",
 			"/schedule/pause",
 			"/schedule/resume",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule)"
 		],
+		"console page /search": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /server-checks": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console page /server-checks/access-for-scripts-and-tools": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-bootstrap.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console page /server-checks/sign-in-apps-for-data-sources": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /server-checks/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /settings": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /settings/data-source-updates": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console page /settings/password-and-sign-in": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-credential-client.ts#revealOwnerCredential)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/people": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/remote-access": [
 			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/technical": [
 			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /stream-playground": [
+			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts#createPdppRemoteSurfaceTransport)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
+		],
+		"console page /sync-history": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /sync-history/:runId": [
 			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)"
 		],
 		"console page /sync-history/:runId/stream": [
+			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts#createPdppRemoteSurfaceTransport)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/syncs/[runId]/stream/sign-in-parts.tsx#SignInDetailsSurface)"
 		],
 		"console page /sync-history/:runId/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/syncs/[runId]/stream/sign-in-parts.tsx#SignInDetailsSurface)"
 		],
+		"console page /sync-history/day": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console page /webhooks": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console page /webhooks/:subscriptionId": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console route DELETE /api/chat/mcp": [
+			"a Request object built here, whose headers the walk does not read (lib/ask/mcp/console-mcp-handler.ts#respond)",
 			"a dynamic import() the walk does not follow (lib/ask/mcp/console-mcp-handler.ts#respond)"
 		],
 		"console route GET /api/chat/mcp": [
+			"a Request object built here, whose headers the walk does not read (lib/ask/mcp/console-mcp-handler.ts#respond)",
 			"a dynamic import() the walk does not follow (lib/ask/mcp/console-mcp-handler.ts#respond)"
 		],
+		"console route GET /api/connect-outcome": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console route GET /api/connect-read": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console route GET /api/connect-status": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console route GET /connect/browser-session/:connectorId/launch/recover": [
-			"/syncs/:x/stream"
+			"/syncs/:x/stream",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console route POST /api/chat/mcp": [
+			"a Request object built here, whose headers the walk does not read (lib/ask/mcp/console-mcp-handler.ts#respond)",
 			"a dynamic import() the walk does not follow (lib/ask/mcp/console-mcp-handler.ts#respond)"
 		],
 		"console route POST /connect/browser-session/:connectorId/launch/start": [
-			"/run"
+			"/run",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console route POST /connect/browser-session/:connectorId/start": [
-			"/sources/add"
+			"/sources/add",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console route POST /connect/provider-auth/:connectorId/start": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		]
 	},
-	"cookieSites": {
+	"sendSites": {
 		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/apps/page.tsx#denyPracticeAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": [
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": [
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": [
+			"app/(console)/lib/operator-grant-request.ts#fetchAs",
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": [
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": [
+			"app/(console)/lib/operator-grant-request.ts#fetchAs",
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-bootstrap.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/explore/actions.ts#loadExploreBuckets": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/live-channel-actions.ts#mintLiveChannelAction",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs"
 		],
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs"
 		],
 		"console action (console)/schedules/actions.ts#resumeScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs"
 		],
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs"
 		],
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": [
 			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": [
 			"app/(console)/lib/autostart-client.ts#autostartFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": [
 			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": [
 			"app/(console)/lib/app-config-client.ts#appConfigFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
 			"app/(console)/lib/autostart-client.ts#autostartFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
 			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction"
 		],
 		"console action (console)/settings/people/people-actions.ts#cancelInvite": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/people/people-data.ts#requestPeople"
 		],
 		"console action (console)/settings/people/people-actions.ts#changePerson": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/people/people-data.ts#requestPeople"
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/people/people-data.ts#requestPeople"
 		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/settings/people/people-data.ts#requestPeople",
+			"app/(console)/settings/reachability-client.ts#requestReachability",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability"
 		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode"
 		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/show-on-today.ts#request"
 		],
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/connection-config-client.ts#configFetch",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/connection-config-client.ts#configFetch",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/actions.ts#runConnectorNowAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability"
 		],
 		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console action consent/actions.ts#acceptConsentChallenge": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge"
 		],
 		"console action consent/actions.ts#rejectConsentChallenge": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge"
 		],
 		"console action consent/page.tsx#acceptAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge",
+			"app/consent/page.tsx#loadChallenge"
 		],
 		"console action consent/page.tsx#acceptDemoAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge",
+			"app/consent/page.tsx#loadChallenge"
 		],
 		"console action consent/page.tsx#demoForm": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge",
+			"app/consent/page.tsx#loadChallenge"
 		],
 		"console action consent/page.tsx#rejectAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge",
+			"app/consent/page.tsx#loadChallenge"
 		],
 		"console action consent/page.tsx#rejectDemoAction": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge",
+			"app/consent/page.tsx#loadChallenge"
 		],
 		"console page /": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/lib/show-on-today.ts#request"
 		],
 		"console page /activity": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /activity/:traceId": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /activity/day": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /activity/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /apps": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /apps/:grantId": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /apps/:grantId/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /apps/approvals/:approvalId": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /apps/grant-packages": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /apps/grant-packages/:packageId": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /apps/request": [
+			"app/(console)/lib/operator-approvals.ts#fetchAs",
+			"app/(console)/lib/operator-grant-request.ts#fetchAs",
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /apps/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /chat": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"lib/ask/harness/mcp-client.ts#createMcpClient"
 		],
 		"console page /connect-an-app": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /connect-an-app/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /connect/browser-session/:connectorId": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /connect/browser-session/:connectorId/launch": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /connect/manual-upload/:connectorId": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /connect/provider-auth/:connectorId": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /connect/static-secret/:connectorId": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /connect/status/:connectionId": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /consent": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/consent/actions.ts#postChallenge",
+			"app/consent/page.tsx#loadChallenge"
 		],
 		"console page /data-sources": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /data-sources/:connector": [
+			"app/(console)/lib/connection-config-client.ts#configFetch",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /data-sources/:connector/:stream": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/lib/show-on-today.ts#request",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /data-sources/:connector/:stream/:recordKey": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /data-sources/:connector/:stream/health": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /data-sources/:connector/technical": [
+			"app/(console)/lib/connection-config-client.ts#configFetch",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /data-sources/add": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState"
 		],
 		"console page /data-sources/add/:connector": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability"
 		],
 		"console page /data-sources/technical/history": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /device-exporters": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /explore": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/explore/page.tsx#canOpenRememberedView",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /invite": [],
 		"console page /notifications": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
-		"console page /privacy": [],
+		"console page /privacy": [
+			"app/(console)/settings/reachability-client.ts#requestReachability"
+		],
 		"console page /schedules": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /search": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /server-checks": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /server-checks/access-for-scripts-and-tools": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction",
+			"app/(console)/lib/operator-bootstrap.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory"
 		],
 		"console page /server-checks/access-for-scripts-and-tools/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession"
 		],
 		"console page /server-checks/sign-in-apps-for-data-sources": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /server-checks/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /settings": [
 			"app/(console)/lib/app-config-client.ts#appConfigFetch",
 			"app/(console)/lib/autostart-client.ts#autostartFetch",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
-			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /settings/data-source-updates": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory"
 		],
 		"console page /settings/for-developers": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory"
 		],
 		"console page /settings/how-people-sign-in": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState"
 		],
 		"console page /settings/password-and-sign-in": [
 			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState",
+			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /settings/people": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/settings/people/people-data.ts#requestPeople",
+			"app/(console)/settings/reachability-client.ts#requestReachability",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability"
 		],
 		"console page /settings/remote-access": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /settings/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory",
+			"app/(console)/settings/reachability-client.ts#requestReachability"
 		],
 		"console page /stream-playground": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/settings/reachability-client.ts#requestReachability",
+			"app/(console)/stream-playground/page.tsx#getPlaygroundSession"
 		],
 		"console page /sync-history": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /sync-history/:runId": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /sync-history/:runId/stream": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /sync-history/:runId/technical": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /sync-history/day": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /webhooks": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console page /webhooks/:subscriptionId": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route DELETE /api/chat/mcp": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console route GET /api/chat/mcp": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console route GET /api/connect-outcome": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route GET /api/connect-read": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route GET /api/connect-status": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route GET /api/reachability/*path": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability"
 		],
 		"console route GET /connect/browser-session/:connectorId/launch/recover": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route POST /api/chat/mcp": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken"
 		],
 		"console route POST /api/reachability/*path": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability"
 		],
 		"console route POST /connect/browser-session/:connectorId/launch/start": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/operator-runs.ts#fetchAs",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route POST /connect/browser-session/:connectorId/start": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch",
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		],
 		"console route POST /connect/provider-auth/:connectorId/start": [
-			"app/(console)/lib/owner-token.ts#withOwnerSessionCookie"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession",
+			"app/(console)/lib/ref-client.ts#refFetch"
 		]
 	}
 }

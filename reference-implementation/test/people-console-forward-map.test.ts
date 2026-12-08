@@ -124,7 +124,7 @@ test("each console entry forwards to exactly the routes the map lists, over the 
 });
 
 test("each console entry reaches exactly the session-attaching functions the map lists", () => {
-	const stored = loadMap().cookieSites;
+	const stored = loadMap().sendSites;
 	const problems: string[] = [];
 	for (const key of Object.keys(live.sites).sort()) {
 		const now = live.sites[key] ?? [];
@@ -222,7 +222,7 @@ export async function other() { return import(somewhere); }`,
 	assert.match(text, /a call through a computed property/);
 });
 
-test("a transport helper with an unknown destination is open when another function builds the session header it sends", () => {
+test("a send the walk cannot read is open: an unknown destination, a Request, or a header source it cannot resolve", () => {
 	const analyzer = analyzerOver(
 		{
 			"/app/src/a.ts": `import { transport, bearerOnly } from "./transport.ts";
@@ -235,24 +235,38 @@ export async function bearerOnly(url: string) { return fetch(url, { headers: { A
 		},
 		ROUTES,
 	);
-	// The builder and the transport are different functions: the unknown destination still rides a session.
-	assert.match(analyzer.targetsFrom("/app/src/a.ts", ["act"]).other.join("\n"), /a fetch to an address the walk cannot read \(transport\.ts#transport\)/);
-	// A transport whose headers are literal and carry no session is not on a session edge.
-	assert.deepEqual(analyzer.targetsFrom("/app/src/a.ts", ["reads"]).other.filter((found) => found.includes("bearerOnly")), []);
-	// Headers spread from a parameter, a spread of anything unknown, a computed key and a headers value held in a variable can carry one.
-	const carries = (call: string) =>
-		analyzerOver({ "/app/src/t.ts": `export async function t(url: string, init: RequestInit, extra: HeadersInit) { return ${call}; }` }, ROUTES)
+	// Unresolved is not proof of anonymous: a transport with an unknown destination is open whatever its headers, since the address may be a Request.
+	assert.match(analyzer.targetsFrom("/app/src/a.ts", ["act"]).other.join("\n"), /a fetch to an address the walk cannot read.*\(transport\.ts#transport\)/);
+	assert.match(analyzer.targetsFrom("/app/src/a.ts", ["reads"]).other.join("\n"), /a fetch to an address the walk cannot read.*\(transport\.ts#bearerOnly\)/);
+	// With a readable address, only a header source the walk can read in full keeps an entry closed to this rule.
+	const open = (call: string) =>
+		analyzerOver({ "/app/src/t.ts": `export async function t(init: RequestInit, extra: HeadersInit, request: Request) { return ${call}; }` }, ROUTES)
 			.targetsFrom("/app/src/t.ts", ["t"]).other.length > 0;
-	assert.equal(carries("fetch(url, { ...init })"), true);
-	assert.equal(carries("fetch(url, { headers: extra })"), true);
-	assert.equal(carries("fetch(url, { headers: { [url]: 'x' } })"), true);
-	assert.equal(carries("fetch(url, { method: 'GET', headers: { Accept: 'application/json' } })"), false);
-	assert.equal(carries("fetch(url)"), false);
+	const to = "`${getAsInternalUrl()}/owner/people`";
+	assert.equal(open(`fetch(${to}, { ...init })`), true, "a spread of a parameter");
+	assert.equal(open(`fetch(${to}, { headers: init.headers })`), true, "headers from a parameter");
+	assert.equal(open(`fetch(${to}, { headers: extra })`), true, "headers held in a variable");
+	assert.equal(open(`fetch(${to}, init)`), true, "options that are a parameter");
+	assert.equal(open(`fetch(${to}, { headers: { [to]: 'x' } })`), true, "a computed key");
+	assert.equal(open(`fetch(${to}, { headers: { ...extra } })`), true, "a spread of unknown headers");
+	assert.equal(open(`fetch(request)`), true, "a prebuilt Request");
+	assert.equal(open(`fetch(new Request(${to}, { headers: { Cookie: 'x' } }))`), true, "a Request built inline");
+	assert.equal(open(`fetch(${to}, { method: 'GET', headers: { Accept: 'application/json', ...(init.method ? { a: 'b' } : {}) } })`), false, "a literal with a condition between literals");
+	assert.equal(open(`fetch(${to}, { method: 'GET', headers: { Accept: 'application/json' } })`), false);
+	assert.equal(open(`fetch(${to}, await withOwnerSessionCookie({ cache: 'no-store' }))`), false, "the session helper on a literal");
+	assert.equal(open(`fetch(${to}, await withOwnerSessionCookie(init))`), true, "the session helper on a parameter");
+	assert.equal(open(`fetch(${to})`), false);
+	// `new Request(...)` anywhere in a reached function is a header carrier the walk does not read.
+	assert.match(
+		analyzerOver({ "/app/src/r.ts": "export async function t() { const r = new Request('http://x'); return fetch(`${getAsInternalUrl()}/owner/people`); }" }, ROUTES)
+			.targetsFrom("/app/src/r.ts", ["t"]).other.join(),
+		/a Request object built here/,
+	);
 });
 
 test("a source line maps to the function that holds it, so a builder that moves is a different site", () => {
 	const analyzer = analyzerOver(
-		{ "/app/src/c.ts": ["export async function first() {", "  return 1;", "}", "export async function second() {", "  return headers.set(\"cookie\", x);", "}"].join("\n") },
+		{ "/app/src/c.ts": ["export async function first() {", "  return 1;", "}", "export async function second() {", "  return fetch(`${getAsInternalUrl()}/owner/people`, { headers: { cookie: x } });", "}"].join("\n") },
 		ROUTES,
 	);
 	assert.equal(analyzer.unitAt("/app/src/c.ts", 2), "c.ts#first");
@@ -261,7 +275,7 @@ test("a source line maps to the function that holds it, so a builder that moves 
 	assert.deepEqual(analyzer.targetsFrom("/app/src/c.ts", ["second"]).sites, ["c.ts#second"]);
 });
 
-test("a function that builds a Cookie header is a session-attaching site, and an entry that reaches it names it", () => {
+test("a function that calls fetch with headers that may hold a session is a sending site, and an entry that reaches it names it", () => {
 	const analyzer = analyzerOver(
 		{
 			"/app/a.ts": `import { viaHelper } from "./helper.ts";
@@ -273,8 +287,17 @@ export async function two() { return viaOwn(); }`,
 		},
 		ROUTES,
 	);
-	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["one"]).sites, []);
+	// The function that calls fetch is the site, whether the session comes from the shared helper or a literal Cookie key.
+	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["one"]).sites, ["../helper.ts#viaHelper"]);
 	assert.deepEqual(analyzer.targetsFrom("/app/a.ts", ["two"]).sites, ["../own.ts#viaOwn"]);
+	// A function that only builds a header, or that sends with no session, is not a site.
+	const quiet = analyzerOver(
+		{ "/app/a.ts": `export async function build() { return withOwnerSessionCookie({}); }
+export async function plain() { return fetch(\`\${getAsInternalUrl()}/owner/people\`); }` },
+		ROUTES,
+	);
+	assert.deepEqual(quiet.targetsFrom("/app/a.ts", ["build"]).sites, []);
+	assert.deepEqual(quiet.targetsFrom("/app/a.ts", ["plain"]).sites, []);
 });
 
 test("a path in code that cannot make a server call is a link, not a forward", () => {
@@ -380,7 +403,7 @@ test("a call to a path nothing serves is left over, and stays a failure until it
 	);
 	const found = analyzer.targetsFrom("/app/a.ts", ["act"]);
 	assert.deepEqual(found, { other: ["/owner/not-served"], routes: [], sites: [] });
-	const stored = (reviewed: StoredMap["reviewed"], unread: StoredMap["unread"] = {}): StoredMap => ({ cookieSites: {}, reviewed, routes: {}, unread });
+	const stored = (reviewed: StoredMap["reviewed"], unread: StoredMap["unread"] = {}): StoredMap => ({ sendSites: {}, reviewed, routes: {}, unread });
 	assert.equal(reviewedProblems({ entry: found.other }, stored({})).length, 1);
 	assert.equal(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": " " } })).length, 1);
 	assert.deepEqual(reviewedProblems({ entry: found.other }, stored({ entry: { "/owner/not-served": "a dead link" } })), []);
