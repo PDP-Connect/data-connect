@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 export const RI_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const SCANNED_DIRECTORIES = ["server", "lib"];
+const SCANNED_DIRECTORIES = ["server", "lib", "runtime"];
 
 /** The raw helpers, by the module that exports them. */
 export const RAW_HELPERS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -38,8 +38,12 @@ export const RAW_HELPERS: Readonly<Record<string, ReadonlySet<string>>> = {
     "iterateDynamicSqlAcknowledged",
     "referenceQueries",
   ]),
-  "server/db.ts": new Set(["getDb"]),
+  "server/db.ts": new Set(["getDb", "initDb"]),
+  // Left out on purpose: bootstrap and schema setup (initPostgresStorage, bootstrapPostgresSchema,
+  // initExistingPostgresRepairStorage) and catalog-only checks (isPostgresReadIndexValid,
+  // isPostgresSemanticGlobalHnswUsable), which read no person's rows.
   "server/postgres-storage.ts": new Set([
+    "collectPhysicalFootprint",
     "getPostgresBulkPool",
     "getPostgresLockPool",
     "getPostgresPool",
@@ -47,6 +51,7 @@ export const RAW_HELPERS: Readonly<Record<string, ReadonlySet<string>>> = {
     "postgresQuery",
     "postgresQueryBounded",
     "postgresQueryWithoutJit",
+    "readPostgresLocalDeviceCanonicalizationReceipt",
     "withPostgresBulkTransaction",
     "withPostgresReadOnlyTransaction",
     "withPostgresSnapshotRead",
