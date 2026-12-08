@@ -187,6 +187,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/reconcile-summary-evidence-failure-persistence-postgres.test.ts",
   "test/record-expand-instance-authorization.test.ts",
   "test/record-field-window-substrate.test.ts",
+  "test/record-live-counts.test.ts",
   "test/record-rejection-store.test.ts",
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",

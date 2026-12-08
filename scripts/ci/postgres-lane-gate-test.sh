@@ -21,6 +21,12 @@ expect true push integration
 expect true schedule ''
 expect true pull_request integration docs/unrelated.md
 expect true pull_request design/set1-on-integration-7 docs/unrelated.md
+got="$(printf 'docs/unrelated.md\n' | POSTGRES_LANE_GATE_PATHS=stdin bash "$gate" pull_request main integration)"
+[[ "$got" == run=true ]] || fail "batch PR from integration into main: got $got, want run=true"
+cases=$((cases + 1))
+got="$(printf 'docs/unrelated.md\n' | POSTGRES_LANE_GATE_PATHS=stdin bash "$gate" pull_request main fix/docs)"
+[[ "$got" == run=false ]] || fail "unrelated PR into main: got $got, want run=false"
+cases=$((cases + 1))
 
 # The Console build inputs select the lane on any base.
 for base in main people/session-isolation-group4-1203; do
