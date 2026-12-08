@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { type SystemScope, systemScope } from "./person-scope.ts";
+import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 
 /** Server-owned issuance provenance. Resource compatibility is deliberately separate. */
 export const ISSUANCE_CUTOVER_VERSION = "legacy_expiry_v1";
@@ -19,9 +19,9 @@ const DDL = `
    enrollment TEXT NOT NULL CHECK (enrollment IN ('cutover', 'lineage')),
    PRIMARY KEY (kind, row_id)
  );`;
-const CUTOVER_SCOPE = systemScope("issuance cutover enrolment across the install");
 /** Enrols every existing row install-wide, once; it only runs for the system. */
-function issuanceSnapshotSql(_system: SystemScope): string {
+function issuanceSnapshotSql(system: SystemScope): string {
+	requireSystemScope(system);
 	return `
  INSERT INTO as_issuance_cohort(kind, row_id, version, original_expires_at, enrollment)
  SELECT 'token', token_id, 'legacy_expiry_v1', expires_at, 'cutover' FROM tokens;
@@ -83,7 +83,9 @@ export function migrateSqliteIssuanceCutover(db: SqliteCutoverDatabase): void {
 			ISSUANCE_CUTOVER_VERSION,
 			new Date().toISOString(),
 		);
-		db.exec(issuanceSnapshotSql(CUTOVER_SCOPE));
+		db.exec(issuanceSnapshotSql(
+				systemScope("issuance cutover enrolment across the install"),
+			));
 	}).immediate();
 }
 
@@ -115,7 +117,9 @@ export async function migratePostgresIssuanceCutover(
 				ISSUANCE_CUTOVER_VERSION,
 				new Date().toISOString(),
 			]);
-			await client.query(issuanceSnapshotSql(CUTOVER_SCOPE));
+			await client.query(issuanceSnapshotSql(
+				systemScope("issuance cutover enrolment across the install"),
+			));
 		}
 		await client.query("COMMIT");
 	} catch (error) {

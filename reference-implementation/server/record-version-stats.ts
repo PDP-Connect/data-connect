@@ -62,17 +62,6 @@ interface InstallStreamFilter extends StreamFilter {
   person?: PersonScope | undefined;
 }
 
-/**
- * Install-wide on purpose, for the read that scans `record_changes` and `records`:
- * a person's read narrows it to that person's connections (`person` is always
- * given by the person entry point), and a diagnostic read may leave it
- * install-wide. The bounded scan by key reads only the keys its caller already
- * narrowed to one person.
- */
-const GROUND_TRUTH_SCOPE = systemScope(
-  "scan record history for streams the caller already narrowed to one person or to the install"
-);
-
 /** The store adapter over the record-version ground-truth aggregates. */
 interface RecordVersionStatsStore {
   listGroundTruthForKeys: (system: SystemScope, keyList: StreamKey[]) => Row[] | Promise<Row[]>;
@@ -395,11 +384,15 @@ export async function listRecordVersionGroundTruthStreams(
   scope: PersonScope,
   { connectorInstanceId, stream }: StreamFilter = {}
 ) {
-  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(GROUND_TRUTH_SCOPE, {
-    connectorInstanceId,
-    person: requirePersonScope(scope),
-    stream,
-  });
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(
+    // Install-wide table scan on purpose, narrowed to this person's connections by `person` below.
+    systemScope("scan record history narrowed to one person's connections"),
+    {
+      connectorInstanceId,
+      person: requirePersonScope(scope),
+      stream,
+    }
+  );
   return rows.map(shapeGroundTruthRow);
 }
 
@@ -645,7 +638,12 @@ export async function buildRecordVersionStatsEnvelope(
     connectorInstanceStore = null,
     listStreams = listRetainedSizeStreams,
     listGroundTruthStreams,
-    listGroundTruthForKeys = (params) => listRecordVersionGroundTruthForKeys(GROUND_TRUTH_SCOPE, params),
+    listGroundTruthForKeys = (params) =>
+      // The bounded scan reads only keys its caller already narrowed to one person.
+      listRecordVersionGroundTruthForKeys(
+        systemScope("bounded record history scan for keys already narrowed to one person"),
+        params
+      ),
     getProjection,
     resolveConnectorManifest = getConnectorManifest,
   }: {

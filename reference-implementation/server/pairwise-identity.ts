@@ -14,9 +14,9 @@ import {
 /**
  * Install-wide on purpose. "Does any identity state exist under another
  * issuer" must see every person's rows and returns only a boolean, so the
- * issuer checks below take a `SystemScope` and read no person's data out.
+ * issuer checks below take a `SystemScope` and read no person's data out. Each
+ * function that runs the check makes its own scope where it decides to.
  */
-const ISSUER_CHECK_SCOPE = systemScope("pairwise issuer check across the install");
 
 /** True when a root key, handle or trusted-client sector exists under an issuer other than `issuer`. */
 async function otherIssuerStateExistsPostgres(
@@ -194,6 +194,7 @@ export async function initializePairwiseIdentityRootKey(
 	issuer: string,
 ): Promise<void> {
 	requireDeploymentString(issuer, "issuer");
+	const system = systemScope("pairwise issuer check across the install");
 	const generated = randomBytes(ROOT_KEY_BYTES).toString("hex");
 	if (isPostgresStorageBackend()) {
 		await withPostgresTransaction(async (client) => {
@@ -209,7 +210,7 @@ export async function initializePairwiseIdentityRootKey(
 				);
 			}
 			if (
-				await otherIssuerStateExistsPostgres(ISSUER_CHECK_SCOPE, client, issuer)
+				await otherIssuerStateExistsPostgres(system, client, issuer)
 			) {
 				throw new PairwiseIdentityDeploymentError(
 					"Existing identity state requires an explicit issuer migration",
@@ -229,7 +230,7 @@ export async function initializePairwiseIdentityRootKey(
 				validRootKey(prior.rows[0]?.root_key_hex);
 				return;
 			}
-			if (await v1HandleIssuedPostgres(ISSUER_CHECK_SCOPE, client, issuer))
+			if (await v1HandleIssuedPostgres(system, client, issuer))
 				throw new Error(
 					"Pairwise identity root key is missing after prior issuance",
 				);
@@ -253,7 +254,7 @@ export async function initializePairwiseIdentityRootKey(
 				"Configured issuer changed; record an issuer migration first",
 			);
 		}
-		if (otherIssuerStateExistsSqlite(ISSUER_CHECK_SCOPE, db, issuer)) {
+		if (otherIssuerStateExistsSqlite(system, db, issuer)) {
 			throw new PairwiseIdentityDeploymentError(
 				"Existing identity state requires an explicit issuer migration",
 			);
@@ -272,7 +273,7 @@ export async function initializePairwiseIdentityRootKey(
 			validRootKey(prior.root_key_hex);
 			return;
 		}
-		if (v1HandleIssuedSqlite(ISSUER_CHECK_SCOPE, db, issuer)) {
+		if (v1HandleIssuedSqlite(system, db, issuer)) {
 			throw new Error(
 				"Pairwise identity root key is missing after prior issuance",
 			);
@@ -321,7 +322,7 @@ export async function completePairwiseIdentityLegacyBackfill(
 					"Configured issuer changed; record an issuer migration first",
 				);
 			const foreign = await otherIssuerStateExistsPostgres(
-				ISSUER_CHECK_SCOPE,
+				system,
 				client,
 				issuer,
 			);
@@ -613,7 +614,7 @@ async function persistTrustedClientSectorMembership(
 					"Configured issuer changed; record an issuer migration first",
 				);
 			const foreign = await otherIssuerStateExistsPostgres(
-				ISSUER_CHECK_SCOPE,
+				systemScope("pairwise issuer check across the install"),
 				client,
 				input.issuer,
 			);
@@ -678,7 +679,13 @@ function assertConfiguredIssuerSqlite(
 			"Configured issuer changed; record an issuer migration first",
 		);
 	}
-	if (otherIssuerStateExistsSqlite(ISSUER_CHECK_SCOPE, db, issuer))
+	if (
+		otherIssuerStateExistsSqlite(
+			systemScope("pairwise issuer check across the install"),
+			db,
+			issuer,
+		)
+	)
 		throw new PairwiseIdentityDeploymentError(
 			"Identity state exists outside the configured issuer",
 		);
@@ -773,7 +780,7 @@ async function resolvePairwiseHandle(
 				);
 			}
 			const foreign = await otherIssuerStateExistsPostgres(
-				ISSUER_CHECK_SCOPE,
+				systemScope("pairwise issuer check across the install"),
 				client,
 				input.issuer,
 			);
@@ -965,7 +972,7 @@ export async function lookupPairwiseInstanceMapping(
 				);
 			}
 			const foreign = await otherIssuerStateExistsPostgres(
-				ISSUER_CHECK_SCOPE,
+				systemScope("pairwise issuer check across the install"),
 				client,
 				input.issuer,
 			);
