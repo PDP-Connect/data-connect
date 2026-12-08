@@ -184,3 +184,5 @@ test("setReferenceTraceId: sets the trace header only for a truthy trace id", ()
   setReferenceTraceId(res2, null);
   assert.equal(res2.getHeader("PDPP-Reference-Trace-Id"), undefined, "no header for a falsy id");
 });
+
+// probe: affected-test CI path (not for merge)
