@@ -1565,7 +1565,7 @@ async function repairCandidate(
     // Discovery named no owner for this connection: it is gone (or never
     // existed). Nobody's scope is made up for it; the install-wide orphan
     // path decides whether its leftover evidence goes.
-    return orphanRepairResult(system, connectorInstanceId);
+    return orphanRepairResult(system, connectorInstanceId, "reset-scan-state");
   }
   // This unit acts for the person who owns the connection, so every statement
   // below carries that person's filter.
@@ -1582,7 +1582,10 @@ async function repairCandidate(
       ? await repairCandidatePostgres(scope, connectorInstanceId, deadline)
       : await repairCandidateSqlite(scope, connectorInstanceId);
     if (repairedOrOrphan === CONNECTION_NOT_OWNED) {
-      return orphanRepairResult(system, connectorInstanceId);
+      // The connection exists but belongs to someone other than the person this
+      // repair acts for. It is not this repair's to touch: a missing connection
+      // still loses its leftover evidence, a live one keeps its scan state.
+      return orphanRepairResult(system, connectorInstanceId, "leave-live-alone");
     }
     const repaired = repairedOrOrphan;
     // Clear the back-off ONLY on a real repair. A `deferred` result is not
@@ -1647,11 +1650,23 @@ export async function __testOnlyDeleteOwnedRepairChunk(scope: PersonScope, conne
 }
 
 /**
+ * What an orphan check does to a connection that turns out to be live: the
+ * install-wide sweep and a discovery that named no owner reset its scan
+ * checkpoint, a repair acting for one person leaves another person's live
+ * connection alone.
+ */
+type WhenConnectionIsLive = "reset-scan-state" | "leave-live-alone";
+
+/**
  * A connection with no live owner on record: drop its leftover evidence if the
  * connection is really gone, else leave it dirty for the next pass.
  */
-async function orphanRepairResult(system: SystemScope, connectorInstanceId: string): Promise<RepairedEvidence> {
-  const deleted = await deleteEvidenceIfConnectorInstanceMissing(system, connectorInstanceId);
+async function orphanRepairResult(
+  system: SystemScope,
+  connectorInstanceId: string,
+  whenLive: WhenConnectionIsLive
+): Promise<RepairedEvidence> {
+  const deleted = await deleteEvidenceIfConnectorInstanceMissing(system, connectorInstanceId, whenLive);
   return missingInstanceRepairResult(connectorInstanceId, deleted);
 }
 
@@ -4166,7 +4181,7 @@ async function pruneOrphanedEvidenceCompleteByKeyset(system: SystemScope, deadli
     const stillGoneIds = await batchFilterConnectorInstancesMissing(system, evidenceIds);
     for (const id of stillGoneIds) {
       // biome-ignore lint/performance/noAwaitInLoops: each deletion must reacquire the exact connector-instance fence.
-      if (await deleteEvidenceIfConnectorInstanceMissing(system, id)) {
+      if (await deleteEvidenceIfConnectorInstanceMissing(system, id, "reset-scan-state")) {
         dropped += 1;
       }
     }
@@ -4214,7 +4229,7 @@ async function pruneOrphanedEvidenceScoped(
   let dropped = 0;
   for (const id of stillGoneIds) {
     // biome-ignore lint/performance/noAwaitInLoops: each deletion must reacquire the exact connector-instance fence.
-    if (await deleteEvidenceIfConnectorInstanceMissing(system, id)) {
+    if (await deleteEvidenceIfConnectorInstanceMissing(system, id, "reset-scan-state")) {
       dropped += 1;
     }
   }
@@ -4229,7 +4244,8 @@ async function pruneOrphanedEvidenceScoped(
  */
 async function deleteEvidenceIfConnectorInstanceMissing(
   system: SystemScope,
-  connectorInstanceId: string
+  connectorInstanceId: string,
+  whenLive: WhenConnectionIsLive
 ): Promise<boolean> {
   requireSystem(system);
   try {
@@ -4246,7 +4262,9 @@ async function deleteEvidenceIfConnectorInstanceMissing(
               // fence, so it may have been deleted and recreated. Preserve
               // its evidence, but never resume scan state from before that
               // possible identity change.
-              await deletePostgresRepairChunk(system, connectorInstanceId, client);
+              if (whenLive === "reset-scan-state") {
+                await deletePostgresRepairChunk(system, connectorInstanceId, client);
+              }
               return false;
             }
             const deleted = await client.query(
@@ -4266,7 +4284,9 @@ async function deleteEvidenceIfConnectorInstanceMissing(
             .prepare("SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ?")
             .get(connectorInstanceId);
           if (live) {
-            deleteSqliteRepairChunk(db, system, connectorInstanceId);
+            if (whenLive === "reset-scan-state") {
+              deleteSqliteRepairChunk(db, system, connectorInstanceId);
+            }
             return false;
           }
           const deleted = db
