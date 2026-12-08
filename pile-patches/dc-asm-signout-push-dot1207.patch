@@ -1,0 +1,138 @@
+diff --git a/reference-implementation/server/owner-auth.ts b/reference-implementation/server/owner-auth.ts
+index 686878f0b..f28c5e681 100644
+--- a/reference-implementation/server/owner-auth.ts
++++ b/reference-implementation/server/owner-auth.ts
+@@ -88,6 +88,7 @@ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+ import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+ import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
+ import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
++import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
+ 
+ const DEFAULT_RETURN_TO = "/owner/login";
+ 
+@@ -177,6 +178,7 @@ export interface OwnerAuthPlaceholderOptions {
+   hasOtherPersonPassword?: boolean;
+   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
+   onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
++  onSessionSignedOut?: (subjectId: string, sessionIdHash: string) => Promise<void>;
+   /**
+    * When owner auth is DISABLED (no password), this controls whether
+    * `requireOwnerSession` falls through to the open local-dev behavior
+@@ -694,6 +696,7 @@ interface OwnerAuthRouteContext {
+   readonly loginRateLimiter: OwnerLoginRateLimiter;
+   readonly providerSignInLabel: (req: AuthRequest) => Promise<string | undefined>;
+   readonly notifySessionLogout: (req: AuthRequest) => void;
++  readonly onSessionSignedOut: (subjectId: string, sessionIdHash: string) => Promise<void>;
+   readonly passwordMatches: (person: PersonRecord, submitted: string) => Promise<OwnerPasswordMatch>;
+   /** Burns the same time as a real check, so a wrong sign-in name answers like a wrong password. */
+   readonly rejectUnknownPerson: (submitted: string) => Promise<OwnerPasswordMatch>;
+@@ -1132,7 +1135,16 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
+     replyLogoutCsrfFailure(req, res, context.providerName);
+     return;
+   }
++  const endingSession = context.enabled ? await context.session.readSessionRecord(req) : null;
+   await context.session.revokeSession(req);
++  if (endingSession) {
++    try {
++      await context.onSessionSignedOut(endingSession.sub, endingSession.idHash);
++    } catch {
++      // Sign-out still clears the session on a storage failure. Never log endpoints or session data.
++      console.warn("Could not revoke web push registrations during owner sign-out.");
++    }
++  }
+   context.session.clearSession(res, req);
+   context.rotateCsrfCookie(req, res);
+   context.notifySessionLogout(req);
+@@ -1422,6 +1434,7 @@ export function createOwnerAuthPlaceholder({
+   peopleStore,
+   onPersonAccessChanged,
+   onPersonAdminAccessLost,
++  onSessionSignedOut = revokeWebPushForSignedOutSession,
+ }: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
+   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
+   // so we fall back to the declared `null` sentinel the controller already
+@@ -1715,6 +1728,7 @@ export function createOwnerAuthPlaceholder({
+       ensureCsrfToken,
+       loginRateLimiter,
+       notifySessionLogout,
++      onSessionSignedOut,
+       passwordMatches,
+       providerName,
+       providerSignInLabel: async (req) => householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured
+diff --git a/reference-implementation/server/queries/index.ts b/reference-implementation/server/queries/index.ts
+index 073403bfe..22f84e7d0 100644
+--- a/reference-implementation/server/queries/index.ts
++++ b/reference-implementation/server/queries/index.ts
+@@ -599,6 +599,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
+   readonly webPushListSubscriptions: SmallEnumerationQuery;
+   readonly webPushMarkFailure: MutationQuery;
+   readonly webPushMarkSuccess: MutationQuery;
++  readonly webPushRevokeSignedOutSession: MutationQuery;
+   readonly webPushRevokeSubscription: MutationQuery;
+   readonly webPushUpsertSubscription: MutationQuery;
+ }
+diff --git a/reference-implementation/server/web-push-notifications.ts b/reference-implementation/server/web-push-notifications.ts
+index ab51c8009..9241b1fde 100644
+--- a/reference-implementation/server/web-push-notifications.ts
++++ b/reference-implementation/server/web-push-notifications.ts
+@@ -898,6 +898,29 @@ export function getDefaultWebPushSubscriptionStore(): WebPushSubscriptionStore {
+   return defaultWebPushSubscriptionStore;
+ }
+ 
++/**
++ * Stop push for the ending browser session. Older unbound rows cannot be attributed
++ * to a browser, so revoke this person's unbound rows; another active device can
++ * re-register. Match the binding in the update, not by a prior endpoint lookup:
++ * another session may have re-registered the same endpoint since that lookup.
++ */
++export async function revokeWebPushForSignedOutSession(subjectId: string, sessionIdHash: string): Promise<void> {
++  const timestamp = nowIso();
++  const args = [timestamp, timestamp, randomUUID(), subjectId, sessionIdHash];
++  if (isPostgresStorageBackend()) {
++    await postgresQuery(
++      `UPDATE web_push_subscriptions
++         SET revoked_at = $1, updated_at = $2, registration_revision = $3
++       WHERE owner_subject_id = $4
++         AND revoked_at IS NULL
++         AND (owner_session_hash = $5 OR owner_session_hash IS NULL)`,
++      args
++    );
++    return;
++  }
++  exec(referenceQueries.webPushRevokeSignedOutSession, args);
++}
++
+ export function buildTestPushPayload({ now = nowIso() }: { now?: string } = {}) {
+   return {
+     body: "This is a test. Notifications work on this device.",
+diff --git a/reference-implementation/test/fixtures/people/people-tests.json b/reference-implementation/test/fixtures/people/people-tests.json
+index c588cb22e..3651df02f 100644
+--- a/reference-implementation/test/fixtures/people/people-tests.json
++++ b/reference-implementation/test/fixtures/people/people-tests.json
+@@ -13,11 +13,10 @@
+ 			"status": "green_guard"
+ 		},
+ 		"sign-out-removes-this-browsers-push-registration": {
+-			"failsWith": "sign-out left this browser's push registration active",
+ 			"file": "people-risks.test.ts",
+ 			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person\u2019s push registration active. This test posts exactly what the form posts today, so it turns green only when the server drops that browser\u2019s registration on a CSRF-only sign-out; if the fix changes what the form sends, change this test with it.",
+ 			"slice": "S5",
+-			"status": "known_red"
++			"status": "green_guard"
+ 		},
+ 		"review-10-live-token-belongs-to-its-active-maker": {
+ 			"file": "people-risks.test.ts",
+diff --git a/reference-implementation/server/queries/web-push/revoke-signed-out-session.sql b/reference-implementation/server/queries/web-push/revoke-signed-out-session.sql
+new file mode 100644
+index 000000000..743dc52d0
+--- /dev/null
++++ b/reference-implementation/server/queries/web-push/revoke-signed-out-session.sql
+@@ -0,0 +1,8 @@
++-- @terminator: exec
++UPDATE web_push_subscriptions
++SET revoked_at = ?,
++    updated_at = ?,
++    registration_revision = ?
++WHERE owner_subject_id = ?
++  AND revoked_at IS NULL
++  AND (owner_session_hash = ? OR owner_session_hash IS NULL)

@@ -1,0 +1,148 @@
+diff --git a/reference-implementation/server/record-version-stats.ts b/reference-implementation/server/record-version-stats.ts
+index 5c710694f..d0e09fd22 100644
+--- a/reference-implementation/server/record-version-stats.ts
++++ b/reference-implementation/server/record-version-stats.ts
+@@ -222,8 +222,8 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
+         );
+         return result.rows;
+       },
+-      async listGroundTruthStreams({ connectorInstanceId, stream }: StreamFilter = {}) {
+-        const historyFilter = buildGroundTruthWhere({ connectorInstanceId, stream }, "postgres");
++      async listGroundTruthStreams({ connectorInstanceId, stream, subjectId }: StreamFilter = {}) {
++        const historyFilter = buildGroundTruthWhere({ connectorInstanceId, stream, subjectId }, "postgres");
+         const currentWhere = historyFilter.where
+           ? `${historyFilter.where} AND deleted = FALSE`
+           : "WHERE deleted = FALSE";
+@@ -324,9 +324,9 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
+       })();
+     },
+     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared RecordVersionStatsStore contract.
+-    async listGroundTruthStreams({ connectorInstanceId, stream }: StreamFilter = {}) {
+-      const historyFilter = buildGroundTruthWhere({ connectorInstanceId, stream }, "sqlite");
+-      const currentFilter = buildGroundTruthWhere({ connectorInstanceId, stream }, "sqlite");
++    async listGroundTruthStreams({ connectorInstanceId, stream, subjectId }: StreamFilter = {}) {
++      const historyFilter = buildGroundTruthWhere({ connectorInstanceId, stream, subjectId }, "sqlite");
++      const currentFilter = buildGroundTruthWhere({ connectorInstanceId, stream, subjectId }, "sqlite");
+       const currentWhere = currentFilter.where ? `${currentFilter.where} AND deleted = 0` : "WHERE deleted = 0";
+       return getDb()
+         .prepare(
+diff --git a/reference-implementation/test/record-version-stats.test.ts b/reference-implementation/test/record-version-stats.test.ts
+index a931d4c69..707ed4838 100644
+--- a/reference-implementation/test/record-version-stats.test.ts
++++ b/reference-implementation/test/record-version-stats.test.ts
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import assert from "node:assert/strict";
++import { randomUUID } from "node:crypto";
+ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+@@ -1298,6 +1299,107 @@ test("dirty connection totals keep the unfiltered request bounded", async () =>
+ // harness pins their Postgres dialect path so the seam migration is
+ // behavior-preserving on BOTH backends.
+ 
++function versionScopeFixture() {
++  const tag = randomUUID();
++  const connectorId = `https://test.pdpp.dev/connectors/vstats-people-${tag}`;
++  const people = ["a", "b"].map((label) => {
++    const subjectId = `version-owner-${label}-${tag}`;
++    return {
++      subjectId,
++      instanceId: makeDefaultAccountConnectorInstanceId(subjectId, connectorId),
++      stream: `scope_${label}`,
++    };
++  });
++  const manifest = JSON.stringify({
++    connector_id: connectorId,
++    display_name: "Version-scoping fixture",
++    protocol_version: "0.1.0",
++    streams: people.map(({ stream }) => ({ name: stream, primary_key: ["id"] })),
++  });
++  return { connectorId, people, manifest };
++}
++
++async function assertVersionScope(people: ReturnType<typeof versionScopeFixture>["people"]) {
++  const [a, b] = people;
++  assert.ok(a && b);
++  const all = await listRecordVersionGroundTruthStreams();
++  assert.ok(all.some((row) => row.connector_instance_id === a.instanceId && row.stream === a.stream));
++  assert.ok(all.some((row) => row.connector_instance_id === b.instanceId && row.stream === b.stream));
++
++  const scoped = await listRecordVersionGroundTruthStreams({ subjectId: b.subjectId });
++  assert.deepEqual(scoped.map((row) => ({
++    instance: row.connector_instance_id,
++    stream: row.stream,
++    current: row.current_record_count,
++    history: row.record_history_count,
++  })), [{ instance: b.instanceId, stream: b.stream, current: 1, history: 1 }]);
++  assert.deepEqual(await listRecordVersionGroundTruthStreams({
++    connectorInstanceId: a.instanceId, stream: a.stream, subjectId: b.subjectId,
++  }), [], "an explicit foreign key cannot override person scope");
++}
++
++test("SQLite ground-truth version stats expose only the requesting person's streams", async () => {
++  initDb();
++  try {
++    const { connectorId, people, manifest } = versionScopeFixture();
++    const db = getDb();
++    db.prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(connectorId, manifest, NOW);
++    for (const { instanceId, subjectId, stream } of people) {
++      db.prepare(`INSERT INTO connector_instances(
++        connector_instance_id, owner_subject_id, connector_id, display_name,
++        source_kind, source_binding_key, created_at, updated_at
++      ) VALUES (?, ?, ?, 'Version fixture', 'manual', 'fixture', ?, ?)`).run(instanceId, subjectId, connectorId, NOW, NOW);
++      db.prepare(`INSERT INTO record_changes(
++        connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at
++      ) VALUES (?, ?, ?, 'fixture', 1, '{}', ?)`).run(connectorId, instanceId, stream, NOW);
++      db.prepare(`INSERT INTO records(
++        connector_id, connector_instance_id, stream, record_key, record_json, emitted_at
++      ) VALUES (?, ?, ?, 'fixture', '{}', ?)`).run(connectorId, instanceId, stream, NOW);
++    }
++    await assertVersionScope(people);
++  } finally {
++    closeDb();
++  }
++});
++
++test("Postgres ground-truth version stats expose only the requesting person's streams", {
++  skip: !configuredPostgresTestUrl,
++}, async () => {
++  const databaseUrl = configuredPostgresTestUrl;
++  assert.ok(databaseUrl);
++  const { connectorId, people, manifest } = versionScopeFixture();
++  await initPostgresStorage({ backend: "postgres", databaseUrl });
++  try {
++    await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3)", [connectorId, manifest, NOW]);
++    for (const { instanceId, subjectId, stream } of people) {
++      // biome-ignore lint/performance/noAwaitInLoops: fixture writes for each connection are deliberately ordered.
++      await postgresQuery(`INSERT INTO connector_instances(
++        connector_instance_id, owner_subject_id, connector_id, display_name,
++        source_kind, source_binding_key, created_at, updated_at
++      ) VALUES ($1, $2, $3, 'Version fixture', 'manual', 'fixture', $4, $4)`, [instanceId, subjectId, connectorId, NOW]);
++      // biome-ignore lint/performance/noAwaitInLoops: insert one version for the just-seeded connection.
++      await postgresQuery(`INSERT INTO record_changes(
++        connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at
++      ) VALUES ($1, $2, $3, 'fixture', 1, '{}'::jsonb, $4)`, [connectorId, instanceId, stream, NOW]);
++      // biome-ignore lint/performance/noAwaitInLoops: current and historical rows are both required by the assertion.
++      await postgresQuery(`INSERT INTO records(
++        connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text
++      ) VALUES ($1, $2, $3, 'fixture', '{}'::jsonb, $4, 'fixture')`, [connectorId, instanceId, stream, NOW]);
++    }
++    await assertVersionScope(people);
++  } finally {
++    try {
++      const ids = people.map(({ instanceId }) => instanceId);
++      await postgresQuery("DELETE FROM record_changes WHERE connector_instance_id = ANY($1::text[])", [ids]);
++      await postgresQuery("DELETE FROM records WHERE connector_instance_id = ANY($1::text[])", [ids]);
++      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [connectorId]);
++      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connectorId]);
++    } finally {
++      await closePostgresStorage();
++    }
++  }
++});
++
+ const PG_GT_CONNECTOR = "https://test.pdpp.dev/connectors/vstats-pg";
+ const PG_GT_INSTANCE = "cin_vstats_pg";
+ 

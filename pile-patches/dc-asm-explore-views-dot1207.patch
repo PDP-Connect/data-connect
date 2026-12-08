@@ -1,0 +1,145 @@
+diff --git a/apps/console/src/app/(console)/components/shell-account.test.tsx b/apps/console/src/app/(console)/components/shell-account.test.tsx
+index 1726083c8..7dca865f3 100644
+--- a/apps/console/src/app/(console)/components/shell-account.test.tsx
++++ b/apps/console/src/app/(console)/components/shell-account.test.tsx
+@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
+ import { JSDOM } from "jsdom";
+ import { act } from "react";
+ import { createRoot, type Root } from "react-dom/client";
++import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
+ import { useOwnerPreferencesScope } from "./owner-account-context.ts";
+ import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
+ 
+@@ -261,6 +262,34 @@ test("a confirmed sign-out signal hides the previous page and removes its Explor
+   assert.equal(replies.length, 0);
+ });
+ 
++test("confirmed browser sign-out clears only the ownerless Explore key", async () => {
++  let logoutPosts = 0;
++  const browser = mount(async (input, request) => {
++    if (String(input).endsWith("/owner/logout")) {
++      assert.equal(request?.method, "POST");
++      logoutPosts += 1;
++      return new Response(null, { status: 204 });
++    }
++    return Response.json(mayaAnswer);
++  });
++  await flush();
++  const form = host?.querySelector("form");
++  assert.ok(form);
++  const a = savedViewsStorageKey("person:scope-maya");
++  const b = savedViewsStorageKey("person:scope-nina");
++  browser.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "legacy-private");
++  browser.localStorage.setItem(a, "maya-private");
++  browser.localStorage.setItem(b, "nina-private");
++  browser.localStorage.setItem("unrelated", "preference");
++  act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
++  await flush();
++  assert.equal(logoutPosts, 1);
++  assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), null);
++  assert.equal(browser.localStorage.getItem(a), "maya-private");
++  assert.equal(browser.localStorage.getItem(b), "nina-private");
++  assert.equal(browser.localStorage.getItem("unrelated"), "preference");
++});
++
+ test("a refused sign-out keeps its native form and sends no cross-tab signal", async () => {
+   let nativeSubmissions = 0;
+   const browser = mount(async (input) => {
+@@ -270,11 +299,13 @@ test("a refused sign-out keeps its native form and sends no cross-tab signal", a
+   await flush();
+   const form = host?.querySelector("form");
+   assert.ok(form);
++  browser.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "keep-on-refusal");
+   Object.defineProperty(form, "submit", { value: () => { nativeSubmissions += 1; } });
+   act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+   await flush();
+   assert.equal(nativeSubmissions, 1);
+   assert.equal(browser.localStorage.getItem("pdpp.owner.signOut"), null);
++  assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), "keep-on-refusal");
+   assert.equal(host?.querySelector("output")?.textContent, "person:scope-maya");
+ });
+ 
+diff --git a/apps/console/src/app/(console)/components/shell-account.tsx b/apps/console/src/app/(console)/components/shell-account.tsx
+index 529b59ae0..37744be5b 100644
+--- a/apps/console/src/app/(console)/components/shell-account.tsx
++++ b/apps/console/src/app/(console)/components/shell-account.tsx
+@@ -5,7 +5,7 @@
+ 
+ import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+ import { flushSync } from "react-dom";
+-import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
++import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
+ import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+ import styles from "./shell-account.module.css";
+ 
+@@ -326,7 +326,9 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
+       return;
+     }
+     try {
+-      window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
++      const storage = window.localStorage;
++      clearLegacySavedViewsAfterSignOut(response.status, storage);
++      storage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
+     } catch {
+       // Storage can be unavailable. Sign-out has already completed.
+     }
+diff --git a/apps/console/src/app/(console)/explore/explore-saved-views.ts b/apps/console/src/app/(console)/explore/explore-saved-views.ts
+index f84458d26..588c2fc77 100644
+--- a/apps/console/src/app/(console)/explore/explore-saved-views.ts
++++ b/apps/console/src/app/(console)/explore/explore-saved-views.ts
+@@ -35,6 +35,11 @@ export interface SavedView {
+ export const SAVED_VIEWS_STORAGE_KEY = "pdpp.explore.savedViews.v1";
+ export const SAVED_VIEW_SCOPE_PARAM = "saved_view_scope";
+ 
++/** On confirmed sign-out, discard ownerless legacy state without adopting it or touching any person’s v2 views. */
++export function clearLegacySavedViewsAfterSignOut(status: number, storage: Pick<Storage, "removeItem">): void {
++  if (status === 204) storage.removeItem(SAVED_VIEWS_STORAGE_KEY);
++}
++
+ export function savedViewPreferencesScope(preferencesScope: string, open: boolean): string {
+   return `${open ? "open" : "person"}:${preferencesScope}`;
+ }
+diff --git a/reference-implementation/test/fixtures/people/people-tests.json b/reference-implementation/test/fixtures/people/people-tests.json
+index c588cb22e..c301327f1 100644
+--- a/reference-implementation/test/fixtures/people/people-tests.json
++++ b/reference-implementation/test/fixtures/people/people-tests.json
+@@ -26,11 +26,10 @@
+ 			"status": "green_guard"
+ 		},
+ 		"review-12-saved-explore-views-do-not-survive-sign-out": {
+-			"failsWith": "B sees A's saved Explore view after sign-out",
+ 			"file": "people-risks.test.ts",
+ 			"reason": "Explore reads saved views from a browser-wide localStorage key and sign-out does not clear that storage.",
+ 			"slice": "S5",
+-			"status": "known_red"
++			"status": "green_guard"
+ 		},
+ 		"review-8-uninstall-does-not-disclose-foreign-run": {
+ 			"file": "people-risks.test.ts",
+diff --git a/reference-implementation/test/people-risks.test.ts b/reference-implementation/test/people-risks.test.ts
+index 1c8dd151d..f2d5719af 100644
+--- a/reference-implementation/test/people-risks.test.ts
++++ b/reference-implementation/test/people-risks.test.ts
+@@ -720,7 +720,7 @@ test("an owner can inspect, answer and cancel a just-started run before its firs
+ 
+ peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
+ 	const savedViewsUrl = new URL("../../apps/console/src/app/(console)/explore/explore-saved-views.ts", import.meta.url);
+-	const { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } = await import(savedViewsUrl.href);
++	const { clearLegacySavedViewsAfterSignOut, parseSavedViews, SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } = await import(savedViewsUrl.href);
+ 	const storage = new Map<string, string>();
+ 	storage.set(SAVED_VIEWS_STORAGE_KEY, JSON.stringify([{ id: "private", name: "A private view", href: "/explore?q=private" }]));
+ 	assert.equal(parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null)[0]?.name, "A private view", "control: A sees the saved view");
+@@ -729,7 +729,12 @@ peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () =>
+ 		body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST",
+ 	});
+ 	assert.equal(logout.status, 204, "control: A signs out");
+-	if (/"storage"/i.test(logout.headers.get("clear-site-data") ?? "")) storage.clear();
++	// The console applies this narrow cleanup after the same successful logout response.
++	// Browser component coverage dispatches the actual form and verifies the wiring.
++	const scoped = savedViewsStorageKey("person:b");
++	storage.set(scoped, "B keeps their own view");
++	clearLegacySavedViewsAfterSignOut?.(logout.status, { removeItem: (key: string) => { storage.delete(key); } });
++	assert.equal(storage.get(scoped), "B keeps their own view");
+ 	assert.equal((await asB().as("/_ref/connections")).status, 200, "control: B is signed in");
+ 	const views = parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null);
+ 	assert.equal(views.length, 0, "B sees A's saved Explore view after sign-out");

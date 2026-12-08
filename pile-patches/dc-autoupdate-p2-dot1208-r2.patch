@@ -1,0 +1,499 @@
+diff --git a/reference-implementation/server/connector-auto-update-runtime.ts b/reference-implementation/server/connector-auto-update-runtime.ts
+index 71bb2bc13..c90538eb0 100644
+--- a/reference-implementation/server/connector-auto-update-runtime.ts
++++ b/reference-implementation/server/connector-auto-update-runtime.ts
+@@ -50,8 +50,10 @@ export async function settledRunsOfConnector(
+   // Filter non-evidence before ranking so an aborted launch cannot hide a first real sync.
+   const reason = "LOWER(COALESCE(rh.failure_reason,'') || ' ' || COALESCE(rh.terminal_reason,'') || ' ' || COALESCE(rh.error,''))";
+   const excluded = [
+-    "connector_install_invalid", "connector_not_installed", "run_cancelled_before_launch",
+-    "owner_cancelled", "implementation changed before launch",
++    // A provably post-swap missing/broken install is evidence against the active digest,
++    // even though its first sync could not launch. Do not use it as a pre-swap baseline.
++    ...(sinceIso === null ? ["connector_install_invalid", "connector_not_installed"] : []),
++    "run_cancelled_before_launch", "owner_cancelled", "implementation changed before launch",
+   ].map((value) => `${pg ? "strpos" : "instr"}(${reason}, '${value}') = 0`).join(" AND ");
+   // Node SQLite's statement API binds anonymous ? arguments positionally. Use each exactly once
+   // and reuse the normalized bounds through names in SQL, not numbered SQLite placeholders.
+diff --git a/reference-implementation/server/connector-install/auto-update-state.ts b/reference-implementation/server/connector-install/auto-update-state.ts
+index 722015567..e833f8472 100644
+--- a/reference-implementation/server/connector-install/auto-update-state.ts
++++ b/reference-implementation/server/connector-install/auto-update-state.ts
+@@ -21,7 +21,7 @@ import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSy
+ import { join } from "node:path";
+ import type { ConnectorInstallRecord } from "./index.ts";
+ import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
+-import type { UpdateHoldReason } from "./update-classifier.ts";
++import { HOLD_PRECEDENCE, type UpdateHoldReason } from "./update-classifier.ts";
+ 
+ export type AutoUpdatePhaseName =
+   /** An update installed on its own; waiting for the first sync of each source after it. */
+@@ -32,6 +32,8 @@ export type AutoUpdatePhaseName =
+ export interface HeldUpdate {
+   readonly at: string;
+   readonly digest: string;
++  /** Legacy rows without a base are reclassified on the next unattended round. */
++  readonly fromDigest?: string;
+   readonly kinds: readonly string[];
+   readonly reason: UpdateHoldReason;
+   readonly version: string | null;
+@@ -83,7 +85,7 @@ export interface ConnectorAutoUpdateState {
+   /** Unattended installs per digest. At most two. The second waits until the version before it synced successfully again. */
+   attempts?: Readonly<Record<string, { readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
+   /** Updates whose automatic install failed (not one postponed by a held lock). Settings says so until that version or a newer one installs. */
+-  failedAttempt?: { readonly at: string; readonly digest: string; readonly version: string | null } | undefined;
++  failedAttempt?: { readonly at: string; readonly digest: string; readonly fromDigest?: string; readonly version: string | null } | undefined;
+   /** The update held for the owner: the one the classifier would not install on its own. */
+   held?: HeldUpdate | undefined;
+   intent?: SwapIntent | undefined;
+@@ -154,21 +156,89 @@ const OWNER_KEY = "owner";
+ const CONNECTOR_PREFIX = "connector:";
+ const MAX_CONFLICT_RETRIES = 8;
+ 
+-function parseState(key: string, json: string): ConnectorAutoUpdateState {
++type Validator = (value: unknown) => boolean;
++const object = (value: unknown): value is Record<string, unknown> =>
++  typeof value === "object" && value !== null && !Array.isArray(value);
++const text: Validator = (value) => typeof value === "string" && value.trim() !== "";
++const date: Validator = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
++const digest: Validator = (value) => typeof value === "string" && /^sha256:[0-9a-f]{64}$/u.test(value);
++const bool: Validator = (value) => typeof value === "boolean";
++const count: Validator = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
++const versionString: Validator = (value) => value === null || text(value);
++const optional = (check: Validator): Validator => (value) => value === undefined || check(value);
++const oneOf = (...values: readonly unknown[]): Validator => (value) => values.includes(value);
++const eachValue = (check: Validator): Validator => (value) => object(value) && Object.values(value).every(check);
++const arrayOf = (check: Validator): Validator => (value) => Array.isArray(value) && value.every(check);
++const fields = (shape: Readonly<Record<string, Validator>>): Validator => (value) =>
++  object(value) && Object.entries(shape).every(([key, check]) => check(value[key]));
++
++const previousRecord = fields({
++  activatedAt: date, bindings: object, configDigest: text, connectorId: text, digest,
++  entrypointPath: text, entrypointSha256: text, manifest: object, manifestPath: text,
++  manifestSha256: text, provenancePath: text, provenanceSha256: text,
++  registry: oneOf("ghcr.io"), repository: text, root: text, sourceDeclarationSha256: optional(text),
++  tier: versionString, version: versionString,
++});
++const causeFields = { at: date, digest };
++const candidateFields = { ...causeFields, fromDigest: optional(digest), version: versionString };
++const connectorFields: Readonly<Record<string, Validator>> = {
++  attempts: optional(eachValue(fields({ awaitingOldSuccess: bool, count, olderFailed: optional(bool), since: optional(date) }))),
++  blocked: optional(fields({ at: date, reason: text })),
++  failedAttempt: optional(fields(candidateFields)),
++  held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
++  intent: optional(fields({
++    fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
++    replaced: optional(previousRecord), startedAt: date, toDigest: digest, toVersion: versionString,
++  })),
++  maybeCause: optional(fields(causeFields)),
++  phase: optional(fields({
++    digest, evidence: eachValue(fields({
++      runId: (value) => value === null || text(value), startedAt: date, status: oneOf("failed", "succeeded"),
++    })),
++    fromDigest: digest, name: oneOf("verifying-first-sync", "verifying-rollback-sync"),
++    previousSucceeded: eachValue(bool), since: date, updatedAt: date, version: versionString,
++  })),
++  previous: optional(previousRecord),
++  rollbacks: optional(eachValue(count)),
++  skipped: optional(arrayOf(fields({
++    ...causeFields, cause: optional(oneOf("stopped_sync", "two_tries")), version: versionString,
++  }))),
++  updatedAt: optional(date),
++  updatedVersion: optional(versionString),
++};
++
++function parseObject(key: string, json: string): Record<string, unknown> {
+   try {
+     const value: unknown = JSON.parse(json);
+-    if (value && typeof value === "object" && !Array.isArray(value)) return value as ConnectorAutoUpdateState;
++    if (object(value)) return value;
+   } catch (cause) {
+     throw new AutoUpdateStateUnreadableError(key, cause);
+   }
+   throw new AutoUpdateStateUnreadableError(key);
+ }
+ 
++function parseState(key: string, json: string): ConnectorAutoUpdateState {
++  const value = parseObject(key, json);
++  if (!Object.keys(value).every((field) => Object.hasOwn(connectorFields, field) && connectorFields[field]?.(value[field]))) {
++    throw new AutoUpdateStateUnreadableError(key);
++  }
++  return value as ConnectorAutoUpdateState;
++}
++
+ function createStore(rows: RowBackend): AutoUpdateStateStore {
+   const read = async (connectorId: string): Promise<VersionedAutoUpdateState> => {
+     const key = `${CONNECTOR_PREFIX}${connectorId}`;
+-    const row = await rows.get(key);
+-    return row ? { state: parseState(key, row.json), version: row.version } : { state: {}, version: 0 };
++    try {
++      const row = await rows.get(key);
++      if (row === null) return { state: {}, version: 0 };
++      if (typeof row.json !== "string" || !Number.isSafeInteger(row.version) || row.version < 1) {
++        throw new AutoUpdateStateUnreadableError(key);
++      }
++      return { state: parseState(key, row.json), version: row.version };
++    } catch (cause) {
++      if (cause instanceof AutoUpdateStateUnreadableError) throw cause;
++      throw new AutoUpdateStateUnreadableError(key, cause);
++    }
+   };
+   const compareAndWrite: AutoUpdateStateStore["compareAndWrite"] = (connectorId, expectedVersion, state) =>
+     rows.put(`${CONNECTOR_PREFIX}${connectorId}`, state === undefined ? null : JSON.stringify(state), expectedVersion);
+@@ -193,9 +263,13 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
+       try {
+         const row = await rows.get(OWNER_KEY);
+         if (!row) return true;
+-        const value = parseState(OWNER_KEY, row.json) as { autoInstall?: unknown };
+-        return value.autoInstall !== false;
++        const value = parseObject(OWNER_KEY, row.json);
++        if (typeof value.autoInstall !== "boolean" || row.version < 1 || !Number.isSafeInteger(row.version)) {
++          throw new AutoUpdateStateUnreadableError(OWNER_KEY);
++        }
++        return value.autoInstall;
+       } catch {
++        console.warn("[connector-auto-update] Unattended installs are off: owner update state unreadable.");
+         return false;
+       }
+     },
+@@ -250,7 +324,7 @@ export function createFileAutoUpdateStateStore(dataDir: string): AutoUpdateState
+       throw new AutoUpdateStateUnreadableError("file", cause);
+     }
+     const shape = value as Partial<FileShape> | null;
+-    if (!shape || typeof shape !== "object" || !shape.rows || typeof shape.rows !== "object") {
++    if (!object(shape) || !object(shape.rows)) {
+       throw new AutoUpdateStateUnreadableError("file");
+     }
+     return { rows: shape.rows };
+diff --git a/reference-implementation/server/connector-install/auto-updater.ts b/reference-implementation/server/connector-install/auto-updater.ts
+index a47d949b8..714d17b19 100644
+--- a/reference-implementation/server/connector-install/auto-updater.ts
++++ b/reference-implementation/server/connector-install/auto-updater.ts
+@@ -96,6 +96,8 @@ function previousSucceededPerSource(runs: readonly SettledRun[]): Record<string,
+   return Object.fromEntries([...latest].map(([sourceId, run]) => [sourceId, run.status === "succeeded"]));
+ }
+ 
++export const FIRST_SYNC_WINDOW_MS = 24 * 60 * 60 * 1000;
++
+ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+   const now = () => (deps.now ?? (() => new Date()))().toISOString();
+   const changed = (connectorId: string) => deps.onChanged?.(connectorId);
+@@ -112,7 +114,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       await deps.state.mutate(connectorId, (fresh) => (fresh.phase?.digest === phase.digest ? { ...fresh, phase: undefined } : fresh));
+       return { connectorId, outcome: "skipped", why: "install changed" };
+     }
+-    const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since));
++    // An unused connector source must not keep a phase open indefinitely. Use a fixed window
++    // from the durable swap timestamp, not from when this process started or first polled.
++    const deadline = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS;
++    const windowEnded = Date.parse(now()) >= deadline;
++    const seen = firstPerSource(await deps.settledRuns(connectorId, phase.since, { before: new Date(deadline).toISOString() }));
+     const evidence: Record<string, FirstRunEvidence> = { ...phase.evidence };
+     let learned = false;
+     for (const [sourceId, run] of seen) {
+@@ -125,7 +131,8 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+     const sources = new Set([...Object.keys(phase.previousSucceeded), ...Object.keys(evidence)]);
+     const succeeded = Object.values(evidence).some((run) => run.status === "succeeded");
+     const blamable = Object.entries(evidence).some(([sourceId, run]) => run.status === "failed" && phase.previousSucceeded[sourceId] === true);
+-    const allSettled = Object.keys(evidence).length > 0 && [...sources].every((sourceId) => evidence[sourceId]);
++    const hasEvidence = Object.keys(evidence).length > 0;
++    const allSettled = hasEvidence && (windowEnded || [...sources].every((sourceId) => evidence[sourceId]));
+     const settleWith = async (next: (fresh: ConnectorAutoUpdateState) => ConnectorAutoUpdateState) => {
+       await deps.state.mutate(connectorId, (fresh) =>
+         fresh.phase?.digest === phase.digest && fresh.phase.name === phase.name && fresh.phase.since === phase.since && !fresh.intent
+@@ -137,6 +144,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+     const keepEvidence = (fresh: ConnectorAutoUpdateState): ConnectorAutoUpdateState =>
+       fresh.phase ? { ...fresh, phase: { ...fresh.phase, evidence } } : fresh;
+ 
++    if (windowEnded && !hasEvidence) {
++      // No sync supplies no blame, and does not prove the rollback version also fails.
++      await settleWith((fresh) => ({ ...fresh, phase: undefined }));
++      return { connectorId, outcome: "skipped", why: "first sync window expired" };
++    }
+     if (phase.name === "verifying-rollback-sync") {
+       if (succeeded) {
+         await settleWith((fresh) => ({
+@@ -228,8 +240,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+     }
+     if (state.blocked) return { connectorId, outcome: "skipped", why: "blocked" };
+     if (isSkippedDigest(state, candidate.digest)) return { connectorId, outcome: "skipped", why: "skipped version" };
+-    if (state.held?.digest === candidate.digest) return { connectorId, outcome: "held" };
+-    if (state.failedAttempt?.digest === candidate.digest) return { connectorId, outcome: "skipped", why: "failed before" };
++    if (state.held?.digest === candidate.digest && state.held.fromDigest === record.digest) return { connectorId, outcome: "held" };
++    if (state.failedAttempt?.digest === candidate.digest && state.failedAttempt.fromDigest === record.digest) {
++      return { connectorId, outcome: "skipped", why: "failed before" };
++    }
+     const attempt = state.attempts?.[candidate.digest];
+     if (attempt && (attempt.count >= 2 || (attempt.count >= 1 && attempt.awaitingOldSuccess))) {
+       return { connectorId, outcome: "skipped", why: "attempt limit" };
+@@ -245,7 +259,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+     if (verdict.action === "hold") {
+       await deps.state.mutate(connectorId, (fresh) => ({
+         ...fresh,
+-        held: { at: now(), digest: candidate.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
++        held: { at: now(), digest: candidate.digest, fromDigest: record.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
+       }));
+       changed(connectorId);
+       return { connectorId, outcome: "held" };
+@@ -258,7 +272,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+         // What installed is not what was classified. Go back at once; the release is not tried again.
+         await deps.state.mutate(connectorId, (fresh) => ({
+           ...fresh,
+-          failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null },
++          failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+         }));
+         await deps.rollback(connectorId, installed.digest).catch(() => undefined);
+         changed(connectorId);
+@@ -275,7 +289,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       }
+       await deps.state.mutate(connectorId, (fresh) => ({
+         ...fresh,
+-        failedAttempt: { at: now(), digest: candidate.digest, version: candidate.version ?? null },
++        failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+       }));
+       changed(connectorId);
+       return { connectorId, outcome: "skipped", why: "install did not run" };
+@@ -298,7 +312,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+         return await work();
+       } catch (error) {
+         // State that cannot be read or written: nothing is changed for this connector (fail closed).
+-        if (error instanceof AutoUpdateStateUnreadableError) return { connectorId: record.connectorId, outcome: "skipped", why: "state unreadable" } as const;
++        if (error instanceof AutoUpdateStateUnreadableError) {
++          console.warn(`[connector-auto-update] Skipping ${record.connectorId}: update state unreadable.`);
++          return { connectorId: record.connectorId, outcome: "skipped", why: "state unreadable" } as const;
++        }
+         throw error;
+       }
+     };
+diff --git a/reference-implementation/server/connector-install/index.ts b/reference-implementation/server/connector-install/index.ts
+index e98e90fd3..bd17c9f1b 100644
+--- a/reference-implementation/server/connector-install/index.ts
++++ b/reference-implementation/server/connector-install/index.ts
+@@ -1509,8 +1509,9 @@ export function createConnectorInstallService(options: {
+         // An install of the failed version, or a newer one, succeeded.
+         failedAttempt: undefined,
+         intent: undefined,
++        maybeCause: undefined,
+         phase: undefined,
+-        ...(replaced ? { previous: replaced } : {}),
++        ...(replaced && replaced.digest !== installed.digest ? { previous: replaced } : {}),
+         updatedAt: new Date().toISOString(),
+         updatedVersion: installed.version,
+       }));
+@@ -1524,7 +1525,7 @@ export function createConnectorInstallService(options: {
+     try {
+       state = await autoUpdateState.connector(connectorId);
+     } catch (error) {
+-      if (error instanceof AutoUpdateStateUnreadableError) return;
++      if (error instanceof AutoUpdateStateUnreadableError) return; // Explicit owner recovery only.
+       throw error;
+     }
+     if (isSkippedDigest(state, digest)) throw new SkippedReleaseError();
+@@ -1543,7 +1544,12 @@ export function createConnectorInstallService(options: {
+   ): Promise<SwapIntent> => {
+     if (!existing || existing.digest !== plan.fromDigest) throw new UnattendedSwapRefusedError("stale");
+     if (!(await autoUpdateState.enabled())) throw new UnattendedSwapRefusedError("switch_off");
+-    const { state, version } = await autoUpdateState.read(connectorId);
++    const { state, version } = await autoUpdateState.read(connectorId).catch((error: unknown) => {
++      if (error instanceof AutoUpdateStateUnreadableError) {
++        console.warn(`[connector-install] Unattended update of ${connectorId} refused: update state unreadable.`);
++      }
++      throw error;
++    });
+     if (state.blocked) throw new UnattendedSwapRefusedError("blocked");
+     if (state.intent || state.phase) throw new UnattendedSwapRefusedError("pending");
+     if (isSkippedDigest(state, entry.digest)) throw new UnattendedSwapRefusedError("skipped");
+@@ -1803,7 +1809,7 @@ export function createConnectorInstallService(options: {
+             }
+             signal.throwIfAborted();
+             // A skipped digest is not installed again, by any path. A restore of a missing install is the one exception.
+-            if (!(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
++            if (!plan && !(onlyIfMissing && existing === null) && existing?.digest !== entry.digest) {
+               await refuseSkippedDigest(connectorId, entry.digest);
+             }
+             const intent = plan && "digest" in target ? await startUnattendedSwap(connectorId, existing, target, plan) : null;
+@@ -1817,7 +1823,7 @@ export function createConnectorInstallService(options: {
+             }
+             if (intent) {
+               await finishUnattendedSwap(intent, record);
+-            } else if (existing && existing.digest !== record.digest) {
++            } else if (!plan) {
+               await recordManualInstall(existing, record);
+             }
+             return { record, changed: true };
+@@ -2098,7 +2104,7 @@ export function createConnectorInstallService(options: {
+       if (updateOptions?.expectDigest === undefined && (await autoUpdateState.connector(connectorId)).held) {
+         throw new ConnectorUpdateReleaseChangedError();
+       }
+-      await refuseSkippedDigest(connectorId, candidate.digest);
++      if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);
+       assertCatalogEntry(candidate, connectorId, candidate.digest);
+       return await installEntry(connectorId, candidate, false, undefined, updateOptions?.unattended);
+     },
+diff --git a/reference-implementation/test/connector-auto-update-durability.test.ts b/reference-implementation/test/connector-auto-update-durability.test.ts
+index f97de2b65..3b491ca86 100644
+--- a/reference-implementation/test/connector-auto-update-durability.test.ts
++++ b/reference-implementation/test/connector-auto-update-durability.test.ts
+@@ -41,7 +41,7 @@ test("SQLite state: versioned writes, survives a restart, and an unreadable row
+     assert.equal(await store.enabled(), true, "no row: the default is on");
+     assert.deepEqual(await store.read("github"), { state: {}, version: 0 });
+     // Two writers read the same version: only the first write applies.
+-    assert.equal(await store.compareAndWrite("github", 0, { skipped: [{ at: "t", digest: "sha256:a", version: "1" }] }), true);
++    assert.equal(await store.compareAndWrite("github", 0, { skipped: [{ at: "2026-12-01T00:00:00.000Z", digest: `sha256:${"a".repeat(64)}`, version: "1" }] }), true);
+     assert.equal(await store.compareAndWrite("github", 0, { skipped: [] }), false);
+     const { version } = await store.read("github");
+     assert.equal(version, 1);
+@@ -54,7 +54,7 @@ test("SQLite state: versioned writes, survives a restart, and an unreadable row
+     initDb(dbPath);
+     const reopened = createDbAutoUpdateStateStore();
+     assert.equal(await reopened.enabled(), false);
+-    assert.equal((await reopened.connector("github")).skipped?.[0]?.digest, "sha256:a");
++    assert.equal((await reopened.connector("github")).skipped?.[0]?.digest, `sha256:${"a".repeat(64)}`);
+     assert.equal((await reopened.read("github")).version, 2);
+     assert.deepEqual(Object.keys(await reopened.all()), ["github"]);
+     // An unreadable row: the switch reads as off, the connector's state is an error, and the list leaves it out.
+@@ -180,3 +180,31 @@ test("run tables: settled runs per source from a time, minus refusals before lau
+     rmSync(dir, { force: true, recursive: true });
+   }
+ });
++
++test("post-swap installed-digest refusals count as failed first runs", async () => {
++  const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-install-refusal-"));
++  initDb(join(dir, "pdpp.sqlite"));
++  try {
++    const { settledRunsOfConnector } = await import("../server/connector-auto-update-runtime.ts");
++    const manifest = released("amazon-0.2.18");
++    await registerConnector(manifest);
++    const id = String(manifest.connector_key);
++    const now = "2026-12-01T00:00:00.000Z";
++    const db = getDb();
++    for (const [inst, reason] of [["cin_invalid", "connector_install_invalid"], ["cin_absent", "connector_not_installed"]] as const) {
++      db.prepare(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name,
++        source_kind, source_binding_key, created_at, updated_at) VALUES(?, 'owner', ?, 'Amazon', 'account', ?, ?, ?)`)
++        .run(inst, id, inst, now, now);
++      db.prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status,
++        started_at, terminal_reason) VALUES(?, ?, ?, '{}', 'failed', ?, ?)`).run(inst, inst, id, now, reason);
++    }
++    assert.deepEqual(await settledRunsOfConnector(id, null), []);
++    const post = await settledRunsOfConnector(id, now);
++    assert.deepEqual(post.map(({ sourceId, status }) => [sourceId, status]), [
++      ["cin_invalid", "failed"], ["cin_absent", "failed"],
++    ]);
++  } finally {
++    closeDb();
++    rmSync(dir, { force: true, recursive: true });
++  }
++});
+diff --git a/reference-implementation/test/connector-auto-updater.test.ts b/reference-implementation/test/connector-auto-updater.test.ts
+index c208054b1..efe58ec36 100644
+--- a/reference-implementation/test/connector-auto-updater.test.ts
++++ b/reference-implementation/test/connector-auto-updater.test.ts
+@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
+-import type { ConnectorAutoUpdateState, HeldUpdate, SkippedDigest, SwapIntent } from "../server/connector-install/auto-update-state.ts";
++import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, type SettledRun } from "../server/connector-install/auto-updater.ts";
++import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
+ import { settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
+ import { closeDb, getDb, initDb } from "../server/db.ts";
+ import {
+@@ -107,11 +107,17 @@ function world(): World {
+   };
+ }
+ 
+-function build(w: World, failRollback = false) {
++function build(w: World, failRollback = false, allowUninstall = false) {
+   const store = createFileConnectorInstallStore(w.dataDir);
+   const service = createConnectorInstallService({
+     catalogLoader: async () => w.catalog,
+     dataDir: w.dataDir,
++    // This isolated fixture uses a file activation store and has no external
++    // registration to remove. The service still runs its real uninstall path.
++    ...(allowUninstall ? {
++      assertUninstallAllowed: () => Promise.resolve(),
++      removeActivation: () => Promise.resolve(),
++    } : {}),
+     hasActiveRun: () => Promise.resolve(w.running),
+     installArtifact: (root, target) => {
+       const manifest = w.installBytes.get(target.digest) ?? w.manifests.get(target.digest);
+@@ -781,3 +787,78 @@ test("exact bytes: the manifest classified is the one of the digest installed, f
+     assert.equal((await service.status())[0]?.digest, digestOf(1));
+     assert.equal((await state.connector(ID)).failedAttempt?.digest, digestOf(2));
+   }));
++
++test("dormant sources stop holding first-sync settlement open at the durable deadline", () =>
++  withWorld(async (w) => {
++    const { state, updater } = await installedV1ThenPublish(w);
++    w.syncs.push(run(w, w.clock - 3_600_000, "failed", "not-yet-ready"));
++    await updater.runOnce();
++    const phase = (await state.connector(ID)).phase;
++    assert.ok(phase);
++    // A different previously failing source is still failing, so the update is not blamed.
++    w.syncs.push(run(w, Date.parse(phase.since) + 1, "failed", "not-yet-ready"));
++    w.clock = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS - 1;
++    assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
++    assert.ok((await state.connector(ID)).phase);
++    w.clock++;
++    assert.deepEqual(whys(await updater.runOnce()), ["first sync settled"]);
++    assert.equal((await state.connector(ID)).phase, undefined);
++    assert.equal(w.calls.rollback, 0);
++  }));
++
++test("manual first install and reinstall date the choice and clear stale verification and blame", () =>
++  withWorld(async (w) => {
++    w.manifests.set(digestOf(1), manifestV("1.0.0"));
++    w.catalog = [entryFor(1, "1.0.0")];
++    const { service, state } = build(w, false, true);
++    await service.install(ID, digestOf(1));
++    assert.ok((await state.connector(ID)).updatedAt, "the first manual install is dated");
++    const at = "2026-01-01T00:00:00.000Z";
++    await state.mutate(ID, (before) => ({ ...before, updatedAt: at,
++      blocked: { at, reason: "old interrupted update" }, maybeCause: { at, digest: digestOf(2) },
++      phase: { digest: digestOf(1), evidence: {}, fromDigest: digestOf(2), name: "verifying-first-sync",
++        previousSucceeded: {}, since: at, updatedAt: at, version: "1.0.0" },
++    }));
++    await service.uninstall(ID);
++    assert.deepEqual(await service.status(), [], "the real uninstall removed the active install");
++    await service.install(ID, digestOf(1));
++    const after = await state.connector(ID);
++    assert.ok(after.updatedAt && Date.parse(after.updatedAt) > Date.parse(at));
++    assert.equal(after.blocked, undefined);
++    assert.equal(after.phase, undefined);
++    assert.equal(after.maybeCause, undefined);
++  }));
++
++test("well-formed JSON with malformed nested update state refuses an unattended install", () =>
++  withWorld(async (w) => {
++    const { service, state } = await installedV1ThenPublish(w);
++    await state.setEnabled(true);
++    writeFileSync(join(w.dataDir, "connector-auto-update-state.json"), JSON.stringify({
++      rows: {
++        owner: { json: JSON.stringify({ autoInstall: true }), version: 1 },
++        ["connector:" + ID]: { json: JSON.stringify({ attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: "bad" } } }), version: 1 },
++      },
++    }));
++    await assert.rejects(state.connector(ID), AutoUpdateStateUnreadableError);
++    await assert.rejects(service.update(ID, { expectDigest: digestOf(2), unattended: {
++      fromDigest: digestOf(1), previousSucceeded: { main: true },
++    } }), AutoUpdateStateUnreadableError);
++    assert.equal((await service.status())[0]?.digest, digestOf(1));
++  }));
++
++test("a held or failed candidate is reclassified when the installed digest is different", async () => {
++  for (const memo of ["held", "failedAttempt"] as const) {
++    // biome-ignore lint/performance/noAwaitInLoops: Each memo is exercised against an isolated install/state file.
++    await withWorld(async (w) => {
++      const { state, updater } = await installedV1ThenPublish(w);
++      const at = new Date(w.clock).toISOString();
++      const entry = { at, digest: digestOf(2), fromDigest: digestOf(9), version: "2.0.0" };
++      await state.mutate(ID, (before) => ({
++        ...before,
++        ...(memo === "held" ? { held: { ...entry, kinds: [], reason: "unknown" as const } } : { failedAttempt: entry }),
++      }));
++      assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
++      assert.deepEqual(w.fetchedDigests, [digestOf(2)]);
++    });
++  }
++});

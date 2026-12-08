@@ -1,0 +1,46 @@
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx
+@@ -2,7 +2,8 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-import { parseTimestampValue, type RecordPreview } from "@pdpp/display";
+-import { Row } from "../../../components/row.tsx";
+-import { exploreRecordMoment, exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
++import type { RecordPreview } from "@pdpp/display";
++import { Row } from "../../../components/row.tsx";
++import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
++import { declaredRecordDateTime } from "../../../explore/record-calendar-day.ts";
+ import type { PersonZone } from "../../../history/day-cut.ts";
+ 
+@@ -38,8 +39,5 @@
+ }) {
+   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
+-  const eventAt = parseTimestampValue(preview?.eventAt);
+-  const eventTime = eventAt?.kind === "instant"
+-    ? { dateTime: eventAt.dateTime, label: exploreRecordMoment(eventAt.dateTime, now, zone, language) }
+-    : undefined;
++  const eventTime = declaredRecordDateTime(preview?.eventAt, zone, language);
+   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
+   return (
+diff --git a/apps/console/src/app/(console)/schedules/schedule-row.test.ts b/apps/console/src/app/(console)/schedules/schedule-row.test.ts
+--- a/apps/console/src/app/(console)/schedules/schedule-row.test.ts
++++ b/apps/console/src/app/(console)/schedules/schedule-row.test.ts
+@@ -124,5 +124,6 @@
+   const src = await readFile(ROW_FILE, "utf8");
+   // DIRECTION.md, One status, from one place: never write a page-local classifier.
+-  assert.match(src, /sourceStatusWords\(summary, \{ now: new Date\(\) \}\)/);
++  // Keep the shared classifier and the person's language/zone for any date its words name.
++  assert.match(src, /sourceStatusWords\(summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
+   assert.match(src, /data-source-id=\{summary\.connection_id\} data-status-row=\{sourceStatus\.row\}/);
+   assert.match(src, /<SourceStatusText status=\{sourceStatus\} \/>/);
+diff --git a/apps/console/src/app/(console)/components/reading-view.test.ts b/apps/console/src/app/(console)/components/reading-view.test.ts
+--- a/apps/console/src/app/(console)/components/reading-view.test.ts
++++ b/apps/console/src/app/(console)/components/reading-view.test.ts
+@@ -163,5 +163,5 @@
+   const displayAt = "2026-12-07T01:00:00Z";
+   const rows = [
+-    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", now, preview, stream, zone })),
++    renderToStaticMarkup(React.createElement(StreamRecordRow, { connectionDisplayName: "WhatsApp", displayAt, href: "/msg-1", language: "en-GB", now, preview, stream, zone })),
+     renderToStaticMarkup(React.createElement(RecordRow, { language: "en-GB", entry: { connectionId: "cin_whatsapp", connectorId: "whatsapp", connectionDisplayName: "WhatsApp", displayAt, displayIsSemantic: false, emittedAt: displayAt, preview, recordId: "msg-1", stream }, now, zone })),
+   ];

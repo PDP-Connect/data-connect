@@ -1,0 +1,267 @@
+diff --git a/reference-implementation/server/explore-timeline-substrate.ts b/reference-implementation/server/explore-timeline-substrate.ts
+index ab542c8b0..70ff522d0 100644
+--- a/reference-implementation/server/explore-timeline-substrate.ts
++++ b/reference-implementation/server/explore-timeline-substrate.ts
+@@ -928,7 +928,7 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText =
+         return getDb().prepare(sql).get(...params)?.manifest;
+       }, async (entry, child) => {
+         const key = entry.record_key;
+-        return [...iterateDynamicSqlAcknowledged<ChildKeyRow>(scopedChildKeyRowsSql("sqlite"), [
++        return [...iterateDynamicSqlAcknowledged<ChildKeyRow>(scopedChildKeyRowsSql("sqlite", person), [
+           entry.connector_instance_id, child.stream, key, key, snapshotSeq,
+           jsonPathForTopLevelField(child.foreignKey), key, person.personId,
+         ])];
+@@ -1389,7 +1389,7 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText
+       return projectTimelineChildLines(parents, async (instance) => {
+         const { sql, params } = browseManifestLookup(person, instance, "postgres");
+         return (await postgresQuery(sql, params)).rows[0]?.manifest;
+-      }, async (entry, child) => (await postgresQuery<ChildKeyRow>(scopedChildKeyRowsSql("postgres"), [
++      }, async (entry, child) => (await postgresQuery<ChildKeyRow>(scopedChildKeyRowsSql("postgres", person), [
+         entry.connector_instance_id, child.stream, entry.record_key, snapshotSeq, child.foreignKey, person.personId,
+       ])).rows);
+     },
+diff --git a/reference-implementation/server/postgres-relation-key-indexes.ts b/reference-implementation/server/postgres-relation-key-indexes.ts
+index f055c95e5..422551521 100644
+--- a/reference-implementation/server/postgres-relation-key-indexes.ts
++++ b/reference-implementation/server/postgres-relation-key-indexes.ts
+@@ -6,7 +6,7 @@ import { statfs } from "node:fs/promises";
+ import pg from "pg";
+ import type { SystemScope } from "./person-scope.ts";
+ import { POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK } from "./postgres-storage.ts";
+-import { CHILD_KEY_INDEX_DDL, CHILD_KEY_INDEX_NAME, POSTGRES_CHILD_KEY_EXPRESSION } from "./records-child-key-index.ts";
++import { CHILD_KEY_INDEX_DDL, CHILD_KEY_INDEX_NAME, POSTGRES_CHILD_KEY_EXPRESSION, postgresChildKeyIndexDdl } from "./records-child-key-index.ts";
+ import {
+ 	type DeclaredRelationKeyIndex,
+ 	declaredRelationKeyIndexes,
+@@ -1011,6 +1011,7 @@ async function buildOne({
+ 	lockTimeoutMs,
+ 	log,
+ 	pid,
++	scope,
+ 	signal,
+ }: {
+ 	cancel: RunBoundedCancel | undefined;
+@@ -1022,6 +1023,7 @@ async function buildOne({
+ 	lockTimeoutMs: number;
+ 	log: (line: string) => void;
+ 	pid: number;
++	scope: SystemScope;
+ 	signal: AbortSignal | undefined;
+ }): Promise<BuildOutcome> {
+ 	const failed = await runBounded({
+@@ -1031,7 +1033,9 @@ async function buildOne({
+ 		deadlineMs,
+ 		pid,
+ 		signal,
+-		sql: createRelationKeyIndexSql(index, { concurrently: true }),
++		sql: index.name === CHILD_KEY_INDEX_NAME
++			? postgresChildKeyIndexDdl(scope)
++			: createRelationKeyIndexSql(index, { concurrently: true }),
+ 	});
+ 	if (failed.retired) {
+ 		// A cancel request may still be on its way: nothing more runs on this connection. A partial index is left for the
+@@ -1390,6 +1394,7 @@ export async function buildPostgresRelationKeyIndexes(
+ 					lockTimeoutMs: options.lockTimeoutMs,
+ 					log,
+ 					pid,
++					scope: options.scope,
+ 					signal: options.signal,
+ 				});
+ 			} catch (error) {
+diff --git a/reference-implementation/server/records-child-key-index.ts b/reference-implementation/server/records-child-key-index.ts
+index f795ba4a1..7186dbe53 100644
+--- a/reference-implementation/server/records-child-key-index.ts
++++ b/reference-implementation/server/records-child-key-index.ts
+@@ -2,21 +2,19 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import type { RelationKeyIndexSession } from "./postgres-relation-key-indexes.ts";
++import { type PersonScope, type SystemScope, requirePersonScope, requireStorageScope } from "./person-scope.ts";
+ 
+ export const CHILD_KEY_INDEX_NAME = "records_child_key_idx";
+ export const POSTGRES_CHILD_KEY_EXPRESSION = 'record_key COLLATE "C"';
+ export const CHILD_KEY_INDEX_DDL =
+   `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${CHILD_KEY_INDEX_NAME} ON records (connector_instance_id, stream, (${POSTGRES_CHILD_KEY_EXPRESSION}))`;
+ 
+-export const POSTGRES_CHILD_KEY_ROWS_SQL = `SELECT record_key, record_json FROM records
+-WHERE connector_instance_id = $1 AND stream = $2
+-  AND ${POSTGRES_CHILD_KEY_EXPRESSION} >= $3 || ':' AND ${POSTGRES_CHILD_KEY_EXPRESSION} < $3 || ';'
+-ORDER BY ${POSTGRES_CHILD_KEY_EXPRESSION} LIMIT 4`;
+-
+-export const SQLITE_CHILD_KEY_ROWS_SQL = `SELECT record_key, record_json FROM records
+-WHERE connector_instance_id = ? AND stream = ?
+-  AND record_key COLLATE BINARY >= ? || ':' AND record_key COLLATE BINARY < ? || ';'
+-ORDER BY record_key COLLATE BINARY LIMIT 4`;
++export function postgresChildKeyIndexDdl(scope: SystemScope): string {
++  if (requireStorageScope(scope).kind !== "system") {
++    throw new TypeError("building the child-key index needs an install-wide scope");
++  }
++  return CHILD_KEY_INDEX_DDL;
++}
+ 
+ const CHECK_CHILD_KEY_INDEX = `SELECT EXISTS (
+   SELECT 1 FROM pg_catalog.pg_index i
+@@ -32,22 +30,27 @@ const CHECK_CHILD_KEY_INDEX = `SELECT EXISTS (
+     AND i.indcollation[2] = 'pg_catalog."C"'::regcollation
+ ) AS ready`;
+ 
+-/** Owner projection uses the same ordered bound but verifies the declared edge and visibility before LIMIT. */
+-export function scopedChildKeyRowsSql(backend: "postgres" | "sqlite"): string {
++/** Owner projection checks the declared edge, visibility and person's connection before LIMIT. */
++export function scopedChildKeyRowsSql(backend: "postgres" | "sqlite", scope: PersonScope): string {
++  requirePersonScope(scope);
+   if (backend === "postgres") {
+-    return POSTGRES_CHILD_KEY_ROWS_SQL.replace("\nORDER BY", `
++    return `SELECT record_key, record_json FROM records
++WHERE connector_instance_id = $1 AND stream = $2
++  AND ${POSTGRES_CHILD_KEY_EXPRESSION} >= $3 || ':' AND ${POSTGRES_CHILD_KEY_EXPRESSION} < $3 || ';'
+   AND records.deleted = FALSE AND records.id <= $4::bigint
+   AND (records.record_json->>($5::text)) = $3
+   AND EXISTS (SELECT 1 FROM connector_instances i
+     WHERE i.connector_instance_id = records.connector_instance_id AND i.owner_subject_id = $6)
+-ORDER BY`);
++ORDER BY ${POSTGRES_CHILD_KEY_EXPRESSION} LIMIT 4`;
+   }
+-  return SQLITE_CHILD_KEY_ROWS_SQL.replace("\nORDER BY", `
++  return `SELECT record_key, record_json FROM records
++WHERE connector_instance_id = ? AND stream = ?
++  AND record_key COLLATE BINARY >= ? || ':' AND record_key COLLATE BINARY < ? || ';'
+   AND records.deleted = 0 AND records.id <= ?
+   AND json_extract(records.record_json, ?) = ?
+   AND EXISTS (SELECT 1 FROM connector_instances i
+     WHERE i.connector_instance_id = records.connector_instance_id AND i.owner_subject_id = ?)
+-ORDER BY`);
++ORDER BY record_key COLLATE BINARY LIMIT 4`;
+ }
+ 
+ export async function postgresChildKeyReady(session: RelationKeyIndexSession): Promise<boolean> {
+@@ -56,17 +59,3 @@ export async function postgresChildKeyReady(session: RelationKeyIndexSession): P
+ }
+ 
+ export type ChildKeyRow = { record_key: string; record_json: unknown };
+-
+-/** Only call with an already authorized parent and child stream in an owner projection. */
+-export async function readPostgresChildKeyRows(
+-  session: RelationKeyIndexSession,
+-  instanceId: string,
+-  childStream: string,
+-  parentKey: string,
+-): Promise<ChildKeyRow[]> {
+-  if (!await postgresChildKeyReady(session)) return [];
+-  return (await session.query<ChildKeyRow>(
+-    POSTGRES_CHILD_KEY_ROWS_SQL,
+-    [instanceId, childStream, parentKey],
+-  )).rows;
+-}
+diff --git a/reference-implementation/test/records-child-key-index.test.ts b/reference-implementation/test/records-child-key-index.test.ts
+index 8b5ef8305..bd3829729 100644
+--- a/reference-implementation/test/records-child-key-index.test.ts
++++ b/reference-implementation/test/records-child-key-index.test.ts
+@@ -3,19 +3,22 @@
+ 
+ import assert from "node:assert/strict";
+ import { readFileSync } from "node:fs";
+-import Database from "better-sqlite3";
++import { Database } from "./helpers/sqlite-driver.ts";
++import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
++import { personScopeFromOwnerSession, systemScope } from "../server/person-scope.ts";
+ import { test } from "node:test";
+ import pg from "pg";
+ import type { RelationKeyIndexSession } from "../server/postgres-relation-key-indexes.ts";
+ import { projectTimelineChildLines } from "../server/explore-child-lines.ts";
+ import { jsonPathForTopLevelField } from "../server/record-filters.ts";
+ import {
+-  CHILD_KEY_INDEX_DDL,
+-  readPostgresChildKeyRows,
++  postgresChildKeyIndexDdl,
++  postgresChildKeyReady,
+   scopedChildKeyRowsSql,
+-  SQLITE_CHILD_KEY_ROWS_SQL,
+ } from "../server/records-child-key-index.ts";
+ 
++const owner = personScopeFromOwnerSession({}, "owner");
++
+ function declaredChild(connector: string, name: string) {
+   const manifest = JSON.parse(readFileSync(new URL(
+     `./fixtures/shipped-manifests/connectors/${connector}/manifest.json`,
+@@ -39,19 +42,24 @@ function declaredChild(connector: string, name: string) {
+ test("bounded binary range reads only the same parent, child stream and connection", () => {
+   const db = new Database(":memory:");
+   try {
+-    db.exec("CREATE TABLE records (connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT)");
+-    const insert = db.prepare("INSERT INTO records VALUES (?, ?, ?, ?)");
+-    const find = db.prepare<[string, string, string, string], { record_key: string }>(SQLITE_CHILD_KEY_ROWS_SQL);
++    db.exec(`CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT);
++      INSERT INTO connector_instances VALUES ('slack', 'owner'), ('gmail', 'owner'), ('other', 'other-owner');
++      CREATE TABLE records (connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT,
++        id INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0);`);
++    const insert = db.prepare("INSERT INTO records (connector_instance_id, stream, record_key, record_json) VALUES (?, ?, ?, ?)");
++    const find = db.prepare<[string, string, string, string, number, string, string, string], { record_key: string }>(
++      scopedChildKeyRowsSql("sqlite", owner),
++    );
+     for (const [connector, stream] of [["slack", "reactions"], ["gmail", "attachments"]] as const) {
+       const child = declaredChild(connector, stream);
+       for (let n = 0; n < 8; n++) {
+-        insert.run(connector, child.stream, `parent:${n}`, JSON.stringify({ [child.title]: `body ${n}` }));
++        insert.run(connector, child.stream, `parent:${n}`, JSON.stringify({ [child.title]: `body ${n}`, message_id: "parent" }));
+       }
+       insert.run(connector, child.stream, "parent;0", "{}");
+       insert.run(connector, child.stream, "parent0:0", "{}");
+       insert.run("other", child.stream, "parent:0", "{}");
+       insert.run(connector, "messages", "parent:0", "{}");
+-      const keys = find.all(connector, child.stream, "parent", "parent").map((row) => row.record_key);
++      const keys = find.all(connector, child.stream, "parent", "parent", 1, "$.message_id", "parent", owner.personId).map((row) => row.record_key);
+       assert.deepEqual(keys, ["parent:0", "parent:1", "parent:2", "parent:3"]);
+     }
+   } finally {
+@@ -59,20 +67,22 @@ test("bounded binary range reads only the same parent, child stream and connecti
+   }
+ });
+ 
+-test("not-ready Postgres issues no records query", async () => {
++test("Postgres child-key readiness checks only the index catalog", async () => {
+   let catalogCalls = 0;
+   const query = async (sql: string) => {
+     assert.match(sql, /pg_catalog\.pg_index/);
+     catalogCalls++;
+     return { rows: [], rowCount: 0 };
+   };
+-  assert.deepEqual(await readPostgresChildKeyRows({ query }, "one", "attachments", "parent"), []);
++  assert.equal(await postgresChildKeyReady({ query }), false);
+   assert.equal(catalogCalls, 1);
+ });
+ 
+-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
+-test("Postgres planner uses the child-key index and both range bounds", { skip: !postgresUrl }, async () => {
+-  const client = new pg.Client({ connectionString: postgresUrl });
++const postgresPlanTest = "Postgres planner uses the child-key index and both range bounds";
++if (!configuredPostgresTestUrl) {
++  test(`${postgresPlanTest} (skipped: PDPP_TEST_POSTGRES_URL unset)`, { skip: true }, () => {});
++} else test(postgresPlanTest, async () => {
++  const client = new pg.Client({ connectionString: configuredPostgresTestUrl });
+   await client.connect();
+   try {
+     await client.query(`CREATE TEMP TABLE connector_instances (
+@@ -96,10 +106,10 @@ test("Postgres planner uses the child-key index and both range bounds", { skip:
+         (40004, false, 'one', $1, 'parent:4', $2)`,
+       [child.stream, JSON.stringify({ [child.title]: "attached.txt", message_id: "parent" })],
+     );
+-    assert.deepEqual(await readPostgresChildKeyRows(client as unknown as RelationKeyIndexSession, "one", child.stream, "parent"), []);
+-    await client.query(CHILD_KEY_INDEX_DDL.replace(" CONCURRENTLY", ""));
++    assert.equal(await postgresChildKeyReady(client as unknown as RelationKeyIndexSession), false);
++    await client.query(postgresChildKeyIndexDdl(systemScope("building the temporary test child-key index")).replace(" CONCURRENTLY IF NOT EXISTS", ""));
+     await client.query("ANALYZE records");
+-    const query = scopedChildKeyRowsSql("postgres");
++    const query = scopedChildKeyRowsSql("postgres", owner);
+     const args = ["one", child.stream, "parent", 40003, "message_id", "owner"];
+     const run = await client.query(`EXPLAIN (COSTS OFF) ${query}`, args);
+     const plan = run.rows.map((row) => row["QUERY PLAN"]).join("\n");
+@@ -127,7 +137,7 @@ test("owner child line uses the declared edge, owner and snapshot; title is not
+       [4, 0, "gmail", "parent:5", "parent", "attachment.txt"],
+       [1, 0, "foreign", "parent:0", "parent", "another person"],
+     ] as const) insert.run(id, deleted, instance, key, JSON.stringify({ message_id: message, filename: name }));
+-    const read = db.prepare(scopedChildKeyRowsSql("sqlite"));
++    const read = db.prepare(scopedChildKeyRowsSql("sqlite", owner));
+     const manifest = JSON.parse(readFileSync(new URL(
+       "./fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url,
+     ), "utf8"));

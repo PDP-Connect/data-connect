@@ -1,0 +1,89 @@
+diff --git a/reference-implementation/test/people-access-replay.test.ts b/reference-implementation/test/people-access-replay.test.ts
+--- a/reference-implementation/test/people-access-replay.test.ts
++++ b/reference-implementation/test/people-access-replay.test.ts
+@@ -35,6 +35,7 @@
+ import { after, before, test } from "node:test";
+ 
+ import { createLiveRevisions } from "../server/live-revisions.ts";
++import { closeHttpServer } from "./helpers/close-test-server.ts";
+ import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
+ import { consoleReach, driveConsoleSeam, seamLeaks as bearerLeaks, type SeamObservation } from "./helpers/people/console-reach.ts";
+ import {
+@@ -725,23 +726,38 @@
+ 	assert.match((timedOut as { detail: string }).detail, /timed out and was aborted/);
+ });
+ 
+-test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", async () => {
++test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 5_000 }, async () => {
+ 	let landed = 0;
++	const accepted = Promise.withResolvers<() => void>();
+ 	const server = createServer((_request, response) => {
+-		// A write the server takes only after a delay: it lands after the client has given up.
+-		setTimeout(() => {
++		accepted.resolve(() => {
+ 			landed += 1;
+ 			response.end("ok");
+-		}, 250);
++		});
+ 	});
++	const client = new AbortController();
+ 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+ 	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+ 	try {
+-		const slow = await guarded((signal) => sendActorRequest(base, "/write", {}, { method: "POST", signal }), 40);
++		const pending = sendActorRequest(base, "/write", {}, { method: "POST", signal: client.signal });
++		// Arm the guard after the server accepts the request, so startup time does not race it.
++		const finishWrite = await Promise.race([
++			accepted.promise,
++			pending.then(() => assert.fail("the request finished before the server accepted it")),
++		]);
++		const slow = await guarded(async (signal) => {
++			const abort = () => client.abort(signal.reason);
++			signal.addEventListener("abort", abort, { once: true });
++			try {
++				return await pending;
++			} finally {
++				signal.removeEventListener("abort", abort);
++			}
++		}, 40);
+ 		assert.equal(slow.kind, "timeout");
+ 		assert.equal(slow.kind === "timeout" && slow.settled, true, "the aborted request has settled before the caller reads anything");
+ 		assert.equal(landed, 0, "at the abort the write has not landed yet");
+-		await new Promise((resolve) => setTimeout(resolve, 500));
++		finishWrite();
+ 		assert.equal(landed, 1, "the write lands after the abort: the server does not stop a request the client dropped");
+ 		// A request that ignores the abort is reported as not settled, never awaited for ever.
+ 		const stuck = await guarded(() => new Promise<never>(() => {}), 20, 60);
+@@ -749,7 +765,8 @@
+ 		assert.deepEqual(await guarded(() => Promise.resolve(7), 1000), { kind: "done", value: 7 });
+ 		assert.deepEqual(await guarded(() => Promise.reject(new Error("reset")), 1000), { kind: "failed" });
+ 	} finally {
+-		await new Promise((resolve) => server.close(resolve));
++		client.abort();
++		await closeHttpServer(server);
+ 	}
+ });
+ 
+@@ -830,7 +847,6 @@
+ 		// The replay still stops: the route after it is not sent.
+ 		assert.deepEqual(seen.get(keys[1] as string)?.unobservedLegs, ["stopped"]);
+ 	} finally {
+-		stub.closeAllConnections();
+-		await new Promise((resolve) => stub.close(resolve));
++		await closeHttpServer(stub);
+ 	}
+ });
+diff --git a/reference-implementation/test/people-protocol-credentials.test.ts b/reference-implementation/test/people-protocol-credentials.test.ts
+--- a/reference-implementation/test/people-protocol-credentials.test.ts
++++ b/reference-implementation/test/people-protocol-credentials.test.ts
+@@ -219,9 +219,8 @@
+   const forB = await poll("B");
+   assert.equal(forB.status, 200, forB.text);
+   assert.equal((await introspectToken(forB.body.access_token)).body.subject_id, B.subject);
+-  // A's own approval then gives A's own token, not B's.
++  // Poll pacing applies only while pending; once approved A can redeem immediately.
+   await approveOwnerDeviceAuthorization(String(started.A.user_code), scopeFor(A.subject));
+-  await new Promise((resolve) => setTimeout(resolve, 1200));
+   const forA = await poll("A");
+   assert.equal(forA.status, 200, forA.text);
+   assert.equal((await introspectToken(forA.body.access_token)).body.subject_id, A.subject);

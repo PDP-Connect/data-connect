@@ -1,0 +1,98 @@
+diff --git a/apps/console/src/app/(console)/apps/app-rows.tsx b/apps/console/src/app/(console)/apps/app-rows.tsx
+index daa59431e..658e89454 100644
+--- a/apps/console/src/app/(console)/apps/app-rows.tsx
++++ b/apps/console/src/app/(console)/apps/app-rows.tsx
+@@ -1,11 +1,11 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ import type { ReactNode } from "react";
+-import { personDate, personDay, personHistoryTime, type PersonClock, type PersonZone, zoneOfClock } from "../history/day-cut.ts";
++import type { PersonClock } from "../history/day-cut.ts";
+ import type { ListRowData } from "../components/row.tsx";
+ import { StateMark } from "../components/state-mark.tsx";
+ import { newestFirst } from "../lib/newest-read.ts";
+-import { type AppAccess, appActiveConnections } from "./app-access.ts";
++import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
+ import { appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "./app-access-words.ts";
+ import type { AppPresentationRow } from "./app-presentation.ts";
+ import { appSourceCount } from "./unused-apps.ts";
+@@ -28,20 +28,8 @@ export function appReadsPhrase(app: AppAccess): string {
+ }
+ 
+ /** When an app last read, in the words a row shows: a time, or "Never read". */
+-function appReadTime(value: string, now: number, zone: PersonZone, language: string): string {
+-  if (!Number.isFinite(Date.parse(value))) return "Time not available";
+-  return personDay(value, zone) === personDay(now, zone)
+-    ? personHistoryTime(value, zone, language, now)
+-    : personDate(value, zone, language, now);
+-}
+-
+-export function appLastReadPhrase(
+-  app: Pick<AppAccess, "lastRead">,
+-  now: number,
+-  zone: PersonZone = 0,
+-  language = "en-US"
+-): string {
+-  return app.lastRead ? `Read ${appReadTime(app.lastRead, now, zone, language)}` : "Never read";
++export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
++  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
+ }
+ 
+ /** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
+@@ -78,15 +66,14 @@ export function appRowData(
+   }
+   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
+   const sources = grouped?.sources;
+-  const zone = clock ? zoneOfClock(clock) : 0;
+   const detail = [
+     appOriginLine(app),
+-    appLastReadPhrase(grouped ?? app, now, zone, language),
++    appLastReadPhrase(grouped ?? app, now),
+     sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
+     grouped ? "" : appAccessEndingSoon(app, clock, now, language),
+   ].filter(Boolean).join(" · ");
+   const second = stopped
+-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${appReadTime(app.stoppedAt, now, zone, language)}` : ""}`
++    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
+     : appSecondLine(app, detail);
+   return { id: app.hrefId, title: app.name, second, href, label: "app" };
+ }
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx
+index a08a3e705..44cff49df 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/record-row.tsx
+@@ -3,8 +3,8 @@
+ 
+ import { parseTimestampValue, type RecordPreview } from "@pdpp/display";
+ import { Row } from "../../../components/row.tsx";
+-import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
+-import { personDateWithYear, personDay, personTime, type PersonZone } from "../../../history/day-cut.ts";
++import { exploreRecordMoment, exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
++import type { PersonZone } from "../../../history/day-cut.ts";
+ 
+ /**
+  * One record row of a single stream's page. The page already says whose records
+@@ -38,7 +38,9 @@ export function StreamRecordRow({
+ }) {
+   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
+   const eventAt = parseTimestampValue(preview?.eventAt);
+-  const eventTime = eventAt?.kind === "instant" ? eventAt.dateTime : undefined;
++  const eventTime = eventAt?.kind === "instant"
++    ? { dateTime: eventAt.dateTime, label: exploreRecordMoment(eventAt.dateTime, now, zone, language) }
++    : undefined;
+   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
+   return (
+     <Row
+@@ -50,11 +52,7 @@ export function StreamRecordRow({
+       time={
+         <span>
+           {preview?.amount ? <span className="rr-g-record-figure">{preview.amount}</span> : null}
+-          {eventTime ? (
+-            <time dateTime={eventTime}>
+-              {personDateWithYear(personDay(eventTime, zone), language, true)}, {personTime(eventTime, zone, language)}
+-            </time>
+-          ) : row.time}
++          {eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : row.time}
+         </span>
+       }
+     />

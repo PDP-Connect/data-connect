@@ -1,0 +1,122 @@
+diff --git a/reference-implementation/server/owner-auth.ts b/reference-implementation/server/owner-auth.ts
+index 686878f0b..caf599bd8 100644
+--- a/reference-implementation/server/owner-auth.ts
++++ b/reference-implementation/server/owner-auth.ts
+@@ -88,6 +88,7 @@ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
+ import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+ import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
+ import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
++import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
+ 
+ const DEFAULT_RETURN_TO = "/owner/login";
+ 
+@@ -177,6 +178,12 @@ export interface OwnerAuthPlaceholderOptions {
+   hasOtherPersonPassword?: boolean;
+   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
+   onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
++  /**
++   * Runs when a browser signs itself out, with the person and the hash of the ending session,
++   * so what is tied to that browser stops reaching them. Defaults to dropping the browser's
++   * push registration, which the CSRF-only sign-out form cannot name itself.
++   */
++  onSessionSignedOut?: (subjectId: string, sessionIdHash: string) => Promise<unknown> | unknown;
+   /**
+    * When owner auth is DISABLED (no password), this controls whether
+    * `requireOwnerSession` falls through to the open local-dev behavior
+@@ -694,6 +701,7 @@ interface OwnerAuthRouteContext {
+   readonly loginRateLimiter: OwnerLoginRateLimiter;
+   readonly providerSignInLabel: (req: AuthRequest) => Promise<string | undefined>;
+   readonly notifySessionLogout: (req: AuthRequest) => void;
++  readonly onSessionSignedOut: (subjectId: string, sessionIdHash: string) => Promise<unknown> | unknown;
+   readonly passwordMatches: (person: PersonRecord, submitted: string) => Promise<OwnerPasswordMatch>;
+   /** Burns the same time as a real check, so a wrong sign-in name answers like a wrong password. */
+   readonly rejectUnknownPerson: (submitted: string) => Promise<OwnerPasswordMatch>;
+@@ -1132,6 +1140,18 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
+     replyLogoutCsrfFailure(req, res, context.providerName);
+     return;
+   }
++  // The sign-out form sends only its CSRF pair, so the browser's push endpoint is not named;
++  // the ending session is. Drop what is tied to it before the session itself ends.
++  const ending = context.enabled ? await context.session.readSessionRecord(req) : null;
++  if (ending) {
++    try {
++      await context.onSessionSignedOut(ending.sub, ending.idHash);
++    } catch (error) {
++      console.warn(
++        `[owner-auth] sign-out could not drop this browser's push registration: ${error instanceof Error ? error.message : String(error)}`
++      );
++    }
++  }
+   await context.session.revokeSession(req);
+   context.session.clearSession(res, req);
+   context.rotateCsrfCookie(req, res);
+@@ -1422,6 +1442,7 @@ export function createOwnerAuthPlaceholder({
+   peopleStore,
+   onPersonAccessChanged,
+   onPersonAdminAccessLost,
++  onSessionSignedOut = revokeWebPushForSignedOutSession,
+ }: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
+   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
+   // so we fall back to the declared `null` sentinel the controller already
+@@ -1715,6 +1736,7 @@ export function createOwnerAuthPlaceholder({
+       ensureCsrfToken,
+       loginRateLimiter,
+       notifySessionLogout,
++      onSessionSignedOut,
+       passwordMatches,
+       providerName,
+       providerSignInLabel: async (req) => householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured
+diff --git a/reference-implementation/server/web-push-notifications.ts b/reference-implementation/server/web-push-notifications.ts
+index ab51c8009..31054bd10 100644
+--- a/reference-implementation/server/web-push-notifications.ts
++++ b/reference-implementation/server/web-push-notifications.ts
+@@ -898,6 +898,32 @@ export function getDefaultWebPushSubscriptionStore(): WebPushSubscriptionStore {
+   return defaultWebPushSubscriptionStore;
+ }
+ 
++/**
++ * A browser signed out: stop that person's push registrations that may belong to it. A row
++ * bound to the ending session belongs to this browser. A row with no session binding (made
++ * before registrations recorded their session) cannot be shown to belong to any other live
++ * browser, so it ends too; the person's browsers still signed in re-register on their next
++ * visit. Rows bound to the person's other sessions, and every other person's rows for the
++ * same endpoint, are left alone. Returns how many rows were revoked.
++ */
++export async function revokeWebPushForSignedOutSession(
++  ownerSubjectId: string,
++  ownerSessionHash: string,
++  store: WebPushSubscriptionStore = getDefaultWebPushSubscriptionStore()
++): Promise<number> {
++  const subjectId = nonEmptyString(ownerSubjectId);
++  const sessionHash = nonEmptyString(ownerSessionHash);
++  if (!(subjectId && sessionHash)) return 0;
++  let revoked = 0;
++  for (const record of await store.listActiveRaw(subjectId)) {
++    if (record.owner_subject_id !== subjectId) continue;
++    const boundTo = record.owner_session_hash ?? null;
++    if (boundTo !== null && boundTo !== sessionHash) continue;
++    if (await store.revoke(subjectId, record.endpoint)) revoked += 1;
++  }
++  return revoked;
++}
++
+ export function buildTestPushPayload({ now = nowIso() }: { now?: string } = {}) {
+   return {
+     body: "This is a test. Notifications work on this device.",
+diff --git a/reference-implementation/test/fixtures/people/people-tests.json b/reference-implementation/test/fixtures/people/people-tests.json
+index c588cb22e..3651df02f 100644
+--- a/reference-implementation/test/fixtures/people/people-tests.json
++++ b/reference-implementation/test/fixtures/people/people-tests.json
+@@ -13,11 +13,10 @@
+ 			"status": "green_guard"
+ 		},
+ 		"sign-out-removes-this-browsers-push-registration": {
+-			"failsWith": "sign-out left this browser's push registration active",
+ 			"file": "people-risks.test.ts",
+ 			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person\u2019s push registration active. This test posts exactly what the form posts today, so it turns green only when the server drops that browser\u2019s registration on a CSRF-only sign-out; if the fix changes what the form sends, change this test with it.",
+ 			"slice": "S5",
+-			"status": "known_red"
++			"status": "green_guard"
+ 		},
+ 		"review-10-live-token-belongs-to-its-active-maker": {
+ 			"file": "people-risks.test.ts",

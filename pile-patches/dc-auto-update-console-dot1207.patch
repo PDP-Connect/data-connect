@@ -1,0 +1,67 @@
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-action-contract.json b/apps/console/src/app/(console)/sources/[connector]/source-action-contract.json
+--- a/apps/console/src/app/(console)/sources/[connector]/source-action-contract.json
++++ b/apps/console/src/app/(console)/sources/[connector]/source-action-contract.json
+@@ -52,5 +52,5 @@
+     "install-connector-action.ts": "023bdb501a07572426bd39c595a5b542f0f94e4ef6144f956c1ffaf2af055894",
+     "../actions.ts": "d6f426fcf91a36cfc0aad196b1e8c00c3ed6829a923b144af670dec0d6f0660c",
+-    "../add/connector-install-actions.ts": "6121b61b6be90da92951d41ec25a4fd81efb678d4b12ccb0386d9476d53e4c80"
++    "../add/connector-install-actions.ts": "ed02c65fc1f3b8de970b3ff50c0adfa62ca173e3daef5eef42c081eb6e010a26"
+   }
+ }
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts
+--- a/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts
+@@ -8,5 +8,6 @@
+ import { renderToStaticMarkup } from "react-dom/server";
+ import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
+-import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
++import { parseConnectorAutoUpdate } from "../../lib/connector-auto-update-contract.ts";
++import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
+ import { buildSourceUpdateModel } from "./source-update-view-model.ts";
+ 
+@@ -70,11 +71,39 @@
+   assert.deepEqual(model, {
+     connectorKey: "claude-code",
+-    currentVersion: "1.4.0",
+-    otherSources: ["Claude Code personal", "Claude Code work"],
+-    targetVersion: "1.5.0",
+-  });
+-});
++    currentVersion: "1.4.0",
++    held: null,
++    otherSources: ["Claude Code personal", "Claude Code work"],
++    targetVersion: "1.5.0",
++  });
++});
+ 
+-test("a failed, truncated, ambiguous, or current update read produces no update", async () => {
++test("with automatic updates on, only a hold on the current target is shown as needing you", async () => {
++  const SourceUpdateSlot = await sourceUpdateSection;
++  const target = SNAPSHOT.catalog[0];
++  assert.ok(target);
++  const held = { at: "2026-12-07T00:00:00Z", digest: target.digest, kinds: [], reason: "sign_in", version: target.version };
++  const buildWithHold = (digest: string) => buildSourceUpdateModel("claude_code", "Claude Code workstation", async () => updateRead({
++    autoUpdate: parseConnectorAutoUpdate({
++      object: "connector_auto_update",
++      data: { connectors: { "claude-code": { held: { ...held, digest } } }, enabled: true },
++    }),
++  }));
++  const model = await buildWithHold(held.digest);
++  assert.ok(model && model !== "unavailable");
++  assert.deepEqual(model.held, held);
++  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
++    demoModel: model,
++    displayName: "Claude Code workstation",
++    version: "1.4.0",
++  }));
++  assert.match(html, /An update for Claude Code workstation needs you: it asks you to sign in again\./);
++  assert.match(html, /aria-label="Update Claude Code workstation"/);
++  assert.doesNotMatch(html, /is ready\./);
++  const current = SNAPSHOT.status[0];
++  assert.ok(current);
++  assert.equal(await buildWithHold(current.digest), null);
++});
++
++test("a failed, truncated, ambiguous, or current update read produces no update", async () => {
+   const catalogEntry = SNAPSHOT.catalog[0];
+   const installedEntry = SNAPSHOT.status[0];

@@ -1,0 +1,86 @@
+diff --git a/reference-implementation/test/people-assembly-contains-stack.test.ts b/reference-implementation/test/people-assembly-contains-stack.test.ts
+index cb735ffe4..78da62006 100644
+--- a/reference-implementation/test/people-assembly-contains-stack.test.ts
++++ b/reference-implementation/test/people-assembly-contains-stack.test.ts
+@@ -10,12 +10,10 @@ import test from "node:test";
+ 
+ import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+ 
+-type Handler = (...args: unknown[]) => unknown;
+-
+ /** An app that only records which routes are mounted. */
+ function recordingApp() {
+ 	const routes = new Set<string>();
+-	const on = (method: string) => (path: string, ..._handlers: Handler[]) => {
++	const on = (method: string) => (path: string) => {
+ 		routes.add(`${method} ${path}`);
+ 	};
+ 	return {
+diff --git a/reference-implementation/test/people-connector-routes-owner.test.ts b/reference-implementation/test/people-connector-routes-owner.test.ts
+index 7418d2a11..9fff29a29 100644
+--- a/reference-implementation/test/people-connector-routes-owner.test.ts
++++ b/reference-implementation/test/people-connector-routes-owner.test.ts
+@@ -100,12 +100,12 @@ async function snapshotOfA() {
+ for (const [method, path, body] of connectionRoutes(":id")) {
+ 	test(`${method} ${path.replace(":id", "<connection>")}: B acting on A's connection is answered like an unknown connection, and A's is unchanged`, async () => {
+ 		const before = await snapshotOfA();
+-		const init = (_id: string) => ({
++		const init = () => ({
+ 			...(body === undefined ? {} : { body: body as Record<string, unknown> }),
+ 			method,
+ 		});
+-		const theirs = await b().as(path.replace(":id", A().connectionId), init(A().connectionId));
+-		const unknown = await b().as(path.replace(":id", UNKNOWN), init(UNKNOWN));
++		const theirs = await b().as(path.replace(":id", A().connectionId), init());
++		const unknown = await b().as(path.replace(":id", UNKNOWN), init());
+ 		assert.notEqual(theirs.status, 500, theirs.text);
+ 		assert.deepEqual(shape(theirs, A().connectionId), shape(unknown, UNKNOWN));
+ 		assert.equal(await snapshotOfA(), before, "A's connection is unchanged");
+diff --git a/reference-implementation/test/people-known-red-ratchet.test.ts b/reference-implementation/test/people-known-red-ratchet.test.ts
+index 1b8b5627f..53e439b28 100644
+--- a/reference-implementation/test/people-known-red-ratchet.test.ts
++++ b/reference-implementation/test/people-known-red-ratchet.test.ts
+@@ -72,7 +72,9 @@ test("known_red that throws a non-assertion error is rejected as a broken harnes
+ });
+ 
+ test("known_red without failsWith is rejected", () => {
+-	const { failsWith: _unused, ...withoutReason } = red;
++	const withoutReason = Object.fromEntries(
++		Object.entries(red).filter(([key]) => key !== "failsWith"),
++	) as Omit<typeof red, "failsWith">;
+ 	assert.match(
+ 		judge("t", withoutReason, failed(assertionFailure("x"))) ?? "",
+ 		/needs failsWith/,
+diff --git a/reference-implementation/test/ref-consent-outcome.test.ts b/reference-implementation/test/ref-consent-outcome.test.ts
+index d0af81511..5a78b8051 100644
+--- a/reference-implementation/test/ref-consent-outcome.test.ts
++++ b/reference-implementation/test/ref-consent-outcome.test.ts
+@@ -35,7 +35,7 @@ test("outcome route enforces its owner middleware and uses one not-found respons
+   const owner = (req: { owner?: boolean }, res: { status: number }, next: () => void) => { if (req.owner) next(); else res.status = 401; };
+   const ctx = { ownerPersonScope: ownPersonScope, requireOwnerSession: owner, requireReadAuthority: owner, getConsentRequestOutcome: async () => null, pdppError: (res: { status: number; body: unknown }, status: number, code: string, message: string) => { res.status = status; res.body = { code, message }; } };
+   mountRefApprovals(app as never, ctx as never);
+-  const [middleware, , handler] = routes.get("/_ref/approvals/:approvalId/outcome") as [(...args: any[]) => void, unknown, (...args: any[]) => Promise<void>];
++  const [middleware, , handler] = routes.get("/_ref/approvals/:approvalId/outcome") as [(req: unknown, res: unknown, next: () => void) => void, unknown, (req: unknown, res: unknown) => Promise<void>];
+   const denied = { status: 200, body: null }; let called = false;
+   middleware({}, denied, () => { called = true; });
+   assert.equal(denied.status, 401); assert.equal(called, false);
+diff --git a/src-tauri/src/commands/browser_surface_host.rs b/src-tauri/src/commands/browser_surface_host.rs
+index 9865476fe..334a82af8 100644
+--- a/src-tauri/src/commands/browser_surface_host.rs
++++ b/src-tauri/src/commands/browser_surface_host.rs
+@@ -2146,7 +2146,6 @@ wait "$server_pid"
+             run_id: run_id.into(),
+             connector_id: "github".into(),
+             connection_id: "cin-github".into(),
+-            migrate_connector_profile: false,
+             headless: true,
+         };
+ 
+@@ -2178,7 +2177,6 @@ wait "$server_pid"
+             run_id: run_id.into(),
+             connector_id: "github".into(),
+             connection_id: "cin-github".into(),
+-            migrate_connector_profile: false,
+             headless,
+         };
+ 

@@ -1,0 +1,442 @@
+diff --git a/reference-implementation/server/connector-install/auto-update-state.ts b/reference-implementation/server/connector-install/auto-update-state.ts
+--- a/reference-implementation/server/connector-install/auto-update-state.ts
++++ b/reference-implementation/server/connector-install/auto-update-state.ts
+@@ -17,9 +17,10 @@
+  * source as durable evidence; the per-digest unattended `attempts`; the `rollbacks` per digest; and the set of
+  * `skipped` digests that are never offered or installed again.
+  */
+-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+-import { join } from "node:path";
+-import type { ConnectorInstallRecord } from "./index.ts";
++import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import type { ConnectorInstallRecord } from "./index.ts";
++import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
+ import type { UpdateHoldReason } from "./update-classifier.ts";
+ 
+ export type AutoUpdatePhaseName =
+@@ -225,12 +226,26 @@
+ 
+ /** One JSON file in the data directory, for the file install store. Single process: read and write happen without an await between them. */
+ export function createFileAutoUpdateStateStore(dataDir: string): AutoUpdateStateStore {
+-  const path = join(dataDir, "connector-auto-update-state.json");
+-  const load = (): FileShape => {
+-    if (!existsSync(path)) return { rows: {} };
+-    let value: unknown;
+-    try {
+-      value = JSON.parse(readFileSync(path, "utf8"));
++  const filename = "connector-auto-update-state.json";
++  const path = join(dataDir, filename);
++  const load = (): FileShape => {
++    let value: unknown;
++    try {
++      // This fixed, server-owned runtime file is data, not connector policy.
++      // Only a missing initial path is a default row; a changed or unreadable file fails closed.
++      let initial: Stats;
++      try {
++        initial = lstatSync(path);
++      } catch (cause) {
++        if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT") return { rows: {} };
++        throw cause;
++      }
++      if (!initial.isFile()) throw new AutoUpdateStateUnreadableError("file");
++      const file = checkConfinedFile(realpathSync(dataDir), filename, "Automatic update state");
++      if (file.stat.dev !== initial.dev || file.stat.ino !== initial.ino) {
++        throw new AutoUpdateStateUnreadableError("file");
++      }
++      value = JSON.parse(readConfinedFile(file, initial.size).toString("utf8"));
+     } catch (cause) {
+       throw new AutoUpdateStateUnreadableError("file", cause);
+     }
+@@ -252,7 +267,8 @@
+     put: (key, json, expectedVersion) => {
+       const file = load();
+       if ((file.rows[key]?.version ?? 0) !== expectedVersion) return Promise.resolve(false);
+-      const { [key]: _old, ...rest } = file.rows;
++      const rest = { ...file.rows };
++      Reflect.deleteProperty(rest, key);
+       save({ rows: json === null ? rest : { ...rest, [key]: { json, version: expectedVersion + 1 } } });
+       return Promise.resolve(true);
+     },
+diff --git a/reference-implementation/server/connector-install/update-classifier.ts b/reference-implementation/server/connector-install/update-classifier.ts
+--- a/reference-implementation/server/connector-install/update-classifier.ts
++++ b/reference-implementation/server/connector-install/update-classifier.ts
+@@ -120,7 +120,8 @@
+ 
+ function withoutAuth(capabilities: unknown): unknown {
+   if (!isRecord(capabilities)) return capabilities;
+-  const { auth: _auth, ...rest } = capabilities;
++  const rest = { ...capabilities };
++  Reflect.deleteProperty(rest, "auth");
+   return rest;
+ }
+ 
+diff --git a/reference-implementation/test/connector-auto-update-durability.test.ts b/reference-implementation/test/connector-auto-update-durability.test.ts
+--- a/reference-implementation/test/connector-auto-update-durability.test.ts
++++ b/reference-implementation/test/connector-auto-update-durability.test.ts
+@@ -20,13 +20,14 @@
+ import { AutoUpdateStateUnreadableError, createDbAutoUpdateStateStore } from "../server/connector-install/auto-update-state.ts";
+ import {
+   type ConnectorCatalogEntry,
++  type RegisterInstalledManifest,
+   createConnectorInstallService,
+   createFileConnectorInstallStore,
+ } from "../server/connector-install/index.ts";
+ import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
+ import { closeDb, getDb, initDb } from "../server/db.ts";
+ 
+-type Manifest = Record<string, any>;
++type Manifest = Parameters<RegisterInstalledManifest>[0];
+ 
+ const released = (file: string): Manifest =>
+   JSON.parse(readFileSync(new URL(`./fixtures/auto-update-manifest-pairs/${file}.json`, import.meta.url), "utf8"));
+diff --git a/reference-implementation/test/connector-auto-update-grant.test.ts b/reference-implementation/test/connector-auto-update-grant.test.ts
+--- a/reference-implementation/test/connector-auto-update-grant.test.ts
++++ b/reference-implementation/test/connector-auto-update-grant.test.ts
+@@ -27,7 +27,22 @@
+ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+ import { closeTestServer } from "./helpers/close-test-server.ts";
+ 
+-type Manifest = Record<string, any>;
++interface Manifest extends Record<string, unknown> {
++  connector_id: string;
++  connector_key: string;
++  streams: [GrantFixtureStream];
++  version: string;
++}
++
++interface GrantFixtureStream extends Record<string, unknown> {
++  display: { detail: string; label: string };
++  name: string;
++  schema: { properties: Record<string, { format?: string; type: string | string[] }>; required: string[]; type: string };
++}
++
++interface ReadPage {
++  data: { data: Record<string, unknown>; id: string }[];
++}
+ 
+ function origin(server: unknown): string {
+   const address = (server as { address: () => AddressInfo }).address();
+@@ -38,7 +53,7 @@
+   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-grant-"));
+   const native = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/northstar-hr.json", import.meta.url), "utf8"));
+   const runtime: Manifest = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8"));
+-  const stream = {
++  const stream: GrantFixtureStream = {
+     consent_time_field: "time",
+     display: { detail: "Items.", label: "Your items" },
+     name: "grant_items",
+@@ -90,16 +105,16 @@
+     );
+     const asUrl = origin(server.asServer);
+     const rsUrl = origin(server.rsServer);
+-    const request = async (url: string, token?: string, payload?: unknown) => {
++    const request = async <Body>(url: string, token?: string, payload?: unknown) => {
+       const response = await fetch(url, {
+         ...(payload ? { body: JSON.stringify(payload), method: "POST" } : {}),
+         headers: { Accept: "application/json", "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+       });
+-      return { body: (await response.json()) as any, status: response.status };
++      return { body: (await response.json()) as Body, status: response.status };
+     };
+     const client = TEST_PRE_REGISTERED_PUBLIC_CLIENTS.at(-1);
+     assert.ok(client);
+-    const initiated = await request(`${asUrl}/oauth/par`, undefined, {
++    const initiated = await request<{ request_uri: string }>(`${asUrl}/oauth/par`, undefined, {
+       authorization_details: [{
+         access_mode: "continuous",
+         purpose_code: "https://pdpp.dev/purpose/personalization",
+@@ -110,17 +125,17 @@
+       client_id: client.client_id,
+     });
+     assert.equal(initiated.status, 201, JSON.stringify(initiated.body));
+-    const review = await request(`${asUrl}/consent/review`, undefined, { request_uri: initiated.body.request_uri, subject_id: "owner_local" });
+-    const approved = await request(`${asUrl}/consent/approve`, undefined, {
++    const review = await request<{ approval_review_revision: string }>(`${asUrl}/consent/review`, undefined, { request_uri: initiated.body.request_uri, subject_id: "owner_local" });
++    const approved = await request<{ token: string }>(`${asUrl}/consent/approve`, undefined, {
+       approval_review_revision: review.body.approval_review_revision,
+       request_uri: initiated.body.request_uri,
+     });
+     assert.equal(approved.status, 200, JSON.stringify(approved.body));
+     const token: string = approved.body.token;
+-    const read = () => request(`${rsUrl}/v1/streams/${stream.name}/records`, token);
++    const read = () => request<ReadPage>(`${rsUrl}/v1/streams/${stream.name}/records`, token);
+     const before = await read();
+     assert.equal(before.status, 200, JSON.stringify(before.body));
+-    assert.deepEqual(before.body.data.map((r: any) => r.id), ["a"]);
++    assert.deepEqual(before.body.data.map((r) => r.id), ["a"]);
+ 
+     // The install service registers through the production registration, as the server does.
+     const manifests = new Map<string, Manifest>();
+@@ -179,7 +194,7 @@
+     assert.equal((await service.status())[0]?.version, "1.1.0");
+     const after = await read();
+     assert.equal(after.status, 200, JSON.stringify(after.body));
+-    assert.deepEqual(after.body.data.map((r: any) => ({ data: r.data, id: r.id })), before.body.data.map((r: any) => ({ data: r.data, id: r.id })));
++    assert.deepEqual(after.body.data.map((r) => ({ data: r.data, id: r.id })), before.body.data.map((r) => ({ data: r.data, id: r.id })));
+ 
+     // The first sync after the update works, so the update is settled.
+     syncs.push({ runId: "run_1", sourceId: instance, startedAt: new Date(Date.now() + 1000).toISOString(), status: "succeeded" });
+diff --git a/reference-implementation/test/connector-auto-updater.test.ts b/reference-implementation/test/connector-auto-updater.test.ts
+--- a/reference-implementation/test/connector-auto-updater.test.ts
++++ b/reference-implementation/test/connector-auto-updater.test.ts
+@@ -12,7 +12,7 @@
+ import test from "node:test";
+ 
+ import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
+-import type { SwapIntent } from "../server/connector-install/auto-update-state.ts";
++import type { ConnectorAutoUpdateState, HeldUpdate, SkippedDigest, SwapIntent } from "../server/connector-install/auto-update-state.ts";
+ import {
+   type ConnectorCatalogEntry,
+   createConnectorInstallService,
+@@ -20,7 +20,34 @@
+   UnattendedSwapRefusedError,
+ } from "../server/connector-install/index.ts";
+ 
+-type Manifest = Record<string, any>;
++interface Manifest extends Record<string, unknown> {
++  connector_id: string;
++  connector_key: string;
++  runtime_requirements: { bindings: Record<string, { required: boolean }> };
++  setup: { modality: string };
++  source: { id: string };
++  streams: {
++    display: { label: string };
++    name: string;
++    primary_key: string[];
++    schema: { properties: Record<string, unknown> };
++  }[];
++  version: string;
++}
++
++type ProjectedSkipped = SkippedDigest & Required<Pick<SkippedDigest, "cause">>;
++
++interface ProjectedConnector {
++  held: HeldUpdate | null;
++  install_failed: NonNullable<ConnectorAutoUpdateState["failedAttempt"]> | null;
++  skipped: ProjectedSkipped | null;
++  skipped_digests: ProjectedSkipped[];
++}
++
++interface AutoUpdateEnvelope {
++  data: { connectors: Record<string, ProjectedConnector>; enabled: boolean };
++  object: "connector_auto_update";
++}
+ 
+ const ID = "github";
+ const digestOf = (n: number) => `sha256:${String(n).repeat(64)}`;
+@@ -295,7 +322,7 @@
+     await updater.runOnce();
+     assert.equal((await state.connector(ID)).phase, undefined);
+     assert.deepEqual((await state.connector(ID)).skipped, [{ at: updatedAt, cause: "stopped_sync", digest: digestOf(2), version: "2.0.0" }], "the older version synced fine: it stopped the sync");
+-    assert.equal((await projectionOf(service)).skipped.cause, "stopped_sync");
++    assert.equal((await projectionOf(service)).skipped?.cause, "stopped_sync");
+     for (let i = 0; i < 3; i += 1) await updater.runOnce();
+     assert.equal(w.calls.update, 1, "the skipped release is not installed again");
+     assert.equal((await service.status())[0]?.version, "1.0.0");
+@@ -358,7 +385,7 @@
+     sync(w, "failed");
+     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
+     assert.deepEqual((await state.connector(ID)).skipped?.map((entry) => [entry.digest, entry.cause]), [[digestOf(2), "two_tries"]], "the older version failed between the two tries");
+-    assert.equal((await projectionOf(service)).skipped.cause, "two_tries");
++    assert.equal((await projectionOf(service)).skipped?.cause, "two_tries");
+     sync(w, "succeeded");
+     for (let i = 0; i < 3; i += 1) await updater.runOnce();
+     assert.equal(w.calls.update, 2, "never a third unattended install of one digest");
+@@ -441,24 +468,26 @@
+       requireToken: () => undefined,
+       service,
+     });
+-    let sent: any;
+-    const res: Res = { json: (body) => { sent = body; }, status() { return res; } };
++    const replies: AutoUpdateEnvelope[] = [];
++    const res: Res = { json: (body) => { replies.push(body as AutoUpdateEnvelope); }, status() { return res; } };
+     await routes.get("GET /v1/owner/connector-install/auto-update")!({}, res);
++    const [sent] = replies;
++    assert.ok(sent);
+     assert.equal(sent.object, "connector_auto_update");
+     assert.equal(sent.data.enabled, true);
+-    assert.deepEqual(sent.data.connectors[ID].held, {
++    assert.deepEqual(sent.data.connectors[ID]?.held, {
+       at: (await state.connector(ID)).held?.at, digest: digestOf(2), kinds: ["Your repositories"], reason: "removed_streams", version: "2.0.0",
+     });
+     assert.equal(JSON.stringify(sent).includes(w.dataDir), false, "no install path leaves the server");
+     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: false } }, res);
+-    assert.equal(sent.data.enabled, false);
++    assert.equal(replies[1]?.data.enabled, false);
+     assert.equal(await state.enabled(), false);
+     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: "no" } }, res);
+     assert.deepEqual(failures, [{ code: "invalid_request", status: 400 }]);
+     assert.equal(await state.enabled(), false);
+   }));
+ 
+-async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<any> {
++async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<ProjectedConnector> {
+   const { mountOwnerConnectorInstall } = await import("../server/routes/owner-connector-install.ts");
+   let read: ((req: object, res: { json: (body: unknown) => void }) => Promise<void>) | undefined;
+   mountOwnerConnectorInstall({
+@@ -472,9 +501,11 @@
+     requireToken: () => undefined,
+     service,
+   });
+-  let sent: any;
+-  await read!({}, { json: (body) => { sent = body; } });
+-  return sent.data.connectors[ID];
++  const replies: AutoUpdateEnvelope[] = [];
++  await read!({}, { json: (body) => { replies.push(body as AutoUpdateEnvelope); } });
++  const projected = replies[0]?.data.connectors[ID];
++  assert.ok(projected);
++  return projected;
+ }
+ 
+ test("a failed automatic install is reported with its date and release, and cleared when that version or a newer one installs", () =>
+diff --git a/reference-implementation/test/connector-update-classifier.test.ts b/reference-implementation/test/connector-update-classifier.test.ts
+--- a/reference-implementation/test/connector-update-classifier.test.ts
++++ b/reference-implementation/test/connector-update-classifier.test.ts
+@@ -14,7 +14,36 @@
+ 
+ import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
+ 
+-type Manifest = Record<string, any>;
++interface ManifestStream extends Record<string, unknown> {
++  description: string;
++  display: { detail: string; label: string };
++  name: string;
++  primary_key: string[];
++  schema: { properties: Record<string, unknown> };
++}
++
++interface Manifest extends Record<string, unknown> {
++  brand: { background_color: string };
++  capabilities?: Record<string, unknown>;
++  reason_display_messages: Record<string, string>;
++  runtime_requirements: { bindings: Record<string, { required: boolean }> };
++  setup: {
++    credential_capture: {
++      description: string;
++      fields: { label?: string; name: string; required: boolean; secret: boolean; type: string }[];
++      label: string;
++    };
++  };
++  source: { id: string };
++  streams: ManifestStream[];
++  version: string;
++}
++
++function streamAt(manifest: Manifest, index: number): ManifestStream {
++  const stream = manifest.streams[index];
++  assert.ok(stream, `released fixture needs stream ${index}`);
++  return stream;
++}
+ 
+ function released(file: string): Manifest {
+   return JSON.parse(readFileSync(new URL(`./fixtures/auto-update-manifest-pairs/${file}.json`, import.meta.url), "utf8"));
+@@ -33,9 +62,9 @@
+ test("a declaration-only edit of real amazon 0.2.18 (stream label and detail, reason text, brand, version) installs on its own", () => {
+   const after = edited("amazon-0.2.18", (m) => {
+     m.version = "0.2.19";
+-    m.streams[0].display.label = "Your Amazon purchases";
+-    m.streams[0].display.detail = "Edited detail text.";
+-    m.streams[0].description = "Edited description.";
++    streamAt(m, 0).display.label = "Your Amazon purchases";
++    streamAt(m, 0).display.detail = "Edited detail text.";
++    streamAt(m, 0).description = "Edited description.";
+     m.brand.background_color = "#000000";
+     m.reason_display_messages.item_count_shortfall = "Edited reason text.";
+   });
+@@ -44,7 +73,7 @@
+ 
+ test("a field added to a stream of real amazon 0.2.18 keeps every grant's access, so it installs on its own", () => {
+   const after = edited("amazon-0.2.18", (m) => {
+-    m.streams[0].schema.properties.gift_note = { type: ["string", "null"] };
++    streamAt(m, 0).schema.properties.gift_note = { type: ["string", "null"] };
+   });
+   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
+ });
+@@ -53,7 +82,9 @@
+   const after = edited("amazon-0.2.18", (m) => {
+     m.setup.credential_capture.label = "Amazon login";
+     m.setup.credential_capture.description = "New description.";
+-    m.setup.credential_capture.fields[0].label = "Email or mobile";
++    const [field] = m.setup.credential_capture.fields;
++    assert.ok(field);
++    field.label = "Email or mobile";
+   });
+   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
+ });
+@@ -107,7 +138,7 @@
+ 
+ test("a stream renamed in real amazon 0.2.18 (minimal edit) is a removal: held as 'stops copying' with the old kind", () => {
+   const after = edited("amazon-0.2.18", (m) => {
+-    m.streams[2].name = "account_profile";
++    streamAt(m, 2).name = "account_profile";
+   });
+   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), {
+     action: "hold",
+@@ -126,14 +157,14 @@
+ 
+ test("a field removed from a stream of real amazon 0.2.18 (minimal edit) is held: it cannot be told apart from a lost field", () => {
+   const after = edited("amazon-0.2.18", (m) => {
+-    delete m.streams[0].schema.properties[Object.keys(m.streams[0].schema.properties)[1] as string];
++    delete streamAt(m, 0).schema.properties[Object.keys(streamAt(m, 0).schema.properties)[1] as string];
+   });
+   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "unknown" });
+ });
+ 
+ test("a changed primary key on real amazon 0.2.18 (minimal edit) is held", () => {
+   const after = edited("amazon-0.2.18", (m) => {
+-    m.streams[0].primary_key = [...m.streams[0].primary_key, "extra"];
++    streamAt(m, 0).primary_key = [...streamAt(m, 0).primary_key, "extra"];
+   });
+   assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "unknown");
+ });
+@@ -143,7 +174,7 @@
+     m.source.id = "https://registry.pdpp.dev/sources/amazon-other";
+   });
+   const noStreams = edited("amazon-0.2.18", (m) => {
+-    delete m.streams;
++    Reflect.deleteProperty(m, "streams");
+   });
+   for (const after of [moved, noStreams, null, "x", [], {}]) {
+     assert.equal(classifyUpdate(released("amazon-0.2.18"), after).action, "hold");
+@@ -167,14 +198,14 @@
+   assert.equal(
+     reasonOf(edited("amazon-0.2.18", (m) => {
+       m.runtime_requirements.bindings.filesystem = { required: true };
+-      m.streams.push({ ...m.streams[2], name: "extra" });
++      m.streams.push({ ...streamAt(m, 2), name: "extra" });
+     })),
+     "permissions"
+   );
+   // A new stream with a change it cannot place: the new kind wins.
+   assert.equal(
+     reasonOf(edited("amazon-0.2.18", (m) => {
+-      m.streams.push({ ...m.streams[2], name: "extra" });
++      m.streams.push({ ...streamAt(m, 2), name: "extra" });
+       m.source.id = "https://registry.pdpp.dev/sources/other";
+     })),
+     "new_streams"
+@@ -188,9 +219,9 @@
+     (m: Manifest) => { m.mobile = { added: true }; },
+     (m: Manifest) => { m.profiles = [{ name: "changed" }]; },
+     (m: Manifest) => { m.capabilities = { ...m.capabilities, refresh_policy: { recommended_mode: "manual" } }; },
+-    (m: Manifest) => { m.streams[0].some_new_stream_key = 1; },
+-    (m: Manifest) => { m.streams[0].coverage_strategy = "changed"; },
+-    (m: Manifest) => { m.streams[0].query = { search: { lexical_fields: ["x"] } }; },
++    (m: Manifest) => { streamAt(m, 0).some_new_stream_key = 1; },
++    (m: Manifest) => { streamAt(m, 0).coverage_strategy = "changed"; },
++    (m: Manifest) => { streamAt(m, 0).query = { search: { lexical_fields: ["x"] } }; },
+   ]) {
+     const verdict = classifyUpdate(before, edited("amazon-0.2.18", edit));
+     assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });
+@@ -205,8 +236,8 @@
+   const verdict = classifyUpdate(
+     released("amazon-0.2.18"),
+     edited("amazon-0.2.18", (m) => {
+-      m.streams[0].schema.properties[property] = { type: "integer", changed: true };
+-      m.streams[0].schema.properties.brand_new = { type: "string" };
++      streamAt(m, 0).schema.properties[property] = { type: "integer", changed: true };
++      streamAt(m, 0).schema.properties.brand_new = { type: "string" };
+     })
+   );
+   assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });

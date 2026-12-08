@@ -1,0 +1,112 @@
+diff --git a/reference-implementation/test/people-access-replay.test.ts b/reference-implementation/test/people-access-replay.test.ts
+index 6a098ffd2..9a4f4af1e 100644
+--- a/reference-implementation/test/people-access-replay.test.ts
++++ b/reference-implementation/test/people-access-replay.test.ts
+@@ -728,7 +728,7 @@ test("a no-twin change is green only with a stated reason, a read with its own c
+ 
+ test("a request over its limit is aborted and awaited; a write that lands after the abort is why the replay stops, not a reason to read on", { timeout: 5_000 }, async () => {
+ 	let landed = 0;
+-	let notifyAccepted = (_finishWrite: () => void): void => assert.fail("acceptance promise was not initialized");
++	let notifyAccepted: (finishWrite: () => void) => void = () => assert.fail("acceptance promise was not initialized");
+ 	const accepted = new Promise<() => void>((resolve) => {
+ 		notifyAccepted = resolve;
+ 	});
+diff --git a/reference-implementation/test/people-assembly-contains-stack.test.ts b/reference-implementation/test/people-assembly-contains-stack.test.ts
+index cb735ffe4..78da62006 100644
+--- a/reference-implementation/test/people-assembly-contains-stack.test.ts
++++ b/reference-implementation/test/people-assembly-contains-stack.test.ts
+@@ -10,12 +10,10 @@ import test from "node:test";
+ 
+ import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+ 
+-type Handler = (...args: unknown[]) => unknown;
+-
+ /** An app that only records which routes are mounted. */
+ function recordingApp() {
+ 	const routes = new Set<string>();
+-	const on = (method: string) => (path: string, ..._handlers: Handler[]) => {
++	const on = (method: string) => (path: string) => {
+ 		routes.add(`${method} ${path}`);
+ 	};
+ 	return {
+diff --git a/reference-implementation/test/people-connector-routes-owner.test.ts b/reference-implementation/test/people-connector-routes-owner.test.ts
+index 7418d2a11..9fff29a29 100644
+--- a/reference-implementation/test/people-connector-routes-owner.test.ts
++++ b/reference-implementation/test/people-connector-routes-owner.test.ts
+@@ -100,12 +100,12 @@ async function snapshotOfA() {
+ for (const [method, path, body] of connectionRoutes(":id")) {
+ 	test(`${method} ${path.replace(":id", "<connection>")}: B acting on A's connection is answered like an unknown connection, and A's is unchanged`, async () => {
+ 		const before = await snapshotOfA();
+-		const init = (_id: string) => ({
++		const init = () => ({
+ 			...(body === undefined ? {} : { body: body as Record<string, unknown> }),
+ 			method,
+ 		});
+-		const theirs = await b().as(path.replace(":id", A().connectionId), init(A().connectionId));
+-		const unknown = await b().as(path.replace(":id", UNKNOWN), init(UNKNOWN));
++		const theirs = await b().as(path.replace(":id", A().connectionId), init());
++		const unknown = await b().as(path.replace(":id", UNKNOWN), init());
+ 		assert.notEqual(theirs.status, 500, theirs.text);
+ 		assert.deepEqual(shape(theirs, A().connectionId), shape(unknown, UNKNOWN));
+ 		assert.equal(await snapshotOfA(), before, "A's connection is unchanged");
+diff --git a/reference-implementation/test/people-known-red-ratchet.test.ts b/reference-implementation/test/people-known-red-ratchet.test.ts
+index 1b8b5627f..dd3c4eb99 100644
+--- a/reference-implementation/test/people-known-red-ratchet.test.ts
++++ b/reference-implementation/test/people-known-red-ratchet.test.ts
+@@ -72,7 +72,12 @@ test("known_red that throws a non-assertion error is rejected as a broken harnes
+ });
+ 
+ test("known_red without failsWith is rejected", () => {
+-	const { failsWith: _unused, ...withoutReason } = red;
++	const withoutReason: PeopleTestEntry = {
++		file: red.file,
++		reason: red.reason,
++		slice: red.slice,
++		status: red.status,
++	};
+ 	assert.match(
+ 		judge("t", withoutReason, failed(assertionFailure("x"))) ?? "",
+ 		/needs failsWith/,
+diff --git a/reference-implementation/test/ref-consent-outcome.test.ts b/reference-implementation/test/ref-consent-outcome.test.ts
+index d0af81511..4e4d6bd42 100644
+--- a/reference-implementation/test/ref-consent-outcome.test.ts
++++ b/reference-implementation/test/ref-consent-outcome.test.ts
+@@ -35,7 +35,17 @@ test("outcome route enforces its owner middleware and uses one not-found respons
+   const owner = (req: { owner?: boolean }, res: { status: number }, next: () => void) => { if (req.owner) next(); else res.status = 401; };
+   const ctx = { ownerPersonScope: ownPersonScope, requireOwnerSession: owner, requireReadAuthority: owner, getConsentRequestOutcome: async () => null, pdppError: (res: { status: number; body: unknown }, status: number, code: string, message: string) => { res.status = status; res.body = { code, message }; } };
+   mountRefApprovals(app as never, ctx as never);
+-  const [middleware, , handler] = routes.get("/_ref/approvals/:approvalId/outcome") as [(...args: any[]) => void, unknown, (...args: any[]) => Promise<void>];
++  type OutcomeRequest = {
++    params: { approvalId: string };
++    readAuthority: Awaited<ReturnType<typeof mintReadAuthority>>;
++  };
++  type OutcomeResponse = { status: number; body: unknown };
++  type OutcomeHandler = (request: OutcomeRequest, response: OutcomeResponse) => Promise<void>;
++  const outcomeRoute = routes.get("/_ref/approvals/:approvalId/outcome") as
++    | [typeof owner, unknown, OutcomeHandler]
++    | undefined;
++  assert.ok(outcomeRoute);
++  const [middleware, , handler] = outcomeRoute;
+   const denied = { status: 200, body: null }; let called = false;
+   middleware({}, denied, () => { called = true; });
+   assert.equal(denied.status, 401); assert.equal(called, false);
+diff --git a/src-tauri/src/commands/browser_surface_host.rs b/src-tauri/src/commands/browser_surface_host.rs
+index 9865476fe..334a82af8 100644
+--- a/src-tauri/src/commands/browser_surface_host.rs
++++ b/src-tauri/src/commands/browser_surface_host.rs
+@@ -2146,7 +2146,6 @@ wait "$server_pid"
+             run_id: run_id.into(),
+             connector_id: "github".into(),
+             connection_id: "cin-github".into(),
+-            migrate_connector_profile: false,
+             headless: true,
+         };
+ 
+@@ -2178,7 +2177,6 @@ wait "$server_pid"
+             run_id: run_id.into(),
+             connector_id: "github".into(),
+             connection_id: "cin-github".into(),
+-            migrate_connector_profile: false,
+             headless,
+         };
+ 

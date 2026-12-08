@@ -1,0 +1,135 @@
+diff --git a/apps/console/src/app/(console)/explore/explore-feed-grouping.test.ts b/apps/console/src/app/(console)/explore/explore-feed-grouping.test.ts
+index 776cef80d..c4740f502 100644
+--- a/apps/console/src/app/(console)/explore/explore-feed-grouping.test.ts
++++ b/apps/console/src/app/(console)/explore/explore-feed-grouping.test.ts
+@@ -76,6 +76,19 @@ test("dayLabel returns full weekday+date for older days", () => {
+   assert.ok(label.includes("17"), `expected 17 in "${label}"`);
+ });
+ 
++for (const [language, today, yesterday, tomorrow] of [
++  ["de-DE", "Heute", "Gestern", "Morgen"],
++  ["fr-FR", "Aujourd’hui", "Hier", "Demain"],
++] as const) {
++  test(`Explore names nearby days in ${language} and leaves Undated in English`, () => {
++    const nextDay = new Date(NOW_MS + 86_400_000).toISOString().slice(0, 10);
++    assert.equal(dayLabel(TODAY, NOW_MS, 0, language), today);
++    assert.equal(dayLabel(YESTERDAY, NOW_MS, 0, language), yesterday);
++    assert.equal(dayLabel(nextDay, NOW_MS, 0, language), tomorrow);
++    assert.equal(dayLabel("", NOW_MS, 0, language), "Undated");
++  });
++}
++
+ test("dayLabel returns 'Undated' for empty string", () => {
+   assert.equal(dayLabel("", NOW_MS, 0, "en-US"), "Undated");
+ });
+diff --git a/apps/console/src/app/(console)/explore/explore-feed-grouping.ts b/apps/console/src/app/(console)/explore/explore-feed-grouping.ts
+index fe14a79fc..37d4e9bb5 100644
+--- a/apps/console/src/app/(console)/explore/explore-feed-grouping.ts
++++ b/apps/console/src/app/(console)/explore/explore-feed-grouping.ts
+@@ -13,7 +13,7 @@
+ 
+ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+ import { groupDateFallbackRuns, type FeedRowItem } from "./explore-presentation.ts";
+-import { personDayHeading } from "../history/day-cut.ts";
++import { personDayHeading, relativeDayWord } from "../history/day-cut.ts";
+ import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
+ 
+ // ─── Day label ───────────────────────────────────────────────────────────────
+@@ -21,7 +21,7 @@ import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone
+ export const MS_PER_DAY = 86_400_000;
+ 
+ /**
+- * Human-readable day label with relative names for recent days.
++ * Human-readable day label with localized relative names for nearby days.
+  *
+  * - "Today"     — if `day` matches today in the viewer’s zone
+  * - "Yesterday" — if `day` matches yesterday in the viewer’s zone
+@@ -46,13 +46,13 @@ export function dayLabel(day: string, nowMs: number, offset: ViewerTimeZone, lan
+   const yesterdayKey = calendarDayAt(today - MS_PER_DAY, 0);
+   const tomorrowKey = calendarDayAt(today + MS_PER_DAY, 0);
+   if (day === todayKeyValue) {
+-    return "Today";
++    return relativeDayWord(0, language, true);
+   }
+   if (day === yesterdayKey) {
+-    return "Yesterday";
++    return relativeDayWord(-1, language, true);
+   }
+   if (day === tomorrowKey) {
+-    return "Tomorrow";
++    return relativeDayWord(1, language, true);
+   }
+   return personDayHeading(day, language, todayKeyValue.slice(0, 4));
+ }
+diff --git a/apps/console/src/app/(console)/history/day-cut.test.ts b/apps/console/src/app/(console)/history/day-cut.test.ts
+index 572bbfc02..9eab4c61f 100644
+--- a/apps/console/src/app/(console)/history/day-cut.test.ts
++++ b/apps/console/src/app/(console)/history/day-cut.test.ts
+@@ -55,16 +55,27 @@ for (const [language, date, dateOther, withTime, withTimeOther, time, heading, h
+     assert.equal(personTime(THIS_YEAR, "UTC", language), time);
+     assert.equal(personDayHeading("2026-12-06", language, "2026"), heading);
+     assert.equal(personDayHeading("2025-12-07", language, "2026"), headingOther);
+-    // A heading names Today and Yesterday, and a date inside a sentence has no weekday.
+-    assert.equal(dayLabel("2026-12-07", 0, language, NOW), "Today");
+-    assert.equal(dayLabel("2026-12-06", 0, language, NOW), "Yesterday");
++    // Past absolute dates use a heading or a sentence form as appropriate.
+     assert.equal(dayLabel("2026-12-05", 0, language, NOW), personDayHeading("2026-12-05", language, "2026"));
+     assert.equal(dayLabel("2025-12-07", 0, language, NOW), headingOther);
+-    assert.equal(sentenceDayLabel("2026-12-06", 0, language, NOW), "yesterday");
+     assert.equal(sentenceDayLabel("2026-09-05", 0, language, NOW), date);
+   });
+ }
+ 
++for (const [language, today, yesterday, todayTitle, yesterdayTitle] of [
++  ["en-US", "today", "yesterday", "Today", "Yesterday"],
++  ["en-GB", "today", "yesterday", "Today", "Yesterday"],
++  ["de-DE", "heute", "gestern", "Heute", "Gestern"],
++  ["fr-FR", "aujourd’hui", "hier", "Aujourd’hui", "Hier"],
++] as const) {
++  test(`history names nearby days in ${language} in headings and sentences`, () => {
++    assert.equal(dayLabel("2026-12-07", 0, language, NOW), todayTitle);
++    assert.equal(dayLabel("2026-12-06", 0, language, NOW), yesterdayTitle);
++    assert.equal(sentenceDayLabel("2026-12-07", 0, language, NOW), today);
++    assert.equal(sentenceDayLabel("2026-12-06", 0, language, NOW), yesterday);
++  });
++}
++
+ test("a date is the day it was for the person: the zone moves the day and the time, and the year follows the zone", () => {
+   assert.equal(personDate("2026-11-26T01:12:00Z", -360, "en-US", NOW), "Nov 25");
+   assert.equal(personDate("2026-11-25T23:12:00Z", 120, "en-US", NOW), "Nov 26");
+diff --git a/apps/console/src/app/(console)/history/day-cut.ts b/apps/console/src/app/(console)/history/day-cut.ts
+index 45637cece..3b829c80d 100644
+--- a/apps/console/src/app/(console)/history/day-cut.ts
++++ b/apps/console/src/app/(console)/history/day-cut.ts
+@@ -83,10 +83,18 @@ export function zoneName(zone: PersonZone): string {
+ function previousDay(day: string): string {
+   return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+ }
++/** Relative words use the same language as the other dates shown to the person. */
++export function relativeDayWord(delta: -1 | 0 | 1, language: string, heading = false): string {
++  const word = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(delta, "day");
++  if (!heading) { return word; }
++  const [first = "", ...rest] = Array.from(word);
++  return first.toLocaleUpperCase(language) + rest.join("");
++}
++
+ export function dayLabel(day: string, offset: PersonZone, language: string, now = Date.now()): string {
+   const today = personDay(now, offset);
+-  if (day === today) { return "Today"; }
+-  if (day === previousDay(today)) { return "Yesterday"; }
++  if (day === today) { return relativeDayWord(0, language, true); }
++  if (day === previousDay(today)) { return relativeDayWord(-1, language, true); }
+   return personDayHeading(day, language, today.slice(0, 4));
+ }
+ export function clockLabel(at: string, offset: number): string {
+@@ -129,8 +137,8 @@ export function historyHref(path: string, params: Record<string,string | undefin
+ 
+ export function sentenceDayLabel(day: string, offset: PersonZone, language: string, now = Date.now()): string {
+   const today = personDay(now, offset);
+-  if (day === today) { return "today"; }
+-  if (day === previousDay(today)) { return "yesterday"; }
++  if (day === today) { return relativeDayWord(0, language); }
++  if (day === previousDay(today)) { return relativeDayWord(-1, language); }
+   return personDate(day, offset, language, now);
+ }
+ export function startedAgo(at: string, now = Date.now()): string {

@@ -1,0 +1,33 @@
+diff --git a/reference-implementation/server/owner-auth.ts b/reference-implementation/server/owner-auth.ts
+index 686878f0b..fb0c937cd 100644
+--- a/reference-implementation/server/owner-auth.ts
++++ b/reference-implementation/server/owner-auth.ts
+@@ -1136,6 +1136,10 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
+   context.session.clearSession(res, req);
+   context.rotateCsrfCookie(req, res);
+   context.notifySessionLogout(req);
++  // Several people can share one browser. Saved Explore views and other
++  // per-person state live in this origin's localStorage, so sign-out asks the
++  // browser to drop that storage before the next person signs in.
++  res.setHeader("Clear-Site-Data", '"storage"');
+   if (wantsHtml(req)) {
+     res.redirect("/owner/login");
+     return;
+diff --git a/reference-implementation/test/fixtures/people/people-tests.json b/reference-implementation/test/fixtures/people/people-tests.json
+index c588cb22e..e36751c55 100644
+--- a/reference-implementation/test/fixtures/people/people-tests.json
++++ b/reference-implementation/test/fixtures/people/people-tests.json
+@@ -26,11 +26,10 @@
+ 			"status": "green_guard"
+ 		},
+ 		"review-12-saved-explore-views-do-not-survive-sign-out": {
+-			"failsWith": "B sees A's saved Explore view after sign-out",
+ 			"file": "people-risks.test.ts",
+-			"reason": "Explore reads saved views from a browser-wide localStorage key and sign-out does not clear that storage.",
++			"reason": "Sign-out answers with Clear-Site-Data \"storage\", so the browser drops saved Explore views, including the ownerless legacy key, before the next person signs in.",
+ 			"slice": "S5",
+-			"status": "known_red"
++			"status": "green_guard"
+ 		},
+ 		"review-8-uninstall-does-not-disclose-foreign-run": {
+ 			"file": "people-risks.test.ts",

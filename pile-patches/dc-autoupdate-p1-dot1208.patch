@@ -1,0 +1,860 @@
+diff --git a/apps/console/src/app/(console)/lib/connector-auto-update-contract.ts b/apps/console/src/app/(console)/lib/connector-auto-update-contract.ts
+index 133a04327..52b117022 100644
+--- a/apps/console/src/app/(console)/lib/connector-auto-update-contract.ts
++++ b/apps/console/src/app/(console)/lib/connector-auto-update-contract.ts
+@@ -15,6 +15,7 @@ export interface HeldUpdateView {
+ 
+ export interface SourceAutoUpdateView {
+   readonly held: HeldUpdateView | null;
++  readonly blocked?: { readonly at: string } | null;
+   /** The automatic install of this release failed. The server clears it when that version or a newer one installs. */
+   readonly installFailed: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
+   /** When a failed first sync could not be undone: that update may be the cause. */
+@@ -77,8 +78,10 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
+     const failedAt = text(failed?.at);
+     const failedDigest = text(failed?.digest);
+     const cause = text(record(row.may_be_cause)?.at);
++    const blockedAt = text(record(row.blocked)?.at);
+     connectors.set(autoUpdateKey(connectorId), {
+       held: readHeld(row.held),
++      ...(blockedAt ? { blocked: { at: blockedAt } } : {}),
+       installFailed: failedAt && failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
+       mayBeCause: cause ? { at: cause } : null,
+       skipped: skippedAt && skippedDigest ? { at: skippedAt, cause: skipped?.cause === "two_tries" ? "two_tries" : "stopped_sync", digest: skippedDigest, version: text(skipped?.version) } : null,
+diff --git a/apps/console/src/app/(console)/lib/connector-auto-update-words.ts b/apps/console/src/app/(console)/lib/connector-auto-update-words.ts
+index 6d15db9ed..4064f337c 100644
+--- a/apps/console/src/app/(console)/lib/connector-auto-update-words.ts
++++ b/apps/console/src/app/(console)/lib/connector-auto-update-words.ts
+@@ -13,6 +13,8 @@ export const AUTO_UPDATE_SWITCH_FAILED = "Couldn't change this setting. Try agai
+ 
+ /** The button under a held update. */
+ export const HELD_UPDATE_BUTTON = "Update";
++export const UPDATE_RELEASE_CHANGED = "A newer update arrived. Review it before updating.";
++export const UPDATE_NEEDS_REVIEW = "This update couldn’t finish automatically. Review it before updating.";
+ 
+ /** "Updated 7 Dec": Settings and the source's technical details, for any update that installed. */
+ export const updatedOn = (date: string): string => `Updated ${date}`;
+diff --git a/apps/console/src/app/(console)/lib/connector-install-client.ts b/apps/console/src/app/(console)/lib/connector-install-client.ts
+index 1bacb1db9..4182cd9b3 100644
+--- a/apps/console/src/app/(console)/lib/connector-install-client.ts
++++ b/apps/console/src/app/(console)/lib/connector-install-client.ts
+@@ -45,6 +45,7 @@ import { refErrorCode } from "./static-secret-refusal.ts";
+ 
+ export class ConnectorDownloadError extends ResourceServerHttpError {}
+ export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
++export class ConnectorUpdateReleaseChangedError extends ResourceServerHttpError {}
+ /** The server refused the update: the source still retains its older identity. A retry gets the same answer. */
+ export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
+ /** The server refused the update: its identity conflicts with a current one. A retry gets the same answer. */
+@@ -87,6 +88,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
+     // Only these two codes carry the documented rollback. Any other 409 stays an ordinary failure.
+     if (path === UPDATE_PATH && response.status === 409) {
+       const code = refErrorCode(body);
++      if (code === "connector_update_release_changed") throw new ConnectorUpdateReleaseChangedError(path, response.status, message);
+       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
+       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
+     }
+@@ -252,9 +254,9 @@ export async function installConnectorForAdd(input: InstallConnectorInput): Prom
+   return parseConnectorInstallResponse(payload);
+ }
+ 
+-export async function updateConnector(connectorId: string): Promise<ConnectorInstallStatus> {
++export async function updateConnector(connectorId: string, digest?: string): Promise<ConnectorInstallStatus> {
+   const payload = await connectorInstallFetch(UPDATE_PATH, {
+-    body: JSON.stringify({ connector_id: connectorId }),
++    body: JSON.stringify({ connector_id: connectorId, digest }),
+     method: "POST",
+   });
+   return parseConnectorInstallResponse(payload);
+diff --git a/apps/console/src/app/(console)/lib/connector-install-contract.ts b/apps/console/src/app/(console)/lib/connector-install-contract.ts
+index 9ee318035..d92cb71c3 100644
+--- a/apps/console/src/app/(console)/lib/connector-install-contract.ts
++++ b/apps/console/src/app/(console)/lib/connector-install-contract.ts
+@@ -19,7 +19,7 @@
+ 
+ export type ConnectorInstallTier = "supported" | "preview" | "development";
+ 
+-export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "source_identity" | "source_collision" | "unknown";
++export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "release_changed" | "source_identity" | "source_collision" | "unknown";
+ 
+ export type ConnectorUpdateResult =
+   | { ok: true; version: string }
+diff --git a/apps/console/src/app/(console)/settings/packages/package-rows-model.ts b/apps/console/src/app/(console)/settings/packages/package-rows-model.ts
+index 44927a64d..b5976938f 100644
+--- a/apps/console/src/app/(console)/settings/packages/package-rows-model.ts
++++ b/apps/console/src/app/(console)/settings/packages/package-rows-model.ts
+@@ -5,7 +5,7 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
+ import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
+ import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+ import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+-import { couldntInstallUpdate, skippedUpdateRow, updatedOn } from "../../lib/connector-auto-update-words.ts";
++import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW, UPDATE_RELEASE_CHANGED } from "../../lib/connector-auto-update-words.ts";
+ import {
+   type ConnectorInstallLifecycle,
+   connectorInstallRowModel,
+@@ -22,6 +22,8 @@ export interface PackageRow {
+   readonly canUninstall: boolean;
+   readonly uninstallBlock: string | null;
+   readonly canUpdate: boolean;
++  readonly targetDigest?: string;
++  readonly blocked?: boolean;
+   /** The update waits for the person: the switch is off, or the update is held. Only these are counted as "ready". */
+   readonly needsYou: boolean;
+   /** The held update's reason and kinds, for its sentence. */
+@@ -91,12 +93,14 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
+       canUninstall: uninstallBlock === null,
+       uninstallBlock,
+       canUpdate: offered,
+-      needsYou: offered && (input.autoUpdate?.enabled !== true || held !== null),
++      ...(offered && model.action?.digest ? { targetDigest: model.action.digest } : {}),
++      ...(auto?.blocked ? { blocked: true } : {}),
++      needsYou: Boolean(auto?.blocked) || (offered && (input.autoUpdate?.enabled !== true || held !== null)),
+       held,
+       failedLine: offered && auto?.installFailed && date ? couldntInstallUpdate(date(auto.installFailed.at)) : null,
+       skippedLine: skippedAt && date ? skippedUpdateRow(date(skippedAt), auto?.skipped?.cause) : null,
+       updatedLine: auto?.updatedAt && date ? updatedOn(date(auto.updatedAt)) : null,
+-      updateBlock,
++      updateBlock: auto?.blocked ? UPDATE_NEEDS_REVIEW : updateBlock,
+       connectorId: model.connectorId,
+       connectorKey: entry.connectorKey,
+       displayName: entry.displayName,
+@@ -109,6 +113,10 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
+   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+ }
+ 
++export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked">): boolean {
++  return row.canUpdate && !row.held && !row.blocked;
++}
++
+ export function countPackageUpdates(input: PackageRowsInput): number {
+   return buildPackageRows(input).filter((row) => row.needsYou).length;
+ }
+@@ -156,5 +164,6 @@ export const updateFailureDetails = {
+     retry: false,
+     checks: true,
+   },
++  release_changed: { note: UPDATE_RELEASE_CHANGED, retry: false, checks: false },
+   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
+ } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;
+diff --git a/apps/console/src/app/(console)/settings/packages/package-table.test.ts b/apps/console/src/app/(console)/settings/packages/package-table.test.ts
+index 7a1faa832..4b7af10ec 100644
+--- a/apps/console/src/app/(console)/settings/packages/package-table.test.ts
++++ b/apps/console/src/app/(console)/settings/packages/package-table.test.ts
+@@ -61,6 +61,20 @@ test("closed package rows show update and version while uninstall stays in the d
+ });
+ 
+ // Design "Data source packages": the same server actions as today move here.
++test("Update all excludes held and blocked rows without removing their individual Update buttons", async () => {
++  const { PackageTable } = await tableModule;
++  const base = rows.find((row) => row.connectorKey === "chase");
++  assert.ok(base);
++  const held = { ...base, connectorKey: "held", displayName: "Held", held: {
++    at: "2026-12-08T00:00:00Z", digest: "sha256:held", version: "1.3.0", kinds: [], reason: "sign_in" as const,
++  } };
++  const blocked = { ...base, connectorKey: "blocked", displayName: "Blocked", blocked: true };
++  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [base, held, blocked] }));
++  assert.doesNotMatch(html, />Update all</);
++  assert.match(html, /aria-label="Update Held"/);
++  assert.match(html, /aria-label="Update Blocked"/);
++});
++
+ test("the table uses the same update and uninstall actions as before, and Settings links to the page", async () => {
+   const table = await readFile(new URL("./package-table.tsx", import.meta.url), "utf8");
+   assert.match(table, /updateConnectorAction/);
+diff --git a/apps/console/src/app/(console)/settings/packages/package-table.tsx b/apps/console/src/app/(console)/settings/packages/package-table.tsx
+index 4e7b9c750..9616097bf 100644
+--- a/apps/console/src/app/(console)/settings/packages/package-table.tsx
++++ b/apps/console/src/app/(console)/settings/packages/package-table.tsx
+@@ -13,8 +13,9 @@ import { StateMark } from "../../components/state-mark.tsx";
+ import { heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
+ import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+ import { uninstallConnectorAction, updateConnectorAction } from "../../sources/add/connector-install-actions.ts";
++import { approveOfferedConnectorUpdate } from "../../sources/add/approve-offered-connector-update.ts";
+ import { runUpdatesSequentially } from "../../sources/updates-ready-action.ts";
+-import { type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
++import { canUpdateInBulk, type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
+ 
+ function PackageRowView({
+   row,
+@@ -115,18 +116,31 @@ function PackageRowView({
+   );
+ }
+ 
++const updateResultKey = (row: PackageRow) => `${row.connectorKey}:${row.targetDigest ?? ""}`;
++
+ export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
++  const router = useRouter();
+   const [results, setResults] = useState(() => new Map<string, ConnectorUpdateResult>());
+   const [pending, startAction] = useTransition();
+   const targets = rows.filter((row) => {
+-    const result = results.get(row.connectorKey);
+-    return row.canUpdate && (!result || (!result.ok && updateFailureDetails[result.reason].retry));
++    const result = results.get(updateResultKey(row));
++    return canUpdateInBulk(row) && (!result || (!result.ok && updateFailureDetails[result.reason].retry));
+   });
+ 
+   function update(selected: readonly PackageRow[]) {
+     startAction(async () => {
+-      const outcomes = await runUpdatesSequentially(selected, updateConnectorAction);
+-      setResults((previous) => new Map([...previous, ...outcomes]));
++      const outcomes = await runUpdatesSequentially(selected, (connectorId, digest) =>
++        digest ? approveOfferedConnectorUpdate(connectorId, digest) : updateConnectorAction(connectorId)
++      );
++      setResults((previous) => {
++        const next = new Map(previous);
++        for (const row of selected) {
++          const outcome = outcomes.get(row.connectorKey);
++          if (outcome) next.set(updateResultKey(row), outcome);
++        }
++        return next;
++      });
++      if ([...outcomes.values()].some((result) => !result.ok && result.reason === "release_changed")) router.refresh();
+     });
+   }
+ 
+@@ -146,7 +160,7 @@ export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
+               key={row.connectorKey}
+               onUpdate={(selected) => update([selected])}
+               pending={pending}
+-              result={results.get(row.connectorKey)}
++              result={results.get(updateResultKey(row))}
+               row={row}
+               startAction={startAction}
+             />
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts
+index 352544982..a6b6f4073 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-update-section.test.ts
+@@ -23,6 +23,9 @@ mock.module(new URL("../add/connector-install-actions.ts", import.meta.url).href
+   namedExports: { updateConnectorAction: async () => ({ ok: true }) },
+ });
+ 
++mock.module(new URL("../add/approve-offered-connector-update.ts", import.meta.url).href, {
++  namedExports: { approveOfferedConnectorUpdate: async () => ({ ok: true }) },
++});
+ const sourceUpdateSection = import("./source-update-section.tsx").then(({ SourceUpdateSlot }) => SourceUpdateSlot);
+ 
+ const SNAPSHOT: ConnectorInstallSnapshot = {
+@@ -72,6 +75,7 @@ test("the update read uses connector identity and names only other data sources"
+     connectorKey: "claude-code",
+     currentVersion: "1.4.0",
+     held: null,
++    targetDigest: SNAPSHOT.catalog[0]?.digest,
+     otherSources: ["Claude Code personal", "Claude Code work"],
+     targetVersion: "1.5.0",
+   });
+@@ -104,6 +108,21 @@ test("with automatic updates on, only a hold on the current target is shown as n
+   assert.equal(await buildWithHold(current.digest), null);
+ });
+ 
++test("a blocked automatic update keeps the Update section visible", async () => {
++  const SourceUpdateSlot = await sourceUpdateSection;
++  const model = await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({
++    autoUpdate: parseConnectorAutoUpdate({
++      object: "connector_auto_update",
++      data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
++    }),
++  }));
++  assert.ok(model && model !== "unavailable" && model.blocked);
++  assert.equal(model.targetDigest, SNAPSHOT.catalog[0]?.digest);
++  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: "1.4.0" }));
++  assert.match(html, /Review it before updating/);
++  assert.match(html, /aria-label="Update Northwind"/);
++});
++
+ test("a failed, truncated, ambiguous, or current update read produces no update", async () => {
+   const catalogEntry = SNAPSHOT.catalog[0];
+   const installedEntry = SNAPSHOT.status[0];
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx b/apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx
+index 21034be8c..b9dcb6090 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx
+@@ -6,8 +6,9 @@
+ import { useRouter } from "next/navigation";
+ import { use, useState, useTransition } from "react";
+ import { updateConnectorAction } from "../add/connector-install-actions.ts";
++import { approveOfferedConnectorUpdate } from "../add/approve-offered-connector-update.ts";
+ import type { HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+-import { HELD_UPDATE_BUTTON, heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
++import { HELD_UPDATE_BUTTON, heldUpdateSentence, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
+ import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+ import { Button } from "../../components/button.tsx";
+ 
+@@ -16,6 +17,8 @@ export interface SourceUpdateModel {
+   currentVersion: string;
+   /** The update waits for the person: why. Absent when updates are not automatic. */
+   held?: HeldUpdateView | null;
++  blocked?: boolean;
++  targetDigest?: string;
+   otherSources: string[];
+   targetVersion: string;
+ }
+@@ -78,7 +81,7 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
+   return (
+     <div className="mb-6">
+       <p className="pdpp-body text-muted-foreground">
+-        {model.held
++        {model.blocked && !model.held ? UPDATE_NEEDS_REVIEW : model.held
+           ? heldUpdateSentence(displayName, model.held)
+           : mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`}
+       </p>
+@@ -93,9 +96,13 @@ function SourceUpdateSection({ displayName, mayFix = false, model }: { displayNa
+             setError(null);
+             setUpdated(false);
+             startTransition(async () => {
+-              const result = await updateConnectorAction(model.connectorKey);
++              const digest = model.held?.digest ?? model.targetDigest;
++              const result = digest
++                ? await approveOfferedConnectorUpdate(model.connectorKey, digest)
++                : await updateConnectorAction(model.connectorKey);
+               if (!result.ok) {
+                 setError(result.message);
++                if (result.reason === "release_changed") router.refresh();
+                 return;
+               }
+               setUpdated(true);
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-update-view-model.ts b/apps/console/src/app/(console)/sources/[connector]/source-update-view-model.ts
+index aa0318fb6..084c30f60 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-update-view-model.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-update-view-model.ts
+@@ -37,7 +37,7 @@ export async function buildSourceUpdateModel(
+   const auto = autoUpdateFor(autoUpdate, connectorId, target.connector_key, current.connector_id);
+   if (auto?.skippedDigests.includes(target.digest)) return null;
+   const held = auto?.held && auto.held.digest === target.digest ? auto.held : null;
+-  if (autoUpdate?.enabled === true && !held) return null;
++  if (autoUpdate?.enabled === true && !held && !auto?.blocked) return null;
+ 
+   const otherSources = Object.entries(existingSources.byConnector)
+     .filter(([key]) => matches(key))
+@@ -48,6 +48,8 @@ export async function buildSourceUpdateModel(
+     connectorKey: target.connector_key,
+     currentVersion: current.version,
+     held,
++    ...(auto?.blocked ? { blocked: true } : {}),
++    targetDigest: target.digest,
+     otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
+     targetVersion: target.version,
+   };
+diff --git a/apps/console/src/app/(console)/sources/updates-ready-action.ts b/apps/console/src/app/(console)/sources/updates-ready-action.ts
+index 98623f0b5..b1970cc5a 100644
+--- a/apps/console/src/app/(console)/sources/updates-ready-action.ts
++++ b/apps/console/src/app/(console)/sources/updates-ready-action.ts
+@@ -4,13 +4,13 @@
+ import type { ConnectorUpdateResult } from "../lib/connector-install-contract.ts";
+ 
+ export async function runUpdatesSequentially(
+-  targets: readonly { connectorId: string; connectorKey: string }[],
+-  update: (connectorId: string) => Promise<ConnectorUpdateResult>
++  targets: readonly { connectorId: string; connectorKey: string; targetDigest?: string }[],
++  update: (connectorId: string, digest?: string) => Promise<ConnectorUpdateResult>
+ ): Promise<Map<string, ConnectorUpdateResult>> {
+   const results = new Map<string, ConnectorUpdateResult>();
+-  for (const { connectorId, connectorKey } of targets) {
++  for (const { connectorId, connectorKey, targetDigest } of targets) {
+     try {
+-      results.set(connectorKey, await update(connectorId));
++      results.set(connectorKey, targetDigest === undefined ? await update(connectorId) : await update(connectorId, targetDigest));
+     } catch {
+       results.set(connectorKey, { ok: false, message: "", reason: "unknown" });
+     }
+diff --git a/reference-implementation/server/connector-auto-update-runtime.ts b/reference-implementation/server/connector-auto-update-runtime.ts
+index 60d3c410e..b63e790bb 100644
+--- a/reference-implementation/server/connector-auto-update-runtime.ts
++++ b/reference-implementation/server/connector-auto-update-runtime.ts
+@@ -12,7 +12,7 @@ import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
+  * settles pending first-sync checks; it fetches a manifest only for a release it has not classified. */
+ const FIRST_ROUND_DELAY_MS = 5 * 60_000;
+ const ROUND_INTERVAL_MS = 30 * 60_000;
+-const SETTLED_RUNS_LIMIT = 500;
++
+ 
+ /** Whether any source of the connector has a sync admitted or running (an active-run row). The uninstall guard asks the same. */
+ export async function connectorHasActiveRun(connectorId: string): Promise<boolean> {
+@@ -35,39 +35,44 @@ interface RunRow {
+  * Failures that say nothing about the code that ran: the launch was refused or cancelled before the connector
+  * started. They are not evidence for or against a version.
+  */
+-const NOT_EVIDENCE = /connector_install_invalid|connector_not_installed|run_cancelled_before_launch|owner_cancelled|implementation changed before launch/i;
+ 
+-/** `succeeded` (gaps included) and `failed` runs of the connector from `sinceIso`, oldest first, minus refusals before launch. Cancelled, skipped and abandoned runs say nothing about a version. */
+-export async function settledRunsOfConnector(connectorId: string, sinceIso: string | null): Promise<readonly SettledRun[]> {
+-  const toRuns = (rows: readonly RunRow[]): SettledRun[] =>
+-    rows.flatMap((row) => {
+-      if (row.status !== "succeeded" && row.status !== "failed") return [];
+-      if (row.status === "failed" && NOT_EVIDENCE.test(`${row.failure_reason ?? ""} ${row.terminal_reason ?? ""} ${row.error ?? ""}`)) return [];
+-      const startedAt = new Date(row.started_at);
+-      if (Number.isNaN(startedAt.getTime())) return [];
+-      return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status }];
+-    });
+-  if (isPostgresStorageBackend()) {
+-    const rows = await postgresQuery<RunRow>(
+-      `SELECT rh.connector_instance_id, rh.run_id, rh.started_at::text AS started_at, rh.status, rh.failure_reason, rh.terminal_reason, rh.error, ci.owner_subject_id
+-         FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
+-        WHERE rh.connector_id=$1 AND rh.status IN ('succeeded','failed') AND ($2::timestamptz IS NULL OR rh.started_at::timestamptz >= $2::timestamptz)
+-        ORDER BY rh.started_at DESC LIMIT ${SETTLED_RUNS_LIMIT}`,
+-      [connectorId, sinceIso]
+-    );
+-    return toRuns(rows.rows).reverse();
+-  }
+-  const rows = getDb()
+-    .prepare(
+-      `SELECT rh.connector_instance_id, rh.run_id, rh.started_at, rh.status, rh.failure_reason, rh.terminal_reason, rh.error, ci.owner_subject_id
+-         FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
+-        WHERE rh.connector_id=? AND rh.status IN ('succeeded','failed') ORDER BY rh.started_at DESC LIMIT ${SETTLED_RUNS_LIMIT}`
+-    )
+-    .all<RunRow>(connectorId);
+-  const sinceMs = sinceIso === null ? Number.NEGATIVE_INFINITY : Date.parse(sinceIso);
+-  return toRuns(rows)
+-    .filter((run) => Date.parse(run.startedAt) >= sinceMs)
+-    .reverse();
++
++/** Earliest eligible post-swap run, latest pre-swap run, or latest success per source. */
++export async function settledRunsOfConnector(
++  connectorId: string,
++  sinceIso: string | null,
++  selection?: { readonly before?: string; readonly latestSuccess?: boolean }
++): Promise<readonly SettledRun[]> {
++  const pg = isPostgresStorageBackend();
++  const timestamp = pg ? "rh.started_at::timestamptz" : "julianday(rh.started_at)";
++  const before = selection?.before ?? null;
++  const direction = sinceIso === null || selection?.latestSuccess ? "DESC" : "ASC";
++  // Filter non-evidence before ranking so an aborted launch cannot hide a first real sync.
++  const reason = "LOWER(COALESCE(rh.failure_reason,'') || ' ' || COALESCE(rh.terminal_reason,'') || ' ' || COALESCE(rh.error,''))";
++  const excluded = [
++    "connector_install_invalid", "connector_not_installed", "run_cancelled_before_launch",
++    "owner_cancelled", "implementation changed before launch",
++  ].map((value) => `${pg ? "strpos" : "instr"}(${reason}, '${value}') = 0`).join(" AND ");
++  const params = pg ? ["$1", "$2::timestamptz", "$3::timestamptz"] : ["?1", "julianday(?2)", "julianday(?3)"];
++  const [id, since, until] = params;
++  const sql = `WITH ranked AS (
++    SELECT rh.connector_instance_id, rh.run_id, ${pg ? "rh.started_at::text" : "rh.started_at"} AS started_at, rh.status,
++           ROW_NUMBER() OVER (PARTITION BY rh.connector_instance_id ORDER BY ${timestamp} ${direction}, rh.run_id ${direction}) AS rank
++    FROM run_history rh JOIN connector_instances ci ON ci.connector_instance_id = rh.connector_instance_id
++    WHERE rh.connector_id = ${id}
++      AND (${since} IS NULL OR ${timestamp} >= ${since})
++      AND (${until} IS NULL OR ${timestamp} < ${until})
++      AND (rh.status = 'succeeded' ${selection?.latestSuccess ? "" : `OR (rh.status = 'failed' AND ${excluded})`})
++  )
++  SELECT connector_instance_id, run_id, started_at, status FROM ranked WHERE rank = 1`;
++  const rows = pg
++    ? (await postgresQuery<RunRow>(sql, [connectorId, sinceIso, before])).rows
++    : getDb().prepare(sql).all<RunRow>(connectorId, sinceIso, before);
++  return rows.flatMap((row) => {
++    const startedAt = new Date(row.started_at);
++    if (Number.isNaN(startedAt.getTime()) || (row.status !== "succeeded" && row.status !== "failed")) return [];
++    return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status }];
++  });
+ }
+ 
+ export function startConnectorAutoUpdates(
+diff --git a/reference-implementation/server/connector-install/auto-updater.ts b/reference-implementation/server/connector-install/auto-updater.ts
+index 4b95bff6d..a47d949b8 100644
+--- a/reference-implementation/server/connector-install/auto-updater.ts
++++ b/reference-implementation/server/connector-install/auto-updater.ts
+@@ -30,7 +30,7 @@
+  * cannot read.
+  */
+ import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
+-import { UnattendedSwapRefusedError } from "./index.ts";
++import { ConnectorUpdateReleaseChangedError, UnattendedSwapRefusedError } from "./index.ts";
+ import {
+   AutoUpdateStateUnreadableError,
+   isSkippedDigest,
+@@ -57,11 +57,14 @@ export interface AutoUpdaterDeps {
+   readonly installed: () => Promise<readonly ConnectorInstallRecord[]>;
+   readonly now?: () => Date;
+   readonly onChanged?: (connectorId: string) => void;
+-  /** Settles what a stopped process left behind. A failure ends the round. */
+-  readonly reconcile: () => Promise<void>;
++  /** Settles interrupted work. Returned connector failures are isolated from other installed sources. */
++  readonly reconcile: () => Promise<void | ReadonlySet<string>>;
+   readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
+   /** Settled runs of the connector that started at or after `sinceIso` (all of them when null), oldest first. */
+-  readonly settledRuns: (connectorId: string, sinceIso: string | null) => Promise<readonly SettledRun[]>;
++  readonly settledRuns: (connectorId: string, sinceIso: string | null, selection?: {
++    readonly before?: string;
++    readonly latestSuccess?: boolean;
++  }) => Promise<readonly SettledRun[]>;
+   readonly state: AutoUpdateStateStore;
+   readonly update: (connectorId: string, expectDigest: string, plan: UnattendedSwap) => Promise<ConnectorInstallRecord>;
+ }
+@@ -195,7 +198,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+   async function releaseRetryGates(record: ConnectorInstallRecord, state: ConnectorAutoUpdateState): Promise<void> {
+     const waiting = Object.entries(state.attempts ?? {}).filter(([, attempt]) => attempt.awaitingOldSuccess && attempt.since);
+     if (!waiting.length) return;
+-    const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null);
++    const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null, { latestSuccess: true });
+     await deps.state.mutate(record.connectorId, (fresh) => {
+       const attempts = { ...fresh.attempts };
+       let touched = false;
+@@ -247,7 +250,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       changed(connectorId);
+       return { connectorId, outcome: "held" };
+     }
+-    const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null));
++    const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null, { before: now() }));
+     try {
+       const installed = await deps.update(connectorId, candidate.digest, { fromDigest: record.digest, previousSucceeded });
+       changed(connectorId);
+@@ -264,6 +267,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       return { connectorId, outcome: "installed" };
+     } catch (error) {
+       if (error instanceof UnattendedSwapRefusedError) return { connectorId, outcome: "skipped", why: error.why };
++      if (error instanceof ConnectorUpdateReleaseChangedError) return { connectorId, outcome: "skipped", why: "release changed" };
+       // A held install lock only postpones this round. Any other failure is remembered by digest: the same release is
+       // not retried by a later round, so a release that cannot install does not loop.
+       if (error instanceof Error && INSTALL_BUSY.test(error.message)) {
+@@ -280,11 +284,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+ 
+   /** One round over every installed connector. Idle when the owner turned the switch off. */
+   async function runOnce(): Promise<readonly AutoUpdateRound[]> {
+-    try {
+-      await deps.reconcile();
+-    } catch {
+-      return [];
+-    }
++    const reconciliation = await deps.reconcile().then(
++      (failed) => ({ failed: failed ?? new Set<string>() }),
++      () => null
++    );
++    if (!reconciliation) return [];
+     const records = await deps.installed();
+     const rounds: AutoUpdateRound[] = [];
+     // A connector that was being verified this round is not offered a release in the same round.
+@@ -302,6 +306,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
+       // biome-ignore lint/performance/noAwaitInLoops: One connector at a time.
+       const state = await safely(record, async () => {
+         const read = await deps.state.connector(record.connectorId);
++        if (reconciliation.failed.has(record.connectorId) || read.blocked) {
++          verified.add(record.connectorId);
++          return { connectorId: record.connectorId, outcome: "skipped", why: "blocked" } as const;
++        }
+         if (read.phase) {
+           verified.add(record.connectorId);
+           return await verify(record);
+diff --git a/reference-implementation/server/connector-install/index.ts b/reference-implementation/server/connector-install/index.ts
+index c754928c4..e98e90fd3 100644
+--- a/reference-implementation/server/connector-install/index.ts
++++ b/reference-implementation/server/connector-install/index.ts
+@@ -1095,7 +1095,7 @@ export interface ConnectorInstallService {
+    * Settles a swap a stopped process left half done (intent with no phase) and fails closed on state it cannot place.
+    * Run before the updater's first round and at the start of every round.
+    */
+-  reconcileAutoUpdate?: () => Promise<void>;
++  reconcileAutoUpdate?: () => Promise<void | ReadonlySet<string>>;
+   uninstall: (connectorKey: string) => Promise<void>;
+ }
+ 
+@@ -1108,6 +1108,15 @@ export interface UnattendedSwap {
+ }
+ 
+ /** Why an unattended swap was not started. The updater tries again in a later round (or, for `blocked`, never). */
++export class ConnectorUpdateReleaseChangedError extends Error {
++  readonly code = "connector_update_release_changed";
++
++  constructor() {
++    super("A newer update arrived. Review it before updating.");
++    this.name = "ConnectorUpdateReleaseChangedError";
++  }
++}
++
+ export class UnattendedSwapRefusedError extends Error {
+   readonly code = "auto_update_swap_refused";
+   readonly why: "attempt_limit" | "blocked" | "pending" | "skipped" | "stale" | "switch_off" | "sync_running";
+@@ -1685,9 +1694,14 @@ export function createConnectorInstallService(options: {
+    *  - an intent or phase that matches neither: the connector is blocked from unattended swaps until the owner installs by hand.
+    *  - state that cannot be read: nothing is touched (the updater fails closed on it).
+    */
+-  const reconcileAutoUpdate = async (): Promise<void> => {
++  const reconcileAutoUpdate = async (): Promise<ReadonlySet<string>> => {
+     const all = await autoUpdateState.all();
++    const failed = new Set<string>();
+     for (const [connectorId, seen] of Object.entries(all)) {
++      if (seen.blocked) {
++        failed.add(connectorId);
++        continue;
++      }
+       if (!(seen.intent || seen.phase)) continue;
+       // biome-ignore lint/performance/noAwaitInLoops: One connector's lifecycle lock at a time.
+       await withConnectorLifecycleLock(dataDir, connectorId, async () => {
+@@ -1726,8 +1740,16 @@ export function createConnectorInstallService(options: {
+           return;
+         }
+         if (state.phase && (!current || state.phase.digest !== current.digest)) await block("phase matches no installed digest");
++      }).catch(async () => {
++        failed.add(connectorId);
++        // Keep the incomplete operation for diagnosis; an unpersistable block still stops this connector this round.
++        await autoUpdateState.mutate(connectorId, (fresh) => ({
++          ...fresh,
++          blocked: { at: new Date().toISOString(), reason: "could not recover the interrupted update" },
++        })).catch(() => undefined);
+       });
+     }
++    return failed;
+   };
+   function installEntry(
+     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
+@@ -2070,10 +2092,13 @@ export function createConnectorInstallService(options: {
+       if (!candidate) {
+         throw new Error("Connector has no verified update target.");
+       }
+-      await refuseSkippedDigest(connectorId, candidate.digest);
+       if (updateOptions?.expectDigest !== undefined && updateOptions.expectDigest !== candidate.digest) {
+-        throw new Error("The latest release changed since this update was checked.");
++        throw new ConnectorUpdateReleaseChangedError();
+       }
++      if (updateOptions?.expectDigest === undefined && (await autoUpdateState.connector(connectorId)).held) {
++        throw new ConnectorUpdateReleaseChangedError();
++      }
++      await refuseSkippedDigest(connectorId, candidate.digest);
+       assertCatalogEntry(candidate, connectorId, candidate.digest);
+       return await installEntry(connectorId, candidate, false, undefined, updateOptions?.unattended);
+     },
+diff --git a/reference-implementation/server/routes/owner-connector-install.ts b/reference-implementation/server/routes/owner-connector-install.ts
+index ea5e141a9..828787c61 100644
+--- a/reference-implementation/server/routes/owner-connector-install.ts
++++ b/reference-implementation/server/routes/owner-connector-install.ts
+@@ -6,7 +6,7 @@ import type {
+   ConnectorInstallRecord,
+   ConnectorInstallService,
+ } from "../connector-install/index.ts";
+-import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
++import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
+ import { newestSkipped } from "../connector-install/auto-update-state.ts";
+ import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
+ import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
+@@ -71,6 +71,7 @@ async function projectAutoUpdate(service: ConnectorInstallService): Promise<Reco
+   for (const [connectorId, state] of Object.entries(states)) {
+     const newest = newestSkipped(state);
+     connectors[connectorId] = {
++      blocked: state.blocked ? { at: state.blocked.at } : null,
+       install_failed: state.failedAttempt
+         ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
+         : null,
+@@ -254,10 +255,21 @@ export function mountOwnerConnectorInstall(
+         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
+         return;
+       }
+-      const updated = await options.service.update(connectorId);
++      const digest = req.body?.digest;
++      if (digest !== undefined && (typeof digest !== "string" || !DIGEST.test(digest))) {
++        options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
++        return;
++      }
++      const updated = digest === undefined
++        ? await options.service.update(connectorId)
++        : await options.service.update(connectorId, { expectDigest: digest });
+       implementationChanged();
+       res.json({ data: projectStatus(updated), object: "connector_install" });
+     } catch (error) {
++      if (error instanceof ConnectorUpdateReleaseChangedError) {
++        options.pdppError(res, 409, error.code, error.message, "digest");
++        return;
++      }
+       if (isRegistryUnreachable(error)) {
+         options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+         return;
+diff --git a/reference-implementation/test/connector-auto-updater.test.ts b/reference-implementation/test/connector-auto-updater.test.ts
+index 4e0c26b4b..c208054b1 100644
+--- a/reference-implementation/test/connector-auto-updater.test.ts
++++ b/reference-implementation/test/connector-auto-updater.test.ts
+@@ -13,10 +13,13 @@ import test from "node:test";
+ 
+ import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
+ import type { ConnectorAutoUpdateState, HeldUpdate, SkippedDigest, SwapIntent } from "../server/connector-install/auto-update-state.ts";
++import { settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
++import { closeDb, getDb, initDb } from "../server/db.ts";
+ import {
+   type ConnectorCatalogEntry,
+   createConnectorInstallService,
+   createFileConnectorInstallStore,
++  ConnectorUpdateReleaseChangedError,
+   UnattendedSwapRefusedError,
+ } from "../server/connector-install/index.ts";
+ 
+@@ -82,6 +85,8 @@ interface World {
+   manifests: Map<string, Manifest>;
+   repaired: string[];
+   running: boolean;
++  readDbRuns?: boolean;
++  failReadFor?: string;
+   syncs: SettledRun[];
+   clock: number;
+ }
+@@ -103,6 +108,7 @@ function world(): World {
+ }
+ 
+ function build(w: World, failRollback = false) {
++  const store = createFileConnectorInstallStore(w.dataDir);
+   const service = createConnectorInstallService({
+     catalogLoader: async () => w.catalog,
+     dataDir: w.dataDir,
+@@ -121,7 +127,10 @@ function build(w: World, failRollback = false) {
+       w.repaired.push(String(manifest.version));
+       return Promise.resolve();
+     },
+-    store: createFileConnectorInstallStore(w.dataDir),
++    store: {
++      ...store,
++      getActive: (id) => id === w.failReadFor ? Promise.reject(new Error("unreadable synthetic connector")) : store.getActive(id),
++    },
+   });
+   const now = () => new Date(w.clock);
+   const deps: AutoUpdaterDeps = {
+@@ -139,8 +148,8 @@ function build(w: World, failRollback = false) {
+       if (failRollback) return Promise.reject(new Error("rollback failed"));
+       return service.rollbackToPrevious!(connectorId, fromDigest);
+     },
+-    settledRuns: (_connectorId, sinceIso) =>
+-      Promise.resolve(
++    settledRuns: (connectorId, sinceIso, selection) =>
++      w.readDbRuns ? settledRunsOfConnector(connectorId, sinceIso, selection) : Promise.resolve(
+         [...w.syncs]
+           .filter((run) => sinceIso === null || Date.parse(run.startedAt) >= Date.parse(sinceIso))
+           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+@@ -238,7 +247,8 @@ test("a manual install of a held update clears the hold", () =>
+     });
+     await updater.runOnce();
+     assert.equal((await state.connector(ID)).held?.reason, "sign_in");
+-    await service.update(ID);
++    await assert.rejects(service.update(ID), ConnectorUpdateReleaseChangedError);
++    await service.update(ID, { expectDigest: digestOf(2) });
+     assert.equal((await state.connector(ID)).held, undefined);
+   }));
+ 
+@@ -291,6 +301,43 @@ test("a release that fails to install is not tried again by a later round", () =
+     assert.equal(w.calls.update, calls, "no retry loop");
+   }));
+ 
++test("rollback uses the first eligible sync even after more than 500 newer sibling-source runs", () =>
++  withWorld(async (w) => {
++    initDb(join(w.dataDir, "run-history.sqlite"));
++    try {
++      w.readDbRuns = true;
++      const { service, state, updater } = await installedV1ThenPublish(w);
++      const db = getDb();
++      const putInstance = db.prepare(`INSERT INTO connector_instances
++        (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
++         source_binding_key, source_binding_json, created_at, updated_at)
++        VALUES (?, 'owner_local', ?, ?, 'active', 'account', ?, '{}', ?, ?)`);
++      const putRun = db.prepare(`INSERT INTO run_history
++        (run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at, failure_reason)
++        VALUES (?, ?, ?, '{}', ?, ?, ?, ?)`);
++      const previous = new Date(w.clock - 1000).toISOString();
++      db.prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
++        .run(ID, JSON.stringify(manifestV("1.0.0")), previous);
++      for (const source of ["main", "busy-sibling"]) putInstance.run(source, ID, source, source, previous, previous);
++      putRun.run("known-working", "main", ID, "succeeded", previous, previous, null);
++      assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["installed"]);
++      const phase = (await state.connector(ID)).phase;
++      assert.ok(phase);
++      const at = (offset: number) => new Date(Date.parse(phase.since) + offset).toISOString();
++      db.transaction(() => {
++        putRun.run("pre-launch", "main", ID, "failed", at(1), at(1), "run_cancelled_before_launch");
++        putRun.run("decisive", "main", ID, "failed", at(2), at(2), "provider_failed");
++        for (let i = 0; i < 501; i += 1) {
++          putRun.run(`noise-${i}`, "busy-sibling", ID, "failed", at(i + 3), at(i + 3), "provider_failed");
++        }
++      })();
++      assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["rolled-back"]);
++      assert.equal((await service.status())[0]?.digest, digestOf(1));
++    } finally {
++      closeDb();
++    }
++  }));
++
+ test("rollback: the first sync after an update fails where the one before worked: go back once and hold the update", () =>
+   withWorld(async (w) => {
+     const { service, state, updater } = await installedV1ThenPublish(w);
+@@ -446,6 +493,37 @@ test("rollbackToPrevious reuses the kept install root: no download, same digest
+     await assert.rejects(service.rollbackToPrevious!(ID, digestOf(2)), /no earlier version/);
+   }));
+ 
++test("a changed offer is refused before a swap and does not poison its digest", () =>
++  withWorld(async (w) => {
++    const { service, state, updater } = await installedV1ThenPublish(w);
++    const original = service.update;
++    w.manifests.set(digestOf(3), manifestV("3.0.0"));
++    service.update = async (connectorId, options) => {
++      // The registry published another release between classification and the actual swap.
++      w.catalog = [entryFor(3, "3.0.0")];
++      return original(connectorId, options);
++    };
++    assert.deepEqual(whys(await updater.runOnce()), ["release changed"]);
++    assert.equal((await state.connector(ID)).failedAttempt, undefined);
++    assert.equal((await service.status())[0]?.digest, digestOf(1));
++  }));
++
++test("one interrupted connector with a failing reconcile does not stop another rollback", () =>
++  withWorld(async (w) => {
++    const { service, state, updater } = await installedV1ThenPublish(w);
++    await updater.runOnce();
++    sync(w, "failed");
++    const broken = "synthetic-broken";
++    w.failReadFor = broken;
++    await state.mutate(broken, () => ({
++      phase: { digest: digestOf(2), evidence: {}, fromDigest: digestOf(1), name: "verifying-first-sync",
++        previousSucceeded: {}, since: new Date(w.clock).toISOString(), updatedAt: new Date(w.clock).toISOString(), version: null },
++    }));
++    assert.deepEqual((await updater.runOnce()).map((row) => row.outcome), ["rolled-back"]);
++    assert.ok((await state.connector(broken)).blocked);
++    assert.equal((await service.status())[0]?.digest, digestOf(1));
++  }));
++
+ test("owner routes: the switch is read and set, and the history row never leaves the server", () =>
+   withWorld(async (w) => {
+     const { service, state, updater } = await installedV1ThenPublish(w, (m) => {
+@@ -485,6 +563,13 @@ test("owner routes: the switch is read and set, and the history row never leaves
+     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: "no" } }, res);
+     assert.deepEqual(failures, [{ code: "invalid_request", status: 400 }]);
+     assert.equal(await state.enabled(), false);
++    const update = routes.get("POST /v1/owner/connector-install/update")!;
++    await update({ body: { connector_id: ID, digest: digestOf(1) } }, res);
++    assert.equal(failures.at(-1)?.code, "connector_update_release_changed");
++    assert.equal(failures.at(-1)?.status, 409);
++    assert.equal((await service.status())[0]?.digest, digestOf(1));
++    await update({ body: { connector_id: ID, digest: digestOf(2) } }, res);
++    assert.equal((await service.status())[0]?.digest, digestOf(2));
+   }));
+ 
+ async function projectionOf(service: ReturnType<typeof createConnectorInstallService>): Promise<ProjectedConnector> {
+diff --git a/apps/console/src/app/(console)/sources/add/approve-offered-connector-update.ts b/apps/console/src/app/(console)/sources/add/approve-offered-connector-update.ts
+new file mode 100644
+index 000000000..aab96bd59
+--- /dev/null
++++ b/apps/console/src/app/(console)/sources/add/approve-offered-connector-update.ts
+@@ -0,0 +1,34 @@
++"use server";
++
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { revalidatePath } from "next/cache";
++import { UPDATE_RELEASE_CHANGED } from "../../lib/connector-auto-update-words.ts";
++import {
++  ConnectorUpdateReleaseChangedError,
++  ConnectorUpdateSourceCollisionError,
++  ConnectorUpdateSourceIdentityError,
++  updateConnector,
++} from "../../lib/connector-install-client.ts";
++import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
++import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
++import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
++
++/** Approve the exact catalog release displayed by this button, not whichever release is latest now. */
++export async function approveOfferedConnectorUpdate(connectorId: string, digest: string): Promise<ConnectorUpdateResult> {
++  await requireDashboardAccess("/settings/data-source-updates");
++  try {
++    const installed = await updateConnector(connectorId, digest);
++    revalidatePath("/data-sources/add");
++    return { ok: true, version: installed.version };
++  } catch (error) {
++    const message = error instanceof Error ? error.message : "";
++    if (error instanceof ConnectorUpdateReleaseChangedError) {
++      return { ok: false, message: UPDATE_RELEASE_CHANGED, reason: "release_changed" };
++    }
++    if (error instanceof ConnectorUpdateSourceIdentityError) return { ok: false, message, reason: "source_identity" };
++    if (error instanceof ConnectorUpdateSourceCollisionError) return { ok: false, message, reason: "source_collision" };
++    return { ok: false, message, reason: connectorUpdateFailure(error) };
++  }
++}

@@ -1,0 +1,40 @@
+diff --git a/packages/collector-runtime/src/collector-runner.ts b/packages/collector-runtime/src/collector-runner.ts
+index 305d4c344..7f4ce341a 100644
+--- a/packages/collector-runtime/src/collector-runner.ts
++++ b/packages/collector-runtime/src/collector-runner.ts
+@@ -2046,6 +2046,13 @@ function hasTerminalRecordForRun(outbox: LocalDeviceOutbox, config: CollectorRun
+     .some((item) => isRecord(item.payload) && item.payload.run_id === config.runId);
+ }
+ 
++function hasCheckpointWork(
++  state: Readonly<Record<string, unknown>>,
++  terminalEvidence: TerminalEvidence | null,
++): boolean {
++  return Object.keys(state).length !== 0 || Boolean(terminalEvidence);
++}
++
+ async function maybeCommitCheckpoint(input: {
+   afterRecordsSummary: LocalDeviceOutboxSummary;
+   bufferedState: Readonly<Record<string, unknown>>;
+@@ -2065,7 +2072,7 @@ async function maybeCommitCheckpoint(input: {
+   flushedState: Readonly<Record<string, unknown>> | null;
+   statePutFailed: boolean;
+ }> {
+-  if (Object.keys(input.bufferedState).length === 0 && !input.terminalEvidence) {
++  if (!hasCheckpointWork(input.bufferedState, input.terminalEvidence)) {
+     return { flushedState: null, statePutFailed: false };
+   }
+ 
+diff --git a/packages/collector-runtime/src/terminal-run-commit.ts b/packages/collector-runtime/src/terminal-run-commit.ts
+index f48979fe2..d7f47465a 100644
+--- a/packages/collector-runtime/src/terminal-run-commit.ts
++++ b/packages/collector-runtime/src/terminal-run-commit.ts
+@@ -70,7 +70,7 @@ function canonicalValue(value: unknown): unknown {
+     return value.map(canonicalValue);
+   }
+   const canonical: Record<string, unknown> = {};
+-  // biome-ignore lint/suspicious/useArraySortCompare: String keys intentionally use UTF-16 code-unit order.
++  // String keys intentionally use UTF-16 code-unit order.
+   for (const key of Object.keys(value).sort()) {
+     const item = (value as Record<string, unknown>)[key];
+     if (item !== undefined) {

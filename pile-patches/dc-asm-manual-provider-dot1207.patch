@@ -1,0 +1,107 @@
+diff --git a/reference-implementation/test/manual-provider-safety.test.ts b/reference-implementation/test/manual-provider-safety.test.ts
+--- a/reference-implementation/test/manual-provider-safety.test.ts
++++ b/reference-implementation/test/manual-provider-safety.test.ts
+@@ -26,7 +26,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+-import { type Controller, createController } from "../runtime/controller.ts";
++import { type Controller, createController, type RunNowOptions } from "../runtime/controller.ts";
+ import type {
+   ScheduleRecord,
+   SchedulerLastRunTimeRecord,
+@@ -198,7 +198,16 @@
+   return { connector_id: TEST_CONNECTOR_ID, streams: [{ fields: [], name: "items" }], version: "1.0.0" };
+ }
+ 
+-// ─── Strategy A: pre-gate tests (no DB) ──────────────────────────────────────
++function runFixture(
++  controller: Controller,
++  options: Pick<RunNowOptions, "connectorInstanceId" | "force"> = {}
++) {
++  // These DB-free fixtures already know the test run's owner. Production calls
++  // without a subject still enforce the controller's multi-person guard.
++  return controller.runNow(TEST_CONNECTOR_ID, { ...options, manifest: buildManifest(), ownerSubjectId: "owner_local" });
++}
++
++// ─── Strategy A: pre-gate tests (no DB) ──────────────────────────────────────
+ // The cooldown gate fires before getSyncState is reached, so we can use
+ // createController directly with fake stores — no startServer / DB needed.
+ 
+@@ -234,7 +243,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
++        await runFixture(controller);
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -273,7 +282,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
++        await runFixture(controller);
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -307,7 +316,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
++        await runFixture(controller);
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -329,7 +338,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, { manifest: buildManifest() });
++        await runFixture(controller);
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -360,10 +369,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, {
+-          connectorInstanceId: "cin_target",
+-          manifest: buildManifest(),
+-        });
++        await runFixture(controller, { connectorInstanceId: "cin_target" });
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -398,10 +404,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, {
+-          connectorInstanceId: "cin_target",
+-          manifest: buildManifest(),
+-        });
++        await runFixture(controller, { connectorInstanceId: "cin_target" });
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -456,10 +459,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runNow(TEST_CONNECTOR_ID, {
+-          connectorInstanceId: "cin_target",
+-          manifest: buildManifest(),
+-        });
++        await runFixture(controller, { connectorInstanceId: "cin_target" });
+       } catch (e) {
+         assert.ok(e instanceof Error);
+         err = e as ControllerThrownError;
+@@ -509,7 +509,7 @@
+     async (controller) => {
+       let err: ControllerThrownError | undefined;
+       try {
+-        await controller.runN
