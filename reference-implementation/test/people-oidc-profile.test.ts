@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,13 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { type OidcIdentity, profileFromClaims } from "../server/people-oidc.ts";
 import { applyServiceProfile } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 const issuer = "https://sign-in.example.test";
 
@@ -131,27 +138,83 @@ eachBackend("a sign-in updates only the person it belongs to", async () => {
 	assert.deepEqual(await stored("person-two"), { name: "Admin", name_source: "default", contact: null });
 });
 
-test("names that existed before the source was kept are typed, except the install owner's placeholder (SQLite upgrade)", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pdpp-name-source-"));
-	const path = join(dir, "pdpp.sqlite");
-	try {
-		initDb(path);
-		const store = createPeopleStore();
-		await store.adoptInstallOwner("upgrade-owner");
+/**
+ * A database as an earlier release left it, started again. The install owner is still called Admin, another
+ * person chose "Admin" for themself, and a third has an ordinary name.
+ */
+async function assertLegacyNamesUpgrade(options: {
+	adopted: boolean;
+	dropColumns: () => Promise<void>;
+	reopen: () => Promise<void>;
+}) {
+	const store = createPeopleStore();
+	await store.adoptInstallOwner("upgrade-owner");
+	// Before adoption an install has only its owner; invitations come after.
+	if (options.adopted) {
+		await store.createPerson({ isAdmin: false, name: "Admin", signInName: null, subjectId: "upgrade-also-admin", verifier: null });
 		await store.createPerson({ isAdmin: false, name: "Blake Chen", signInName: null, subjectId: "upgrade-blake", verifier: null });
-		// Put the database back the way an earlier release left it, then start it again.
-		getDb().exec("ALTER TABLE people DROP COLUMN name_source");
-		getDb().exec("ALTER TABLE people_oidc_identities DROP COLUMN contact");
-		closeDb();
-		initDb(path);
-		const rows = await sqlAll<{ subject_id: string; name_source: string }>("SELECT subject_id, name_source FROM people ORDER BY subject_id");
-		assert.deepEqual(rows, [
-			{ subject_id: "upgrade-blake", name_source: "typed" },
-			{ subject_id: "upgrade-owner", name_source: "default" },
-		]);
-		await sqlAll("SELECT contact FROM people_oidc_identities LIMIT 1");
-	} finally {
-		closeDb();
-		await rm(dir, { force: true, recursive: true });
+	} else {
+		await sqlAll("UPDATE people_install_state SET adopted_subject_id = NULL RETURNING singleton");
 	}
-});
+	await options.dropColumns();
+	await options.reopen();
+	const rows = await sqlAll<{ subject_id: string; name_source: string }>("SELECT subject_id, name_source FROM people ORDER BY subject_id");
+	assert.deepEqual(rows, [
+		...(options.adopted ? [
+			{ subject_id: "upgrade-also-admin", name_source: "typed" },
+			{ subject_id: "upgrade-blake", name_source: "typed" },
+		] : []),
+		{ subject_id: "upgrade-owner", name_source: "default" },
+	], "only the install owner's placeholder is the default name; a person who chose Admin keeps it");
+	await sqlAll("SELECT contact FROM people_oidc_identities LIMIT 1");
+}
+
+for (const adopted of [true, false]) {
+	const when = adopted ? "after" : "before";
+	test(`names that existed before the source was kept are typed, except the install owner's placeholder, ${when} adoption (SQLite upgrade)`, async () => {
+		const dir = await mkdtemp(join(tmpdir(), "pdpp-name-source-"));
+		const path = join(dir, "pdpp.sqlite");
+		try {
+			initDb(path);
+			await assertLegacyNamesUpgrade({
+				adopted,
+				dropColumns: async () => {
+					getDb().exec("ALTER TABLE people DROP COLUMN name_source");
+					getDb().exec("ALTER TABLE people_oidc_identities DROP COLUMN contact");
+				},
+				reopen: async () => {
+					closeDb();
+					initDb(path);
+				},
+			});
+		} finally {
+			closeDb();
+			await rm(dir, { force: true, recursive: true });
+		}
+	});
+
+	test(`names that existed before the source was kept are typed, except the install owner's placeholder, ${when} adoption (PostgreSQL upgrade)`, { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+		assert.ok(POSTGRES_URL);
+		const databaseName = `pdpp_test_names_${randomBytes(4).toString("hex")}_1`;
+		await withTemporaryPostgresDatabase({ connectionString: POSTGRES_URL, databaseName }, async (databaseUrl) => {
+			await initDb(":memory:");
+			try {
+				await initPostgresStorage({ backend: "postgres", databaseUrl });
+				await assertLegacyNamesUpgrade({
+					adopted,
+					dropColumns: async () => {
+						await sqlAll("ALTER TABLE people DROP COLUMN name_source");
+						await sqlAll("ALTER TABLE people_oidc_identities DROP COLUMN contact");
+					},
+					reopen: async () => {
+						await closePostgresStorage();
+						await initPostgresStorage({ backend: "postgres", databaseUrl });
+					},
+				});
+			} finally {
+				await closePostgresStorage();
+				closeDb();
+			}
+		});
+	});
+}

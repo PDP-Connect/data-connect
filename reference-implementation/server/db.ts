@@ -7063,9 +7063,15 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
-  // Existing names were all chosen by someone, except the install owner's placeholder.
+  // Existing names were all chosen by someone, except the install owner's placeholder: the person the install
+  // was adopted with (or, before adoption, its only and earliest person) while still called "Admin". Another
+  // person who chose "Admin" for themself keeps it as typed.
   if (addColumnIfMissing(raw, "people", "name_source", "TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'typed', 'provider'))")) {
-    raw.exec("UPDATE people SET name_source = 'typed' WHERE name <> 'Admin'");
+    raw.exec(`UPDATE people SET name_source = 'typed'
+      WHERE NOT (name = 'Admin' AND subject_id = COALESCE(
+        (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+        (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+      ))`);
   }
   addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");

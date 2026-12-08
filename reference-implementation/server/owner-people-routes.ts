@@ -440,7 +440,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}${status}</h2>
 				<dl>
 					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
-					${person.signInContact ? `<dt>Email</dt><dd>${escapeHtml(person.signInContact)}</dd>` : ""}
+					${person.signInContact ? `<dt>${person.signInContact.includes("@") ? "Email" : "Username"}</dt><dd>${escapeHtml(person.signInContact)}</dd>` : ""}
 					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>

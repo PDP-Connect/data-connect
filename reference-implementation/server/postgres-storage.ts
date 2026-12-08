@@ -3029,8 +3029,17 @@ async function bootstrapPostgresSchemaOnce({
       );
       ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
-      -- Existing names were all chosen by someone, except the install owner's placeholder. Runs once,
-      -- when the column is added.
+
+      CREATE TABLE IF NOT EXISTS people_install_state (
+        singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
+        adopted_subject_id TEXT,
+        inviting_allowed_at BIGINT
+      );
+
+      -- Existing names were all chosen by someone, except the install owner's placeholder: the person the
+      -- install was adopted with (or, before adoption, its only and earliest person) while still called
+      -- "Admin". Another person who chose "Admin" for themself keeps it as typed. Runs once, when the
+      -- column is added.
       DO $$
       BEGIN
         IF NOT EXISTS (
@@ -3039,15 +3048,13 @@ async function bootstrapPostgresSchemaOnce({
         ) THEN
           ALTER TABLE people ADD COLUMN name_source TEXT NOT NULL DEFAULT 'default'
             CHECK (name_source IN ('default', 'typed', 'provider'));
-          UPDATE people SET name_source = 'typed' WHERE name <> 'Admin';
+          UPDATE people SET name_source = 'typed'
+          WHERE NOT (name = 'Admin' AND subject_id = COALESCE(
+            (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+            (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+          ));
         END IF;
       END $$;
-
-      CREATE TABLE IF NOT EXISTS people_install_state (
-        singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
-        adopted_subject_id TEXT,
-        inviting_allowed_at BIGINT
-      );
 
       CREATE TABLE IF NOT EXISTS people_invites (
         invite_id  TEXT PRIMARY KEY,
