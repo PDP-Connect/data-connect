@@ -36,7 +36,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import pg from "pg"
 
 import { exec, getOne, referenceQueries } from "../lib/db.ts"
-import { ConnectorInstanceAdmissionError } from "../server/connector-instance-write-coordinator.ts"
+import { StorageLockTimeoutError } from "../server/connector-instance-write-coordinator.ts"
 import { closeDb, initDb } from "../server/db.ts"
 import {
   postgresIngestRecord,
@@ -147,8 +147,9 @@ if (POSTGRES_URL) {
             delay(1500).then(() => ({ status: "still-waiting" as const })),
           ])
           assert.equal(outcome.status, "rejected", "delete must fail while the writer still holds its lock")
-          assert.ok(outcome.status === "rejected" && outcome.error instanceof ConnectorInstanceAdmissionError)
-          assert.equal(outcome.error.code, "connector_instance_busy")
+          // A row lock on a shared blob is not the writer gate: it is not known to end, so it is not "busy".
+          assert.ok(outcome.status === "rejected" && outcome.error instanceof StorageLockTimeoutError)
+          assert.equal(outcome.error.code, "storage_lock_timeout")
           assert.equal(await countBlobs(blobId), 1, "timeout rolls back blob cleanup")
           assert.equal(await countBindings(blobId), 1, "timeout restores the deleted binding")
         } finally {

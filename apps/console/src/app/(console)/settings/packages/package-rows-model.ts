@@ -117,7 +117,7 @@ export const updateFailureDetails = {
   server: { note: "This page couldn't reach the DataConnect server.", retry: true, checks: true },
   busy: { note: "Another data source update is already in progress.", retry: true, checks: false },
   verification: { note: "DataConnect couldn't verify the new version.", retry: false, checks: true },
-  no_target: { note: `${packagesCopy.updateUnavailable} Reload this page to check again.`, retry: false, checks: false },
+  no_target: { note: packagesCopy.updateUnavailable, retry: true, checks: false },
   source_identity: {
     note: "It was set up in an older way that this update can't replace yet. Nothing changed: your data and syncs are as they were.",
     retry: false,

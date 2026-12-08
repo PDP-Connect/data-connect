@@ -480,7 +480,7 @@ async function withLexicalBackfillWrite(
       }
     },
     undefined,
-    { phase: "lexical-backfill" }
+    { background: true, phase: "lexical-backfill" }
   );
 }
 
