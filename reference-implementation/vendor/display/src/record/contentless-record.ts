@@ -18,6 +18,7 @@ export function ownRecordContentFields(stream: unknown): readonly string[] {
     const field = object(raw);
     const role = parseFieldRole(field.x_pdpp_role);
     return role === "primary-title" || role === "secondary" || role === "amount" ||
+      (field.x_pdpp_role === "attachments" && field.type === "array") ||
       isMonetaryDeclaredType(field.x_pdpp_type) ||
       (typeof field.contentMediaType === "string" && field.contentMediaType.trim() !== "") ? [key] : [];
   }));

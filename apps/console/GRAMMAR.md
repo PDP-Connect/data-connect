@@ -98,7 +98,7 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `z-index` | Setting layer order outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/primitive.css` | `apps/console/src/app/scan-rules/z-index.rule.ts` | pending |
 | `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/semantic.css` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
 | `vendor-tokens` | Writing app styling values that belong in the brand design-variable files. | `apps/console/src/styles/ink-carbon.css` | `apps/console/src/app/scan-rules/vendor-tokens.rule.ts` | pending |
-| `connector-names` | Branching on a connector name in app or display code. | `reference-implementation/server/connector-knowledge.ts` | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
+| `connector-names` | Branching on a connector name in app or display code. | the connector's manifest (no data file, no alias list) | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
 | `not-copied` | Writing a separate message for a copy that did not happen. | to be chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |
 | `singular-sender` | Choosing how to label a sender separately on different screens. | to be chosen | `apps/console/src/app/scan-rules/singular-sender.rule.ts` | pending |
 
@@ -114,5 +114,5 @@ Use the shared home when a screen needs one of these words, values, or controls.
 8. Type sizes snap to the nearest rung.
 9. Breakpoints merge to one named set; a layout may switch 1px earlier or later.
 10. A failing contrast pair: move the text colour the smallest step that passes; before/after to the lead.
-11. Connector names: no branch on a connector's name in console or display code. What DataConnect knows about a specific connector that its manifest does not yet say (hidden kinds, platform needs, import-file labels, aliases) lives in ONE data file on the server, in the same shape as the manifest fields, applied where manifests are loaded. A value the manifest declares wins. An entry is deleted when the connector declares it. The zero-connector-knowledge test widens to console and display with that file as its only exemption.
+11. Connector names: DataConnect knows nothing about specific connectors. No branch, alias list, map or data file about a specific connector anywhere in console, display or server code. Special cases are deleted, never relocated. What a connector needs said comes from its manifest; if the manifest does not say it, the app shows the generic form and the connector adds it to its manifest. The zero-connector-knowledge test has no exemption.
 12. The record list under a source (`data-sources/.../[stream]`) is a page for the person: dates through the helper, not ISO.
