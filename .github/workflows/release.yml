@@ -116,11 +116,13 @@ permissions:
 # A pull request's runs share one group and a newer push cancels the older
 # run: only the latest head of a pull request can merge, so finishing a build
 # of an older head spends Mac and Windows runners for nothing. Every other run
-# gets its own group, so it queues behind nothing. A call from the release
-# path is such a run, because the caller's event is neither of these.
+# gets its own group, so it queues behind nothing. A publishing call from the
+# release path is checked first: it inherits its caller's event, which can be
+# a push, and must never wait in, be replaced in, or be cancelled with either
+# of the groups above.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'installers-integration' || github.event_name == 'pull_request' && format('installers-pr-{0}', github.event.pull_request.number) || format('installers-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ inputs.publish_tag != '' && format('installers-publish-{0}', github.run_id) || github.event_name == 'push' && 'installers-integration' || github.event_name == 'pull_request' && format('installers-pr-{0}', github.event.pull_request.number) || format('installers-{0}', github.run_id) }}
+  cancel-in-progress: ${{ inputs.publish_tag == '' && github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

@@ -538,14 +538,18 @@ describe("release workflow", () => {
     const { concurrency } = load(readReleaseWorkflow()) as unknown as {
       concurrency: { group: string; "cancel-in-progress": string }
     }
+    // A direct run has no publish_tag input; GitHub compares that null as equal
+    // to '', so the stand-in for a direct run is ''.
     const evaluate = (
       template: string,
       eventName: string,
       runId: number,
-      pullRequest?: number
+      pullRequest?: number,
+      publishTag = ""
     ) => {
       const expression = template
         .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+        .replaceAll("inputs.publish_tag", "publishTag")
         .replaceAll("github.event.pull_request.number", "pullRequest")
         .replaceAll("github.event_name", "eventName")
         .replaceAll("github.run_id", "runId")
@@ -554,13 +558,18 @@ describe("release workflow", () => {
         "eventName",
         "runId",
         "pullRequest",
+        "publishTag",
         `return ${expression}`
-      )(eventName, runId, pullRequest)
+      )(eventName, runId, pullRequest, publishTag)
     }
-    const group = (eventName: string, runId: number, pullRequest?: number) =>
-      evaluate(concurrency.group, eventName, runId, pullRequest) as string
-    const cancels = (eventName: string) =>
-      evaluate(concurrency["cancel-in-progress"], eventName, 1, 7) as boolean
+    const group = (
+      eventName: string,
+      runId: number,
+      pullRequest?: number,
+      publishTag?: string
+    ) => evaluate(concurrency.group, eventName, runId, pullRequest, publishTag) as string
+    const cancels = (eventName: string, publishTag?: string) =>
+      evaluate(concurrency["cancel-in-progress"], eventName, 1, 7, publishTag) as boolean
 
     // GitHub keeps one pending run per group, so a running integration build
     // is never cancelled and the newest head waits behind it.
@@ -577,6 +586,14 @@ describe("release workflow", () => {
       expect(cancels(event), event).toBe(false)
       expect(group(event, 1), event).not.toBe(group(event, 2))
       expect(group(event, 1), event).not.toBe(group("push", 1))
+    }
+    // A publishing call inherits its caller's event. Whatever that event is,
+    // the call gets its own group and is never cancelled.
+    for (const event of ["push", "pull_request", "workflow_run", "release"]) {
+      expect(cancels(event, "v1.2.3"), event).toBe(false)
+      expect(group(event, 1, 7, "v1.2.3"), event).not.toBe(group(event, 2, 7, "v1.2.3"))
+      expect(group(event, 1, 7, "v1.2.3"), event).not.toBe(group("push", 1))
+      expect(group(event, 1, 7, "v1.2.3"), event).not.toBe(group("pull_request", 1, 7))
     }
   })
 
