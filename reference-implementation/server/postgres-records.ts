@@ -979,7 +979,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
         async (streamPrevious, facts) => (await streamPrevious) + (await backfillStream(connectorInstanceId, facts)),
         Promise.resolve(0)
       );
-    });
+    }, undefined, { purpose: "other" });
     return total + instanceUpdated;
   }, Promise.resolve(0));
   invalidatePostgresRecordManifestCache(connectorId);
@@ -2588,8 +2588,16 @@ async function queryPostgresRecordPage({
   // §8 "Stable sort"), ordered by primary key. `cursor = NULL` is never true,
   // so a position inside the null group needs its own predicate.
   const cmp = order === "asc" ? ">" : "<";
+  // `emitted_at` is NOT NULL, so a stream ordered by it has no null group: the seek is one row comparison and the
+  // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page; the general
+  // seek below has an OR that no index can bound.
+  const orderedByEmittedAt = cursorSql === "emitted_at";
   function seekAfter(position: OrderPosition, params: unknown[]): string {
     const cursorValue = position.cursor_value ?? null;
+    if (orderedByEmittedAt && cursorValue !== null) {
+      params.push(cursorValue, position.primary_key_text);
+      return ` AND (${cursorSql}, ${primarySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
+    }
     if (cursorValue === null) {
       params.push(position.primary_key_text);
       return ` AND (${cursorSql} IS NULL AND ${primarySql} ${cmp} $${params.length})`;
@@ -2604,7 +2612,7 @@ async function queryPostgresRecordPage({
       )`;
   }
   const dir = order === "asc" ? "ASC" : "DESC";
-  const nulls = "NULLS LAST";
+  const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
   function readOrdered(client: PgClient, position: OrderPosition | null, rowLimit: number) {
     const params: unknown[] = [...(browseParams ?? countParams)];
     const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "") + (position ? seekAfter(position, params) : "");
@@ -2616,7 +2624,7 @@ async function queryPostgresRecordPage({
               ${primarySql} AS primary_key_text
        FROM records
        ${where}
-       ORDER BY ${cursorSql} ${dir} ${nulls}, ${primarySql} ${dir}
+       ORDER BY ${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}
        LIMIT $${params.length}`,
       params
     );
@@ -3890,7 +3898,8 @@ export function postgresPersistContentAddressedBlob({
         ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
         ...(applyRetainedSize ? { applyRetainedSize } : {}),
       }),
-    coordinatorOwnership ?? undefined
+    coordinatorOwnership ?? undefined,
+    { phase: "ingest-blob", purpose: "record_save" }
   );
 }
 
