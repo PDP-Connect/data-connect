@@ -121,11 +121,8 @@ test("the connector's own error stays in Technical details, not the headline", (
   const secret = "the upstream said: boom-7731";
   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
-    const headline = code === "connector_reported_failed"
-      ? "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Northwind. What it recorded is under Technical details."
-      : DOESNT_KNOW_WHY;
-    assert.equal(answer.words, code === "connector_reported_failed" ? headline : `${headline} ${ON_ITS_OWN}`, code);
-    if (code === "connector_reported_failed") assert.equal(answer.action?.label, "Try again");
+    assert.equal(answer.words, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.", code);
+    assert.equal(answer.action?.label, "Try again", code);
     assert.doesNotMatch(answer.words, /boom|upstream/, code);
   }
   for (const message of [undefined, "The session needs renewing."]) {

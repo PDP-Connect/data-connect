@@ -292,6 +292,26 @@ test("technical page keeps the two acknowledgement journeys and original evidenc
   assert.ok(dom.window.document.querySelector('[data-testid="diagnostics-details"]'));
 });
 
+test("folded Sync details flags an unrecognised reason without showing the source's code or message", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const last_run = {
+    ...model.source.last_run!,
+    status: "failed",
+    failure_reason: null,
+    terminal_reason: "connector_reported_failed",
+    connector_error: { code: "example_private_marker", message: "example private message", retryable: false },
+  };
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+    language: "en-US", model: { ...model, source: { ...model.source, last_run } }, now: NOW.toISOString(),
+  }));
+  const dom = new JSDOM(html);
+  assert.equal(dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognised-reason"]')?.textContent,
+    "Reason this data source gave: Unrecognised.");
+  assert.doesNotMatch(html, /example_private_marker|example private message/);
+  dom.window.close();
+});
+
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);

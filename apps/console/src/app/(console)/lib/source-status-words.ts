@@ -790,6 +790,13 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
   return { ...answer, words: text, sentence: { text, slot: null } };
 }
+/** Whether folded details should mention an unrecognised cause without showing source-provided text. */
+export function runHasUnrecognisedSourceReason(source: Pick<RefConnectorSummary, "last_run">): boolean {
+  const run = source.last_run;
+  if (run?.status !== "failed") return false;
+  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").unrecognised === true;
+}
+
 export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);
   return status;
