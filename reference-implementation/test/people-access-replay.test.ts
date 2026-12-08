@@ -34,6 +34,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
+import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { createLiveRevisions } from "../server/live-revisions.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
@@ -71,7 +72,7 @@ let seeded: Targets | undefined;
 let rowScope: HashScope | undefined;
 
 before(async () => {
-	world = await startPeopleWorld();
+	world = await startPeopleWorld({ isolateSummaryEvidenceForReplay: true });
 	// First: the route replay ends sessions (logout, revoke-all), and the seam needs both people signed in.
 	seam = await driveConsoleSeam(world);
 	const driven = Object.entries(manifest.entries)
@@ -819,6 +820,74 @@ test("an id of A's is found, to be swapped for an unknown one, in the path, the 
 	const swapped = swapIds(carried, found);
 	assert.ok(!swapped.includes(encodeURIComponent(targets.ids.requestUri)) && !swapped.includes("ABCD-EFGH"));
 	assert.ok(swapped.includes(encodeURIComponent("urn:ietf:params:oauth:request_uri:abcdef123450")), "the unknown request URI keeps its shape, the last character changed");
+});
+
+// Use the same replay observer, with a refused-looking endpoint that really
+// writes A's evidence. Quiescing maintenance must never hide a request write.
+test("a refused B request that writes A's connector summary evidence is still a leak", async () => {
+	assert.ok(seeded, "the replay seeded the world");
+	const targets = seeded;
+	const documentId = targets.ids.documentId;
+	assert.ok(documentId, "the probe names A's document");
+	const connectionId = world.people.A.connectionId;
+	const db = openPersonalDb(world.backend);
+	await reconcileDirtyConnectorSummaryEvidence([connectionId]);
+	const [original] = await db.all(
+		"SELECT display_name FROM connector_summary_evidence WHERE connector_instance_id = ?",
+		[connectionId],
+	);
+	assert.ok(original, "the explicit reconciliation planted A's evidence row");
+	const key = "AS DELETE /_ref/cimd-client-documents/:documentId";
+	const target = `/_ref/cimd-client-documents/${documentId}`;
+	let inject = false;
+	let writes = 0;
+	const stub = createServer(async (request, response) => {
+		try {
+			if (
+				inject &&
+				request.method === "DELETE" &&
+				request.url === target &&
+				request.headers.cookie === world.people.B.sessionCookie
+			) {
+				writes += await db.run(
+					"UPDATE connector_summary_evidence SET display_name = ? WHERE connector_instance_id = ?",
+					["changed by a refused B request", connectionId],
+				);
+			}
+			response.statusCode = 404;
+			response.setHeader("content-type", "application/json");
+			response.end(JSON.stringify({ error: "not_found" }));
+		} catch {
+			response.statusCode = 500;
+			response.end();
+		}
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	try {
+		const probe = () => driveRoutes({ ...world, asUrl: url }, [key], {
+			admin: new Set(),
+			public: new Set(),
+			targets,
+		});
+		const clean = (await probe()).get(key);
+		assert.ok(clean);
+		assert.equal(judge("person", key, clean).kind, "refused");
+		assert.deepEqual(clean.changedRows, []);
+		inject = true;
+		const observation = (await probe()).get(key);
+		assert.ok(observation);
+		assert.equal(observation.status, 404);
+		assert.equal(writes, 1, "only the B request for A's real id planted a write");
+		assert.ok(observation.changedRows?.some((row) => row.startsWith("connector_summary_evidence")));
+		assert.equal(judge("person", key, observation).kind, "leak");
+	} finally {
+		await closeHttpServer(stub);
+		await db.run("UPDATE connector_summary_evidence SET display_name = ? WHERE connector_instance_id = ?", [
+			original.display_name,
+			connectionId,
+		]);
+	}
 });
 
 test("a leak in B's completed answer is kept when its unknown-id control then times out", async () => {

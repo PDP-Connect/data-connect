@@ -668,6 +668,8 @@ export interface PeopleWorldOptions {
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
 	readonly connectorInstallService?: NonNullable<Parameters<typeof startServer>[0]>["connectorInstallService"];
 	readonly credentialCaptureTest?: boolean;
+	/** Quiesce unrelated evidence writers before this world seeds data for byte-for-byte route replay. */
+	readonly isolateSummaryEvidenceForReplay?: boolean;
 	/** Observe A's data before the fixture adds B's data to the same server. */
 	readonly beforeSecondPersonData?: (asUrl: string, a: Person) => Promise<void>;
 	/**
@@ -862,6 +864,13 @@ export async function startPeopleWorld(
 			Boolean(postgresUrl),
 			"the world must run on the selected backend",
 		);
+		if (options.isolateSummaryEvidenceForReplay) {
+			// First periodic tick is 60 seconds after boot. Stop it before the fixture
+			// seeds a person, then drain the immediately scheduled startup writer.
+			// Both can otherwise upsert A's evidence while a refused B call is in flight.
+			server.stopConnectorMaintenanceSweep();
+			await server.startupSummaryEvidenceSweepDone;
+		}
 		const manifest = gmailManifest();
 		await registerConnector(manifest);
 		await registerConnector(uploadManifest());
