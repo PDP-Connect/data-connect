@@ -1654,6 +1654,9 @@ export function RemoteAccessSetting({
           const unsupportedRefresh = unsupportedOf(route);
           const phase = phaseOf(route);
           const attention = attentionOf(route);
+          // The way the route runs through, from the provider that created it — never the way
+          // the catalog happens to select now.
+          const routeProvider = route.providerId != null ? inventory?.providers.find((item) => item.providerId === route.providerId) : undefined;
           const headline = headlineOf(route);
           const sentence = attention === "cleanup-unconfirmed" ? null : routeSentence(route, headline, dates);
           const now = Date.now();
@@ -1694,9 +1697,6 @@ export function RemoteAccessSetting({
           );
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
           if (headline === "On" && route.cleanup.state !== "confirmed") {
-            // The way the route runs through, from the provider that created it — never the way
-            // the catalog happens to select now.
-            const routeProvider = route.providerId != null ? inventory?.providers.find((item) => item.providerId === route.providerId) : undefined;
             // A port chosen as the way starts is known only from the route; before that, from the way.
             const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
             const routeNote = routePortNote(route);
@@ -1729,7 +1729,8 @@ export function RemoteAccessSetting({
           }
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic" });
           const needsOwner = headline === "Needs your action";
-          const actionSentence = needsActionSentence(route, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
+          const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
+          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
           // The sentence already says to turn it on again: a check of the same address cannot help.
           const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed";
           return (
@@ -1738,7 +1739,7 @@ export function RemoteAccessSetting({
               {headline}
             </h3>
             {sentence ? <p className="rr-g-text-body" role="status">{sentence}</p> : null}
-            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel, dates)}</p> : null}
+            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, routeWithWay, serviceLabel, dates)}</p> : null}
             {unsupportedRefresh ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
             {actionSentence ? <p className="rr-g-text-body text-muted-foreground" role="status">{actionSentence}</p> : null}
             {headline === "Turning on" && route.cleanup.state !== "unconfirmed" ? <p className="rr-g-text-body text-muted-foreground" role="status">{CHECKING_LINE}</p> : null}

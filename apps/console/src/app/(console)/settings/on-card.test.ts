@@ -14,6 +14,7 @@ import ts from "typescript";
 import { formatLocalTime } from "./plain-text.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { projectCatalogFixture, projectRouteFixture } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -79,7 +80,7 @@ const lifecycle = (phase: string, over: Record<string, unknown> = {}) => ({
   reason: null,
   ...over,
 });
-const onState = (route = routeAt(), phase = "verified") => ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
+const onState = (route: unknown = routeAt(), phase = "verified") => ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
 const offState = ok({ routes: [], reasons: {}, starting: false, services: [] });
 
 const provider = {
@@ -1088,8 +1089,11 @@ const stuckState = (remedyId: string, providerId: string | null = null) => {
 };
 
 test("a temporary address that stopped says so in our words, and the main button turns it on again", async (t) => {
-  // The way decides, not the library's remedy id: this one is an id the console has never heard of.
-  await withScreen(host({ "/state": () => stuckState("some-future-remedy", "localhost-run") }), async ({ text, container }) => {
+  const temporary = { ...provider, providerId: "future-way", addressStability: { known: true, value: "ephemeral" } };
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [temporary] })),
+    "/state": () => stuckState("some-future-remedy", temporary.providerId),
+  }), async ({ text, container }) => {
     assert.match(text(), /Needs your action/);
     assert.match(text(), /This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./);
     assert.doesNotMatch(text(), /Not confirmed yet|Gozar|TLS|SSH|known-hosts|Verify the public HTTPS trial/);
@@ -1102,11 +1106,27 @@ test("a temporary address that stopped says so in our words, and the main button
 });
 
 test("a cause we have no sentence for reads the plain sentence, never the library's text", async (t) => {
-  await withScreen(host({ "/state": () => stuckState("verify-trial", "made-up-lasting-way") }), async ({ text, container }) => {
+  const lasting = { ...provider, addressStability: { known: true, value: "stable" } };
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [lasting] })),
+    "/state": () => stuckState("verify-trial", lasting.providerId),
+  }), async ({ text, container }) => {
     assert.match(text(), /Needs your action/);
     assert.match(text(), /This address stopped working\. Turn it on again\./);
     assert.doesNotMatch(text(), /temporary address stopped|Not confirmed yet|Gozar|TLS|known-hosts/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
+  }, t);
+});
+
+test("a stopped address with unknown stability shows neither address-kind sentence", async (t) => {
+  const uncertain = { ...provider, providerId: "future-way", addressStability: { known: false, reason: "not-observed" } };
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [uncertain] })),
+    "/state": () => stuckState("some-future-remedy", uncertain.providerId),
+  }), async ({ text }) => {
+    assert.match(text(), /Needs your action/);
+    assert.doesNotMatch(text(), /This (temporary )?address stopped working/);
+    assert.match(text(), /Turn on again/);
   }, t);
 });
 
@@ -1115,18 +1135,28 @@ test("an address that is on shows the way's port note only when the address has 
   const note = "Made-up note the way wrote about its port.";
   const decidedAtStart = { ...provider, portInAddress: { known: false, reason: "decided-at-start" }, portNote: note };
   const withPort = { ...provider, portInAddress: { known: true, value: true }, portNote: note };
-  const onWith = (route: unknown, row: unknown) => host({ "/catalog": ok({ ...catalog, providers: [row] }), "/state": () => onState(route as ReturnType<typeof routeAt>) });
-  const on = routeAt({ providerId: "localhost-run" });
-  const cases: [string, unknown, unknown, boolean][] = [
-    ["the route says the address has a port", { ...on, properties: { address: { portInAddress: true, portNote: note } } }, decidedAtStart, true],
-    ["the route says it has none", { ...on, properties: { address: { portInAddress: false, portNote: null } } }, withPort, false],
-    ["the route says nothing and the way always has a port", on, withPort, true],
-    ["the route says nothing and the port was chosen at start", on, decidedAtStart, false],
+  const cases = [
+    { row: decidedAtStart, address: { portInAddress: true, portNote: note }, shown: true },
+    { row: decidedAtStart, address: { portInAddress: false, portNote: null }, shown: false },
+    { row: withPort, address: { portInAddress: false, portNote: null }, shown: false },
+    { row: withPort, address: undefined, shown: true },
+    { row: decidedAtStart, address: undefined, shown: false },
   ];
-  for (const [name, route, row, shown] of cases) {
-    await withScreen(onWith(route, row), async ({ text }) => {
-      assert.match(text(), /Through /, name);
-      assert.equal(text().includes(note), shown, name);
+  for (const { row, address, shown } of cases) {
+    const route = projectRouteFixture(address, row.providerId);
+    let state = row === decidedAtStart ? offState : onState(route);
+    await withScreen(host({
+      "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [row] })),
+      "/state": () => state,
+    }), async ({ text, tick, container }) => {
+      if (row === decidedAtStart) {
+        assert.ok(container.querySelector("input[type=radio]"), "the address is offered before it is on");
+        assert.ok(!text().includes(note));
+        state = onState(route);
+        await tick(3_000);
+      }
+      assert.match(text(), /Through /);
+      assert.equal(text().includes(note), shown);
     }, t);
   }
 });

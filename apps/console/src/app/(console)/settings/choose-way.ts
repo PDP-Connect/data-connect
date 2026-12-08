@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { isQuickTest, serviceName, WAY_TEXT } from "./way-text.ts";
+import { type AddressStability, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -16,6 +16,7 @@ export type Missing = { text: string; link?: { label: string; href: string }; ca
 export type WayRow = {
   providerId: string;
   reach: string;
+  addressStability: AddressStability | undefined;
   title: string;
   line: string;
   /** True when this computer can run the way now (the radio is enabled). */
@@ -47,33 +48,28 @@ const isDevelopmentOnly = (provider: Provider) => {
 
 const prerequisiteState = (provider: Provider, id: string) => provider.prerequisites.find((item) => item.id === id)?.state;
 
-type Known<T> = { known: true; value: T } | { known: false; reason: string };
-/**
- * What a way states about its address and account, as the relay library declares them. The server may
- * not pass them yet: absent means not known, and then nothing is shown or reordered for it.
- */
-type WayFacts = { needsAccount?: Known<boolean>; accountFree?: Known<boolean>; portInAddress?: Known<boolean>; portNote?: string | null };
-const factsOf = (provider: Provider): WayFacts => provider as Provider & WayFacts;
-const isKnown = (fact: Known<boolean> | undefined, value: boolean) => fact?.known === true && fact.value === value;
+type PortObservation = Provider["portInAddress"];
+const isKnown = (fact: PortObservation, value: boolean) => fact?.known === true && fact.value === value;
 
 /** The way's own note about a port, when its address is known to carry one. A port chosen as the way starts is not known yet. */
-function portNoteOf(provider: Provider): string | null {
-  const { portInAddress, portNote } = factsOf(provider);
+function portNoteOf({ portInAddress, portNote }: Provider): string | null {
   return isKnown(portInAddress, true) && typeof portNote === "string" && portNote.trim() !== "" ? portNote : null;
 }
 
 /** True when the way's data says it needs an account and that the account is free. */
-const freeAccountOf = (provider: Provider): boolean => isKnown(factsOf(provider).needsAccount, true) && isKnown(factsOf(provider).accountFree, true);
+const freeAccountOf = (provider: Provider): boolean => isKnown(provider.needsAccount, true) && isKnown(provider.accountFree, true);
 
-/**
- * For an assistant on the internet: among the ready ways that keep their address and whose port is known,
- * the ones with no port go first, each keeping its own order. Every other way keeps its place.
- */
-function noPortFirst(providers: Provider[], ready: (item: Provider) => boolean): Provider[] {
-  const moves = (item: Provider) => ready(item) && !isQuickTest(item.providerId) && factsOf(item).portInAddress?.known === true;
-  const moving = providers.filter(moves);
-  const queue = [...moving.filter((item) => !isKnown(factsOf(item).portInAddress, true)), ...moving.filter((item) => isKnown(factsOf(item).portInAddress, true))];
-  return providers.map((item) => (moves(item) ? queue.shift()! : item));
+const stabilityOf = (provider: Provider) => wayAddressStability(provider.providerId, provider.addressStability);
+
+/** Put false before true among the ranked ways, leaving every unranked way in its slot. */
+function orderRankedWays(providers: Provider[], rank: (item: Provider) => boolean | undefined): Provider[] {
+  const ranks = providers.map(rank);
+  const ordered = [
+    ...providers.filter((_, index) => ranks[index] === false),
+    ...providers.filter((_, index) => ranks[index] === true),
+  ];
+  let next = 0;
+  return providers.map((item, index) => ranks[index] === undefined ? item : ordered[next++]!);
 }
 
 const isTailscale = (provider: Provider) => provider.providerId.startsWith("tailscale-");
@@ -167,12 +163,21 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
  */
 function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Provider) => boolean): Provider[] {
   const forAssistant = scope.assistantReach === "internet";
-  const rank = (item: Provider) => (forAssistant && isQuickTest(item.providerId) ? WAY_IDS.length : 0) + WAY_IDS.indexOf(item.providerId);
   const listed = inventory.providers
     .filter((item) => !isDevelopmentOnly(item) && Object.hasOwn(WAY_TEXT, item.providerId))
     .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach))
-    .sort((a, b) => rank(a) - rank(b));
-  return forAssistant ? noPortFirst(listed, ready) : listed;
+    .sort((a, b) => WAY_IDS.indexOf(a.providerId) - WAY_IDS.indexOf(b.providerId));
+  if (!forAssistant) return listed;
+  const lastingFirst = orderRankedWays(listed, (item) => {
+    const stability = stabilityOf(item);
+    return stability === undefined ? undefined : stability === "ephemeral";
+  });
+  return orderRankedWays(lastingFirst, (item) => {
+    if (stabilityOf(item) === "stable" && item.portInAddress?.known === true && ready(item)) {
+      return item.portInAddress.value;
+    }
+    return undefined;
+  });
 }
 
 /**
@@ -188,7 +193,7 @@ export function recommendedWay(
   scope: WayScope = {}
 ): Provider | undefined {
   const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
-  return listedProviders(inventory, scope, ready).find((item) => !(scope.assistantReach === "internet" && isQuickTest(item.providerId)) && ready(item));
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || stabilityOf(item) === "stable") && ready(item));
 }
 
 export function wayRow(
@@ -204,6 +209,7 @@ export function wayRow(
   return {
     providerId: provider.providerId,
     reach: provider.reach,
+    addressStability: stabilityOf(provider),
     title: text?.title ?? "",
     line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
     usable: missing === null,
@@ -228,8 +234,9 @@ export function wayList(
     .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant, options))
     .filter((row) => !row.missing?.cannotRun);
   if (options.assistantReach === "internet") {
-    const upFront = rows.filter((row) => !isQuickTest(row.providerId)).slice(0, FEATURED_IDS.length);
-    return { featured: upFront, more: rows.filter((row) => !upFront.includes(row)) };
+    const firstTemporary = rows.findIndex((row) => row.addressStability === "ephemeral");
+    const featuredCount = firstTemporary === -1 ? FEATURED_IDS.length : Math.min(firstTemporary, FEATURED_IDS.length);
+    return { featured: rows.slice(0, featuredCount), more: rows.slice(featuredCount) };
   }
   return {
     featured: rows.filter((row) => FEATURED_IDS.includes(row.providerId)),
@@ -239,8 +246,7 @@ export function wayList(
 
 /**
  * For an assistant on the internet: the first way in the list that keeps its address and is not ready yet,
- * by name, and whether its data says it needs an account that is free; null when the list has none. A way
- * that is not a quick test counts as keeping its address.
+ * by name, and whether its data says it needs an account that is free; null when the list has none.
  */
 export function lastingWayToSetUp(
   inventory: Inventory,
@@ -248,7 +254,7 @@ export function lastingWayToSetUp(
   options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
 ): { name: string; freeAccount: boolean } | null {
   const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
-  const row = [...featured, ...more].find((item) => !isQuickTest(item.providerId) && !item.usable);
+  const row = [...featured, ...more].find((item) => item.addressStability === "stable" && !item.usable);
   const provider = row ? inventory.providers.find((item) => item.providerId === row.providerId) : undefined;
   return row && provider ? { name: serviceName(row.providerId), freeAccount: freeAccountOf(provider) } : null;
 }

@@ -18,6 +18,7 @@ import { knownFalseConditions } from "./known-false-conditions.ts";
 import { ConsentDisclosures, ConsentFacts } from "./reachability-consent.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { projectCatalogFixture } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -43,6 +44,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const stable = { addressStability: { known: true, value: "stable" } };
 const available = { reason: "admitted", state: "available" };
 // "present" here is a prerequisite the host observed with a version: positive evidence. The real catalog shape is in real-gozar-shapes.fixture.ts.
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
@@ -58,13 +60,14 @@ const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const ids = ["localhost-run", "tailscale-funnel", "cloudflare-named", "tailscale-private", "lan"];
+const [firstId, ...otherIds] = ids;
 const catalogWith = (setup: string | null) => ({
   catalogRevision: "c1",
   observedAt: "x",
   schemaVersion: 1,
-  providers: ids.map((id) =>
-    id.startsWith("tailscale-") && setup ? way(id, { prerequisites: [prerequisite("local-setup", setup)] }) : way(id)
-  ),
+  providers: [way(firstId!, { addressStability: { known: true, value: "ephemeral" } }), ...otherIds.map((id) =>
+    id.startsWith("tailscale-") && setup ? way(id, { ...stable, prerequisites: [prerequisite("local-setup", setup)] }) : way(id, stable)
+  )],
 });
 // Without a Tailscale prerequisite at all, the temporary address is recommended.
 const noTailscale = catalogWith("missing");
@@ -817,7 +820,7 @@ test("for an assistant on the internet with no ready way that keeps its address,
 });
 
 test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
-  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+  const notReady = { ...stable, prerequisites: [prerequisite("domain", "missing")] };
   const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
   await withScreen(host(() => catalog), async ({ container, settle }) => {
     await settle();
@@ -842,7 +845,7 @@ test("beside a way whose address has a port, the way's own note shows; beside th
     way("cloudflare-named", { portInAddress: { known: true, value: true }, portNote: note }),
     way("ngrok-https-edge", { portInAddress: { known: false, reason: "decided-at-start" }, portNote: note }),
   ] };
-  await withScreen(host(() => catalog), async ({ container, settle }) => {
+  await withScreen(host(() => projectCatalogFixture(catalog)), async ({ container, settle }) => {
     await settle();
     const rows = [...container.querySelectorAll("label")].map((node) => node.textContent ?? "");
     assert.equal(rows.filter((row) => row.includes(note)).length, 1);
@@ -851,9 +854,9 @@ test("beside a way whose address has a port, the way's own note shows; beside th
 });
 
 test("the assistant step adds \", with a free account\" when the named way's data says its account is free", async () => {
-  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+  const notReady = { ...stable, prerequisites: [prerequisite("domain", "missing")] };
   const catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named", { ...notReady, needsAccount: { known: true, value: true }, accountFree: { known: true, value: true } })] };
-  await withScreen(host(() => catalog), async ({ container, settle }) => {
+  await withScreen(host(() => projectCatalogFixture(catalog)), async ({ container, settle }) => {
     await settle();
     assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare, with a free account\./);
   }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });

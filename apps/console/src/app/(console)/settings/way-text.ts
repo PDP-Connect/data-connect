@@ -4,6 +4,8 @@
 // dependency wrote about a way (its label, its needs, its description) reaches the page; those stay
 // in Technical details.
 
+import type { Observation } from "@tnunamak/gozar";
+
 /** `{assistant}` in a line is the assistant the person is connecting, or "your assistant". */
 export type WayText = {
   /** The row's name in the list. */
@@ -67,6 +69,14 @@ export const stableAddressNeeded = (assistant: string, way: { name: string; free
 
 /** True when the way's address can stop working within minutes. */
 export const isQuickTest = (providerId: string): boolean => WAY_TEXT[providerId]?.quickTest === true;
+export type AddressStability = "stable" | "ephemeral";
+
+/** Use the way's declaration when known. The quick-test flag covers older catalogs. */
+export function wayAddressStability(providerId: string | null | undefined, declared?: Observation<AddressStability>): AddressStability | undefined {
+  if (declared?.known === true) return declared.value;
+  return providerId && isQuickTest(providerId) ? "ephemeral" : undefined;
+}
+
 /** The way's name inside a sentence. A way with no text of ours is "the service", never the dependency's own label. */
 export const serviceName = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "the service";
 /** The way's name in the list, or null when this console has no words for it. */
