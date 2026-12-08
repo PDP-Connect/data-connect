@@ -352,7 +352,7 @@ function renderSemanticBackfillProgress(index: DeploymentDiagnostics["semantic"]
 
 function IndexingWithoutProgress() {
   return (
-    <div className="mb-4 rounded border border-amber-400/50 bg-amber-50/70 px-3 py-3 text-sm dark:bg-amber-950/30">
+    <div className="mb-4 rounded border border-callout-warning-border bg-callout-warning-bg px-3 py-3 text-sm">
       <div className="font-medium">Backfill progress unavailable</div>
       <p className="mt-1 text-muted-foreground text-xs">
         The search index is being built, but no progress has been reported yet. This page refreshes on its own while the
@@ -382,7 +382,7 @@ function BackfillProgress({
   const rate = recordsPerSecond(progress);
 
   return (
-    <div className="mb-4 rounded border border-amber-400/50 bg-amber-50/70 px-3 py-3 text-sm dark:bg-amber-950/30">
+    <div className="mb-4 rounded border border-callout-warning-border bg-callout-warning-bg px-3 py-3 text-sm">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
         <div>
           <div className="font-medium">Backfill progress</div>
@@ -399,7 +399,7 @@ function BackfillProgress({
       ) : (
         <div className="mt-3">
           <div className="h-2 overflow-hidden rounded bg-background/80">
-            <div className="h-full bg-amber-500" style={{ width: `${percent}%` }} />
+            <div className="h-full bg-warning" style={{ width: `${percent}%` }} />
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground text-xs">
             <span>
