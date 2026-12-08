@@ -416,6 +416,60 @@ test("PostgreSQL: a seed overtaken by another seed or a TRUNCATE writes nothing"
   });
 });
 
+/** Zeroes a connection's maintained counts, as if the triggers had missed its writes. */
+async function loseCounts(client: pg.Client, id: string): Promise<void> {
+  await client.query("UPDATE record_live_counts SET live_count = 0 WHERE connector_instance_id = $1", [id]);
+}
+
+test("PostgreSQL: a seed whose claim was reset and claimed again writes nothing", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 2, async ([first, second]) => {
+      assert.ok(first && second);
+      await pgRun(first, "INSERT_LIVE", [SOURCE, "messages", "m1"]);
+      await loseCounts(first, SOURCE);
+      const outcome = await seedPg(first, SOURCE, async () => {
+        await second.query("TRUNCATE records");
+        await pgRun(second, "INSERT_LIVE", [SOURCE, "messages", "m2"]);
+        assert.equal(await seedPg(second, SOURCE), "seeded");
+      });
+      assert.equal(outcome, "raced", "the recreated seed row has a new generation");
+      await assertPostgresExact(second, "after a reset and a new seed", [SOURCE]);
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, second, SOURCE), [
+        { liveCount: 1, stream: "messages" },
+      ]);
+    });
+  });
+});
+
+test("PostgreSQL: a seed gives way to a writer holding its counts, and the writer commits", {
+  skip: PG_SKIP,
+  timeout: 30_000,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 2, async ([writer, seeder]) => {
+      assert.ok(writer && seeder);
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "a", "a1"]);
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "b", "b1"]);
+      await loseCounts(writer, SOURCE);
+      // The writer holds stream b's count, then needs stream a's while the
+      // seed corrects both: a lock cycle if the seed waits.
+      await writer.query("BEGIN");
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "b", "b2"]);
+      const seeding = seedPg(seeder, SOURCE);
+      await pgRun(writer, "INSERT_LIVE", [SOURCE, "a", "a2"]);
+      assert.equal(await seeding, "raced");
+      await writer.query("COMMIT");
+      assert.equal(await seedPg(seeder, SOURCE), "seeded");
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, seeder, SOURCE), [
+        { liveCount: 2, stream: "a" },
+        { liveCount: 2, stream: "b" },
+      ]);
+    });
+  });
+});
+
 test("PostgreSQL: TRUNCATE or missing, disabled or changed triggers drop every seed until reseeded", {
   skip: PG_SKIP,
 }, async () => {

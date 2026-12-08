@@ -59,6 +59,25 @@ export interface StreamLiveCount {
   stream: string;
 }
 
+/**
+ * One statement, so a reset cannot commit between the trust check and the
+ * counts: no row means not seeded, one row with a null stream means seeded
+ * with no live records.
+ */
+const readSeededCountsSql = (placeholder: "?" | "$1"): string => `SELECT c.stream, c.live_count FROM record_live_count_seeds s
+  LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.live_count <> 0
+  WHERE s.connector_instance_id = ${placeholder} AND s.seeded_at IS NOT NULL
+  ORDER BY c.stream`;
+
+function seededCounts(rows: ReadonlyArray<{ stream: string | null; live_count: number | string | null }>) {
+  if (rows.length === 0) {
+    return null;
+  }
+  return rows.flatMap((row) =>
+    row.stream === null ? [] : [{ liveCount: Number(row.live_count), stream: row.stream }]
+  );
+}
+
 const TRIGGER_NAMES_SQLITE = [
   "pdpp_record_live_counts_insert",
   "pdpp_record_live_counts_update",
@@ -162,18 +181,11 @@ export function readSqliteRecordLiveCounts(
   raw: RecordLiveCountsSqlite,
   connectorInstanceId: string
 ): StreamLiveCount[] | null {
-  if (!raw.prepare("SELECT 1 FROM record_live_count_seeds WHERE connector_instance_id = ?").get(connectorInstanceId)) {
-    return null;
-  }
-  const rows = raw
-    .prepare(
-      "SELECT stream, live_count FROM record_live_counts WHERE connector_instance_id = ? AND live_count <> 0 ORDER BY stream"
-    )
-    .all(connectorInstanceId) as Array<{ stream: string; live_count: number }>;
-  return rows.map((row) => ({
-    stream: row.stream,
-    liveCount: Number(row.live_count),
-  }));
+  const rows = raw.prepare(readSeededCountsSql("?")).all(connectorInstanceId) as Array<{
+    stream: string | null;
+    live_count: number | null;
+  }>;
+  return seededCounts(rows);
 }
 
 /** The canonical grouped count, for comparison with the maintained counts. */
@@ -242,6 +254,9 @@ async function installPostgresRecordLiveCountsInTransaction(
     );
     ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL;
     ALTER TABLE record_live_count_seeds ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    -- Seed generations are never reused, even after a TRUNCATE or reset
+    -- deletes the seed rows.
+    CREATE SEQUENCE IF NOT EXISTS record_live_count_seed_generation;
   `);
   const before = await postgresTriggerFingerprint(client);
   await client.query(`
@@ -321,6 +336,10 @@ async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Pro
 
 export type PostgresSeedOutcome = "seeded" | "raced";
 
+const SEED_LOCK_TIMEOUT_MS = 100;
+/** PostgreSQL SQLSTATE for a lock wait that hit lock_timeout. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
 /**
  * Makes one connection's counts exact and trusted without blocking any writer.
  *
@@ -336,7 +355,9 @@ export type PostgresSeedOutcome = "seeded" | "raced";
  * already added its change to the maintained count, and adding the difference
  * keeps it. Another seed, a TRUNCATE or an install reset after the claim
  * changes or removes the seed row, and this seed returns "raced" and writes
- * nothing; the caller tries again later.
+ * nothing; the caller tries again later. Generations come from a sequence,
+ * so a seed row recreated after a reset never matches an old claim. The
+ * finish also returns "raced" rather than wait on a writer's count rows.
  */
 export async function seedPostgresRecordLiveCounts(
   _scope: SystemScope,
@@ -348,8 +369,9 @@ export async function seedPostgresRecordLiveCounts(
   const client = await pool.connect();
   try {
     const claimed = await client.query<{ generation: string }>(
-      `INSERT INTO record_live_count_seeds AS s (connector_instance_id, seeded_at, generation) VALUES ($1, NULL, 1)
-         ON CONFLICT (connector_instance_id) DO UPDATE SET generation = s.generation + 1
+      `INSERT INTO record_live_count_seeds (connector_instance_id, seeded_at, generation)
+         VALUES ($1, NULL, nextval('record_live_count_seed_generation'))
+         ON CONFLICT (connector_instance_id) DO UPDATE SET generation = EXCLUDED.generation
          RETURNING generation`,
       [connectorInstanceId]
     );
@@ -375,6 +397,11 @@ export async function seedPostgresRecordLiveCounts(
     });
     await hooks.afterSnapshot?.();
     return await inTransaction(client, "BEGIN", async () => {
+      // A writer holds count rows until it commits and takes them in its own
+      // order, so waiting could deadlock with it. Give up long before the
+      // deadlock detector (deadlock_timeout, 1 s by default) could cancel the
+      // writer instead.
+      await client.query(`SET LOCAL lock_timeout = '${SEED_LOCK_TIMEOUT_MS}ms'`);
       const current = await client.query<{ generation: string }>(
         "SELECT generation FROM record_live_count_seeds WHERE connector_instance_id = $1 FOR UPDATE",
         [connectorInstanceId]
@@ -394,6 +421,11 @@ export async function seedPostgresRecordLiveCounts(
         now,
       ]);
       return "seeded";
+    }).catch((error: unknown) => {
+      if ((error as { code?: unknown }).code === LOCK_NOT_AVAILABLE) {
+        return "raced" as const;
+      }
+      throw error;
     });
   } finally {
     client.release();
@@ -406,22 +438,10 @@ export async function readPostgresRecordLiveCounts(
   client: RecordLiveCountsPostgres,
   connectorInstanceId: string
 ): Promise<StreamLiveCount[] | null> {
-  const seeded = await client.query(
-    "SELECT 1 FROM record_live_count_seeds WHERE connector_instance_id = $1 AND seeded_at IS NOT NULL",
-    [connectorInstanceId]
-  );
-  if (seeded.rowCount === 0) {
-    return null;
-  }
-  const rows = await client.query<{ stream: string; live_count: string }>(
-    `SELECT stream, live_count FROM record_live_counts
-      WHERE connector_instance_id = $1 AND live_count <> 0 ORDER BY stream`,
-    [connectorInstanceId]
-  );
-  return rows.rows.map((row) => ({
-    stream: row.stream,
-    liveCount: Number(row.live_count),
-  }));
+  const result = await client.query<{ stream: string | null; live_count: string | null }>(readSeededCountsSql("$1"), [
+    connectorInstanceId,
+  ]);
+  return seededCounts(result.rows);
 }
 
 /** The canonical grouped count, for comparison with the maintained counts. */

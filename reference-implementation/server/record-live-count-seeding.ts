@@ -29,18 +29,22 @@ export interface RecordLiveCountSeedRoundResult {
 const DEFAULT_LIMIT = 25;
 
 const UNSEEDED_SQL = `SELECT ci.connector_instance_id AS id FROM connector_instances ci
-  WHERE NOT EXISTS (
-    SELECT 1 FROM record_live_count_seeds s
-     WHERE s.connector_instance_id = ci.connector_instance_id AND s.seeded_at IS NOT NULL
-  )
-  ORDER BY ci.connector_instance_id`;
+  LEFT JOIN record_live_count_seeds s ON s.connector_instance_id = ci.connector_instance_id
+  WHERE s.seeded_at IS NULL`;
+
+/**
+ * PostgreSQL orders by the last claim's generation, never-tried first, so a
+ * source whose seed keeps racing with its writers goes to the back.
+ */
+const POSTGRES_ORDER = "ORDER BY s.generation NULLS FIRST, ci.connector_instance_id";
+const SQLITE_ORDER = "ORDER BY ci.connector_instance_id";
 
 async function listUnseededConnections(_scope: SystemScope, limit: number): Promise<string[]> {
   if (isPostgresStorageBackend()) {
-    const result = await postgresQuery<{ id: string }>(`${UNSEEDED_SQL} LIMIT $1`, [limit]);
+    const result = await postgresQuery<{ id: string }>(`${UNSEEDED_SQL} ${POSTGRES_ORDER} LIMIT $1`, [limit]);
     return result.rows.map((row) => row.id);
   }
-  const rows = getDb().prepare(`${UNSEEDED_SQL} LIMIT ?`).all(limit) as Array<{ id: string }>;
+  const rows = getDb().prepare(`${UNSEEDED_SQL} ${SQLITE_ORDER} LIMIT ?`).all(limit) as Array<{ id: string }>;
   return rows.map((row) => row.id);
 }
 
