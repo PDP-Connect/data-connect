@@ -96,7 +96,7 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   // a kind without a title (chat) is named by its first line of text.
   // Explicit title/body keeps the existing ordering. Files replace only the
   // synthetic actor name when the record contains no readable text of its own.
-  const files = bodyText === undefined ? preview?.attachments : undefined;
+  const files = preview?.hasDeclaredText === false ? preview.attachments : undefined;
   return named ?? fieldText ?? files ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
 }
 

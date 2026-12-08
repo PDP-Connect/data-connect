@@ -76,6 +76,8 @@ export interface RecordPreview {
   author?: string | undefined;
   /** Names or count of files, only from manifest-declared attachment fields. */
   attachments?: string | undefined;
+  /** Whether this attachment-bearing record also has text in a declared title or body field. */
+  hasDeclaredText?: boolean;
   /** Secondary body text: message content, memo, location, description. */
   body?: string | undefined;
   /** Formatted coordinate pair for location rows, e.g. "37.7749, -122.4194". */
@@ -452,8 +454,16 @@ export function buildRecordPreview(
   attachments: readonly DeclaredAttachment[] = [],
 ): RecordPreview | null {
   const preview = buildDeclaredPreview(kind, data, fieldTypes, roles);
-  const files = data ? attachmentsText(data, attachments) : undefined;
-  return files ? { ...(preview ?? { kind }), attachments: files } : preview;
+  if (!data) return preview;
+  const files = attachmentsText(data, attachments);
+  if (!files) return preview;
+  // Inspect the whole declared value, before first-line truncation or title screening.
+  const hasDeclaredText = (["primary-title", "secondary"] as const).some((role) => {
+    const field = fieldForRole(roles, role);
+    const value = field === undefined ? undefined : data[field];
+    return typeof value === "string" && value.trim() !== "";
+  });
+  return { ...(preview ?? { kind }), attachments: files, hasDeclaredText };
 }
 function buildDeclaredPreview(
   kind: PreviewKind,

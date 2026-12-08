@@ -13,7 +13,7 @@ const message = (files: Record<string, unknown>): ReadingStream => ({
   cursor_field: "occurred_at",
   query: { range_filters: { occurred_at: ["gte", "lt"] } },
   relationships: [{ cardinality: "has_one", foreign_key: "conversation_id", name: "conversation", stream: "conversations" }],
-  schema: { properties: { id: { type: "string" }, occurred_at: { type: "string", format: "date-time" }, conversation_id: { type: "string" }, role: { type: "string", x_pdpp_role: "actor" }, content: { type: "string", x_pdpp_role: "primary-title" }, files } },
+  schema: { properties: { id: { type: "string" }, occurred_at: { type: "string", format: "date-time" }, conversation_id: { type: "string" }, role: { type: "string", x_pdpp_role: "actor" }, content: { type: "string", x_pdpp_role: "primary-title" }, summary: { type: "string", x_pdpp_role: "secondary" }, files } },
 });
 const conversations: ReadingStream = { name: "conversations", schema: { properties: { id: { type: "string" }, title: { type: "string", x_pdpp_role: "primary-title" } } } };
 const manifestWith = (files: Record<string, unknown>) => ({ connector_id: "chat", streams: [conversations, message(files)] });
@@ -81,6 +81,32 @@ test("inside the conversation the same record reads with the same words", () => 
   assert.equal(label(nullable, { files: [{ filename: "report.pdf" }] }), "report.pdf");
   assert.equal(label(declaredNames, { files: [{ filename: "a" }, { id: "y" }] }), "a and 1 more");
   assert.deepEqual(read({ type: "array" }, threeIds), []);
+});
+
+test("numeric, link-only and later-line declared text keep the usual feed title and reading text with files", async () => {
+  const manifest = manifestWith(declaredNames);
+  const edge = readingViewEdge(manifest.streams, "conversations");
+  assert.ok(edge);
+  const files = [{ filename: "report.pdf" }];
+  for (const content of ["42", "123456789", "https://example.test/item", "  \nhttps://example.test/item"]) {
+    const withoutFiles = await asList(manifest, { content });
+    assert.equal(withoutFiles.shown, true);
+    assert.notEqual(withoutFiles.title, "report.pdf");
+    assert.deepEqual(await asList(manifest, { content, files }), withoutFiles);
+    const [item] = readingEntries([{ id: "m", data: { role: "user", content, files } }], edge);
+    assert.ok(item?.kind === "message");
+    assert.equal(item.text, content);
+  }
+  for (const summary of ["42", "https://example.test/item", "  \n42"]) {
+    assert.deepEqual(await asList(manifest, { files, summary }), await asList(manifest, { summary }));
+  }
+  for (const content of ["", " \n\t"]) {
+    assert.equal((await asList(manifest, { content })).shown, false);
+    assert.deepEqual(await asList(manifest, { content, files }), { shown: true, title: "report.pdf" });
+    const [item] = readingEntries([{ id: "m", data: { role: "user", content, files } }], edge);
+    assert.ok(item?.kind === "message");
+    assert.equal(item.text, "report.pdf");
+  }
 });
 
 test("only granted attachment metadata can provide file names", () => {
