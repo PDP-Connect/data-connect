@@ -865,6 +865,7 @@ describe("release workflow", () => {
       "Install playwright-runner dependencies",
       "Install personal-server dependencies",
       "Install PDPP runtime dependencies",
+      "List installed files",
       "Save installed dependencies",
       "Build playwright-runner",
       "Test and build personal-server",
@@ -906,7 +907,7 @@ describe("release workflow", () => {
     // The onnxruntime install switch changes which binaries npm ci fetches.
     expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(
-      "installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+      "installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
     )
     for (const input of [
       "package-lock.json",
@@ -927,7 +928,14 @@ describe("release workflow", () => {
     // Save: integration pushes only, on a miss, as installed.
     const save = steps["Save installed dependencies"]
     expect(save).toContain("uses: actions/cache/save@")
-    expect(save).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    const list = steps["List installed files"]
+    expect(list).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(list).toContain("continue-on-error: true")
+    expect(list).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs --write-installed-files"
+    )
+    // A tree is saved only with its file list, which the verifier requires.
+    expect(save).toContain("if: steps.installed-files.outputs.written == 'true'")
     expect(save).toContain("key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}")
     expect(on.push.branches).toEqual(["integration"])
     expect(workflow).not.toMatch(/uses: actions\/cache@/)
