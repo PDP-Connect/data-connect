@@ -19,7 +19,8 @@ import {
   createSqliteConnectorDetailGapStore,
   sanitizeDetailGapMetadata,
 } from "../server/stores/connector-detail-gap-store.ts";
-import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
+import { createSqliteConnectorInstanceStore, makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 
 // `runtime/index.ts` (the ambient signature for the still-JS runtime
 // entrypoint) does not yet declare `detailGapStore` — the runtime itself
@@ -70,6 +71,62 @@ function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
     }
   };
 }
+
+test(
+  "open gap counts stay with each owning person",
+  withTempDb(async () => {
+    const instances = createSqliteConnectorInstanceStore();
+    const gaps = createSqliteConnectorDetailGapStore();
+    const connectorId = "fixture_scope_connector";
+    // Count queries require durable owned connections; their connector is a schema FK.
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
+    const now = "2026-07-29T12:00:00.000Z";
+    const firstOwner = "fixture_person_one";
+    const secondOwner = "fixture_person_two";
+    const first = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: firstOwner, now });
+    const second = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: secondOwner, now });
+    const seed = (connectorInstanceId: string, stream: string) => gaps.upsertPendingGap({
+      connectorId, connectorInstanceId, now, reason: "other", recordKey: "fixture-item", stream,
+    });
+    assert.ok(await seed(first.connectorInstanceId, "files"));
+    assert.ok(await seed(second.connectorInstanceId, "messages"));
+    const selected = [first.connectorInstanceId, second.connectorInstanceId];
+    const count = async (owner: string) => {
+      const counts = await gaps.countOpenGapsByStreamForConnectorInstanceIds(personScopeFromOwnerSession({}, owner), selected);
+      return [...counts].map(([connection, rows]) => [connection, rows.map(({ stream, count }) => ({ stream, count }))]);
+    };
+    assert.deepEqual(await count(firstOwner), [[first.connectorInstanceId, [{ stream: "files", count: 1 }]]]);
+    assert.deepEqual(await count(secondOwner), [[second.connectorInstanceId, [{ stream: "messages", count: 1 }]]]);
+  })
+);
+
+test(
+  "owner display pending rows use the same logical count across grants before the limit",
+  withTempDb(async () => {
+    const connectorId = "fixture_distinct_pending";
+    const ownerSubjectId = "fixture_distinct_pending_owner";
+    const now = "2026-07-29T12:00:00.000Z";
+    const gaps = createSqliteConnectorDetailGapStore();
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
+    const { connectorInstanceId } = createSqliteConnectorInstanceStore().ensureDefaultAccountConnection({ connectorId, ownerSubjectId, now });
+    const common = { connectorId, connectorInstanceId, now, reason: "other", stream: "messages" };
+    const scope = personScopeFromOwnerSession({}, ownerSubjectId);
+    assert.ok(await gaps.upsertPendingGap({ ...common, gapId: "fixture_a0", grantId: "fixture_grant_a", recordKey: "one" }));
+    assert.ok(await gaps.upsertPendingGap({ ...common, gapId: "fixture_a1", grantId: "fixture_grant_b", recordKey: "one" }));
+    const selection = { connectorId, connectorInstanceId, limit: 2 };
+    const count = async () => (await gaps.countOpenGapsByStreamForConnectorInstanceIds(scope, [connectorInstanceId])).get(connectorInstanceId);
+    assert.deepEqual((await count())?.map(({ stream, status, count }) => [stream, status, count]), [["messages", "pending", 1]]);
+    assert.deepEqual((await gaps.listOwnerDisplayPendingGaps(scope, selection)).map(row => row.record_key), ["one"]);
+    assert.ok(await gaps.upsertPendingGap({ ...common, gapId: "fixture_z0", grantId: "fixture_grant_a", recordKey: "two" }));
+    assert.deepEqual((await count())?.map(({ stream, status, count }) => [stream, status, count]), [["messages", "pending", 2]]);
+    const displayed = await gaps.listOwnerDisplayPendingGaps(scope, selection);
+    assert.deepEqual(displayed.map(row => row.gap_id), ["fixture_a0", "fixture_z0"], "duplicate rows cannot consume the display limit");
+    const capped = await gaps.listOwnerDisplayPendingGaps(scope, { ...selection, limit: 1 });
+    assert.deepEqual(capped.map(row => [row.gap_id, row.display_waiting_count]), [["fixture_a0", 2]], "witness counts the same read before limiting");
+    assert.equal((await gaps.listPendingGaps(selection)).length, 2, "recovery still has its original bound");
+    assert.deepEqual((await gaps.listPendingGaps({ ...selection, limit: 3 })).map(row => row.gap_id), ["fixture_a0", "fixture_a1", "fixture_z0"]);
+  })
+);
 
 type DetailGapStoreForTest = ReturnType<typeof createSqliteConnectorDetailGapStore>;
 // `DetailGap` is a module-private interface in the source store — redeclared

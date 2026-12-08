@@ -615,6 +615,18 @@ export interface RefCollectionReportEntry {
   detail_gap_retry?: "pending" | "exhausted";
   /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
   set_aside_items?: number;
+  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none. */
+  permanent_items?: number;
+  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
+  permanent_reasons?: readonly { count: number; reason: string | null }[];
+  /** True when `permanent_items` came from a bounded read: it is a floor, not a count. */
+  permanent_items_is_floor?: boolean;
+  /**
+   * Open retryable items, one per gap row read, oldest first: when each first failed and the try evidence its
+   * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
+   */
+  waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];
+  waiting_items_complete?: true;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
