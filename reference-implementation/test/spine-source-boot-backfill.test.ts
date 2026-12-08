@@ -22,6 +22,7 @@ import test from "node:test";
 import type pg from "pg";
 import { mergeEventRows, postgresListSpineCorrelations } from "../lib/postgres-spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -210,6 +211,7 @@ if (POSTGRES_URL) {
   test("boot creates source columns + index on a fresh database", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       assert.equal(await columnExists(pool, "spine_events", "source_kind"), true);
       assert.equal(await columnExists(pool, "spine_events", "source_id"), true);
@@ -225,6 +227,7 @@ if (POSTGRES_URL) {
     await withTempDb(async (url) => {
       // First boot installs schema.
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       let pool = getPostgresPool();
 
       // Seed a RESOLVABLE NULL-source row (runtime actor → connector source).
@@ -244,6 +247,7 @@ if (POSTGRES_URL) {
 
       // Second boot (simulated restart). It must NOT touch row values.
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       pool = getPostgresPool();
       const after = await pool.query(
         `SELECT source_kind, source_id FROM spine_events WHERE event_id = 'ev-resolvable'`
@@ -256,6 +260,7 @@ if (POSTGRES_URL) {
   test("unfiltered Postgres summaries derive source for legacy NULL-source rows", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       await insertEvent(pool, {
@@ -273,7 +278,7 @@ if (POSTGRES_URL) {
         runId: "run_runtime_source",
       });
 
-      const page = await postgresListSpineCorrelations("run", { limit: 10 });
+      const page = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10 });
       const byRun = new Map(page.summaries.map((summary) => [summary.run_id, summary]));
 
       assert.deepEqual(byRun.get("run_json_source")?.source, {
@@ -292,6 +297,7 @@ if (POSTGRES_URL) {
   test("unfiltered Postgres summary first pages return recent distinct correlations", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       for (let i = 0; i < 120; i += 1) {
@@ -338,7 +344,7 @@ if (POSTGRES_URL) {
          WHERE event_id = 'trace-c'`
       );
 
-      const page = await postgresListSpineCorrelations("trace", { limit: 2 });
+      const page = await postgresListSpineCorrelations("trace", { subjectId: "owner_local", limit: 2 });
       assert.deepEqual(
         page.summaries.map((summary) => summary.trace_id),
         ["trace_a", "trace_b"]
@@ -366,6 +372,7 @@ if (POSTGRES_URL) {
     // does not rely on the planner happening to preserve insertion order.
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       async function insertOrderedEvent({
@@ -410,7 +417,7 @@ if (POSTGRES_URL) {
         });
       }
 
-      const page = await postgresListSpineCorrelations("trace", { limit: 10, q: "trace_order_" });
+      const page = await postgresListSpineCorrelations("trace", { subjectId: "owner_local", limit: 10, q: "trace_order_" });
       const byId = new Map(page.summaries.map((summary) => [summary.trace_id, summary]));
       assert.equal(byId.get("trace_order_a")?.status, "succeeded");
       assert.equal(byId.get("trace_order_b")?.status, "failed");
@@ -427,6 +434,7 @@ if (POSTGRES_URL) {
     // of whether the current planner's behavior happens to mask the bug.
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       const capturedSql: string[] = [];
@@ -450,7 +458,7 @@ if (POSTGRES_URL) {
           runId: "run_order_by_pin",
         });
 
-        await postgresListSpineCorrelations("run", { limit: 10, q: "run_order_by_pin" });
+        await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: "run_order_by_pin" });
       } finally {
         pool.query = originalQuery;
       }
@@ -562,6 +570,7 @@ if (POSTGRES_URL) {
     // assembleSummaryObject passes it through untouched.
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       await pool.query("ALTER TABLE spine_events ALTER COLUMN event_seq DROP NOT NULL");
 
@@ -597,7 +606,7 @@ if (POSTGRES_URL) {
         );
       }
 
-      const page = await postgresListSpineCorrelations("run", { limit: 10, q: runId });
+      const page = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: runId });
       const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
       assert.ok(summary, "expected a summary for the run with null-event_seq rows at scale");
       assert.equal(
@@ -608,9 +617,28 @@ if (POSTGRES_URL) {
       assert.equal(summary.event_count, NUMBERED_COUNT + 5);
     });
   });
+  // A run is live for a person only while its lease's connection is theirs.
+  async function ownConnections(pool: ReturnType<typeof getPostgresPool>, instances: readonly (readonly [string, string])[]) {
+    for (const [instance, connector] of instances) {
+      // biome-ignore lint/performance/noAwaitInLoops: the fixture rows are few.
+      await pool.query(
+        `INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}'::jsonb, '2026-01-01T00:00:00Z') ON CONFLICT DO NOTHING`,
+        [connector]
+      );
+      await pool.query(
+        `INSERT INTO connector_instances
+          (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key,
+           source_binding_json, created_at, updated_at)
+         VALUES ($1, 'owner_local', $2, $1, 'active', 'account', $1, '{}'::jsonb, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+         ON CONFLICT DO NOTHING`,
+        [instance, connector]
+      );
+    }
+  }
   test("status=in_progress run page lists every leased unfinished run, behind any number of newer finished runs, and has_more stays true while more remain", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       // 20,000 finished runs, all newer than the two oldest running ones below.
       await pool.query(`INSERT INTO spine_events
@@ -638,6 +666,7 @@ if (POSTGRES_URL) {
         ) AS events(event_id, run, type, at, status, source)`);
       // Leases: three runs that are unfinished, and one ('ended') whose terminal event has landed. 'orphan' and
       // 'partial' hold no lease, so they are not running.
+      await ownConnections(pool, [["i1", "one"], ["i2", "one"], ["i3", "two"], ["i4", "one"]]);
       await pool.query(`INSERT INTO controller_active_runs
         (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
         VALUES ('i1', 'one', 'live', 'trace', 'scn', '2026-06-05T00:00:00Z'),
@@ -647,22 +676,22 @@ if (POSTGRES_URL) {
 
       const ids = (page: { summaries: { id?: string | null }[] }) => page.summaries.map((summary) => summary.id);
       // Newest last event first. The two oldest are found although 20,000 newer runs sit between them and the top.
-      const all = await postgresListSpineCorrelations("run", { limit: 10, status: "in_progress" });
+      const all = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, status: "in_progress" });
       assert.deepEqual(ids(all), ["live", "live3", "live2"]);
       assert.equal(all.hasMore, false);
       assert.equal(all.nextCursor, null);
 
       // Exactly a page: nothing more.
-      const exact = await postgresListSpineCorrelations("run", { limit: 3, status: "in_progress" });
+      const exact = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 3, status: "in_progress" });
       assert.deepEqual(ids(exact), ["live", "live3", "live2"]);
       assert.equal(exact.hasMore, false);
 
       // More runs than the page holds: has_more is true, with a cursor, and the pages together are the whole list.
-      const first = await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress" });
+      const first = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 2, status: "in_progress" });
       assert.deepEqual(ids(first), ["live", "live3"]);
       assert.equal(first.hasMore, true);
       assert.ok(first.nextCursor, "a page with more behind it carries a cursor");
-      const second = await postgresListSpineCorrelations("run", { cursor: first.nextCursor, limit: 2, status: "in_progress" });
+      const second = await postgresListSpineCorrelations("run", { cursor: first.nextCursor, subjectId: "owner_local", limit: 2, status: "in_progress" });
       assert.deepEqual(ids(second), ["live2"]);
       assert.equal(second.hasMore, false);
       assert.equal(second.nextCursor, null);
@@ -674,6 +703,7 @@ if (POSTGRES_URL) {
         const one: Awaited<ReturnType<typeof postgresListSpineCorrelations>> = await postgresListSpineCorrelations("run", {
           ...(cursor ? { cursor } : {}),
           limit: 1,
+          subjectId: "owner_local",
           status: "in_progress",
         });
         singles.push(...ids(one));
@@ -690,13 +720,14 @@ if (POSTGRES_URL) {
          object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
         VALUES ('live3-2', 'run.completed', '2025-01-02T00:05:00Z', '2025-01-02T00:05:00Z', 'scn', 'trace', 'runtime', 'test',
           'run', 'live3', 'succeeded', 'live3', 'connector', 'one', '{}'::jsonb, '1')`);
-      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { limit: 10, status: "in_progress" })), ["live", "live2"]);
+      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, status: "in_progress" })), ["live", "live2"]);
     });
   });
 
   test("status=in_progress pages ties, filters and lifecycle the way every other run list does", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       const insertEvent = (eventId: string, runId: string, type: string, at: string, status: string, source: string) =>
         pool.query(
@@ -706,12 +737,14 @@ if (POSTGRES_URL) {
            VALUES ($1, $2, $3, $3, 'scn', 'trace', 'runtime', 'test', 'run', $4, $5, $4, 'connector', $6, '{}'::jsonb, '1')`,
           [eventId, type, at, runId, status, source]
         );
-      const lease = (instance: string, runId: string, source: string) =>
-        pool.query(
+      const lease = async (instance: string, runId: string, source: string) => {
+        await ownConnections(pool, [[instance, source]]);
+        return pool.query(
           `INSERT INTO controller_active_runs (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
            VALUES ($1, $2, $3, 'trace', 'scn', '2026-06-01T00:00:00Z')`,
           [instance, source, runId]
         );
+      };
       // Two runs whose last events share one instant, one newer run, and one on another source. The tied pair has many events
       // each, so a join that repeated a run per event would show.
       const tiedAt = "2026-06-02T00:00:00Z";
@@ -732,7 +765,7 @@ if (POSTGRES_URL) {
       await lease("i-redo", "redo", "one");
 
       const ids = (page: { summaries: { id?: string | null }[] }) => page.summaries.map((summary) => summary.id);
-      const whole = await postgresListSpineCorrelations("run", { limit: 10, status: "in_progress" });
+      const whole = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, status: "in_progress" });
       // Newest last event first, ties by id ascending, each run once.
       assert.deepEqual(ids(whole), ["new", "tie-a", "tie-b", "other"]);
       assert.deepEqual(
@@ -748,6 +781,7 @@ if (POSTGRES_URL) {
         const one: Awaited<ReturnType<typeof postgresListSpineCorrelations>> = await postgresListSpineCorrelations("run", {
           ...(cursor ? { cursor } : {}),
           limit: 1,
+          subjectId: "owner_local",
           status: "in_progress",
         });
         walked.push(...ids(one));
@@ -759,10 +793,10 @@ if (POSTGRES_URL) {
       assert.deepEqual(walked, ["new", "tie-a", "tie-b", "other"]);
 
       // A source filter narrows the same list, with the same order and has_more.
-      const connector = await postgresListSpineCorrelations("run", { limit: 10, sourceKind: "connector", status: "in_progress" });
+      const connector = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, sourceKind: "connector", status: "in_progress" });
       assert.deepEqual(connector, whole);
-      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { limit: 10, sourceId: "two", status: "in_progress" })), ["other"]);
-      const oneSource = await postgresListSpineCorrelations("run", { limit: 2, sourceId: "one", sourceKind: "connector", status: "in_progress" });
+      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, sourceId: "two", status: "in_progress" })), ["other"]);
+      const oneSource = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 2, sourceId: "one", sourceKind: "connector", status: "in_progress" });
       assert.deepEqual(ids(oneSource), ["new", "tie-a"]);
       assert.equal(oneSource.hasMore, true);
 
@@ -772,7 +806,7 @@ if (POSTGRES_URL) {
 
       // The finished run is not listed, and its own summary agrees.
       assert.ok(!ids(whole).includes("redo"));
-      const redo = await postgresListSpineCorrelations("run", { limit: 10, q: "redo" });
+      const redo = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: "redo" });
       assert.deepEqual(
         redo.summaries.map((summary) => [summary.id, summary.status]),
         [["redo", "succeeded"]]

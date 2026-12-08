@@ -9,3 +9,8 @@ report.*.json
 # Connector install and catalog refresh hold a lock file in the data directory
 # (server/connector-install/directory-lock.ts); a run from this directory creates it.
 data/.connector-*.lock*
+
+# A server opened on a database path named after the owner subject leaves these in the working directory
+# (a test that passed its arguments in the wrong order did this); they are never source.
+owner_local
+owner_local.lifecycle-locks/

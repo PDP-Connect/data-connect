@@ -7,7 +7,15 @@
 // edge runtime. owner-session.ts re-exports these for existing consumers.
 
 export const OWNER_SESSION_COOKIE_NAME = "pdpp_owner_session";
-export const OWNER_SESSION_DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+/**
+ * A session ends after 30 days without use. A device that keeps being used
+ * stays signed in: every use pushes the expiry out to 30 days from now, never
+ * past `ABSOLUTE_MAX` after the sign-in. Applies only when the operator has not
+ * set their own session lifetime; an operator-set lifetime is exact.
+ */
+export const OWNER_SESSION_DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+export const OWNER_SESSION_ROLLING_IDLE_SECONDS = OWNER_SESSION_DEFAULT_TTL_SECONDS;
+export const OWNER_SESSION_ABSOLUTE_MAX_SECONDS = 90 * 24 * 60 * 60; // 90 days
 export const OWNER_SESSION_DEFAULT_SUBJECT_ID = "owner_local";
 
 export const OWNER_AUTH_COOKIE_NAME = OWNER_SESSION_COOKIE_NAME;

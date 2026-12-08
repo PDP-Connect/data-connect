@@ -26,7 +26,6 @@
 
 import type {
   AsConsentDecisionDependencies,
-  AsConsentDecisionPending,
   AsConsentDecisionPendingRow,
 } from "../../operations/as-consent-decision/index.ts";
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
@@ -35,7 +34,8 @@ import { executeAsConsentExchange } from "../../operations/as-consent-exchange/i
 import { isDamagedPendingRequestError } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
+import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import type { ConsentSourceName, ConsentSourceNameLookup, ConsentUiRenderer, PendingGrant } from "./as-consent-ui-helpers.ts";
 import {
@@ -48,6 +48,7 @@ import {
 // ─── Local structural types ───────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   accepts: (types: string[]) => string | false;
   readonly body?: Readonly<Record<string, unknown>>;
   is: (mimeType: string) => boolean | null;
@@ -76,11 +77,9 @@ interface AppLike {
 
 interface OwnerAuth {
   readonly csrfFieldName: string;
-  readonly enabled: boolean;
   ensureCsrfToken: (req: RouteRequest, res: RouteResponse) => string;
   requireCsrf: MiddlewareFn;
   requireOwnerSession: MiddlewareFn;
-  readonly subjectId: string;
 }
 
 // ─── consentStore surface used by this adapter ────────────────────────────────
@@ -96,8 +95,7 @@ interface ConsentStore {
     package?: boolean;
     package_id?: string;
   }>;
-  denyGrant: (deviceCode: string) => Promise<boolean>;
-  getPendingConsentByApprovalId: (id: string) => Promise<AsConsentDecisionPendingRow | null>;
+  denyGrant: (deviceCode: string, opts: { scope: PersonScope }) => Promise<boolean>;
   getPendingConsentByDeviceCode: (
     deviceCode: string,
     opts?: {
@@ -106,6 +104,7 @@ interface ConsentStore {
       baseUrl?: string | null;
       confirmedApproveAll?: boolean;
       finalizeReview?: boolean;
+      personalScope?: { scope: PersonScope; allowUnbound: boolean };
       sourceNarrowing?: Record<number, SourceNarrowing>;
       subjectId?: string | null;
     }
@@ -125,7 +124,10 @@ interface AgentConnectAttemptStore {
 export interface MountAsConsentContext {
   agentConnectAttemptStore: AgentConnectAttemptStore;
   buildPendingConsentRequestUri: (deviceCode: string) => string;
+  canReadPendingConsent: (deviceCode: string, scope: PersonScope, opts: { allowUnbound: boolean }) => Promise<boolean>;
+  getPersonalPendingConsent: (selector: { approvalId: string } | { deviceCode: string }, scope: PersonScope, opts: { allowUnbound: "single-person" | true }) => Promise<AsConsentDecisionPendingRow | null>;
   consentStore: ConsentStore;
+  requireReadAuthority: MiddlewareFn;
   consentUi: ConsentUiRenderer;
   consumeConsentExchangeCode: (
     code: string,
@@ -589,9 +591,13 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     }
   }
 
+  function pendingApprovalForPerson(id: string, scope: PersonScope): Promise<AsConsentDecisionPendingRow | null> {
+    return ctx.getPersonalPendingConsent({ approvalId: id }, scope, { allowUnbound: "single-person" });
+  }
+
   async function getPendingGrantFromRequestUri(
     requestUri: string,
-    opts: { baseUrl?: string | null; subjectId?: string | null } = {}
+    opts: { baseUrl: string | null; scope: PersonScope }
   ): Promise<{
     deviceCode: string | null;
     pending: PendingGrant | null;
@@ -600,11 +606,18 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     if (!deviceCode) {
       return { deviceCode: null, pending: null };
     }
-    const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, opts);
+    if (!(await ctx.canReadPendingConsent(deviceCode, opts.scope, { allowUnbound: true }))) {
+      return { deviceCode, pending: null };
+    }
+    const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
+      baseUrl: opts.baseUrl,
+      personalScope: { allowUnbound: true, scope: opts.scope },
+      subjectId: opts.scope.personId,
+    });
     return { deviceCode, pending };
   }
 
-  async function consentDisplayFacts(pending: PendingGrant) {
+  async function consentDisplayFacts(pending: PendingGrant, owner: string) {
     const clientId = pending.request.client?.client_id;
     const host = clientId && ctx.resolveReturnHost
       ? ctx.resolveReturnHost(clientId).then(
@@ -612,49 +625,49 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           () => ({ returnHostUnreadable: true }),
         )
       : null;
-    const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending), host]);
+    const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending, owner), host]);
     return { sourceNames, pending: { ...pending, ...returnTo } };
   }
 
-  function resolveSourceNames(pending: PendingGrant): Promise<ConsentSourceName[] | undefined> {
-    return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null));
+  function resolveSourceNames(pending: PendingGrant, owner: string): Promise<ConsentSourceName[] | undefined> {
+    return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null), owner);
   }
 
   function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies {
     const baseUrl = resolveBaseUrlForRequest(req);
+    const owner = ownDataOwner(req);
+    const scope = ownPersonScope(req);
     return {
-      approveGrant: (deviceCode, subjectId, opts2) =>
-        ctx.consentStore.approveGrant(deviceCode, subjectId, { ...(opts2 || {}), baseUrl }),
+      approveGrant: async (deviceCode, _subjectId, opts2) => {
+        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true }))) {
+          throw Object.assign(new Error("Pending consent request not found"), { code: "not_found" });
+        }
+        return ctx.consentStore.approveGrant(deviceCode, owner, { ...(opts2 || {}), baseUrl, expectedSubjectId: owner });
+      },
       buildPendingConsentRequestUri: (deviceCode) => ctx.buildPendingConsentRequestUri(deviceCode),
-      denyGrant: (deviceCode) => ctx.consentStore.denyGrant(deviceCode),
-      getPendingConsentByApprovalId: (id) => ctx.consentStore.getPendingConsentByApprovalId(id),
-      // PendingGrant is structurally richer than AsConsentDecisionPending; cast
-      // is safe because the operation only reads trace_context from the pending row.
+      denyGrant: (deviceCode) => ctx.consentStore.denyGrant(deviceCode, { scope }),
+      getPendingConsentByApprovalId: (id) => pendingApprovalForPerson(id, scope),
       getPendingFromRequestUri: async (uri) => {
+        const deviceCode = ctx.consentStore.parseRequestUri(uri);
+        if (!deviceCode) {
+          return { deviceCode: null, pending: null };
+        }
         try {
-          return (await getPendingGrantFromRequestUri(uri, { baseUrl })) as {
-            deviceCode: string | null;
-            pending: AsConsentDecisionPending | null;
-          };
+          const row = await ctx.getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true });
+          const pending = row?.status === "pending" && typeof row.request_id === "string" && typeof row.trace_id === "string"
+            ? { request: { trace_context: { request_id: row.request_id, trace_id: row.trace_id } } }
+            : null;
+          return { deviceCode, pending };
         } catch (err) {
           // A damaged request cannot be displayed, but the decision must still reach it: deny
           // needs nothing from the body and approve is refused by the store.
-          const deviceCode = ctx.consentStore.parseRequestUri(uri);
-          if (deviceCode && isDamagedPendingRequestError(err)) {
+          if (isDamagedPendingRequestError(err)) {
             return { deviceCode, pending: null };
           }
           throw err;
         }
       },
     };
-  }
-
-  function resolveSubjectId(req: RouteRequest): string {
-    return ctx.ownerAuth.enabled
-      ? ctx.ownerAuth.subjectId
-      : (req.body?.subject_id as string | undefined) ||
-          (req.query.subject_id as string | undefined) ||
-          OWNER_AUTH_DEFAULT_SUBJECT_ID;
   }
 
   function requestUriFrom(req: RouteRequest): string | null | undefined {
@@ -677,7 +690,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     if (!approvalId) {
       return null;
     }
-    const pending = await ctx.consentStore.getPendingConsentByApprovalId(approvalId);
+    const pending = await pendingApprovalForPerson(approvalId, ownPersonScope(req));
     if (pending?.status !== "pending") {
       return null;
     }
@@ -697,8 +710,9 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     if (!deviceCode) {
       return false;
     }
-    const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
+    const { pending } = await getPendingGrantFromRequestUri(requestUri, {
       baseUrl: resolveBaseUrlForRequest(req),
+      scope: ownPersonScope(req),
     });
     if (!pending?.batch) {
       return false;
@@ -730,6 +744,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
   app.get(
     "/consent",
     ctx.ownerAuth.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
         const requestUri = await resolveConsentReviewRequestUri(req);
@@ -739,13 +754,13 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         }
         const { pending } = await getPendingGrantFromRequestUri(requestUri, {
           baseUrl: resolveBaseUrlForRequest(req),
-          ...(ctx.ownerAuth.enabled ? { subjectId: ctx.ownerAuth.subjectId } : {}),
+          scope: ownPersonScope(req),
         });
         if (!pending) {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
-        const display = await consentDisplayFacts(pending);
+        const display = await consentDisplayFacts(pending, ownDataOwner(req));
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
@@ -769,10 +784,12 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     "/consent/review",
     { contract: "reviewConsent" } as RouteArg<RouteHandler | MiddlewareFn>,
     ctx.ownerAuth.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
-        const subjectId = resolveSubjectId(req);
+        const scope = ownPersonScope(req);
+        const subjectId = scope.personId;
         const batchSelection = parseBatchApproveSelection(req.body);
         const requestUri = await resolveConsentReviewRequestUri(req);
         if (!requestUri) {
@@ -784,10 +801,15 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           ctx.pdppError(res, 400, "invalid_request", "request_uri is invalid");
           return;
         }
+        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true }))) {
+          res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+          return;
+        }
         const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
           ai_training_consented: req.body?.ai_training_consented,
           baseUrl: resolveBaseUrlForRequest(req),
           finalizeReview: true,
+          personalScope: { allowUnbound: true, scope },
           subjectId,
           ...batchSelection,
         });
@@ -816,7 +838,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
-                accounts: (await resolveSourceNames(pending))?.map(source => (
+                accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map(source => (
                   typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel } : source
                 )),
               }
@@ -830,7 +852,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           });
           return;
         }
-        const display = await consentDisplayFacts(pending);
+        const display = await consentDisplayFacts(pending, ownDataOwner(req));
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
@@ -860,6 +882,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     "/consent/approve",
     { contract: "approveConsent" } as RouteArg<RouteHandler | MiddlewareFn>,
     ctx.ownerAuth.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
@@ -917,15 +940,10 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
   app.post(
     "/consent/deny",
     ctx.ownerAuth.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
-        const subjectId = ctx.ownerAuth.enabled
-          ? ctx.ownerAuth.subjectId
-          : (req.body?.subject_id as string | undefined) ||
-            // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-            (req.query?.subject_id as string | undefined) ||
-            OWNER_AUTH_DEFAULT_SUBJECT_ID;
         const outcome = await executeAsConsentDecision(
           {
             action: "deny",
@@ -933,7 +951,6 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             approvalId: (req.body?.approval_id || req.query?.approval_id) as string | null | undefined,
             // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
             requestUri: (req.body?.request_uri || req.query?.request_uri) as string | null | undefined,
-            subjectId,
           },
           buildConsentDecisionDeps(req)
         );

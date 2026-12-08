@@ -18,6 +18,7 @@
  *       reference-implementation-architecture/spec.md
  */
 
+import type { PersonScope } from "../person-scope.ts";
 import {
   approveGrant,
   denyGrant,
@@ -67,7 +68,7 @@ interface ConsentStoreOptions {
 
 interface ConsentStore {
   approveGrant: (deviceCode: string, subjectId?: string, opts?: ConsentStoreOptions) => Promise<GrantAndToken>;
-  denyGrant: (deviceCode: string) => Promise<boolean>;
+  denyGrant: (deviceCode: string, opts: { scope: PersonScope }) => Promise<boolean>;
   getPendingConsentByApprovalId: (approvalId: string) => Promise<ApprovalRow | null>;
   getPendingConsentByDeviceCode: (deviceCode: string, opts?: ConsentStoreOptions) => Promise<PendingConsentView | null>;
   getPendingConsentByRequestUri: (requestUri: string, opts?: ConsentStoreOptions) => Promise<PendingConsentView | null>;
@@ -123,8 +124,8 @@ export function createConsentStore(): ConsentStore {
      * @param {string} deviceCode
      * @returns {Promise<boolean>}
      */
-    denyGrant(deviceCode: string): Promise<boolean> {
-      return denyGrant(deviceCode) as Promise<boolean>;
+    denyGrant(deviceCode: string, opts: { scope: PersonScope }): Promise<boolean> {
+      return denyGrant(deviceCode, opts);
     },
 
     /**

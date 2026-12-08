@@ -503,7 +503,7 @@ test("browser-enrollment shell: emits audit spine event on success", async () =>
     assert.equal(res.status, 201);
     const traceId = asString(res.headers.get("PDPP-Reference-Trace-Id"));
     assert.ok(traceId.startsWith("trc_"), "response carries a trace id");
-    const page = listSpineEventsPage("trace", traceId, { limit: 10 });
+    const page = listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 10 });
     const event = page.events.find((e) => e.event_type === "owner.connection.browser_enrollment_shell.create");
     assert.ok(event, "audit event emitted");
     assert.equal(event.status, "succeeded");

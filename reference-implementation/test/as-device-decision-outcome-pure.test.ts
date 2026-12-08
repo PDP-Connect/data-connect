@@ -39,7 +39,7 @@ function inputFor(
   return {
     approvalId: null,
     budgetKey: "owner",
-    subjectId: "owner",
+    person: "owner",
     userCode: null,
     ...overrides,
   };
@@ -78,7 +78,7 @@ test("executeAsDeviceDecision: an approval_id with a non-pending row is a 404 no
 test("executeAsDeviceDecision: approve dispatches deps.approve with the resolved user code", async () => {
   const calls: { approve: [string, string][]; deny: string[] } = { approve: [], deny: [] };
   const out = await executeAsDeviceDecision(
-    inputFor({ action: "approve", subjectId: "owner", userCode: "UC-1" }),
+    inputFor({ action: "approve", person: "owner", userCode: "UC-1" }),
     baseDeps({
       // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
       approve: async (uc, sid) => {
@@ -99,7 +99,7 @@ test("executeAsDeviceDecision: approve dispatches deps.approve with the resolved
 test("executeAsDeviceDecision: deny dispatches deps.deny (not approve)", async () => {
   const calls = { approve: 0, deny: 0 };
   const out = await executeAsDeviceDecision(
-    inputFor({ action: "deny", subjectId: "owner", userCode: "UC-2" }),
+    inputFor({ action: "deny", person: "owner", userCode: "UC-2" }),
     baseDeps({
       // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
       approve: async () => {
@@ -400,7 +400,7 @@ test("executeAsDeviceDecision: wrong code-only guesses block that owner until th
     },
   });
   const run = (userCode: string, subjectId = "owner") =>
-    executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: subjectId, subjectId, userCode }), deps);
+    executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: subjectId, person: subjectId, userCode }), deps);
   // Right codes are refunded, so any number of them are admitted.
   for (let i = 0; i < 6; i += 1) assert.ok((await run("RIGHT1")).outcome === "success");
   assert.deepEqual([await run("W1"), await run("W2"), await run("W3")].map(outcomeOf), [
@@ -472,7 +472,7 @@ test("executeAsDeviceDecision: the code-only budget is reserved for the approvin
       approved.push(uc);
     },
   });
-  const out = await executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: "owner-7", subjectId: "owner-7", userCode: "RIGHT1" }), deps);
+  const out = await executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: "owner-7", person: "owner-7", userCode: "RIGHT1" }), deps);
   assert.ok(out.outcome === "success", "the approval stands");
   assert.deepEqual(reserved, ["owner-7"]);
   assert.equal(refundCalls, 1);
@@ -522,7 +522,7 @@ test("executeAsDeviceDecision: a deny by code only takes a place in the owner's 
     reserved.push(owner);
     return await spy(owner);
   };
-  const out = await executeAsDeviceDecision(inputFor({ action: "deny", budgetKey: "owner-9", subjectId: "owner-9", userCode: "RIGHT1" }), deps);
+  const out = await executeAsDeviceDecision(inputFor({ action: "deny", budgetKey: "owner-9", person: "owner-9", userCode: "RIGHT1" }), deps);
   assert.ok(out.outcome === "success");
   assert.deepEqual([reserved, denied], [["owner-9"], ["RIGHT1"]]);
 });
@@ -704,7 +704,7 @@ test("the code-guess budget is keyed to the budget key, and the decision still g
     },
   });
   const out = await executeAsDeviceDecision(
-    inputFor({ action: "approve", budgetKey: "install", subjectId: "named_person", userCode: "RIGHT1" }),
+    inputFor({ action: "approve", budgetKey: "install", person: "named_person", userCode: "RIGHT1" }),
     deps
   );
   assert.ok(out.outcome === "success");
@@ -719,7 +719,7 @@ test("the code-guess budget is keyed to the budget key, and the decision still g
   });
   const statuses: number[] = [];
   for (let i = 1; i <= 6; i += 1) {
-    const result = await executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: "install", subjectId: `name_${i}`, userCode: `WRONG${i}` }), wrongDeps);
+    const result = await executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: "install", person: `name_${i}`, userCode: `WRONG${i}` }), wrongDeps);
     assert.ok(result.outcome === "failure");
     statuses.push(result.status);
   }

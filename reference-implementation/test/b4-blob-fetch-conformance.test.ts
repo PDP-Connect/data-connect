@@ -75,7 +75,7 @@ interface TokenResponse {
   access_token: string;
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "cli_longview";
   const { body: device } = await fetchJson<DeviceAuthorization>(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -84,7 +84,6 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   });
   await fetch(`${asUrl}/device/approve`, {
     body: new URLSearchParams({
-      subject_id: subjectId,
       user_code: device.user_code,
     }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -322,7 +321,7 @@ async function withGmailHarness(
 
 test("blob lifecycle: upload → seed record → grant with blob_ref → fetch bytes (B4)", async () => {
   await withGmailHarness(async ({ asUrl, rsUrl, connectorId, sourceId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b4_lifecycle_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const bytes = Buffer.from("attachment content: invoice data for B4 test");
     const sha256Expected = createHash("sha256").update(bytes).digest("hex");
 
@@ -455,7 +454,7 @@ test("blob lifecycle: upload → seed record → grant with blob_ref → fetch b
 
 test("blob grant enforcement: blob_not_found when token lacks visibility to the record (B4)", async () => {
   await withGmailHarness(async ({ asUrl, rsUrl, connectorId, sourceId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b4_enforce_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const bytes = Buffer.from("secret content: must not be accessible without grant");
 
     const blob = await uploadBlob(
@@ -550,7 +549,7 @@ test("blob grant enforcement: blob_not_found when token lacks visibility to the 
 
 test("blob fetch forces active content to download instead of rendering inline (B4)", async () => {
   await withGmailHarness(async ({ asUrl, rsUrl, connectorId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b4_active_content_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const bytes = Buffer.from("<script>document.body.textContent = 'executed'</script>");
     const blob = await uploadBlob(
       rsUrl,
@@ -599,7 +598,7 @@ test("blob fetch forces active content to download instead of rendering inline (
 
 test("fetch_url is relative /v1/blobs/:blob_id — must prepend RS base URL (B4)", async () => {
   await withGmailHarness(async ({ asUrl, rsUrl, connectorId, sourceId }) => {
-    const ownerToken = await issueOwnerToken(asUrl, "b4_fetchurl_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
     const bytes = Buffer.from("shape test bytes");
 
     const blob = await uploadBlob(
