@@ -593,26 +593,20 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
 }
 
 /**
- * Storage totals use the existing retained-size facts, grouped by connection owner.
- * A connection marked dirty keeps its last computed measures, so the page shows the
- * last computed total while a refresh is pending; null means no total was ever computed.
+ * Sum only snapshots from complete measurements. The mutable read-model
+ * columns can move independently (or contain only a first delta), even after a full measurement.
  */
 export async function listPeopleRetainedBytes(): Promise<Map<string, number | null>> {
-  const rows = await sqlAll<RetainedSizeRow & { subject_id: string }>(
-    `SELECT c.owner_subject_id AS subject_id,
-            SUM(r.current_record_json_bytes) AS current_record_json_bytes,
-            SUM(r.record_history_json_bytes) AS record_history_json_bytes,
-            SUM(r.blob_bytes) AS blob_bytes,
-            SUM(r.record_rejection_payload_bytes) AS record_rejection_payload_bytes,
-            MAX(r.computed_at) AS computed_at
+  const rows = await sqlAll<{ subject_id: string; measured_bytes: number | string | null }>(
+    `SELECT c.owner_subject_id AS subject_id, SUM(r.measured_bytes) AS measured_bytes
        FROM connector_instances c
-       JOIN retained_size_connection r ON r.connector_instance_id = c.connector_instance_id
+       LEFT JOIN retained_size_connection r
+         ON r.connector_instance_id = c.connector_instance_id AND r.measured_at IS NOT NULL
        WHERE c.owner_subject_id IS NOT NULL
        GROUP BY c.owner_subject_id`
   );
   return new Map(rows.map((row) => [
-    row.subject_id,
-    row.computed_at == null ? null : totalBytesFromMeasures(numericMeasures(row)),
+    row.subject_id, row.measured_bytes == null ? null : Number(row.measured_bytes),
   ]));
 }
 
@@ -1370,9 +1364,9 @@ function rebuildSqlite(subjectId?: string): void {
          current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
          record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at
+         dirty, computed_at, measured_at, measured_bytes
        )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
     );
     for (const row of merged.connections) {
       insertConnection.run(
@@ -1386,9 +1380,21 @@ function rebuildSqlite(subjectId?: string): void {
         row.record_history_count,
         row.blob_count,
         row.record_rejection_count,
-        computedAt
+        computedAt,
+        computedAt,
+        totalBytesFromMeasures(row)
       );
     }
+
+    // No aggregate row means the complete scan measured zero for this connection.
+    db.prepare(
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at, measured_at, measured_bytes)
+       SELECT c.connector_instance_id, c.connector_id, 0, ?, ?, 0
+         FROM connector_instances c
+        WHERE c.owner_subject_id IS NOT NULL
+          AND (? IS NULL OR c.owner_subject_id = ?)
+       ON CONFLICT(connector_instance_id) DO NOTHING`
+    ).run(computedAt, computedAt, subjectId ?? null, subjectId ?? null);
 
     db.prepare(
       `UPDATE retained_size_connection
@@ -1410,6 +1416,9 @@ function rebuildSqlite(subjectId?: string): void {
 
 async function rebuildPostgres(subjectId?: string): Promise<void> {
   await withPostgresTransaction(async (client: PoolClient) => {
+    // All four canonical aggregates must measure the same committed state.
+    // A concurrent change that prevents a consistent replacement aborts the rebuild instead of publishing a mixed snapshot.
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const computedAt = nowIso();
     const ownerFilter = subjectId === undefined ? "" : ` WHERE connector_instance_id IN (${ownerConnectionsSql("$1")})`;
     const parameters = subjectId === undefined ? [] : [subjectId];
@@ -1490,9 +1499,9 @@ async function rebuildPostgres(subjectId?: string): Promise<void> {
            current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
            record_count, record_history_count, blob_count, record_rejection_count,
-           dirty, computed_at
+           dirty, computed_at, measured_at, measured_bytes
          )
-         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)`,
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $11, $12)`,
         [
           row.connector_instance_id,
           row.connector_id,
@@ -1505,9 +1514,21 @@ async function rebuildPostgres(subjectId?: string): Promise<void> {
           row.blob_count,
           row.record_rejection_count,
           computedAt,
+          totalBytesFromMeasures(row),
         ]
       );
     });
+
+    // A full rebuild measures also the registered owned connections with no retained rows.
+    await client.query(
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at, measured_at, measured_bytes)
+       SELECT c.connector_instance_id, c.connector_id, 0, $1, $1, 0
+         FROM connector_instances c
+        WHERE c.owner_subject_id IS NOT NULL
+          AND (CAST($2 AS TEXT) IS NULL OR c.owner_subject_id = $2)
+       ON CONFLICT(connector_instance_id) DO NOTHING`,
+      [computedAt, subjectId ?? null]
+    );
 
     await client.query(
       `UPDATE retained_size_connection

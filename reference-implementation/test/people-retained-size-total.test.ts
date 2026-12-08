@@ -1,68 +1,168 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { listPeopleRetainedBytes } from "../server/retained-size-read-model.ts";
-import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { ingestRecord } from "../server/records.ts";
+import {
+  applyRetainedSizeDeltaWithin,
+  applyRetainedSizeRecordDelta,
+  listPeopleRetainedBytes,
+  markRetainedSizeConnectionDirty,
+  rebuildRetainedSize,
+} from "../server/retained-size-read-model.ts";
+import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/people-retained-size";
 const NOW = "2026-05-20T12:00:00.000Z";
+type Dialect = "sqlite" | "postgres";
+const manifest = { connector_id: CONNECTOR_ID, streams: [], version: "1.0.0" };
+const delta = (connectorInstanceId: string, bytes: number) => ({
+  connectorInstanceId, connectorId: CONNECTOR_ID, stream: "items", currentRecordJsonBytesDelta: bytes,
+});
 
-async function seedConnection(connectorInstanceId: string, ownerSubjectId: string): Promise<void> {
-  await createSqliteConnectorInstanceStore().upsert({
-    connectorId: CONNECTOR_ID,
-    connectorInstanceId,
-    createdAt: NOW,
-    displayName: connectorInstanceId,
-    ownerSubjectId,
-    sourceBinding: { device: connectorInstanceId, kind: "manual" },
-    sourceBindingKey: connectorInstanceId,
-    sourceKind: "manual",
-    status: "active",
-    updatedAt: NOW,
+async function seedConnection(dialect: Dialect, connectorInstanceId: string, ownerSubjectId: string): Promise<void> {
+  const store = dialect === "postgres" ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+  await store.upsert({
+    connectorId: CONNECTOR_ID, connectorInstanceId, createdAt: NOW, displayName: connectorInstanceId,
+    ownerSubjectId, sourceBinding: { device: connectorInstanceId, kind: "manual" },
+    sourceBindingKey: connectorInstanceId, sourceKind: "manual", status: "active", updatedAt: NOW,
   } as never);
 }
 
-function setSize(connectorInstanceId: string, bytes: number, dirty: 0 | 1, computedAt: string | null): void {
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, current_record_json_bytes,
-         record_history_json_bytes, blob_bytes, record_rejection_payload_bytes, dirty, computed_at)
-       VALUES (?, ?, ?, 0, 0, 0, ?, ?)
-       ON CONFLICT(connector_instance_id) DO UPDATE SET current_record_json_bytes = excluded.current_record_json_bytes,
-         dirty = excluded.dirty, computed_at = excluded.computed_at`,
-    )
-    .run(connectorInstanceId, CONNECTOR_ID, bytes, dirty, computedAt);
+interface StoredSize {
+  computed_at: string | null;
+  dirty: number | string;
+  current_record_json_bytes: number | string;
+  measured_at: string | null;
+  measured_bytes: number | string | null;
+}
+async function storedSize(dialect: Dialect, id: string): Promise<StoredSize | undefined> {
+  const select = "SELECT computed_at, dirty, current_record_json_bytes, measured_at, measured_bytes FROM retained_size_connection WHERE connector_instance_id = ";
+  return dialect === "postgres"
+    ? (await postgresQuery<StoredSize>(select + "$1", [id])).rows[0]
+    : getDb().prepare(select + "?").get<StoredSize>(id);
 }
 
-test("People size keeps the last computed total while a refresh is pending, and is empty only before the first one", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pdpp-people-retained-size-"));
-  initDb(join(dir, "pdpp.sqlite"));
+async function forceFirstDirtyWrite(dialect: Dialect): Promise<void> {
+  const id = "cin_people_dirty";
+  if (dialect === "postgres") {
+    await postgresQuery("ALTER TABLE retained_size_connection ADD CONSTRAINT first_dirty_fixture CHECK (connector_instance_id <> 'cin_people_dirty' OR current_record_json_bytes <> 19)");
+    try {
+      // Real savepoint fallback: the nonzero upsert fails, but the zero-valued dirty placeholder commits.
+      await withPostgresTransaction(client => applyRetainedSizeDeltaWithin(client, delta(id, 19)));
+    } finally {
+      await postgresQuery("ALTER TABLE retained_size_connection DROP CONSTRAINT first_dirty_fixture");
+    }
+    const row = await storedSize(dialect, id);
+    assert.ok(row?.computed_at, "dirty fallback writes a timestamp even without a measurement");
+    assert.equal(Number(row.dirty), 1);
+    assert.equal(Number(row.current_record_json_bytes), 0);
+    assert.equal(row.measured_at, null);
+    assert.equal(row.measured_bytes, null);
+  } else {
+    getDb().exec(`CREATE TEMP TRIGGER first_dirty_fixture BEFORE INSERT ON retained_size_connection
+      WHEN NEW.connector_instance_id = 'cin_people_dirty' BEGIN SELECT RAISE(ABORT, 'fixture delta failure'); END`);
+    try {
+      await applyRetainedSizeRecordDelta(delta(id, 19));
+    } finally {
+      getDb().exec("DROP TRIGGER first_dirty_fixture");
+    }
+    // SQLite's best effort fallback has no existing connection row to mark.
+    assert.equal(await storedSize(dialect, id), undefined);
+  }
+}
+
+async function contract(dialect: Dialect) {
+  if (dialect === "postgres") {
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3)", [CONNECTOR_ID, JSON.stringify(manifest), NOW]);
+  } else {
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(CONNECTOR_ID, JSON.stringify(manifest), NOW);
+  }
+  await seedConnection(dialect, "cin_people_a", "person_a");
+  await seedConnection(dialect, "cin_people_zero", "person_zero");
+  await seedConnection(dialect, "cin_people_dirty", "person_dirty");
+  await seedConnection(dialect, "cin_people_partial", "person_partial");
+  const save = (value: string) => ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_people_a" }, {
+    stream: "items", key: "row", data: { id: "row", value }, emitted_at: NOW,
+  });
+
+  await forceFirstDirtyWrite(dialect);
+  await applyRetainedSizeRecordDelta(delta("cin_people_partial", 41));
+  const partial = await storedSize(dialect, "cin_people_partial");
+  assert.ok(partial?.computed_at);
+  assert.equal(Number(partial.current_record_json_bytes), 41);
+  assert.equal(Number(partial.dirty), 1);
+  assert.equal(partial.measured_at, null);
+  assert.equal((await save("small")).accepted, true);
+
+  const cold = await listPeopleRetainedBytes();
+  assert.equal(cold.get("person_a"), null);
+  assert.equal(cold.get("person_zero"), null);
+  assert.equal(cold.get("person_dirty"), null);
+  assert.equal(cold.get("person_partial"), null);
+  assert.equal(cold.get("person_without_connections") ?? null, null);
+
+  await rebuildRetainedSize();
+  const measured = await listPeopleRetainedBytes();
+  const original = measured.get("person_a");
+  assert.ok(typeof original === "number" && original > 0);
+  assert.equal(measured.get("person_zero"), 0);
+  assert.equal(measured.get("person_partial"), 0, "rebuild measures canonical data rather than projection-only deltas");
+  assert.equal(measured.get("person_dirty"), 0);
+  const measuredRow = await storedSize(dialect, "cin_people_a");
+  assert.ok(measuredRow?.measured_at);
+
+  await seedConnection(dialect, "cin_people_a_unmeasured", "person_a");
+  await applyRetainedSizeRecordDelta(delta("cin_people_a_unmeasured", 123_456));
+  assert.equal((await save("larger payload after the last full measurement".repeat(8))).changed, true);
+  await markRetainedSizeConnectionDirty({ connectorInstanceId: "cin_people_a" });
+  const pending = await storedSize(dialect, "cin_people_a");
+  assert.equal(Number(pending?.dirty), 1);
+  assert.notEqual(pending?.current_record_json_bytes, measuredRow.current_record_json_bytes);
+  assert.equal(pending?.measured_at, measuredRow.measured_at);
+  assert.equal(Number(pending?.measured_bytes), original);
+  assert.equal((await listPeopleRetainedBytes()).get("person_a"), original, "exclude the second connection and new delta until a full measure");
+  assert.equal((await listPeopleRetainedBytes()).get("person_zero"), 0, "different owner stays zero");
+
+  await rebuildRetainedSize();
+  assert.ok(Number((await listPeopleRetainedBytes()).get("person_a")) > original);
+}
+
+test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
+  initDb(":memory:");
   try {
-    getDb()
-      .prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
-      .run(CONNECTOR_ID, JSON.stringify({ connector_id: CONNECTOR_ID, streams: [], version: "1.0.0" }), NOW);
-    await seedConnection("cin_people_size_a", "person_a");
-    await seedConnection("cin_people_size_b", "person_b");
-    setSize("cin_people_size_a", 4096, 0, NOW);
-    setSize("cin_people_size_b", 0, 1, null);
-
-    const settled = await listPeopleRetainedBytes();
-    assert.equal(settled.get("person_a"), 4096);
-    assert.equal(settled.get("person_b"), null);
-
-    // A new write marks the connection dirty; the last computed total still shows.
-    setSize("cin_people_size_a", 4096, 1, NOW);
-    const pending = await listPeopleRetainedBytes();
-    assert.equal(pending.get("person_a"), 4096);
-    assert.equal(pending.get("person_b"), null);
+    await contract("sqlite");
   } finally {
     closeDb();
-    rmSync(dir, { force: true, recursive: true });
   }
+});
+
+test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (PostgreSQL)", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase(
+    { closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl, databaseName: `pdpp_people_size_${Date.now().toString(36)}` },
+    async (databaseUrl) => {
+      initDb(":memory:");
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      try {
+        await contract("postgres");
+      } finally {
+        await closePostgresStorage();
+        closeDb();
+      }
+    }
+  );
+});
+
+test("the admin roster sends an absent total as unknown, not zero", () => {
+  const route = readFileSync(new URL("../server/owner-people-routes.ts", import.meta.url), "utf8");
+  assert.match(route, /get\("\/owner\/people", requireAdmin,/u);
+  assert.match(route, /storageBytes: totals\.get\(person\.subjectId\) \?\? null/u);
 });
