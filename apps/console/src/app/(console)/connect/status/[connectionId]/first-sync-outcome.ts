@@ -14,7 +14,7 @@ import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { keptSentence, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
+import { keptSentence, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
 
@@ -298,7 +298,7 @@ function failurePresentation(
   copiedCount: number,
 ): Pick<FirstSyncOutcome, "title" | "primary" | "note"> | null {
   const reason = facts.failureReason ?? status.last_error?.reason;
-  const stopped = reason === "owner_cancelled" || reason === "owner_cancel_forced";
+  const stopped = STOPPED_REASONS.includes(reason ?? "");
   const deferred = facts.runStatus === "deferred";
   const failed = status.setup_state === "first_sync_failed" ||
     [facts.runStatus, status.run?.status].some((runStatus) => TERMINAL_FAILURES.has(runStatus ?? ""));
