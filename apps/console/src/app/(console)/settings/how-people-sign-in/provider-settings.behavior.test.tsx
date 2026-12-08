@@ -128,6 +128,8 @@ test("stages the draft and uses a new browser CSRF token in the native test form
       assert.ok(proof);
       assert.equal(proof.getAttribute("action"), "/owner/provider/test");
       assert.equal(proof.method, "post");
+      assert.equal(container.querySelector("details"), null, "confirmation replaces the settings disclosure");
+      assert.ok(!Array.from(container.querySelectorAll("button")).some(candidate => candidate.textContent === "Save"));
       assert.deepEqual(
         Array.from(proof.querySelectorAll("option"), (option) => option.value),
         ["password", "provider"]
@@ -318,6 +320,7 @@ test("an enabled service shows its settings in a closed, named fold with no Chec
       assert.ok(fold.querySelector("#provider-issuer"));
       const labels = Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent);
       assert.ok(!labels.includes("Check"));
+      assert.ok(!labels.includes("Continue"), "the confirmation action is not on the settings screen");
       assert.doesNotMatch(container.textContent ?? "", /Reload/);
     }
   );

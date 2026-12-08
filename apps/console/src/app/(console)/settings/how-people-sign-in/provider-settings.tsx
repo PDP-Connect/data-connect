@@ -7,6 +7,7 @@ import { type FormEvent, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
+import { SettingsDisclosure } from "../../components/page-kinds.tsx";
 import { type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
 
 function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) {
@@ -55,96 +56,6 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
   }
 
   const providerLabel = fields.label.trim() || "your sign-in service";
-  const setup = (
-    <>
-      <Field label={`Return address · copy this into ${providerLabel}`}>
-        <CopyField label="Return address" value={callback} />
-      </Field>
-
-      <form className="rr-g-form" method="post" onSubmit={onTest}>
-        {active ? <h2>Change the provider address</h2> : null}
-        <Field id="provider-issuer" label="Provider address">
-          <input
-            autoCapitalize="none"
-            disabled={settings.busy}
-            id="provider-issuer"
-            onChange={(event) => settings.changeField("issuer", event.currentTarget.value)}
-            required
-            spellCheck={false}
-            type="url"
-            value={fields.issuer}
-          />
-          <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-          <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
-        </Field>
-        <Field id="provider-client-id" label="App ID">
-          <input
-            autoCapitalize="none"
-            disabled={settings.busy}
-            id="provider-client-id"
-            maxLength={512}
-            onChange={(event) => settings.changeField("clientId", event.currentTarget.value)}
-            required
-            spellCheck={false}
-            value={fields.clientId}
-          />
-        </Field>
-        <Field
-          help={
-            settings.existingSecret
-              ? "An app secret is saved. Re-enter it when changing the settings."
-              : "No app secret? Leave this empty."
-          }
-          id="provider-client-secret"
-          label="App secret"
-        >
-          <input
-            autoComplete="new-password"
-            disabled={settings.busy || settings.clearSecret}
-            id="provider-client-secret"
-            key={draft?.revision ?? active?.revision ?? ""}
-            maxLength={4096}
-            name="clientSecret"
-            onChange={(event) => settings.changeSecret(event.currentTarget.value !== "")}
-            type="password"
-          />
-        </Field>
-        {settings.existingSecret ? (
-          <label className="rr-g-check">
-            <input
-              checked={settings.clearSecret}
-              disabled={settings.busy}
-              onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
-              type="checkbox"
-            />
-            Use an app without a secret
-          </label>
-        ) : null}
-        <Field id="provider-label" label="Name on the button">
-          <input
-            disabled={settings.busy}
-            id="provider-label"
-            maxLength={100}
-            onChange={(event) => settings.changeField("label", event.currentTarget.value)}
-            required
-            value={fields.label}
-          />
-        </Field>
-        {active && settings.changingRegistration ? (
-          <RegistrationWarning activeLabel={active.label} people={providerOnlyPeople} />
-        ) : null}
-        <ProviderFormActions
-          busy={settings.busy}
-          canSave={settings.tested && !registrationBlocked}
-          canTest={canTest}
-          save={settings.enable}
-          saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
-        />
-        {feedback ? <ProviderProblem value={feedback} /> : null}
-        {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
-      </form>
-    </>
-  );
   // Confirming a test is a screen of its own: it replaces the settings while it is open.
   return settings.proof && draft ? (
     <TestSignIn
@@ -162,12 +73,95 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
           <p>Only people you invite can join. Passwords remain available.</p>
         </section>
       ) : null}
-      {active ? (
-        <details>
-          <summary>Change {active.label} settings</summary>
-          <div className="rr-g-stack">{setup}</div>
-        </details>
-      ) : setup}
+
+      <SettingsDisclosure label={active ? `Change ${active.label} settings` : undefined}>
+        <Field label={`Return address · copy this into ${providerLabel}`}>
+          <CopyField label="Return address" value={callback} />
+        </Field>
+
+        <form className="rr-g-form" method="post" onSubmit={onTest}>
+          {active ? <h2>Change the provider address</h2> : null}
+          <Field id="provider-issuer" label="Provider address">
+            <input
+              autoCapitalize="none"
+              disabled={settings.busy}
+              id="provider-issuer"
+              onChange={(event) => settings.changeField("issuer", event.currentTarget.value)}
+              required
+              spellCheck={false}
+              type="url"
+              value={fields.issuer}
+            />
+            <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
+            <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
+          </Field>
+          <Field id="provider-client-id" label="App ID">
+            <input
+              autoCapitalize="none"
+              disabled={settings.busy}
+              id="provider-client-id"
+              maxLength={512}
+              onChange={(event) => settings.changeField("clientId", event.currentTarget.value)}
+              required
+              spellCheck={false}
+              value={fields.clientId}
+            />
+          </Field>
+          <Field
+            help={
+              settings.existingSecret
+                ? "An app secret is saved. Re-enter it when changing the settings."
+                : "No app secret? Leave this empty."
+            }
+            id="provider-client-secret"
+            label="App secret"
+          >
+            <input
+              autoComplete="new-password"
+              disabled={settings.busy || settings.clearSecret}
+              id="provider-client-secret"
+              key={draft?.revision ?? active?.revision ?? ""}
+              maxLength={4096}
+              name="clientSecret"
+              onChange={(event) => settings.changeSecret(event.currentTarget.value !== "")}
+              type="password"
+            />
+          </Field>
+          {settings.existingSecret ? (
+            <label className="rr-g-check">
+              <input
+                checked={settings.clearSecret}
+                disabled={settings.busy}
+                onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
+                type="checkbox"
+              />
+              Use an app without a secret
+            </label>
+          ) : null}
+          <Field id="provider-label" label="Name on the button">
+            <input
+              disabled={settings.busy}
+              id="provider-label"
+              maxLength={100}
+              onChange={(event) => settings.changeField("label", event.currentTarget.value)}
+              required
+              value={fields.label}
+            />
+          </Field>
+          {active && settings.changingRegistration ? (
+            <RegistrationWarning activeLabel={active.label} people={providerOnlyPeople} />
+          ) : null}
+          <ProviderFormActions
+            busy={settings.busy}
+            canSave={settings.tested && !registrationBlocked}
+            canTest={canTest}
+            save={settings.enable}
+            saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
+          />
+          {feedback ? <ProviderProblem value={feedback} /> : null}
+          {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
+        </form>
+      </SettingsDisclosure>
     </div>
   );
 }
