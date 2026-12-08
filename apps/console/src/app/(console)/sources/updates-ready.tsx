@@ -25,13 +25,14 @@ export function UpdatesReadySlot({
 
 function ResolvedUpdates({ updates }: { updates: UpdateRead }) {
   const model = use(updates);
-  if (model === "unavailable") return <p role="alert">{packagesCopy.readFailed} <Link className="rr-g-inline" href="/settings/data-source-updates">{packagesCopy.viewUpdates}</Link></p>;
+  if (model === "unavailable") return <p className="rr-s-update-read-failed" role="alert">{packagesCopy.readFailed} <Link className="rr-g-inline" href="/settings/data-source-updates">{packagesCopy.viewUpdates}</Link></p>;
   return model ? <UpdatesReady model={model} /> : null;
 }
 
 function UpdatesReady({ model }: { model: UpdatesReadyModel }) {
   return (
     <Row
+      className="rr-s-update-notice"
       action={<Link className={buttonClass()} href="/settings/data-source-updates">{packagesCopy.viewUpdates}</Link>}
       name={packagesCopy.heading}
       second={packagesCopy.availableFor(model.serviceCount)}

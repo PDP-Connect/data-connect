@@ -24,21 +24,27 @@ import { useDeveloperMode } from "./use-developer-mode.ts";
 import { groupAddSourceWays } from "./add-source-service-rows.ts";
 
 function ServiceRow({ row, wayTitle }: { row: AddSourceRow; wayTitle?: string }) {
-  const { action, block } = row;
+  const { action, block, collisionWay } = row;
   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
   return (
-    <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
+    <li aria-label={isSimpleLink ? undefined : collisionWay?.accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
+        aria-label={isSimpleLink ? collisionWay?.accessibleName : undefined}
         action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
         href={isSimpleLink ? action.href : undefined}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         name={row.displayName}
         prefetch={false}
-        second={row.method || wayTitle || row.accountCount > 0 ? (
+        second={collisionWay || row.method || wayTitle || row.accountCount > 0 ? (
           <>
-            {row.method ? <span className="block">{row.method}</span> : null}
-            {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
+            {collisionWay ? <>
+              <span className="block">{collisionWay.title}</span>
+              {collisionWay.distinguisher ? <span className="block">{collisionWay.distinguisher}</span> : null}
+            </> : <>
+              {row.method ? <span className="block">{row.method}</span> : null}
+              {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
+            </>}
             {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
           </>
         ) : undefined}

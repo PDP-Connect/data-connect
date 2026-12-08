@@ -21,14 +21,10 @@ import {
 // ─── RecordField — a human label and readable value ────────────────
 
 interface RecordFieldProps {
-  /**
-   * The declared presentation type for this field (drives money formatting).
-   * Passed straight through to `resolveFieldValue`, whose own parameter is
-   * `string | undefined` (a plain lookup result, e.g. `declaredTypes[k]`) —
-   * "absent" and "present but undefined" are the same "no declared type" all
-   * the way down, so the type says so here too.
-   */
-  declaredType?: string | undefined;
+  /** The declared type and record context used to resolve money. */
+  declaredType?: DeclaredFieldTypes[string] | undefined;
+  recordData?: Record<string, unknown>;
+  language?: string;
   /** The wire key — what a client literally receives. Mono voice. */
   fieldKey: string;
   /** A label the source's manifest declares for this field; wins over the built-in one. */
@@ -44,7 +40,7 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const WEB_LINK_RE = /^https?:\/\//i;
 
-function recordValueText(value: unknown, declaredType: string | undefined): string {
+function recordValueText(value: unknown, fallback: string): string {
   if (typeof value === "string" && (DATE_ONLY_RE.test(value) || ISO_DATETIME_RE.test(value))) {
     const date = new Date(value);
     const calendarDate = new Date(`${value.slice(0, 10)}T00:00:00Z`);
@@ -55,13 +51,13 @@ function recordValueText(value: unknown, declaredType: string | undefined): stri
       return new Intl.DateTimeFormat(undefined, options).format(date);
     }
   }
-  return resolveFieldValue(value, declaredType).text;
+  return fallback;
 }
 
 /** One plain field row with a human label and a readable value. */
-export function RecordField({ fieldKey, label, value, declaredType }: RecordFieldProps) {
-  const resolved = resolveFieldValue(value, declaredType);
-  const text = recordValueText(value, declaredType);
+export function RecordField({ fieldKey, label, value, declaredType, recordData, language = "en-US" }: RecordFieldProps) {
+  const resolved = resolveFieldValue(value, declaredType, recordData, language);
+  const text = recordValueText(value, resolved.text);
   const valClass = ["rr-fld__val", resolved.money ? "is-num" : undefined, resolved.empty ? "is-empty" : undefined]
     .filter(Boolean)
     .join(" ");
@@ -104,13 +100,14 @@ interface RecordBodyProps {
   data: Record<string, unknown>;
   /** Declared field types from `field_capabilities` (money detection). */
   declaredTypes?: DeclaredFieldTypes;
+  language?: string;
   /** Labels the source's manifest declares, by field name. */
   fieldLabels?: Record<string, string>;
   /** The record kind, retained for compatibility with existing call sites. */
   stream: string;
 }
 
-export function RecordBody({ data, declaredTypes = {}, className, blobAffordance, fieldLabels = {} }: RecordBodyProps) {
+export function RecordBody({ data, declaredTypes = {}, className, blobAffordance, fieldLabels = {}, language = "en-US" }: RecordBodyProps) {
   const fields = Object.entries(data).filter(([key]) => key !== blobAffordance?.fieldName);
   if (fields.length === 0) {
     return <div className={["rr-recbody", className].filter(Boolean).join(" ")}><p className="rr-recbody__empty">No fields to show.</p></div>;
@@ -118,7 +115,7 @@ export function RecordBody({ data, declaredTypes = {}, className, blobAffordance
   return (
     <div className={["rr-recbody", className].filter(Boolean).join(" ")}>
       <div className="rr-flds">
-        {fields.map(([key, value]) => <RecordField declaredType={declaredTypes[key]} fieldKey={key} key={key} label={fieldLabels[key]} value={value} />)}
+        {fields.map(([key, value]) => <RecordField declaredType={declaredTypes[key]} fieldKey={key} key={key} label={fieldLabels[key]} language={language} recordData={data} value={value} />)}
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import { optionalServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
+  declaredAttachmentsFromMetadata,
   classifyRecordKind,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
@@ -430,7 +431,7 @@ export default async function RecordDetailPage({
             });
             const childTime = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : child.emitted_at;
             const displayAt = recordEventTime(childTime, child.data, roles);
-            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles) ?? undefined}} />;
+            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles, declaredAttachmentsFromMetadata(metadata)) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}

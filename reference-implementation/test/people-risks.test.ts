@@ -74,6 +74,7 @@ const appConfigStore = {
 let remoteEnabled = true;
 let notifyStopped = () => {};
 const reachabilityService = {
+	publishedOrigins: () => [],
 	routeReference: (id: string, generation: number) => ({ id, generation, kind: "durable" }),
 	authorizeDisconnect: async () => {},
 	stop: async () => { remoteEnabled = false; notifyStopped(); },

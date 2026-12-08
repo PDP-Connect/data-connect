@@ -31,11 +31,23 @@
  * layer is written against declared roles.
  */
 
-/**
- * The minimal presentation-slot vocabulary (design.md §5.3). Every slot is
- * filled by DECLARATION; TYPE only gates formatting once a field is in a slot.
- */
-export type FieldRole = "primary-title" | "secondary" | "event-time" | "actor" | "amount";
+/** Canonical x_pdpp_role vocabulary. True denotes an existing card slot. */
+export const VALID_FIELD_ROLES = Object.freeze({
+  "primary-title": true, // The field that names or titles the record.
+  secondary: true, // Supporting body or subtitle text.
+  "event-time": true, // The timestamp of the event represented by the record.
+  actor: true, // The person, service, or other party associated with the event.
+  amount: true, // The amount shown by the monetary card, with the declared type governing formatting.
+  media: false, // A field linking to record media, such as a product image URL.
+  "blob-reference": false, // A stored blob ID, such as the blob backing a message attachment.
+  attachments: false, // An array of a record's attached files, shown as a list rather than a card slot.
+  "reading-path": false, // A boolean marking a child as part of the parent's main reading order.
+} as const);
+
+export type DeclaredFieldRoleName = keyof typeof VALID_FIELD_ROLES;
+export type FieldRole = {
+  [Role in DeclaredFieldRoleName]: (typeof VALID_FIELD_ROLES)[Role] extends true ? Role : never;
+}[DeclaredFieldRoleName];
 
 /**
  * A map of field name → declared presentation role for a stream. Read-only and
@@ -76,33 +88,7 @@ export function hasDeclaredRoles(roles: DeclaredFieldRoles | null | undefined): 
 }
 
 /**
- * The approved role vocabulary (design.md §5.3). Every value here has a live
- * renderer consumer: primary-title/secondary/actor (message + generic slots),
- * amount (money formatting), event-time (event-card body). `media-preview` and
- * `supporting-attribute` were PRUNED (review-approved 2026-06-22): both were inert —
- * media is driven by the server-typed blobAffordance path (not a presentation
- * role), and supporting-attribute's only effect was the generic key/value
- * default. A role that parses but does nothing is an inert promise; if a future
- * design needs a media or attribute-ordering role, add it WITH its renderer +
- * tests then.
- */
-const VALID_FIELD_ROLES: ReadonlySet<string> = new Set<FieldRole>([
-  "primary-title",
-  "secondary",
-  "event-time",
-  "actor",
-  "amount",
-]);
-
-/**
- * Roles the console reads straight from the manifest, outside the card-slot vocabulary above, so
- * `parseFieldRole` returns null for them and no card changes:
- *
- *   - `reading-path`: a boolean on a child record, true when the record is on the path a person reads.
- *     Where a stream's children are read in order inside their parent (a conversation's messages),
- *     children where it is false are alternatives (a regenerated reply) and are left out. Declared
- *     on a field of the child stream, next to its `actor` and `primary-title` fields; a stream that
- *     emits alternatives must declare it or they are read interleaved.
+ * Other field extensions are not roles. In particular:
  *   - `x_pdpp_actor_values` (on a field declaring `actor`): lists of the field's values by class, `self`
  *     (the owner), `service` (the data source), `other` (anyone else) and `step` (system or tool rows
  *     that are not shown by themselves). The console's reading view shows `self` as "You", `service` as
@@ -112,8 +98,8 @@ const VALID_FIELD_ROLES: ReadonlySet<string> = new Set<FieldRole>([
  */
 
 /**
- * Validate a raw declared role string against the approved vocabulary. An UNKNOWN
- * role returns null (the field then falls to the generic fallback, NOT a guess —
+ * Parse an existing card-slot role. Unknown names and known non-slot annotations
+ * return null (the field then falls to the generic fallback, NOT a guess —
  * review constraint #2: unknown/absent roles degrade to the honest generic fallback,
  * never field-name guessing). Presentation-only; never affects retrieval semantics.
  */
@@ -122,5 +108,7 @@ export function parseFieldRole(raw: unknown): FieldRole | null {
     return null;
   }
   const trimmed = raw.trim();
-  return VALID_FIELD_ROLES.has(trimmed) ? (trimmed as FieldRole) : null;
+  return Object.hasOwn(VALID_FIELD_ROLES, trimmed) && VALID_FIELD_ROLES[trimmed as DeclaredFieldRoleName]
+    ? (trimmed as FieldRole)
+    : null;
 }

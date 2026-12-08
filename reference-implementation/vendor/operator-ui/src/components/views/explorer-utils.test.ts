@@ -21,6 +21,15 @@ test("buildPeekFields represents ungranted metadata fields as withheld", () => {
   );
 });
 
+test("buildPeekFields carries declared fixed and sibling currency", () => {
+  const fields = buildPeekFields({ amount_cents: 100, fee_cents: 5, fee_currency: "EUR" }, [
+    { currency: "USD", granted: true, name: "amount_cents", type: "currency_minor_units" },
+    { currency_field: "fee_currency", granted: true, name: "fee_cents", type: "currency_minor_units" },
+  ]);
+  assert.equal(fields[0]?.currency, "USD");
+  assert.equal(fields[1]?.currencyField, "fee_currency");
+});
+
 test("buildBlobAffordance links only granted declared blob fields", () => {
   assert.deepEqual(
     buildBlobAffordance({ blob_ref: { blob_id: "blob_1", fetch_url: "/v1/blobs/blob_1" } }, [

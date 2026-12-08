@@ -6,7 +6,7 @@ import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
+import { EmptyRows, Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
@@ -16,6 +16,34 @@ import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
 import { Button } from "../components/button.tsx";
+
+/** The Apps page narrowed to one data source (the source page's "All N apps" link): only its apps, all shown. */
+export function AppsForSource({
+  apps,
+  clock,
+  language,
+  demo,
+  now,
+  sourceName,
+}: {
+  apps: AppAccess[];
+  clock?: PersonClock | null;
+  language: string;
+  demo?: string;
+  now: number;
+  sourceName: string;
+}) {
+  return (
+    <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
+      {apps.length ? (
+        <AppAccessList apps={sortAppsByRecentReading(apps)} clock={clock} demo={demo} language={language} now={now} />
+      ) : (
+        <EmptyRows note="No app can read this yet." />
+      )}
+    </RowGroup>
+  );
+}
+
 export function AppsGroups({
   apps,
   clock,
