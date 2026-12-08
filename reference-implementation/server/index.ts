@@ -8640,6 +8640,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    canContinueManualUpdate: async (person: string) => {
+      const row = await createPeopleStore().findBySubject(person);
+      return row?.removedAt === null && row.pausedAt === null;
+    },
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,

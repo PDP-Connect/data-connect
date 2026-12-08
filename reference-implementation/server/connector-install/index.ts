@@ -1097,7 +1097,7 @@ export interface ConnectorInstallService {
    */
   update: (
     connectorId: string,
-    options?: ConnectorInstallOptions & { readonly expectDigest?: string; readonly unattended?: UnattendedSwap }
+    options?: ConnectorInstallOptions & { readonly bulk?: boolean; readonly expectDigest?: string; readonly unattended?: UnattendedSwap }
   ) => Promise<ConnectorInstallRecord>;
   /** Automatic-update state: the owner's switch, the previous-install history row, the swap in flight, held and skipped updates. */
   readonly autoUpdateState?: AutoUpdateStateStore;
@@ -2131,7 +2131,7 @@ export function createConnectorInstallService(options: {
       if (updateOptions?.expectDigest !== undefined && updateOptions.expectDigest !== candidate.digest) {
         throw new ConnectorUpdateReleaseChangedError();
       }
-      if (updateOptions?.expectDigest === undefined && (await autoUpdateState.connector(connectorId)).held) {
+      if ((updateOptions?.bulk || updateOptions?.expectDigest === undefined) && (await autoUpdateState.connector(connectorId)).held) {
         throw new ConnectorUpdateReleaseChangedError();
       }
       if (!updateOptions?.unattended) await refuseSkippedDigest(connectorId, candidate.digest);

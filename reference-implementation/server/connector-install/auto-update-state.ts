@@ -21,6 +21,7 @@ import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSy
 import { join } from "node:path";
 import type { ConnectorInstallRecord } from "./index.ts";
 import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
+import type { ManualUpdateBatch, ManualUpdateBatchStore } from "./update-batch.ts";
 import { HOLD_PRECEDENCE, type UpdateHoldReason } from "./update-classifier.ts";
 
 export type AutoUpdatePhaseName =
@@ -132,6 +133,7 @@ export class AutoUpdateStateConflictError extends Error {
 }
 
 export interface AutoUpdateStateStore {
+  readonly manualBatch?: ManualUpdateBatchStore;
   /** Every connector's state. Used by the owner's pages. */
   all: () => Promise<Record<string, ConnectorAutoUpdateState>>;
   /** Replaces one connector's state when its version is still `expectedVersion`. False when another writer got there first. `undefined` removes it. */
@@ -157,6 +159,7 @@ interface RowBackend {
 }
 
 const OWNER_KEY = "owner";
+const MANUAL_BATCH_KEY = "manual-update-batch";
 const CONNECTOR_PREFIX = "connector:";
 const MAX_CONFLICT_RETRIES = 8;
 
@@ -249,6 +252,29 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
   const compareAndWrite: AutoUpdateStateStore["compareAndWrite"] = (connectorId, expectedVersion, state) =>
     rows.put(`${CONNECTOR_PREFIX}${connectorId}`, state === undefined ? null : JSON.stringify(state), expectedVersion);
   return {
+    manualBatch: {
+      async read() {
+        const row = await rows.get(MANUAL_BATCH_KEY);
+        if (!row) return { batch: null, version: 0 };
+        const parsed = parseObject(MANUAL_BATCH_KEY, row.json);
+        const failureReasons = new Set([
+          "busy", "interrupted", "no_target", "registry", "release_changed",
+          "source_collision", "source_identity", "unknown", "verification",
+        ]);
+        if (
+          !Number.isSafeInteger(row.version) || row.version < 1 ||
+          !text(parsed.id) || !text(parsed.person) || !Array.isArray(parsed.rows) ||
+          parsed.rows.length === 0 || parsed.rows.length > 100 ||
+          !parsed.rows.every((item: unknown) =>
+            object(item) && text(item.connector_id) &&
+            (item.digest === undefined || digest(item.digest)) &&
+            (item.status === "waiting" || item.status === "updating" || item.status === "done" ||
+              (item.status === "failed" && typeof item.reason === "string" && failureReasons.has(item.reason))))
+        ) throw new AutoUpdateStateUnreadableError(MANUAL_BATCH_KEY);
+        return { batch: parsed as unknown as ManualUpdateBatch, version: row.version };
+      },
+      compareAndWrite: (version, batch) => rows.put(MANUAL_BATCH_KEY, JSON.stringify(batch), version),
+    },
     async all() {
       const out: Record<string, ConnectorAutoUpdateState> = {};
       for (const row of await rows.list()) {

@@ -10,6 +10,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.ts";
+import { getConnectorUpdateBatch } from "../../lib/connector-install-client.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts";
@@ -24,6 +25,7 @@ export const dynamic = "force-dynamic";
 export default async function DataSourcePackagesPage() {
   // Updates apply to the whole install, so only an admin has this page.
   if (!(await loadOwnerSessionInventory()).isAdmin) notFound();
+  const batchRead = getConnectorUpdateBatch().catch((cause: unknown) => { unstable_rethrow(cause); return undefined; });
   let rows: ReturnType<typeof buildPackageRows> = [];
   let error: string | null = null;
   let catalogNotice: string | null = null;
@@ -40,6 +42,7 @@ export default async function DataSourcePackagesPage() {
     else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;
   }
   catch (cause) { unstable_rethrow(cause); error = cause instanceof Error ? cause.message : String(cause); }
+  const initialBatch = await batchRead;
   return (
     <RecordroomShellWithPalette>
       <ListPage intro="An update applies to every account of that service." title={packagesCopy.heading} trail={settingsTrail(packagesCopy.heading)}>
@@ -51,7 +54,9 @@ export default async function DataSourcePackagesPage() {
           </div>
         ) : null}
         {autoUpdateEnabled === null ? null : <AutoUpdateSwitch enabled={autoUpdateEnabled} />}
-        {!error && (rows.length > 0 || !catalogNotice) ? <PackageTable rows={rows} /> : null}
+        {initialBatch || (!error && (rows.length > 0 || !catalogNotice))
+          ? <PackageTable initialBatch={initialBatch} rows={rows} />
+          : null}
       </ListPage>
     </RecordroomShellWithPalette>
   );

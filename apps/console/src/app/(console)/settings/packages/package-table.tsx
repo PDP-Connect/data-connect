@@ -5,27 +5,33 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type TransitionStartFunction, useState, useTransition } from "react";
+import { type TransitionStartFunction, useEffect, useState, useTransition } from "react";
 import { Button } from "../../components/button.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
-import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
-import { uninstallConnectorAction, updateConnectorAction } from "../../sources/add/connector-install-actions.ts";
+import type { ConnectorUpdateBatch, ConnectorUpdateBatchRow, ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+import {
+  readConnectorUpdateBatchAction,
+  startConnectorUpdateBatchAction,
+  uninstallConnectorAction,
+  updateConnectorAction,
+} from "../../sources/add/connector-install-actions.ts";
 import { approveOfferedConnectorUpdate } from "../../sources/add/approve-offered-connector-update.ts";
-import { runUpdatesSequentially } from "../../sources/updates-ready-action.ts";
 import { canUpdateInBulk, type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
 
 function PackageRowView({
   row,
   result,
+  batchState,
   pending,
   onUpdate,
   startAction,
 }: {
   row: PackageRow;
   result: ConnectorUpdateResult | undefined;
+  batchState: ConnectorUpdateBatchRow | undefined;
   pending: boolean;
   onUpdate: (row: PackageRow) => void;
   startAction: TransitionStartFunction;
@@ -33,11 +39,15 @@ function PackageRowView({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [uninstallFailed, setUninstallFailed] = useState(false);
-  const failure = result && !result.ok ? updateFailureDetails[result.reason] : null;
-  const version = result?.ok ? result.version : packageVersionLine(row);
+  const failure = result && !result.ok ? updateFailureDetails[result.reason]
+    : batchState?.status === "failed" ? batchFailureDetails(batchState.reason) : null;
+  const done = result?.ok || batchState?.status === "done";
+  const version = result?.ok ? result.version : done ? row.updateTo ?? row.version : packageVersionLine(row);
+  const progressLabel = batchState?.status === "waiting" ? "Waiting to update"
+    : batchState?.status === "updating" ? "Updating…" : null;
   const versionAndState = [version, row.upToDate ? packagesCopy.upToDate : null, row.updatedLine].filter(Boolean).join(" · ") || version;
   const updateLabel = failure ? packagesCopy.retryUpdate : "Update";
-  const update = row.canUpdate && !result?.ok && (!failure || failure.retry) ? (
+  const update = row.canUpdate && !done && (!failure || failure.retry) ? (
     <Button
       aria-label={`${updateLabel} ${row.displayName}`}
       disabled={pending}
@@ -85,7 +95,8 @@ function PackageRowView({
         onClick={() => setOpen(!open)}
         second={versionAndState}
       >
-        {result?.ok ? <p role="status">{packagesCopy.updated(row.displayName)}</p> : null}
+        {progressLabel ? <p role="status">{progressLabel}</p> : null}
+        {done ? <p role="status">{packagesCopy.updated(row.displayName)}</p> : null}
         {failure ? (
           <p role="alert">
             <StateMark tone="attention">{packagesCopy.updateFailed(row.displayName)}</StateMark>{" "}
@@ -93,8 +104,8 @@ function PackageRowView({
           </p>
         ) : null}
         {row.updateBlock ? <p>{row.updateBlock}</p> : null}
-        {row.held && row.canUpdate && !result?.ok ? <p data-testid="held-update">{heldUpdateSentence(row.displayName, row.held)}</p> : null}
-        {row.failedLine && !result?.ok ? <p data-testid="install-failed">{row.failedLine}</p> : null}
+        {row.held && row.canUpdate && !done ? <p data-testid="held-update">{heldUpdateSentence(row.displayName, row.held)}</p> : null}
+        {row.failedLine && !done ? <p data-testid="install-failed">{row.failedLine}</p> : null}
         {row.skippedLine ? <p data-testid="skipped-update">{row.skippedLine}</p> : null}
         {open ? (
           <>
@@ -118,53 +129,151 @@ function PackageRowView({
 
 const updateResultKey = (row: PackageRow) => `${row.connectorKey}:${row.targetDigest ?? ""}`;
 
-export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
+const batchFailureDetails = (reason: Extract<ConnectorUpdateBatchRow, { status: "failed" }>["reason"]) =>
+  reason === "interrupted"
+    ? { note: "The server stopped before this update finished.", retry: true, checks: false }
+    : updateFailureDetails[reason];
+
+const batchRunning = (batch: ConnectorUpdateBatch | null | undefined) =>
+  batch?.rows.some((row) => row.status === "waiting" || row.status === "updating") ?? false;
+const batchPollMs = 2_000;
+
+export function PackageTable({
+  initialBatch,
+  rows,
+}: { initialBatch?: ConnectorUpdateBatch | null | undefined; rows: readonly PackageRow[] }) {
   const router = useRouter();
   const [results, setResults] = useState(() => new Map<string, ConnectorUpdateResult>());
+  const [batch, setBatch] = useState(initialBatch);
+  const [needsRead, setNeedsRead] = useState(initialBatch === undefined);
+  const [readUnavailable, setReadUnavailable] = useState(false);
+  const [startMessage, setStartMessage] = useState<string | null>(null);
   const [pending, startAction] = useTransition();
+  const running = batchRunning(batch);
+
+  useEffect(() => {
+    if (pending || (!running && !needsRead)) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const response = await readConnectorUpdateBatchAction();
+        if (stopped) return;
+        if (response.ok) {
+          setBatch(response.batch);
+          setNeedsRead(false);
+          setReadUnavailable(false);
+          if (!batchRunning(response.batch)) {
+            if (running || (needsRead && response.batch)) router.refresh();
+            return;
+          }
+        } else {
+          setReadUnavailable(true);
+        }
+      } catch {
+        if (stopped) return;
+        setReadUnavailable(true);
+      }
+      timer = setTimeout(read, batchPollMs);
+    }
+    timer = setTimeout(read, needsRead ? 0 : batchPollMs);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [needsRead, pending, router, running]);
+
+  const batchRows = new Map(batch?.rows.map((row) => [row.connector_id, row] as const));
+  function stateFor(row: PackageRow) {
+    const state = batchRows.get(row.connectorId);
+    if (!state) return undefined;
+    if (state.status === "waiting" || state.status === "updating") return state;
+    return row.targetDigest && state.digest !== row.targetDigest ? undefined : state;
+  }
+
   const targets = rows.filter((row) => {
     const result = results.get(updateResultKey(row));
-    return canUpdateInBulk(row) && (!result || (!result.ok && updateFailureDetails[result.reason].retry));
+    const state = stateFor(row);
+    if (!canUpdateInBulk(row)) return false;
+    if (result) return !result.ok && updateFailureDetails[result.reason].retry;
+    return !state || (state.status === "failed" && batchFailureDetails(state.reason).retry);
   });
 
-  function update(selected: readonly PackageRow[]) {
+  function updateOne(row: PackageRow) {
     startAction(async () => {
-      const outcomes = await runUpdatesSequentially(selected, (connectorId, digest) =>
-        digest ? approveOfferedConnectorUpdate(connectorId, digest) : updateConnectorAction(connectorId)
-      );
-      setResults((previous) => {
-        const next = new Map(previous);
-        for (const row of selected) {
-          const outcome = outcomes.get(row.connectorKey);
-          if (outcome) next.set(updateResultKey(row), outcome);
+      let outcome: ConnectorUpdateResult;
+      try {
+        outcome = row.targetDigest
+          ? await approveOfferedConnectorUpdate(row.connectorId, row.targetDigest)
+          : await updateConnectorAction(row.connectorId);
+      } catch {
+        outcome = { ok: false, message: "", reason: "unknown" };
+      }
+      setResults((previous) => new Map(previous).set(updateResultKey(row), outcome));
+      if (!outcome.ok && outcome.reason === "release_changed") router.refresh();
+    });
+  }
+
+  function updateAll() {
+    setStartMessage(null);
+    startAction(async () => {
+      try {
+        const response = await startConnectorUpdateBatchAction(targets.map(({ connectorId, targetDigest }) => ({
+          connector_id: connectorId,
+          ...(targetDigest ? { digest: targetDigest } : {}),
+        })));
+        if (response.ok) {
+          setBatch(response.batch);
+          setNeedsRead(false);
+          setReadUnavailable(false);
+          setResults((previous) => {
+            const next = new Map(previous);
+            for (const target of targets) next.delete(updateResultKey(target));
+            return next;
+          });
+          if (!batchRunning(response.batch)) router.refresh();
+          return;
         }
-        return next;
-      });
-      if ([...outcomes.values()].some((result) => !result.ok && result.reason === "release_changed")) router.refresh();
+        if (response.busy) {
+          setStartMessage("Another update is running. Try again when it finishes.");
+        } else {
+          setStartMessage("Couldn't confirm that updates started.");
+        }
+      } catch {
+        setStartMessage("Couldn't confirm that updates started.");
+      }
+      // A lost start response doesn't tell us whether the server accepted it. Read, don't submit again.
+      setNeedsRead(true);
     });
   }
 
   return (
     <RowGroup action={targets.length > 1 ? (
-      <Button tone="outlined" disabled={pending} onClick={() => update(targets)} type="button">Update all</Button>
+      <Button tone="outlined" disabled={pending || running || needsRead} onClick={updateAll} type="button">Update all</Button>
     ) : undefined}>
-      {pending ? <p role="status">Working…</p> : null}
+      {running ? <p role="status">Updates are running on the server. You can leave this page.</p>
+        : pending ? <p role="status">Working…</p> : null}
+      {startMessage && !running ? <p role="status">{startMessage}</p> : null}
+      {readUnavailable ? <p role="status">Couldn't check update progress. Trying again…</p> : null}
       {rows.length === 0 ? (
         <div data-testid="package-table-empty">
-          <EmptyRows note={packagesCopy.empty} />
+          {running || needsRead ? null : <EmptyRows note={packagesCopy.empty} />}
         </div>
       ) : (
         <div className="rr-g-group__body" data-testid="package-table">
-          {rows.map((row) => (
-            <PackageRowView
-              key={row.connectorKey}
-              onUpdate={(selected) => update([selected])}
-              pending={pending}
-              result={results.get(updateResultKey(row))}
-              row={row}
-              startAction={startAction}
-            />
-          ))}
+          {rows.map((row) => {
+            const state = stateFor(row);
+            const result = results.get(updateResultKey(row));
+            const active = state?.status === "waiting" || state?.status === "updating";
+            return (
+              <PackageRowView
+                key={row.connectorKey}
+                batchState={active || !result ? state : undefined}
+                onUpdate={updateOne}
+                pending={pending || running}
+                result={active ? undefined : result}
+                row={row}
+                startAction={startAction}
+              />
+            );
+          })}
         </div>
       )}
     </RowGroup>

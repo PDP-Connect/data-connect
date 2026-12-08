@@ -18,10 +18,13 @@ import {
   type ConnectorLocalSource,
   type ConnectorInstallSnapshot,
   type ConnectorInstallStatus,
+  type ConnectorUpdateBatch,
+  type ConnectorUpdateBatchTarget,
   parseConnectorInstallCatalogResponse,
   parseConnectorInstallResponse,
   parseConnectorLocalSourcesResponse,
   parseConnectorInstallStatusResponse,
+  parseConnectorUpdateBatch,
 } from "./connector-install-contract.ts";
 import {
   type ConnectorReadiness,
@@ -56,13 +59,15 @@ export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
 
+const UPDATE_BATCH_PATH = "/v1/owner/connector-install/update-batch";
+
 const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  // Writes, and the local sources listing (it names server folders), need an admin's own session
-  // and CSRF pair. Every other read takes the owner token.
-  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH;
+  // Writes and sensitive reads need the caller's admin session and CSRF pair.
+  // Batch results are caller-specific, so never read them with the install's owner bearer.
+  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH || path === UPDATE_BATCH_PATH;
   const token = mutation ? null : await getOwnerToken();
   const session = mutation ? await getOwnerSessionCookieHeader() : null;
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
@@ -278,6 +283,19 @@ export async function updateConnector(connectorId: string, digest?: string): Pro
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);
+}
+
+export async function getConnectorUpdateBatch(): Promise<ConnectorUpdateBatch | null> {
+  return parseConnectorUpdateBatch(await connectorInstallFetch(UPDATE_BATCH_PATH));
+}
+
+export async function startConnectorUpdateBatch(connectors: readonly ConnectorUpdateBatchTarget[]): Promise<ConnectorUpdateBatch> {
+  const batch = parseConnectorUpdateBatch(await connectorInstallFetch(UPDATE_BATCH_PATH, {
+    body: JSON.stringify({ connectors }),
+    method: "POST",
+  }));
+  if (!batch) throw new ConnectorInstallContractError("Batch start did not return a batch.");
+  return batch;
 }
 
 const AUTO_UPDATE_PATH = "/v1/owner/connector-install/auto-update";

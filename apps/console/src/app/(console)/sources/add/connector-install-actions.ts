@@ -4,22 +4,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
 import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
   ConnectorUpdateSourceCollisionError,
   ConnectorUpdateSourceIdentityError,
+  getConnectorUpdateBatch,
   installConnectorForAdd,
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
   selectConnectorLocalSource,
   setConnectorAutoUpdate,
+  startConnectorUpdateBatch,
   updateConnector,
   uninstallConnector,
 } from "../../lib/connector-install-client.ts";
-import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+import type { ConnectorUpdateBatch, ConnectorUpdateBatchTarget, ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
+import { ResourceServerHttpError } from "../../lib/owner-token.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { installFailureCopy } from "./connect-copy.ts";
 
@@ -85,6 +89,28 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
       return { message: actionMessage(err), ok: false, reason: "source_collision" };
     }
     return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
+  }
+}
+
+export async function readConnectorUpdateBatchAction(): Promise<{ ok: true; batch: ConnectorUpdateBatch | null } | { ok: false }> {
+  await requireDashboardAccess("/settings/data-source-updates");
+  try {
+    return { ok: true, batch: await getConnectorUpdateBatch() };
+  } catch (error) {
+    unstable_rethrow(error);
+    return { ok: false };
+  }
+}
+
+export async function startConnectorUpdateBatchAction(
+  connectors: readonly ConnectorUpdateBatchTarget[],
+): Promise<{ ok: true; batch: ConnectorUpdateBatch } | { ok: false; busy: boolean }> {
+  await requireDashboardAccess("/settings/data-source-updates");
+  try {
+    return { ok: true, batch: await startConnectorUpdateBatch(connectors) };
+  } catch (error) {
+    unstable_rethrow(error);
+    return { ok: false, busy: error instanceof ResourceServerHttpError && error.status === 409 };
   }
 }
 

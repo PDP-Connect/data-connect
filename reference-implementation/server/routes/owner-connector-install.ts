@@ -7,12 +7,14 @@ import type {
   ConnectorInstallService,
 } from "../connector-install/index.ts";
 import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
+import { createManualUpdateBatchRunner, MAX_MANUAL_UPDATE_ROWS, type ManualUpdateTarget } from "../connector-install/update-batch.ts";
 import { newestSkipped } from "../connector-install/auto-update-state.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
+  readonly readAuthority?: { readonly reader: { readonly subjectId: string } };
   readonly body?: Record<string, unknown>;
   readonly query?: Record<string, unknown>;
 }
@@ -148,6 +150,7 @@ export function mountOwnerConnectorInstall(
     readonly requirePerson: MiddlewareHandler;
     /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
     readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
+    readonly canContinueManualUpdate?: (person: string) => Promise<boolean>;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
@@ -168,6 +171,57 @@ export function mountOwnerConnectorInstall(
   const guarded = [options.requireToken, options.requireOwner] as const;
   const implementationChanged = (): void => {
     options.onImplementationChanged?.();
+  };
+  const manualBatchStore = options.service.autoUpdateState?.manualBatch;
+  const manualBatch = manualBatchStore && options.canContinueManualUpdate
+    ? createManualUpdateBatchRunner(
+      manualBatchStore,
+      (id, limits) => options.service.update(id, limits),
+      implementationChanged,
+      options.canContinueManualUpdate,
+    )
+    : undefined;
+  const batchHandler = (start: boolean): Handler => async (req, res) => {
+    const person = req.readAuthority?.reader.subjectId;
+    if (!person) {
+      options.pdppError(res, 403, "access_denied", "A signed-in person is required.");
+      return;
+    }
+    if (!manualBatch) {
+      options.pdppError(res, 501, "unsupported", "Update batches are unavailable.");
+      return;
+    }
+    try {
+      if (!start) {
+        res.json({ data: await manualBatch.read(person), object: "connector_update_batch" });
+        return;
+      }
+      const inputs: unknown = req.body?.connectors;
+      const targets: ManualUpdateTarget[] = [];
+      const seen = new Set<string>();
+      if (Array.isArray(inputs) && inputs.length <= MAX_MANUAL_UPDATE_ROWS) {
+        for (const input of inputs) {
+          if (typeof input !== "object" || input === null) break;
+          const { connector_id: id, digest } = input as Record<string, unknown>;
+          if (typeof id !== "string" || !id.trim() || id.length > 256 || seen.has(id.trim()) ||
+            (digest !== undefined && (typeof digest !== "string" || !DIGEST.test(digest)))) break;
+          seen.add(id.trim());
+          targets.push({ connector_id: id.trim(), ...(typeof digest === "string" ? { digest } : {}) });
+        }
+      }
+      if (!Array.isArray(inputs) || targets.length === 0 || targets.length !== inputs.length) {
+        options.pdppError(res, 400, "invalid_request", "Provide 1 to 100 distinct connector IDs and optional verified digests.", "connectors");
+        return;
+      }
+      const result = await manualBatch.start(person, targets);
+      if (result === "busy") {
+        options.pdppError(res, 409, "connector_update_batch_busy", "Another update batch is running.");
+        return;
+      }
+      res.status(202).json({ data: result, object: "connector_update_batch" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
   };
   const catalogHandler: Handler = async (req, res) => {
     const bounded = req.query?.bounded === "1";
@@ -427,6 +481,8 @@ export function mountOwnerConnectorInstall(
   app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler("pinned"));
   app.post("/v1/owner/connector-install/install-for-add", options.requirePerson, installHandler("add"));
   app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
+  app.get("/v1/owner/connector-install/update-batch", options.requirePerson, batchHandler(false));
+  app.post("/v1/owner/connector-install/update-batch", options.requirePerson, batchHandler(true));
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
   app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
   app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);

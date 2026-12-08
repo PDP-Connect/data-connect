@@ -10,6 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ALL_ENTRIES, installed, notInstalled } from "../../sources/add/add-flow-fixtures.ts";
 import { bannedCopyProblems } from "../../sources/add/banned-copy.ts";
+import { parseConnectorUpdateBatch } from "../../lib/connector-install-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { buildPackageRows, canUpdateInBulk } from "./package-rows-model.ts";
 
@@ -110,6 +111,9 @@ test("the table uses the same update and uninstall actions as before, and Settin
   const table = await readFile(new URL("./package-table.tsx", import.meta.url), "utf8");
   assert.match(table, /updateConnectorAction/);
   assert.match(table, /uninstallConnectorAction/);
+  assert.match(table, /startConnectorUpdateBatchAction/);
+  assert.match(table, /readConnectorUpdateBatchAction/);
+  assert.doesNotMatch(table, /runUpdatesSequentially/);
   const settings = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
   assert.match(settings, /href="\/settings\/data-source-updates"/);
 });
@@ -162,4 +166,56 @@ test("an update blocked by the server still shows its reported target and can ex
   assert.equal(blocked?.updateTo, "1.3.0");
   assert.equal(blocked?.updateBlock, "This server can't run the new version.");
   assert.equal(blocked?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
+});
+
+test("returning to Settings shows the running batch and all four row states without pressing Update all", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base);
+  const activeRows = ["Queued", "Installing", "Finished", "Stopped"].map((name) => ({
+    ...base,
+    connectorId: name.toLowerCase(),
+    connectorKey: name.toLowerCase(),
+    displayName: name,
+    targetDigest: `sha256:${"a".repeat(64)}`,
+    autoUpdateKnown: true,
+  }));
+  const initialBatch = parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "returning-owner-batch", rows: activeRows.map(({ connectorId, targetDigest }, i) => ({
+      connector_id: connectorId,
+      digest: targetDigest,
+      status: ["waiting", "updating", "done", "failed"][i],
+      ...(i === 3 ? { reason: "interrupted" } : {}),
+    })) },
+  });
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: activeRows, initialBatch }));
+  assert.match(html, /Updates are running on the server/);
+  assert.match(html, /Waiting to update/);
+  assert.match(html, /Updating…/);
+  assert.match(html, /Updated Finished\./);
+  assert.match(html, /Couldn(?:&#x27;|')t update Stopped\./);
+  assert.match(html, /The server stopped before this update finished\./);
+  assert.match(html, /<button[^>]*disabled[^>]*aria-label="Update Queued"|<button[^>]*aria-label="Update Queued"[^>]*disabled/);
+});
+
+test("a completed older batch doesn't hide the button for a newly offered digest", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base?.targetDigest);
+  const initialBatch = parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "previous-batch", rows: [{ connector_id: base.connectorId, digest: `sha256:${"0".repeat(64)}`, status: "done" }] },
+  });
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [base], initialBatch }));
+  assert.match(html, /aria-label="Update Chase"/);
+  assert.doesNotMatch(html, /Updates are running|Updated Chase/);
+});
+
+test("a malformed progress reply is not mistaken for a completed or empty batch", () => {
+  assert.equal(parseConnectorUpdateBatch({ object: "connector_update_batch", data: null }), null);
+  assert.throws(() => parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "batch", rows: [{ connector_id: "chase", status: "future" }] },
+  }), /status is unknown/);
 });
