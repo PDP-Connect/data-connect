@@ -10,12 +10,16 @@ import {
   classifyRecordKind,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
+  humanRecordTitle,
   humanizeFieldLabel,
   isContentlessRecord,
   formatRecordFieldValue,
   type StreamManifestEntry,
   streamSingularLabel,
+  formattedRecordExcerpt,
+  formattedRecordText,
   isPageCode,
+  recordTextMediaType,
   recordWebUrl,
 } from "@pdpp/display";
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
@@ -69,7 +73,7 @@ import { midSentenceKind, sourceRecordLabel } from "../../../../lib/source-recor
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
+import { declaredActorValues, type ReadingStream, decodeDeclaredText, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
@@ -222,6 +226,7 @@ export default async function RecordDetailPage({
   // or no time) stays on its own page, with a link to the conversation, rather than opening a conversation
   // that does not show it. `own=1` is how a conversation that could not place a message sends it here.
   let parentLink: { href: string; name: string } | null = null;
+  let formattedChildBody: { field: string; text: string; title: string } | undefined;
   if (!technical) {
     const contentless = isContentlessRecord(childManifestStream, connectorStreams, record.data);
     const parent = readingParentOf(readingStreams, streamName, record.data);
@@ -259,6 +264,14 @@ export default async function RecordDetailPage({
         redirect(`${parentHref}?around=${encodeURIComponent(record.id)}`);
       }
       parentLink = { href: parentHref, name: openParent };
+      const edge = readingViewEdge(readingStreams, parent.parentStream);
+      if (edge?.childStream === streamName) {
+        const value = record.data[edge.bodyField];
+        const text = typeof value === "string" ? decodeDeclaredText(value, edge.bodyEncoding) : "";
+        if (text.trim() && formattedRecordText(text, edge.bodyMediaType) && !isPageCode(text, { contentMediaType: edge.bodyMediaType })) {
+          formattedChildBody = { field: edge.bodyField, text, title: formattedRecordExcerpt(text, edge.bodyMediaType) };
+        }
+      }
     }
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
@@ -390,11 +403,11 @@ export default async function RecordDetailPage({
   };
   const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
   const chosen = authors.find(candidate => candidate.label);
-  const ownBody = !reading && textPartCount === 0 ? detail.body : undefined;
+  const ownBody = !reading && textPartCount === 0 ? formattedChildBody?.text ?? detail.body : undefined;
   const senderValue = ownBody && detail.senderField ? authorOf([detail.senderField, detail.visible[detail.senderField]]) : undefined;
   const sender = senderValue && detail.sender ? senderValue : undefined;
   const author = chosen?.label;
-  const promoted = new Set([chosen?.name, ownBody ? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
+  const promoted = new Set([chosen?.name, ownBody ? formattedChildBody?.field ?? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
   const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical");
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
@@ -433,10 +446,11 @@ export default async function RecordDetailPage({
         streamRecordsHref={streamHref}
       />
       </TechnicalPage> : <RecordPage
-        title={detailPreview.title ?? "Record"}
+        title={formattedChildBody ? humanRecordTitle(formattedChildBody.title)?.slice(0, 80) ?? detailPreview.title ?? "Record" : detailPreview.title ?? "Record"}
         origin={updatedAt}
         sender={sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
         body={ownBody}
+        bodyMarkdown={ownBody ? Boolean(formattedChildBody) || formattedRecordText(ownBody, recordTextMediaType(fieldCapabilities.find(field => field.name === detail.bodyField)?.schema)) : undefined}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
         foldFields={Boolean(ownBody) || textPartCount > 0 || Boolean(reading)}

@@ -533,6 +533,6 @@ test("only the selected body field's Markdown declaration reaches the message", 
   Object.assign(properties.content, { contentMediaType: "text/markdown" });
   const declared = readingViewEdge(streams as never, "conversations");
   assert.ok(declared);
-  assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMarkdown, true);
+  assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMediaType, "text/markdown");
   assert.equal("markdown" in readingEntries(records, declared)[0]!, true);
 });

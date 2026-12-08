@@ -155,3 +155,5 @@ export {
 export { labelOwnerSession } from "./identity/owner-session-label.ts";
 
 export { declaredRecordContentFields, hasOwnRecordContent, isContentlessRecord, ownRecordContentFields, readableChildRelationships, RECORD_TEXT_SPACE } from "./record/contentless-record.ts";
+
+export { formattedRecordExcerpt, formattedRecordText, recordTextMediaType } from "./record/formatted-text-signs.ts";

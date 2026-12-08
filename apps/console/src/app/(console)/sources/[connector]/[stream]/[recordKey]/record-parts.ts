@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
-import { isPageCode } from "@pdpp/display";
+import { formattedRecordText, isPageCode } from "@pdpp/display";
 import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type {
 	ExpandCapability,
@@ -78,7 +78,7 @@ export function presentRecordParts(
 					!isPageCode(value, schema)
 					? [{
 							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
-							...(schema?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+							...(formattedRecordText(value, schema?.contentMediaType) ? { markdown: true as const } : {}),
 						}]
 					: [];
 			});

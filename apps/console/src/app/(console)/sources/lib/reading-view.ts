@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { attachmentFields, attachmentsText, type DeclaredAttachment, isPageCode, parseTimestampValue } from "@pdpp/display";
+import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue } from "@pdpp/display";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
 import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
@@ -75,7 +75,7 @@ export interface ReadingEdge {
   /** The text encoding the manifest declares for the body, when it declares one. */
   bodyEncoding?: string;
   /** Explicitly declared CommonMark body; bare strings are literal. */
-  bodyMarkdown?: true;
+  bodyMediaType?: unknown;
   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
   actorValues?: Record<string, ActorClass>;
   attachments?: readonly DeclaredAttachment[];
@@ -116,7 +116,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     ...(actorValues ? { actorValues } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
-    ...(body?.contentMediaType === "text/markdown" ? { bodyMarkdown: true as const } : {}),
+    ...(body?.contentMediaType !== undefined ? { bodyMediaType: body.contentMediaType } : {}),
     childStream: child.name,
     ...(eventTimeField ? { eventTimeField } : {}),
     foreignKey: relation.foreign_key,
@@ -222,7 +222,7 @@ export function readingEntries(
   edge: ReadingEdge,
 ): ReadingItem[] {
   const items: ReadingItem[] = [];
-  const bodySchema = edge.bodyMarkdown ? { contentMediaType: "text/markdown" } : undefined;
+  const bodySchema = { contentMediaType: edge.bodyMediaType };
   for (const record of records) {
     const raw = record.data[edge.bodyField];
     const body = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
@@ -244,7 +244,7 @@ export function readingEntries(
       const by = readingAuthorOf(edge.actorValues, actor);
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && edge.bodyMarkdown ? { markdown: true as const } : {}) });
+      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });
     }
   }
   return items;

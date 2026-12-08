@@ -68,6 +68,7 @@ const streams = [
         sender_uuid: { format: "uuid", type: "string" },
         size_bytes: { type: "integer" },
         subject: { type: "string", x_pdpp_role: "primary-title" },
+        snippet: { type: "string", x_pdpp_role: "secondary" },
         thread_ref: { format: "uuid", type: "string" },
       },
     },
@@ -396,6 +397,46 @@ test("expanded parts keep code on the part's technical page and open standalone 
 
     body.data.text = "https://workshops.example.test/guide#part";
     assert.match(await render(), /<a href="https:\/\/workshops\.example\.test\/guide#part">workshops\.example\.test<\/a>/);
+  } finally {
+    body.data.text = original;
+  }
+});
+
+for (const declared of [false, true]) {
+  test(`the standalone message and feed honor ${declared ? "plain text" : "strong formatting signs"}`, async () => {
+    const snippet = "Use **this** first.";
+    const originalSubject = data.subject;
+    const schema = streams.find(stream => stream.name === "messages")!.schema.properties.snippet!;
+    withBody = false;
+    data.subject = "Keep **this title**";
+    data.snippet = snippet;
+    if (declared) Object.assign(schema, { contentMediaType: "text/plain" });
+    try {
+      const html = await withOnlyActor("from_name", render);
+      const [row] = await presentTimelineRecords([{
+        connector_id: "c", connector_instance_id: "inst-1", stream: "messages", record_key: "m-1",
+        object: "timeline_record", emitted_at: body.emitted_at, semantic_time: body.emitted_at, data: { ...data },
+      }], [], { listConnectorManifests: async () => [{ connector_id: "c", streams }] } as never);
+      assert.match(html, /<h1[^>]*>Keep \*\*this title\*\*<\/h1>/);
+      assert.equal(row?.preview?.title, data.subject);
+      if (declared) assert.match(html, /Use \*\*this\*\* first\./);
+      else assert.match(html, /Use <strong>this<\/strong> first\./);
+      assert.equal(row?.preview?.body, declared ? snippet : "Use this first.");
+    } finally {
+      delete data.snippet;
+      data.subject = originalSubject;
+      Reflect.deleteProperty(schema, "contentMediaType");
+    }
+  });
+}
+
+
+test("the record renders formatting in expanded message text", async () => {
+  const original = body.data.text;
+  withBody = true;
+  body.data.text = "Use **this** first.";
+  try {
+    assert.match(await render(), /Use <strong>this<\/strong> first/);
   } finally {
     body.data.text = original;
   }

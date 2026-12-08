@@ -43,6 +43,7 @@ import { attachmentsText, type DeclaredAttachment } from "./attachments-text.ts"
 import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
+import { formattedRecordExcerpt, recordTextMediaType } from "./formatted-text-signs.ts";
 import { isPageCode } from "./record-text.ts";
 
 /** One humanized key/value row of the honest generic card (design.md §5.4). */
@@ -457,6 +458,10 @@ export function buildRecordPreview(
 ): RecordPreview | null {
   if (!data) return null;
   const readable = Object.fromEntries(Object.entries(data).filter(([name, value]) => !isPageCode(value, properties?.[name])));
+  const bodyField = fieldForRole(roles, "secondary");
+  if (bodyField && typeof readable[bodyField] === "string") {
+    readable[bodyField] = formattedRecordExcerpt(readable[bodyField], recordTextMediaType(properties?.[bodyField]));
+  }
   const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
   const files = attachmentsText(data, attachments);
   if (!files) return preview;

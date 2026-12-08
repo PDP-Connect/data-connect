@@ -176,6 +176,19 @@ test("a message off the path read stays on its own page, with a link to the conv
   await assert.rejects(render("messages", "conv-big:node-4322"), (error: { digest?: string }) => /NEXT_REDIRECT/.test(String(error.digest)));
 });
 
+test("an off-path message renders its formatted text on its own record page", async () => {
+  const row = messages.find(message => message.id === "conv-big:alt-1")!;
+  const original = row.data.content;
+  row.data.content = "Use **this** first.";
+  try {
+    const html = await render("messages", row.id);
+    assert.match(html, /<h1[^>]*>Use this first\.<\/h1>/);
+    assert.match(html, /Use <strong>this<\/strong> first/);
+  } finally {
+    row.data.content = original;
+  }
+});
+
 test("a conversation page reads the conversation, with the fields nobody named folded under Details", async () => {
   queries.length = 0;
   const html = await render("conversations", "conv-big");
@@ -200,6 +213,27 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(/Archived<[\s\S]*?>No</.test(html.slice(fold)) && !html.includes("Is archived") && !html.includes(">false<"));
   assert.ok(!html.includes("Current node") && !html.includes("43ec1ea4") && !html.includes("Model counts") && !html.includes("gpt-x"));
   assert.ok(html.indexOf("Technical details") > fold);
+});
+
+test("the conversation renders strong formatting while an explicit plain body stays literal", async () => {
+  const row = messages[2]!;
+  const original = row.data.content;
+  row.data.content = "# Workshop notes\nUse **this** first.";
+  try {
+    let html = await render("conversations", "conv-big");
+    assert.match(html, /<h2>Workshop notes<\/h2>/);
+    assert.match(html, /Use <strong>this<\/strong> first/);
+    const streams = chatgptStreams();
+    const content = streams.find(stream => stream.name === "messages")?.schema?.properties?.content;
+    assert.ok(content);
+    Object.assign(content, { contentMediaType: "text/plain" });
+    manifestStreams = streams;
+    html = await render("conversations", "conv-big");
+    assert.match(html, /# Workshop notes\s+Use \*\*this\*\* first/);
+  } finally {
+    row.data.content = original;
+    manifestStreams = manifest.streams;
+  }
 });
 
 test("a manifest that declares no actor values names no author and hides no step", async () => {
