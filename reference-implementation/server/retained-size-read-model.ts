@@ -512,6 +512,13 @@ function getRetainedSizeStore() {
 // Reads
 // ---------------------------------------------------------------------------
 
+/**
+ * A full measurement writes a zero row for each owned connection that holds nothing, so People can tell "measured zero"
+ * from "never measured". That marker is not a connection to list or rank in the size and top views.
+ */
+const EMPTY_MEASURED_CONNECTION_SQL =
+  "(dirty = 0 AND measured_bytes = 0 AND record_count = 0 AND record_history_count = 0 AND blob_count = 0 AND record_rejection_count = 0)";
+
 function ownerConnectionsSql(binding: string): string {
   return `SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${binding}`;
 }
@@ -524,7 +531,8 @@ async function personalProjectionRows(
   const postgres = isPostgresStorageBackend();
   const owner = ownerConnectionsSql(postgres ? "$1" : "?");
   const where = filters.map(([column], index) => `AND ${column} = ${postgres ? `$${index + 2}` : "?"}`).join(" ");
-  const sql = `SELECT * FROM ${table} WHERE connector_instance_id IN (${owner}) ${where}`;
+  const hideMarker = table === "retained_size_connection" ? ` AND NOT ${EMPTY_MEASURED_CONNECTION_SQL}` : "";
+  const sql = `SELECT * FROM ${table} WHERE connector_instance_id IN (${owner}) ${where}${hideMarker}`;
   const parameters = [subjectId, ...filterValues(filters)];
   if (postgres) {
     return (await postgresQuery<RetainedSizeRow>(sql, parameters)).rows;
@@ -826,7 +834,8 @@ export async function listPersonalRetainedSizeTop(subjectId: string, { scope, me
             WHERE b.connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)`,
     connection: `SELECT *, NULL AS stream, NULL AS record_key, NULL AS blob_id
                    FROM retained_size_connection
-                  WHERE connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)`,
+                  WHERE connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)
+                    AND NOT ${EMPTY_MEASURED_CONNECTION_SQL}`,
     record: `SELECT connector_instance_id, MAX(connector_id) AS connector_id, stream, record_key, NULL AS blob_id,
                     SUM(current_record_json_bytes) AS current_record_json_bytes,
                     SUM(record_history_json_bytes) AS record_history_json_bytes,
@@ -1758,6 +1767,7 @@ function refreshRetainedSizeTopRowsSqlite(db: ReturnType<typeof getDb>, computed
                 connector_id,
                 ${baseColumns}
            FROM retained_size_connection
+          WHERE NOT ${EMPTY_MEASURED_CONNECTION_SQL}
           ORDER BY ${orderExpr} DESC, connector_instance_id ASC
           LIMIT ?`
         )
@@ -1999,6 +2009,7 @@ async function refreshRetainedSizeTopRowsPostgres(client: PoolClient, computedAt
               blob_count,
               record_rejection_count
          FROM retained_size_connection
+        WHERE NOT ${EMPTY_MEASURED_CONNECTION_SQL}
         ORDER BY ${orderExpr} DESC, connector_instance_id ASC
         LIMIT $1`,
       [MAX_TOP_LIMIT]

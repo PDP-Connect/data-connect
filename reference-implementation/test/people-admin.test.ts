@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
-import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
+import { applyRetainedSizeBlobDelta, rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
 import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -76,6 +76,10 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     headers: { Authorization: `Bearer ${A.ownerToken}` },
   });
   assert.equal(bearer.status, 401);
+  // A person with no full measurement has no size to show (null), never a made-up 0; a recount supplies it.
+  const unmeasured = (await (await request(path, A.sessionCookie)).json()) as { people: { storageBytes: number | null }[] };
+  assert.ok(unmeasured.people.every((entry) => entry.storageBytes === null), "no size before a full measurement");
+  await rebuildRetainedSize();
   const response = await request(path, A.sessionCookie);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
@@ -102,7 +106,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
 
   const aId = (await people.findBySubject(A.subject))?.name;
   const bId = (await people.findBySubject(B.subject))?.name;
-  const amount = (items: { name: string; storageBytes: number }[], id: string | undefined) =>
+  const amount = (items: { name: string; storageBytes: number | null }[], id: string | undefined) =>
     items.find((entry) => entry.name === id)?.storageBytes;
   const aBytes = amount(entries, aId);
   const bBytes = amount(entries, bId);
@@ -114,10 +118,11 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     stream: "attachments",
   });
   const { people: updated } = (await (await request(path, A.sessionCookie)).json()) as {
-    people: { name: string; storageBytes: number }[];
+    people: { name: string; storageBytes: number | null }[];
   };
+  // The list shows the last fully measured size until a recount runs; a delta does not move it.
   assert.equal(amount(updated, aId), aBytes);
-  assert.equal(amount(updated, bId), bBytes + 731);
+  assert.equal(amount(updated, bId), bBytes);
 
   const html = await request(path, A.sessionCookie, undefined, "text/html");
   assert.equal(html.status, 200);

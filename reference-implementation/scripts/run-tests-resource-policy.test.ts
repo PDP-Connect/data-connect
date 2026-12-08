@@ -73,8 +73,8 @@ test("runtime checkpoint fixtures are template-eligible, not cold-required", () 
   }
 });
 
-test("all 57 cold-required entries remain cold, including the two lock-order files that need a cold database (the deadlock cannot be shown on a cloned template), desktop startup, durable startup retry and the wrong-code column upgrade", () => {
-  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 57);
+test("all 58 cold-required entries remain cold, including the two lock-order files that need a cold database (the deadlock cannot be shown on a cloned template), desktop startup, durable startup retry and the wrong-code column upgrade", () => {
+  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 58);
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/access-family-lock.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/access-lock-order.test.ts"));
