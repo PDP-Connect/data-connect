@@ -1,0 +1,39 @@
+name: merge gate
+
+# The single check that the branch rules require before a pull request can merge.
+# It passes only when every other workflow that ran for the same commit passed or
+# was skipped (scripts/merge-gate.mjs). To change what must pass before a merge,
+# change the workflows; the repository settings name only this check.
+#
+# If another workflow fails and a re-run fixes it, re-run this check too.
+
+on:
+  pull_request: {}
+  merge_group: {}
+
+concurrency:
+  group: merge-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  merge-gate:
+    name: merge gate
+    runs-on: ubuntu-latest
+    # Longer than the slowest workflow it waits for.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/merge-gate.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait for the other workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: node scripts/merge-gate.mjs
