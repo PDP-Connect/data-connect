@@ -19,20 +19,29 @@ export const isPeopleStep = (step: SceneStep): step is PeopleStep => "firstInvit
 /** A synthetic password every invited scene person uses; it is long enough and not on the blocklist. */
 const SCENE_PERSON_PASSWORD = "synthetic-household-password-2026"
 
+/** The fields the scene steps read off the server's answers. */
+interface AdminAnswer {
+  invitingAllowed?: boolean
+  link?: string
+  ownership?: { summary?: string }
+  people?: { id: string; signInName: string }[]
+}
+
 async function adminJson(request: APIRequestContext, method: "GET" | "POST", url: string, data?: unknown) {
   const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method })
   const text = await response.text()
-  let body: any = null
-  try {
-    body = JSON.parse(text)
-  } catch {
-    body = text
-  }
-  return { body, ok: response.ok(), status: response.status() }
+  const body = ((): AdminAnswer => {
+    try {
+      return JSON.parse(text) as AdminAnswer
+    } catch {
+      return {}
+    }
+  })()
+  return { body, ok: response.ok(), status: response.status(), text }
 }
 
-function must(result: { body: any; ok: boolean; status: number }, what: string, hint: string) {
-  if (!result.ok) throw new SceneError("scene", `${what} failed (${result.status}): ${JSON.stringify(result.body).slice(0, 400)}`, hint)
+function must(result: { body: AdminAnswer; ok: boolean; status: number; text: string }, what: string, hint: string): AdminAnswer {
+  if (!result.ok) throw new SceneError("scene", `${what} failed (${result.status}): ${result.text.slice(0, 400)}`, hint)
   return result.body
 }
 
@@ -74,7 +83,7 @@ export async function runPeopleStep(step: PeopleStep, request: APIRequestContext
     throw new SceneError("scene", `${name} accepting the invitation failed (${accepted.status}): ${(await accepted.text()).slice(0, 300)}`, "Check the sign-in name and that the invitation is live")
   if (!paused) return
   const roster = must(await adminJson(request, "GET", `${stack.asUrl}/owner/people?view=management`), "Reading People", "")
-  const person = (roster.people as { id: string; signInName: string }[]).find(row => row.signInName === signInName)
+  const person = (roster.people ?? []).find(row => row.signInName === signInName)
   if (!person) throw new SceneError("scene", `${name} is not on the roster`, "The accepted invitation should have made a person")
   const response = await request.fetch(`${stack.asUrl}/owner/people/${encodeURIComponent(person.id)}/access`, { data: { action: "pause" }, headers: { Accept: "application/json" }, method: "POST" })
   if (response.status() !== 204) throw new SceneError("scene", `Pausing ${name} failed (${response.status()})`, "")
