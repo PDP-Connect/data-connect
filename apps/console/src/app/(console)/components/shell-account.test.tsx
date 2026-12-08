@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
 import { useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 
@@ -261,6 +262,34 @@ test("a confirmed sign-out signal hides the previous page and removes its Explor
   assert.equal(replies.length, 0);
 });
 
+test("confirmed browser sign-out clears only the ownerless Explore key", async () => {
+  let logoutPosts = 0;
+  const browser = mount(async (input, request) => {
+    if (String(input).endsWith("/owner/logout")) {
+      assert.equal(request?.method, "POST");
+      logoutPosts += 1;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(mayaAnswer);
+  });
+  await flush();
+  const form = host?.querySelector("form");
+  assert.ok(form);
+  const a = savedViewsStorageKey("person:scope-maya");
+  const b = savedViewsStorageKey("person:scope-nina");
+  browser.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "legacy-private");
+  browser.localStorage.setItem(a, "maya-private");
+  browser.localStorage.setItem(b, "nina-private");
+  browser.localStorage.setItem("unrelated", "preference");
+  act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+  await flush();
+  assert.equal(logoutPosts, 1);
+  assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), null);
+  assert.equal(browser.localStorage.getItem(a), "maya-private");
+  assert.equal(browser.localStorage.getItem(b), "nina-private");
+  assert.equal(browser.localStorage.getItem("unrelated"), "preference");
+});
+
 test("a refused sign-out keeps its native form and sends no cross-tab signal", async () => {
   let nativeSubmissions = 0;
   const browser = mount(async (input) => {
@@ -270,11 +299,13 @@ test("a refused sign-out keeps its native form and sends no cross-tab signal", a
   await flush();
   const form = host?.querySelector("form");
   assert.ok(form);
+  browser.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "keep-on-refusal");
   Object.defineProperty(form, "submit", { value: () => { nativeSubmissions += 1; } });
   act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
   await flush();
   assert.equal(nativeSubmissions, 1);
   assert.equal(browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), "keep-on-refusal");
   assert.equal(host?.querySelector("output")?.textContent, "person:scope-maya");
 });
 
