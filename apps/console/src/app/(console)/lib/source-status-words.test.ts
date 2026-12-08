@@ -252,7 +252,10 @@ test("a queued retry outranks an earlier maintainer verdict", () => {
   }), { now: NOW });
   assert.equal(result.row, 11);
 });
-test("row 12 words an automatic retry", () => assertRow(12, "Trying again on its own · last synced 2 hours ago", "plain"));
+test("row 12 words an automatic retry, and no surface adds a manual start beside it", () => {
+  const answer = sourceStatusWords(fixture(12), { now: NOW });
+  assert.deepEqual(answer, { row: 12, words: "Trying again on its own · last synced 2 hours ago", tone: "plain", action: null, needsYou: false, noManualSync: true });
+});
 test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 14 words missing optional data", () => assertRow(14, "Some optional data is missing · last synced 2 hours ago", "plain"));
 test("row 15 words stuck records", () => assertRow(15, "Some records are stuck · last synced 2 hours ago", "plain"));
@@ -1398,6 +1401,30 @@ test("other stops keep the trigger rule: a manual stop with a schedule armed sti
   const answer = sourceAnswer(stoppedWithHint("retry_by_runtime", busy, { schedule: ARMED }), HINT_OPTIONS);
   assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF), false);
   assert.equal(answer.action?.label, "Sync again");
+});
+
+// A paused schedule's row is "Automatic sync is off" with its own Resume; the newest stop still decides whether a run-now may sit beside it.
+function pausedWithStop(connector_error: unknown, run: Record<string, unknown> = {}): RefConnectorSummary {
+  const base = failedAfterSource(connector_error);
+  // The schedule is paused (an owner state), not the whole source: its status is still active.
+  const paused = source({ ...fixture(10), status: "active" });
+  return { ...paused, last_run: { ...(base.last_run as object), ...run } as never, rendered_verdict: base.rendered_verdict };
+}
+
+test("a paused schedule keeps Resume and adds no run-now when the newest stop is not_retriable, runtime-only or needs an update", () => {
+  for (const recovery_hint of ["not_retriable", "retry_by_runtime", "update_selector", "retry_on_connector_upgrade"]) {
+    const answer = sourceAnswer(pausedWithStop({ code: "some_new_source_code", retryable: false, recovery_hint }), { now: NOW });
+    assert.equal(answer.row, 10, recovery_hint);
+    assert.equal(answer.noManualSync, true, recovery_hint);
+  }
+});
+
+test("a paused schedule still allows a run-now after an ordinary stop or a finished sync", () => {
+  const ordinary = sourceAnswer(pausedWithStop({ code: "some_new_source_code", retryable: false }), { now: NOW });
+  assert.equal(ordinary.row, 10);
+  assert.equal(ordinary.noManualSync, undefined);
+  const finished = sourceAnswer(pausedWithStop({ code: "x", recovery_hint: { action: "not_retriable" } }, { status: "succeeded" }), { now: NOW });
+  assert.equal(finished.noManualSync, undefined);
 });
 
 const UPDATE_STOPS = [

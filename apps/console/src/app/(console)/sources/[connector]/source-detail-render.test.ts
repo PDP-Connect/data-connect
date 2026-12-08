@@ -335,7 +335,7 @@ async function renderStopPage(connector_error: unknown, { armed, updateReady }: 
   const updateDemo = updateReady ? { connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetVersion: "1.5.0" } : null;
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo, updateReady }));
   const document = new JSDOM(html).window.document;
-  const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again)\b/.test(node.textContent?.trim() ?? ""));
+  const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again|Retry sync)\b/.test(node.textContent?.trim() ?? ""));
   return { document, manualStarts, text: document.body.textContent ?? "" };
 }
 
@@ -369,6 +369,70 @@ test("a stop that needs an update shows the one Update control and no Sync now b
     assert.equal(updates.length, 1, `${hint}: one Update`);
     assert.deepEqual(page.manualStarts.map((node) => node.textContent), [], `${hint}: no Sync now beside Update`);
   }
+});
+
+async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+  const document = new JSDOM(html).window.document;
+  const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again|Retry sync)\b/.test(node.textContent?.trim() ?? "")).map((node) => node.textContent?.trim());
+  const resumes = [...document.querySelectorAll("button, a")].filter((node) => /^Resume/.test(node.textContent?.trim() ?? "")).length;
+  return { document, manualStarts, resumes, text: document.body.textContent ?? "" };
+}
+
+// A scheduler back-off with a real value: the schedule is armed and cooling off, so DataConnect is retrying by itself.
+test("a source cooling off on a real scheduler back-off says it retries on its own and shows no Sync now", async () => {
+  const cooling = (backoff: boolean) => {
+    const base = buildRecoveryDemoModel(16, true);
+    const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error: { code: "upstream_unavailable", message: "x", retryable: true } } as never;
+    const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+    const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+      scheduler_backoff: backoff ? { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 2, reason_class: "upstream_unavailable" } : null } as never;
+    return { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule } } as typeof base;
+  };
+  const backedOff = await renderModelPage(cooling(true));
+  assert.match(backedOff.text, /on its own/);
+  assert.deepEqual(backedOff.manualStarts, []);
+  // Without the back-off the same stop has no armed retry in its words, so the page still lets the person start one: the check can fail.
+  const notBackedOff = await renderModelPage(cooling(false));
+  assert.doesNotMatch(notBackedOff.text, /Trying again on its own/);
+  assert.ok(notBackedOff.manualStarts.length > 0, "an ordinary stop keeps its manual start");
+});
+
+// A paused schedule: Resume (re-attach) is the schedule's own control and stays; a run-now is a separate decision of the newest stop.
+test("a paused schedule keeps Resume, and adds a run-now only when the newest stop allows one", async () => {
+  const paused = (connector_error: unknown, run: Record<string, unknown> = {}) => {
+    const base = agreementPractice("schedule-off-failure")!;
+    const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error, ...run } as never;
+    // An account DataConnect starts itself, so a run-now is possible at all.
+    return { ...base, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, last_run } } as typeof base;
+  };
+  const ordinary = await renderModelPage(paused({ code: "some_new_source_code", retryable: false }));
+  assert.ok(ordinary.resumes > 0, "Resume is offered");
+  assert.ok(ordinary.manualStarts.length > 0, "an ordinary stop keeps the run-now beside Resume");
+  for (const recovery_hint of [{ action: "not_retriable" }, { action: "retry_by_runtime" }]) {
+    const page = await renderModelPage(paused({ code: "some_new_source_code", retryable: false, recovery_hint }));
+    assert.ok(page.resumes > 0, `${recovery_hint.action}: Resume stays`);
+    assert.deepEqual(page.manualStarts, [], `${recovery_hint.action}: no run-now beside Resume`);
+  }
+});
+
+// A finished sync never says "trying again on its own", so the retry decision of a back-off does not follow it onto the page.
+test("a sync that finished while the schedule is cooling off carries no stop decision: the page offers a manual start again", async () => {
+  const cooling = (status: string) => {
+    const base = buildRecoveryDemoModel(16, true);
+    const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+    const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+      scheduler_backoff: { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 2, reason_class: "retry" } } as never;
+    const last_run = { ...base.source.last_run!, status, failure_reason: null, terminal_reason: null, connector_error: null, known_gaps: [] } as never;
+    const source = { ...base.source, source_kind: "account", last_run, schedule, owner_state: { ...base.source.owner_state!, resolver: "system_degraded" } } as typeof base.source;
+    return { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source } as typeof base;
+  };
+  const finished = cooling("succeeded");
+  assert.equal(sourceStatusWords(finished.source, { now: NOW }).noManualSync, undefined);
+  assert.doesNotMatch(sourceStatusWords(finished.source, { now: NOW }).words, /on its own/);
+  const page = await renderModelPage(finished);
+  assert.ok(page.manualStarts.length > 0, "the finished sync lets the person start another");
 });
 
 test("a source without recent syncs has no history section", async () => {

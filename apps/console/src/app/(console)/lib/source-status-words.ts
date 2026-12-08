@@ -472,7 +472,8 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   const sentence = backoffSentence(source, options, name, cause);
   const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
   // "Trying again" or "did not finish" speaks for the run; a cause that is a gap's own is not a stop (see `didNotComeRow`).
-  const row = { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true } as const;
+  // A retry is already coming on the schedule, so no surface adds a manual start beside it.
+  const row = { row: 12, words, tone: "plain", action: null, noManualSync: true, sentence: { text: sentence, slot: null }, problem: true } as const;
   return cause ? { ...row } : saysSyncStopped({ ...row });
 }
 
@@ -520,11 +521,28 @@ export function stopNeedsUpdate(source: Pick<RefConnectorSummary, "last_run">): 
   return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").stop?.needsUpdate === true;
 }
 
+/** A schedule is armed and this stop's entry lets it promise the retry (a run the schedule started, or a stop retried whenever one is armed). */
+function stopRetriesByItself(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, now: Date): boolean {
+  return !stop.connectorTerminal && scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
+}
+
+/**
+ * Whether the newest stop's words offer no manual start, whatever else the row says: a paused schedule's row is "Automatic
+ * sync is off" with its own Resume, but a source that said retrying will not help (or that only an update helps) must not
+ * gain a run-now beside it. A finished sync has no stop policy; only a failed or cut-off newest run does.
+ */
+function newestStopForbidsManualSync(source: RefConnectorSummary, options: SourceStatusOptions, name: string): boolean {
+  const run = source.last_run;
+  if (!run || (run.status !== "failed" && run.status !== "cancelled" && run.status !== "abandoned")) return false;
+  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
+  return stop !== undefined && !offersSyncAgain(stop, stopRetriesByItself(source, run, stop, options.now));
+}
+
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
   const { now } = options;
   if (stop.needsUpdate) return needsUpdateAnswer(source, stop, name, options);
   const copied = recordCount(run.records_accepted);
-  const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
+  const retryByItself = stopRetriesByItself(source, run, stop, now);
   const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
   // No button from the words means none anywhere: a page or list that added its own would contradict the sentence.
@@ -697,7 +715,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       : reattachAction
         ? action("server_cta", reattachAction.cta, false)
         : null;
-    return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+    return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction, ...(newestStopForbidsManualSync(source, options, name) ? { noManualSync: true as const } : {}), sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
   const ended = endedRunAnswer(source, name, options);
   if (ended) {
