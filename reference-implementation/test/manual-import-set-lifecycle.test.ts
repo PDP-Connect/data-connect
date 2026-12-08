@@ -30,7 +30,7 @@ const purge = {
 for (const backend of ["sqlite", "postgres"] as const) {
   const pg = backend === "postgres";
   const startupSweep = (base: string) => cleanExpiredManualUploadStaging(
-    base, pg ? createPostgresManualUploadArtifactStore() : createSqliteManualUploadArtifactStore()
+    systemScope("test"), base, pg ? createPostgresManualUploadArtifactStore() : createSqliteManualUploadArtifactStore()
   );
 
   function withDatabase(

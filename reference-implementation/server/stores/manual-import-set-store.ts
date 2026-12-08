@@ -145,7 +145,8 @@ export async function claimManualImportSet(
   return claimed ? id : null;
 }
 
-export async function findClaimedManualImportSetIds(ids: readonly string[]): Promise<Set<string>> {
+/** Which of these set ids any person has claimed: the on-disk sweep removes the rest, so it looks at every person's sets. */
+export async function findClaimedManualImportSetIds(_scope: SystemScope, ids: readonly string[]): Promise<Set<string>> {
   const values = isPostgresStorageBackend()
     ? "SELECT json_array_elements_text(?::json)"
     : "SELECT value FROM json_each(?)";
@@ -258,6 +259,21 @@ export async function getMostRecentlyImportedSet(connectionId: string): Promise<
     [connectionId]
   );
   return set?.set_id ?? null;
+}
+
+/** The set one person bound to a run of their connection. */
+export async function getManualImportSetForRunFor(
+  scope: PersonScope,
+  connectionId: string,
+  runId: string,
+  { includeReleased = false } = {}
+): Promise<string | null> {
+  const { personId } = requirePersonScope(scope);
+  const [row] = await rows<{ set_id: string }>(
+    `SELECT set_id FROM manual_import_sets WHERE owner_subject_id = ? AND connection_id = ? AND run_id = ? ${includeReleased ? "" : "AND released = 0"}`,
+    [personId, connectionId, runId]
+  );
+  return row?.set_id ?? null;
 }
 
 export async function getManualImportSetForRun(

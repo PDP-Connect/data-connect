@@ -737,6 +737,7 @@ import {
 } from "./stores/manual-upload-artifact-store.ts";
 import {
   getManualImportSetForRun,
+  getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   manualImportSetDirectory,
   prepareManualImportRun,
@@ -6895,8 +6896,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
-    getImportBatchForRun: async (connectorInstanceId: string, runId: string) => {
-      const setId = await getManualImportSetForRun(connectorInstanceId, runId, { includeReleased: true });
+    getImportBatchForRun: async (scope: PersonScope, connectorInstanceId: string, runId: string) => {
+      const setId = await getManualImportSetForRunFor(scope, connectorInstanceId, runId, { includeReleased: true });
       return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
     },
     getOwnerSubjectId,
@@ -9275,7 +9276,11 @@ async function startServerOwned(
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const sweepManualUploadStaging = () =>
-    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+    cleanExpiredManualUploadStaging(
+      systemScope("sweep import files that no import set claims"),
+      importBaseDir,
+      createRequestManualUploadArtifactStore()
+    );
   await sweepManualUploadStaging();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 

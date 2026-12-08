@@ -1355,6 +1355,7 @@ for (const route of [
         const path = await stagedPath;
         assert.ok(path, "the server must start writing before the request ends");
         await cleanExpiredManualUploadStaging(
+          systemScope("test"),
           join(tmp, "imports"),
           createSqliteManualUploadArtifactStore(),
           Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000
@@ -1399,13 +1400,13 @@ test("abandoned and rejected sets release their uploaded bytes", async () => {
     const store = createSqliteManualUploadArtifactStore();
     const old = new Date(Date.now() - MANUAL_IMPORT_SET_TTL_MS - 1000);
     await fsPromises.utimes(bytes(abandoned), old, old);
-    await cleanExpiredManualUploadStaging(root, store);
+    await cleanExpiredManualUploadStaging(systemScope("test"), root, store);
     assert.ok(existsSync(bytes(abandoned)), "a recent deferred receipt holds older staged bytes");
 
     assert.ok(store.claimStagedForSet(inUse, "live-finalizer"));
     const held = await fsPromises.open(join(bytes(inUse), "Records.json"), "r");
     try {
-      await cleanExpiredManualUploadStaging(root, store, Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000);
+      await cleanExpiredManualUploadStaging(systemScope("test"), root, store, Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000);
       assert.equal(existsSync(bytes(abandoned)), false);
       assert.equal(store.get(abandoned)?.status, "failed");
       assert.equal(store.claimStagedForSet(abandoned, "late-finalizer"), false);

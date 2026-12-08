@@ -988,11 +988,12 @@ export async function cleanRetryableManualImportSets(scope: SystemScope, baseDir
 
 // Clean unclaimed published sets and per-artifact staging left behind by uploads or checks.
 export async function cleanExpiredManualUploadStaging(
+  scope: SystemScope,
   baseDir: string,
   artifactStore: Pick<SqliteManualUploadArtifactStore | PostgresManualUploadArtifactStore, "get" | "claimExpiredStaging">,
   now = Date.now()
 ): Promise<void> {
-  await cleanUnclaimedManualImportSets(baseDir);
+  await cleanUnclaimedManualImportSets(scope, baseDir);
   const cutoff = new Date(now - MANUAL_IMPORT_SET_TTL_MS).toISOString();
   const nowIso = new Date(now).toISOString();
   const staging = join(baseDir, "_staging");

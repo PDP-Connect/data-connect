@@ -7,10 +7,11 @@
  */
 
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { iterateDynamicSqlAcknowledged } from "../lib/db.ts";
 import { readSyncHistory } from "../lib/sync-history.ts";
-import { getDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { type CountRow, sqliteCountIndexableTextValues } from "../server/search-index-counts.ts";
@@ -167,27 +168,31 @@ eachBackend("person B's sync history lists none of person A's runs", async () =>
   );
 });
 
-eachBackend("person B counts none of person A's indexable text", async () => {
-  if (isPostgresStorageBackend()) {
-    // The counting statement is the SQLite one (the PostgreSQL index counts live in postgres-search.ts).
-    return;
+// Counting indexable text is SQLite-only in this module (server/search-index-counts.ts:33). The PostgreSQL
+// counterpart, `postgresLexicalCountIndexableTextValues` (server/postgres-search.ts:567), belongs to the search
+// conversion, so this is not a two-person PostgreSQL test.
+test("SQLite only: person B counts none of person A's indexable text", async () => {
+  initDb(":memory:");
+  try {
+    await addConnection("cin_a", "person_a");
+    await addConnection("cin_b", "person_b");
+    await exec(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+       VALUES(?, 'cin_a', 'messages', 'k1', ?, '2026-01-01', 1, 0)`,
+      [CONNECTOR, JSON.stringify({ body: "hello" })]
+    );
+    const count = (scope: typeof A) =>
+      sqliteCountIndexableTextValues({
+        connectorInstanceId: "cin_a",
+        declaredFields: ["body"],
+        iterateDynamicSql: (sql, params) => iterateDynamicSqlAcknowledged<CountRow>(sql, params as never[]),
+        jsonPathForField: (field) => `$."${field}"`,
+        scope,
+        stream: "messages",
+      });
+    assert.equal(count(A), 1);
+    assert.equal(count(B), 0, "another person's connection counts as zero");
+  } finally {
+    closeDb();
   }
-  await addConnection("cin_a", "person_a");
-  await addConnection("cin_b", "person_b");
-  await exec(
-    `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
-     VALUES(?, 'cin_a', 'messages', 'k1', ?, '2026-01-01', 1, 0)`,
-    [CONNECTOR, JSON.stringify({ body: "hello" })]
-  );
-  const count = (scope: typeof A) =>
-    sqliteCountIndexableTextValues({
-      connectorInstanceId: "cin_a",
-      declaredFields: ["body"],
-      iterateDynamicSql: (sql, params) => iterateDynamicSqlAcknowledged<CountRow>(sql, params as never[]),
-      jsonPathForField: (field) => `$."${field}"`,
-      scope,
-      stream: "messages",
-    });
-  assert.equal(count(A), 1);
-  assert.equal(count(B), 0, "another person's connection counts as zero");
 });
