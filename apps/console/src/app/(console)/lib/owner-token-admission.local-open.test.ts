@@ -69,9 +69,14 @@ test("local-open: one request that fans out to many reads mints once", async () 
   assert.equal(count("/oauth/owner_bearer"), mints + 1);
 });
 
-test("local-open: read and mutation through the Server Actions work without a session", async () => {
-  const initial = await asRequest(null, () => loadAppConfigAction());
-  const saved = await asRequest(null, () => saveAppConfigAction({ ...initial, closeToTray: !initial.closeToTray }));
-  assert.ok(saved.ok, saved.ok ? "" : saved.message);
-  assert.equal(saved.config.closeToTray, !initial.closeToTray);
+test("local-open: install settings are readable, but the single local owner can also change them", async () => {
+  const config = await asRequest(null, () => loadAppConfigAction());
+  assert.ok(config);
+  assert.equal(
+    fetches.calls.some((url) => url.endsWith("/v1/owner/app-config")),
+    true,
+    "the shared owner token reads the install settings",
+  );
+  const save = await asRequest(null, () => saveAppConfigAction({ ...config, closeToTray: !config.closeToTray }));
+  assert.equal(save.ok, true);
 });

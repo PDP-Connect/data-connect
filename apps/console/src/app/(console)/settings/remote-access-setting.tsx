@@ -34,6 +34,7 @@ import {
   diagnosticsText,
   toDisplayError,
 } from "./diagnostics.tsx";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { formatLocalTime, plain } from "./plain-text.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
 import { type ActionKind, CLEANUP_UNCONFIRMED, ERROR_MESSAGES, publicError, SERVICE_DETAILS } from "./reachability-errors.ts";
@@ -253,6 +254,7 @@ export function RemoteAccessSetting({
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
   migrateReservations?: typeof migrateLegacySetupReservations;
 }) {
+  const dates = usePersonDate();
   const [host, setHost] = useState<{ known: true; value: HostSettings } | { known: false; reason: string }>({
     known: false,
     reason: "loading",
@@ -1420,10 +1422,10 @@ export function RemoteAccessSetting({
         <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
       ) : null}
       {way?.detection ? <p role="status">
-        {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt)}.${way.detection.fresh ? "" : " Check again."}` : "Not checked yet."}
+        {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt, dates)}.${way.detection.fresh ? "" : " Check again."}` : "Not checked yet."}
       </p> : null}
       <RecoveryContext.Provider value={recover}>
-        {error ? <ErrorNotice error={noAnswer ? { ...error, serverMessage: [error.serverMessage, diagnosticsText(noAnswer, appVersion)].filter(Boolean).join("\n") } : error} /> : null}
+        {error ? <ErrorNotice error={noAnswer ? { ...error, serverMessage: [error.serverMessage, diagnosticsText(noAnswer, appVersion, dates)].filter(Boolean).join("\n") } : error} /> : null}
       </RecoveryContext.Provider>
       {stale && !error ? (
         <div className="grid gap-1" role="status">
@@ -1434,7 +1436,7 @@ export function RemoteAccessSetting({
           </p>
           {noAnswer ? (
             <Diagnostics>
-              <pre className="whitespace-pre-wrap break-words">{diagnosticsText(noAnswer, appVersion)}</pre>
+              <pre className="whitespace-pre-wrap break-words">{diagnosticsText(noAnswer, appVersion, dates)}</pre>
             </Diagnostics>
           ) : null}
         </div>
@@ -1631,7 +1633,7 @@ export function RemoteAccessSetting({
           const phase = phaseOf(route);
           const attention = attentionOf(route);
           const headline = headlineOf(route);
-          const sentence = attention === "cleanup-unconfirmed" ? null : routeSentence(route, headline);
+          const sentence = attention === "cleanup-unconfirmed" ? null : routeSentence(route, headline, dates);
           const now = Date.now();
           const { shown: knownFacts, unknown: unknownFacts } = splitFacts(route.facts);
           const detailsBody = (
@@ -1711,7 +1713,7 @@ export function RemoteAccessSetting({
               {headline}
             </h3>
             {sentence ? <p className="rr-g-text-body" role="status">{sentence}</p> : null}
-            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel)}</p> : null}
+            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel, dates)}</p> : null}
             {unsupportedRefresh ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
             <p className="pdpp-caption break-words">Your address: {route.origin ?? "Not available yet"}</p>
             {cardProof ? <p className="pdpp-caption">{cardProof}</p> : null}
@@ -1837,7 +1839,7 @@ export function RemoteAccessSetting({
               <p key={prerequisite.id}>
                 <ValueReading value={prerequisite.id} />: <ValueReading value={prerequisite.state} /> ·{" "}
                 {prerequisite.version.known ? prerequisite.version.value : <ValueReading value={prerequisite.version.reason} />} ·{" "}
-                {prerequisite.observedAt ? formatLocalTime(prerequisite.observedAt) : "not checked"}
+                {prerequisite.observedAt ? formatLocalTime(prerequisite.observedAt, dates) : "not checked"}
               </p>
             ))}
           </div>

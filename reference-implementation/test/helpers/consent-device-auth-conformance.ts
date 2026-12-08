@@ -278,10 +278,9 @@ export function runConsentDeviceAuthConformance({
   //    plane handle and is NOT the request_uri or the device_code. The
   //    harness pins: (a) approval_id resolves to the same logical row as
   //    the request_uri, (b) once approved, the approval-id projection
-  //    reflects the approved state and the issued grant. Whether the
-  //    public _ref/approvals projection scrubs device_code/user_code is
-  //    a route-level concern and stays in
-  //    `security-device-code-exposure.test.js`; see harness docstring.
+  //    reflects the approved state and the issued grant. This driver reads
+  //    private persisted rows; link-only waiting visibility and identifier
+  //    scrubbing belong to route/projection tests, not this storage check.
   t("pending consent: approval_id resolves to the same record and reflects approval", async () => {
     const driver = await makeDriver();
     await driver.setup();

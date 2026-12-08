@@ -16,6 +16,7 @@
 import type { SpineCorrelationKind, SpineEventRecord } from "../../lib/spine.ts";
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage } from "../../lib/spine.ts";
 import { closeDb, initDb } from "../../server/db.ts";
+import { createPeopleStore } from "../../server/stores/people-store.ts";
 
 export function createSqliteDisclosureSpineDriver() {
   return {
@@ -31,7 +32,7 @@ export function createSqliteDisclosureSpineDriver() {
     async listPage(kind: SpineCorrelationKind, id: string, opts: { limit?: number; cursor?: string | null } = {}) {
       const limit = opts.limit ?? 100;
       const cursor = opts.cursor ?? null;
-      const page = listSpineEventsPage(kind, id, { cursor, limit });
+      const page = listSpineEventsPage(kind, id, { subjectId: "owner_local", cursor, limit });
       return {
         events: page.events,
         next_cursor: page.next_cursor,
@@ -40,12 +41,12 @@ export function createSqliteDisclosureSpineDriver() {
     },
 
     async listSummaries(kind: SpineCorrelationKind, filters: Record<string, unknown> = {}) {
-      const page = await listSpineCorrelations(kind, { limit: 500, ...filters });
+      const page = await listSpineCorrelations(kind, { subjectId: "owner_local", limit: 500, ...filters });
       return { summaries: page.summaries };
     },
-    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
     async setup() {
       initDb();
+      await createPeopleStore().adoptInstallOwner("owner_local");
     },
 
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.

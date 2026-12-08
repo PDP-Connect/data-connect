@@ -17,6 +17,7 @@ import {
   deriveFieldSchemaTypes,
   formatRecordFieldValue,
   formatStructuredCell,
+  hasOwnRecordContent,
   humanizeFieldLabel,
   parseTimestampValue,
 } from "@pdpp/display";
@@ -32,8 +33,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
-import { exploreRecordRow, exploreRecordSecond, groupDateFallbackRuns } from "../../../explore/explore-presentation.ts";
-import { RecordRunRow } from "../../../components/record-row.tsx";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -61,6 +61,8 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { recordLead } from "../../../explore/explore-presentation.ts";
+import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
@@ -141,6 +143,8 @@ export default async function StreamPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { connector, stream } = await params;
+  const zone = await readPersonZone();
+  const language = await readPersonLanguage();
   const resolvedSearchParams = await searchParams;
   const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
   const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
@@ -186,6 +190,7 @@ export default async function StreamPage({
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
     const [pageResult, manifestRead, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
+        browseText: true,
         connectionId,
         connectorInstanceId,
         count: countModeForFilters(filtered),
@@ -310,6 +315,9 @@ export default async function StreamPage({
     return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
   };
 
+  // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
+  const leadOf = (record: StreamRecord) => recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
+
   const partialReadMessage = partialReadSentence(page.warnings);
 
   // GRAMMAR.md 7: how the records were collected is for checking, not acting: it folds at the foot.
@@ -398,38 +406,24 @@ export default async function StreamPage({
           const listed = page.data.map((record) => {
             const preview = recordPreviewFor(record);
             const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
           });
-          // The whole list is one source: no icon on its rows. A run of records that would all read the
-          // same date fallback is one row that opens to them (the table view lists every record as is).
-          const items = tableView ? listed.map((entry) => ({ entry })) : groupDateFallbackRuns(listed);
-          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number], Item: "div" | "li" = "li") => {
-            const row = exploreRecordRow({
-              connectionDisplayName: sourceLabel,
-              displayAt: timestamp.value,
-              preview: preview ?? undefined,
-              stream: streamName,
-            });
+          // This page already chooses one source and kind. Keep every record
+          // directly visible in both views, even when their titles repeat.
+          const renderRecord = ({ lead, record: r, preview, timestamp }: (typeof listed)[number]) => {
             return (
-              <Item className="py-2" key={r.id}>
-                <Link
-                  aria-label={`Open ${row.title} · ${row.kind} · ${row.source}`}
-                  className="rr-x-row"
+              <li className="py-2" key={r.id}>
+                <StreamRecordRow
+                  connectionDisplayName={sourceLabel}
+                  displayAt={timestamp.value}
                   href={recordHref(r.id)}
-                >
-                  <span className="rr-x-row__body">
-                    <span className="rr-x-row__title rr-g-text-body">{row.title}</span>
-                    <span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">
-                      {exploreRecordSecond({ connectionDisplayName: sourceLabel, preview: preview ?? undefined, stream: streamName }, { hideKind: true })}
-                    </span>
-                  </span>
-                  <span className="ml-auto flex shrink-0 items-center gap-4">
-                    {row.time ? <span className="rr-x-row__time rr-g-text-body">{row.time}</span> : null}
-                    {preview?.amount ? (
-                      <span className="rr-g-text-body text-foreground tabular-nums">{preview.amount}</span>
-                    ) : null}
-                  </span>
-                </Link>
+                  language={language}
+                  lead={lead}
+                  now={Date.now()}
+                  preview={preview ?? undefined}
+                  stream={streamName}
+                  zone={zone}
+                />
 
                 {tableView ? (
                   <div className="px-3 pb-2 pt-3">
@@ -479,22 +473,12 @@ export default async function StreamPage({
                     </div>
                   </div>
                 ) : null}
-              </Item>
+              </li>
             );
           };
           return (
             <ul className="divide-y divide-border/70 border-border/70 border-y">
-              {items.map((item) =>
-                "run" in item ? (
-                  <li key={item.run[0]?.record.id}>
-                    <RecordRunRow at={item.run[0]?.displayAt ?? ""} connectorId={connectorId} hideMark label={item.label} now={Date.now()} source={sourceLabel}>
-                      {item.run.map((member) => renderRecord(member, "div"))}
-                    </RecordRunRow>
-                  </li>
-                ) : (
-                  renderRecord(item.entry)
-                )
-              )}
+              {listed.map(renderRecord)}
             </ul>
           );
         })()

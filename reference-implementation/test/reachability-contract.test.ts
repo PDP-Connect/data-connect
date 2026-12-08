@@ -231,6 +231,64 @@ test("R4 refuses a bad Origin on MCP with HTTP 403", () => {
   assert.match(decision?.message ?? "", /PDPP_REFERENCE_ORIGIN/)
 })
 
+test("loopback listeners trust only the bundled console's forwarded origin by default", () => {
+  for (const peer of ["127.0.0.1", "::1"]) {
+    const contract = hostedContract({ PDPP_BIND_HOST: peer })
+    const local = request({
+      host: "vault.example",
+      "x-forwarded-host": "vault.example",
+      "x-forwarded-proto": "https",
+      "x-forwarded-for": "192.0.2.20",
+      forwarded: "proto=https",
+    }, peer)
+    assert.equal(evaluateReachabilityRequest(local, contract, { hosted: true }), null)
+    assert.equal(local.headers["x-forwarded-host"], "vault.example")
+    assert.equal(local.headers["x-forwarded-proto"], "https")
+    assert.equal(local.headers["x-forwarded-for"], undefined)
+    assert.equal(local.headers.forwarded, undefined)
+  }
+})
+
+test("loopback default does not apply to non-loopback peers, non-loopback binds, or explicit proxies", () => {
+  const cases = [
+    { overrides: {}, peer: "192.0.2.20" },
+    { overrides: { PDPP_BIND_HOST: "0.0.0.0" }, peer: "127.0.0.1" },
+    { overrides: { PDPP_TRUSTED_PROXIES: "10.0.0.0/8" }, peer: "127.0.0.1" },
+    { overrides: { PDPP_TRUSTED_PROXIES: "" }, peer: "::1" },
+  ]
+  for (const { overrides, peer } of cases) {
+    const req = request({
+      host: "vault.example",
+      "x-forwarded-host": "vault.example",
+      "x-forwarded-proto": "https",
+    }, peer)
+    assert.equal(evaluateReachabilityRequest(req, hostedContract(overrides), { hosted: true }), null)
+    assert.equal(req.headers["x-forwarded-host"], undefined)
+    assert.equal(req.headers["x-forwarded-proto"], undefined)
+  }
+})
+
+test("implicit loopback trust needs a complete supported origin pair", () => {
+  const req = request({
+    host: "vault.example",
+    "x-forwarded-host": "vault.example",
+  }, "127.0.0.1")
+  assert.equal(evaluateReachabilityRequest(req, hostedContract(), { hosted: true }), null)
+  assert.equal(req.headers["x-forwarded-host"], undefined)
+})
+
+test("an explicitly trusted proxy still retains its forwarded metadata", () => {
+  const req = request({
+    host: "vault.example",
+    "x-forwarded-host": "vault.example",
+    "x-forwarded-proto": "https",
+    "x-forwarded-for": "192.0.2.20",
+  }, "10.0.0.1")
+  const contract = hostedContract({ PDPP_TRUSTED_PROXIES: "10.0.0.0/8" })
+  assert.equal(evaluateReachabilityRequest(req, contract, { hosted: true }), null)
+  assert.equal(req.headers["x-forwarded-for"], "192.0.2.20")
+})
+
 test("R5 discards forwarded headers from a peer outside PDPP_TRUSTED_PROXIES", () => {
   const contract = hostedContract({ PDPP_TRUSTED_PROXIES: "10.0.0.0/8" })
   const req = request(

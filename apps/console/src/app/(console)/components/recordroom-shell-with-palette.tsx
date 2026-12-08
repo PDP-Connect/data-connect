@@ -26,21 +26,31 @@ import type { ReactNode } from "react";
 import { useAskNavItems } from "./ask-nav.tsx";
 import { useCommandPalette } from "./command-palette.tsx";
 import { LiveStatusStrip } from "./live-provider.tsx";
+import { OwnerAccountGate, OwnerAccountProvider, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 
 interface RecordroomShellWithPaletteProps {
   build?: string;
   children: ReactNode;
+  /** An error or not-found page is drawn without waiting on the owner account read: it must always show. */
+  gateOwnerAccount?: boolean;
   host?: string;
   showLiveStatus?: boolean;
 }
 
-export function RecordroomShellWithPalette({ build, children, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
+export function RecordroomShellWithPalette({ build, children, gateOwnerAccount = true, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
   const { toggle } = useCommandPalette();
   const extraNavItems = useAskNavItems();
-  return (
-    <RecordroomShell {...(extraNavItems ? { extraNavItems } : {})} build={build} onJump={toggle}>
+  return <OwnerAccountProvider>
+    <RecordroomShell
+      {...(extraNavItems ? { extraNavItems } : {})}
+      build={build}
+      footerSlot={<ShellAccountFooter />}
+      mobileDrawerSlot={<ShellAccountDrawerAction />}
+      mobileHeaderSlot={<ShellAccountHeader />}
+      onJump={toggle}
+    >
       {showLiveStatus ? <LiveStatusStrip /> : null}
-      {children}
+      {gateOwnerAccount ? <OwnerAccountGate onRetry={() => window.location.reload()}>{children}</OwnerAccountGate> : children}
     </RecordroomShell>
-  );
+  </OwnerAccountProvider>;
 }

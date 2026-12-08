@@ -122,9 +122,29 @@ test("a file sync that found zero records offers to choose a different file", ()
   });
 });
 
+test("a deferred or released first sync still waiting never renders a terminal failure", async () => {
+  for (const runStatus of ["deferred", "released"] as const) {
+    const current = status();
+    assert.ok(current.run);
+    assert.ok(current.run.run_id);
+    const outcome = firstSyncOutcome(status({
+      pending: true, setup_state: "first_sync_failed", run: { ...current.run, status: runStatus },
+    }), "Amazon", { ...noCounts, runStatus }, current.run.run_id);
+    const html = await markup(outcome);
+    assert.match(html, /data-testid="first-sync-running"/);
+    assert.doesNotMatch(visibleText(html), /Try again|Nothing was copied|Open records/);
+  }
+});
+
+test("the requested run never displays the previous run's records or actions", async () => {
+  const html = await markup(firstSyncOutcome(status(), "Amazon", withOrders, "run_next"));
+  assert.match(html, /data-testid="first-sync-running"/);
+  assert.doesNotMatch(visibleText(html), /records were copied|1,204|Open records|Technical details/);
+});
+
 test("a verified empty result, missing evidence, and a failed result read each have their own action", () => {
   const empty = firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts);
-  const unverified = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts, "requested");
+  const unverified = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
@@ -284,7 +304,11 @@ test("the run's typed reason wins over a stale status reason and over text that 
   assert.notEqual(typed.note, staleOnly.note);
   // Free text from the connector that names a typed-only code cannot stand in for it.
   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
-  assert.equal(spoof.note, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
+  // It reads as the connector's own failure, never as the typed sign-in fault it names.
+  assert.equal(spoof.note, "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Amazon. What it recorded is under Technical details.");
+  // A connector failure with a message and no code gets the same answer the source status gives it.
+  const messageOnly = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: "The export page did not load" });
+  assert.equal(messageOnly.note, spoof.note);
 });
 
 test("a structured service error survives a generic terminal reason without exposing it", async () => {

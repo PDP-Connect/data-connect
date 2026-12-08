@@ -229,7 +229,7 @@ test("the scanner flags each banned shape and ignores codes used only in logic",
 // ---------- 2. display boundary and error table ----------
 
 test("plain() removes codes, flags, ISO times and the old name from library text", () => {
-  const options = { locale: "en-US", timeZone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
+  const options = { language: "en-US", zone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
   assert.equal(plain("owner_password_required", options), "owner password required");
   assert.equal(plain("needs-provider-call", options), "needs provider call");
   assert.equal(plain("installer.execute: false", options), "installer execute: false");
@@ -237,11 +237,11 @@ test("plain() removes codes, flags, ISO times and the old name from library text
   assert.match(plain("seen 2026-11-18T13:05:42.477Z", options), /^seen 1:05.PM$/);
   assert.match(plain("seen 2026-11-19T13:05:00Z", options), /^seen Nov 19, 1:05.PM$/);
   assert.equal(plain("Open https://owner.example.invalid/x and localhost.run", options), "Open https://owner.example.invalid/x and localhost.run");
-  assert.equal(formatLocalTime("not a time"), "an unknown time");
+  assert.equal(formatLocalTime("not a time", { language: "en-US", zone: 0 }), "an unknown time");
 });
 
 test("plain() leaves URLs, host names, addresses, queries and commands alone", () => {
-  const options = { locale: "en-US", timeZone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
+  const options = { language: "en-US", zone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
   for (const value of [
     "host.example.com",
     "secrets.example.com",
@@ -922,7 +922,7 @@ test("consent disclosure leaves preserve exact values (ISO times shown local) wh
   const markup = renderToStaticMarkup(createElement(ConsentDisclosures, { value: { metadataVisibleTo: values } }));
   const dom = new JSDOM(markup);
   try {
-    const shown = values.map((v) => (v.startsWith("2026-") ? formatLocalTime(v) : v));
+    const shown = values.map((v) => (v.startsWith("2026-") ? formatLocalTime(v, { language: "en-US", zone: 0 }) : v));
     assert.notEqual(shown[3], values[3], "an ISO time is not shown raw");
     assert.deepEqual([...dom.window.document.querySelectorAll("[data-consent-value]")].map(node => node.textContent), shown);
     assert.equal(dom.window.document.querySelector("dt")?.textContent, "Metadata visible to");
@@ -966,7 +966,7 @@ test("the Tailscale setup card names the family, not the way", () => {
 });
 
 test("copied details show a local time, never an ISO time", () => {
-  const text = diagnosticsText({ code: "setup_required", message: "m", at: Date.parse("2026-11-18T13:05:42Z"), source: "load" } as never, "0.7.63");
+  const text = diagnosticsText({ code: "setup_required", message: "m", at: Date.parse("2026-11-18T13:05:42Z"), source: "load" } as never, "0.7.63", { language: "en-US", zone: 0 });
   assert.deepEqual(bannedIn(text.replace(/^Code: .*$/m, "")), []);
   assert.doesNotMatch(text, /\d{4}-\d{2}-\d{2}T/);
 });
@@ -981,7 +981,7 @@ test("provider detection shows its checked time and stale state; subsequent cata
     }] }),
   });
   await withScreen((url, body) => { paths.push(url); return base(url, body); }, async ({ container, act: run, settle }) => {
-    assert.ok(container.textContent?.includes(`Checked at ${formatLocalTime(isoA)}. Check again.`));
+    assert.ok(container.textContent?.includes(`Checked at ${formatLocalTime(isoA, { language: "en-US", zone: 0 })}. Check again.`));
     assert.equal(paths.filter(path => path === "/catalog?refresh=true").length, 1);
     for (let n = 0; n < 3; n++) {
       await run(async () => t.mock.timers.tick(3000));

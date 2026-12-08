@@ -253,6 +253,7 @@ export function buildSettingsPractice(
 	const count = name === "sessions-thirteen" ? 13 : 2;
 	const inventory: OwnerSessionInventory = {
 		enabled: true,
+		isAdmin: true,
 		bearers: [],
 		sessions: Array.from({ length: count }, (_, index) => ({
 			id: `practice${String(index).padStart(8, "0")}`,

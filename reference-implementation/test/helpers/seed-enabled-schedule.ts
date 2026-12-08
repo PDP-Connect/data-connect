@@ -58,7 +58,7 @@ export function seedBackgroundSafeConnection(
     version: "1.0.0",
   };
   getDb()
-    .prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
+    .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
     .run(connectorId, JSON.stringify(manifest), CONNECTION_CREATED_AT);
   getDb()
     .prepare(

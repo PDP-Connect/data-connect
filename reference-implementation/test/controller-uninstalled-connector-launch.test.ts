@@ -26,6 +26,7 @@ import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { createConnectorInstallService, createConnectorInstallStore } from "../server/connector-install/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { dataDir } from "./helpers/use-temp-data-dir.ts";
 
 const NOT_INSTALLED = /Connector is not installed/;
@@ -69,9 +70,10 @@ rl.on("line", (line) => {
 `;
 }
 
-function freshDb(t: TestContext) {
+async function freshDb(t: TestContext): Promise<void> {
   closeDb();
   initDb(join(dataDir, `pdpp-${Date.now()}.sqlite`));
+  await createPeopleStore().adoptInstallOwner("owner_local");
   __resetControllerInteractionStateForTests();
   t.after(() => {
     __resetControllerInteractionStateForTests();
@@ -153,7 +155,7 @@ function runGithub(controller: ReturnType<typeof createController>, runId: strin
 }
 
 test("a manual run after the connector is uninstalled starts nothing and says why", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const service = installService("export {};\n");
   await service.install("github", DIGEST);
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow();
@@ -170,7 +172,7 @@ test("a manual run after the connector is uninstalled starts nothing and says wh
 });
 
 test("a run admitted before the connector is uninstalled does not start after it", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const service = installService("export {};\n");
   await service.install("github", DIGEST);
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow();
@@ -182,12 +184,12 @@ test("a run admitted before the connector is uninstalled does not start after it
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "the uninstalled connector did not start");
-  const terminal = await getRunTerminalEvent("run_uninstalled_before_spawn");
+  const terminal = await getRunTerminalEvent("run_uninstalled_before_spawn", "owner_local");
   assert.equal(terminal?.data?.reason, "launch_failed");
 });
 
 test("a scheduled attempt after the connector is uninstalled starts no copy of it", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const work = mkdtempSync(join(tmpdir(), "pdpp-uninstall-schedule-"));
   t.after(() => rmSync(work, { force: true, recursive: true }));
   const installedMarker = join(work, "installed.started");
@@ -263,7 +265,7 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
 });
 
 test("a connector that was never installed and is a bundled fixture still resolves to the seed connector", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const controller = createController({ logger: { error: () => undefined, warn: () => undefined } });
 
   const admission = await controller.admitLaunch("reddit", {
@@ -275,7 +277,7 @@ test("a connector that was never installed and is a bundled fixture still resolv
 });
 
 test("a never-installed manifest that only resembles a bundled fixture is refused", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const controller = createController({
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
       Promise.resolve({
