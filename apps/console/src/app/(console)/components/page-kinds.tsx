@@ -82,10 +82,10 @@ function Trail({ items }: { items: readonly Crumb[] }) {
 }
 
 /** A form disclosure for settings already in use, closed unless `open`; an unset label leaves setup unfolded. */
-export function SettingsDisclosure({ label, open, children }: { label: string | undefined; open?: boolean; children: ReactNode }) {
+export function SettingsDisclosure({ label, open, onToggle, children }: { label: string | undefined; open?: boolean; onToggle?: (open: boolean) => void; children: ReactNode }) {
   if (label === undefined) return <>{children}</>;
   return (
-    <details open={open || undefined}>
+    <details open={open || undefined} onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}>
       <summary>{label}</summary>
       <div className="rr-g-stack">{children}</div>
     </details>

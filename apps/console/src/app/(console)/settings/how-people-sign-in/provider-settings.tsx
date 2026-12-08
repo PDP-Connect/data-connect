@@ -29,6 +29,8 @@ function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) 
 export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boolean; testResult?: string }) {
   const settings = useProviderSettings(testResult);
   const { load } = settings;
+  // Whether the fold is open now: kept here so it survives the test screen and edits that are undone.
+  const [foldOpen, setFoldOpen] = useState(false);
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
   }
@@ -77,7 +79,8 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
       {/* Closed on a plain visit; open while a result or the next step (Save) is waiting inside it. */}
       <SettingsDisclosure
         label={active ? `Change ${active.label} settings` : undefined}
-        open={Boolean(feedback) || settings.tested || settings.edited}
+        onToggle={setFoldOpen}
+        open={foldOpen || Boolean(feedback) || settings.tested || settings.edited}
       >
         <Field label={`Return address · copy this into ${providerLabel}`}>
           <CopyField label="Return address" value={callback} />

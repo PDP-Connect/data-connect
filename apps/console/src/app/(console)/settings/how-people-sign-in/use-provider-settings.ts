@@ -283,7 +283,16 @@ export function useProviderSettings(testResult?: string) {
     try {
       const revision = mustSave ? await saveDraft(fields, clearSecret ? "" : clientSecret) : config.draft?.revision;
 
-      const current = await readConfig();
+      // Once the draft is saved, a failed read-back leaves the page unsure what is saved: Check only.
+      let current: Config;
+      try {
+        current = await readConfig();
+      } catch (error) {
+        if (mustSave) {
+          throw new UnconfirmedWrite(unconfirmedMessage);
+        }
+        throw error;
+      }
       setLoaded(current);
       if (current.draft?.revision !== revision) {
         setFeedback("The provider settings changed. Check them before testing again.");
@@ -317,6 +326,7 @@ export function useProviderSettings(testResult?: string) {
         setFeedback(toProblemMessage(issue, "Couldn’t turn on the sign-in service. Try again."));
         return;
       }
+      unconfirmed.current = true; // the change went through; if the re-read fails, offer Check, not Try again
       await retry();
     } catch {
       // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.

@@ -396,6 +396,9 @@ test("a draft save that gets no answer offers only Check, which reads the saved 
         throw new TypeError("network down");
       }
       reads += 1;
+      if (reads === 2) {
+        throw new TypeError("still unreachable");
+      }
       return Response.json({ active, callback, csrfToken: "csrf", draft: null });
     },
     async (container) => {
@@ -407,7 +410,71 @@ test("a draft save that gets no answer offers only Check, which reads the saved 
       );
       await act(async () => button(container, "Check").click());
       assert.equal(reads, 2);
+      assert.match(container.textContent ?? "", /It may have been saved/, "a Check that gets no answer keeps the message");
+      assert.deepEqual(
+        Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent),
+        ["Check"]
+      );
+      await act(async () => button(container, "Check").click());
+      assert.equal(reads, 3);
       assert.doesNotMatch(container.textContent ?? "", /It may have been saved/);
+    }
+  );
+});
+
+test("a saved draft whose read-back gets no answer offers only Check, which reads without saving again", async () => {
+  const saved = { ...active, label: "Home ID", revision: "saved-draft" };
+  let reads = 0;
+  let writes = 0;
+  await withSettings(
+    (path, init) => {
+      assert.equal(path, configPath);
+      if (init.method === "POST") {
+        writes += 1;
+        return Response.json({ revision: saved.revision });
+      }
+      reads += 1;
+      if (reads === 2) {
+        throw new TypeError("network down");
+      }
+      return Response.json({ active, callback, csrfToken: "csrf", draft: reads === 1 ? null : saved });
+    },
+    async (container) => {
+      await act(async () => button(container, "Test sign-in").click());
+      assert.equal(writes, 1);
+      assert.match(container.textContent ?? "", /It may have been saved/);
+      assert.deepEqual(
+        Array.from(container.querySelectorAll("button")).map((candidate) => candidate.textContent),
+        ["Check"]
+      );
+      await act(async () => button(container, "Check").click());
+      assert.equal(writes, 1, "Check only reads");
+      assert.equal(reads, 3);
+    }
+  );
+});
+
+test("an enabled service's fold stays open when an edit is undone", async () => {
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
+    async (container, dom) => {
+      const fold = container.querySelector("details");
+      assert.ok(fold);
+      const input = container.querySelector<HTMLInputElement>("#provider-label");
+      assert.ok(input);
+      const setValue = async (value: string) => {
+        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+        assert.ok(setter);
+        await act(async () => {
+          setter.call(input, value);
+          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        });
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      };
+      await setValue("Home ID");
+      assert.equal(fold.open, true);
+      await setValue("Pocket ID");
+      assert.equal(fold.open, true, "undoing the edit does not close the form the person is using");
     }
   );
 });
