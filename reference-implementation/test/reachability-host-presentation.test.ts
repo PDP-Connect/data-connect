@@ -20,14 +20,27 @@ function scenarios(kind: RouteView["handle"]["kind"]) {
   return { detected: pick("detected"), unconfirmed: pick("cleanup-unconfirmed"), verified: pick("verified") }
 }
 
-function service(input: { listed: () => RouteView[]; identity?: { bootId: string; instanceId: string } }) {
-  return { service: new ReachabilityService({} as never, {
+// A service holding `route` after a passing check of it: the owner's label is Verified only for a
+// route the service itself proved, so each case starts from that proof and varies one fact.
+async function service(t: import("node:test").TestContext, input: { route: RouteView; identity?: { bootId: string; instanceId: string } }) {
+  const api = {
+    routeStatus: async () => input.route,
+    // Never yields; aborted when the test ends.
+    watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
+      await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
+      yield* []
+    })(),
+  }
+  const held = new ReachabilityService(api as never, {
     identity: input.identity ?? SAME_BOOT,
     query: { target: TARGET },
-  } as never) };
+  } as never)
+  t.after(() => held.closeObservers())
+  await held.reconcileKnownHandle(input.route.handle, false)
+  return { service: held }
 }
 
-test("presentation says Verified only for current proof of this boot and instance", () => {
+test("presentation says Verified only for current proof of this boot and instance", async (t) => {
   const route = scenarios("attached").verified
   const now = Date.now()
   const fresh = {
@@ -40,11 +53,11 @@ test("presentation says Verified only for current proof of this boot and instanc
       validUntil: { known: true as const, value: new Date(now + 60_000).toISOString() },
     },
   }
-  const { service: same } = service({ listed: () => [fresh] })
+  const { service: same } = await service(t, { route: fresh })
   assert.equal(same.presentation(fresh).label, "Verified")
-  const { service: otherBoot } = service({ identity: { bootId: "new-boot", instanceId: "fixture-instance" }, listed: () => [fresh] })
+  const { service: otherBoot } = await service(t, { identity: { bootId: "new-boot", instanceId: "fixture-instance" }, route: fresh })
   assert.equal(otherBoot.presentation(fresh).label, "Unpublished")
-  const { service: otherInstance } = service({ identity: { bootId: "fixture-boot", instanceId: "another" }, listed: () => [fresh] })
+  const { service: otherInstance } = await service(t, { identity: { bootId: "fixture-boot", instanceId: "another" }, route: fresh })
   assert.equal(otherInstance.presentation(fresh).label, "Unpublished")
   const expired = {
     ...fresh,
@@ -71,20 +84,20 @@ function ownerManagedRoute(now: number): RouteView {
   }
 }
 
-test("a route with no observable expiry presents as Verified while its proof is fresh", () => {
+test("a route with no observable expiry presents as Verified while its proof is fresh", async (t) => {
   const now = Date.now()
   const route = ownerManagedRoute(now)
-  const { service: svc } = service({ listed: () => [route] })
+  const { service: svc } = await service(t, { route })
   // Control: the same route with an expiry that has not passed is Verified, so the missing expiry is the only difference.
   const bounded = { ...route, expiresAt: { known: true as const, value: new Date(now + 60_000).toISOString() } }
   assert.equal(svc.presentation(bounded).label, "Verified")
   assert.equal(svc.presentation(route).label, "Verified")
 })
 
-test("an unknown route expiry never outlives the proof, and a known past expiry still blocks", () => {
+test("an unknown route expiry never outlives the proof, and a known past expiry still blocks", async (t) => {
   const now = Date.now()
   const route = ownerManagedRoute(now)
-  const { service: svc } = service({ listed: () => [route] })
+  const { service: svc } = await service(t, { route })
   const lapsed = {
     ...route,
     verification: { ...route.verification, validUntil: { known: true as const, value: new Date(now - 1).toISOString() } },
@@ -94,6 +107,6 @@ test("an unknown route expiry never outlives the proof, and a known past expiry 
   assert.equal(svc.presentation(unboundedProof as RouteView).label, "Unpublished")
   const expired = { ...route, expiresAt: { known: true as const, value: new Date(now - 1).toISOString() } }
   assert.equal(svc.presentation(expired).label, "Unpublished")
-  const { service: otherBoot } = service({ identity: { bootId: "new-boot", instanceId: "fixture-instance" }, listed: () => [route] })
+  const { service: otherBoot } = await service(t, { identity: { bootId: "new-boot", instanceId: "fixture-instance" }, route })
   assert.equal(otherBoot.presentation(route).label, "Unpublished")
 })

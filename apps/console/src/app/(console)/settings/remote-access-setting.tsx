@@ -1077,7 +1077,7 @@ export function RemoteAccessSetting({
       if (!result.ok) return { ok: false, code: result.code };
       const checked = result.data as Route;
       await readStateFenced();
-      if (checked.verification.status !== "verified" || !checked.published) {
+      if (!hasCurrentRouteProof(checked)) {
         return { ok: false, code: publicError("verification_failed").code };
       }
       return { ok: true };

@@ -22,7 +22,10 @@ export type RouteDisplayInput = {
 };
 
 /** A route can be offered only while published and verified. */
-export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification"> & { published: string | null }, now = Date.now()): boolean {
+export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification" | "presentation"> & { published: string | null }, now = Date.now()): boolean {
+  // The server's label is its proof outcome. A route it does not call Verified (lost, failed, or a
+  // check that finished after the route was withdrawn) can still carry an older verified row.
+  if (route.presentation && route.presentation.label !== "Verified") return false;
   const until = route.verification.validUntil;
   return route.verification.status === "verified" && Boolean(route.published) &&
     until?.known === true && Date.parse(until.value) > now;

@@ -314,16 +314,18 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
   const library = {
     current: fresh,
     statusError: null as Error | null,
-    // When set, a status read waits on it: the check stays in flight until the test releases it.
-    statusGate: null as Promise<void> | null,
+    // When set, a check that has already read the route's status waits on it while it observes
+    // the served target: a result read before anything the test does next stays in flight.
+    targetGate: null as Promise<void> | null,
+    statusReads: 0,
     failWatch: (() => {}) as (error: Error) => void,
     endWatch: () => {},
     // Delivers a regular state notification on the live watch, as the library does on a change.
-    notify: (_route: FakeRoute) => {},
+    notify: (() => {}) as (route: FakeRoute) => void,
   }
   const api = {
     routeStatus: async () => {
-      if (library.statusGate) await library.statusGate
+      library.statusReads++
       if (library.statusError) throw library.statusError
       return library.current
     },
@@ -350,6 +352,10 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
       reach: "internet", transport: "https", address: "any", payloadAccess: "allow-provider", setup: "allow", protocols: [],
     } },
     prepare: async () => {}, acknowledgeDisconnect: async () => {},
+    currentTarget: async () => {
+      if (library.targetGate) await library.targetGate
+      return "127.0.0.1:18765"
+    },
   })
   t.after(() => service.closeObservers())
   await service.reconcileKnownHandle(fresh.handle, false)
@@ -399,18 +405,22 @@ test("a check in flight when the watch is lost cannot republish the address it o
   assert.deepEqual(service.publishedOrigins(), [origin])
   assert.equal(ownerLabel(), "Verified")
   let release = () => {}
-  library.statusGate = new Promise<void>(resolve => { release = resolve })
+  library.targetGate = new Promise<void>(resolve => { release = resolve })
+  const reads = library.statusReads
   const inFlight = service.check(fresh.handle.id, fresh.handle.generation)
   await new Promise(resolve => setImmediate(resolve))
+  assert.equal(library.statusReads, reads + 1, "the check has its verified result in hand before the loss")
   library.endWatch()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(service.publishedOrigins(), [])
   release()
-  await inFlight
+  const answer = await inFlight
+  assert.equal(answer.verification.status, "verified", "the answer still carries the verified row")
   assert.deepEqual(service.publishedOrigins(), [], "a verified answer read before the loss does not restore the address")
   assert.notEqual(ownerLabel(), "Verified", "the owner is not told the address works while discovery hides it")
+  assert.equal(service.presentation(answer).label, "Unpublished", "the check's own answer is not a success")
   assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable")
-  library.statusGate = null
+  library.targetGate = null
   await service.check(fresh.handle.id, fresh.handle.generation)
   assert.deepEqual(service.publishedOrigins(), [origin], "a check started after the loss restores it")
   assert.equal(ownerLabel(), "Verified")
@@ -442,6 +452,23 @@ test("after a failed check, a watch notification of the cached verified row does
   assert.deepEqual(service.publishedOrigins(), [], "a notification is not a new proof")
   assert.equal(ownerLabel(), "Unpublished")
   library.statusError = null
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a passing check after the failure restores it")
+  assert.equal(ownerLabel(), "Verified")
+})
+
+test("after a check returns a failed proof, a watch notification of the older verified row does not restore the address", async (t) => {
+  const { fresh, library, origin, ownerLabel, service } = await heldRouteService(t)
+  library.current = { ...fresh, published: null, verification: { ...fresh.verification, status: "unverified" } }
+  const answer = await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.equal(service.presentation(answer).label, "Unpublished")
+  assert.deepEqual(service.publishedOrigins(), [])
+  library.notify(fresh)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(service.state().routes.find(route => route.handle.id === fresh.handle.id), fresh, "the watcher delivered the row")
+  assert.deepEqual(service.publishedOrigins(), [], "a notification is not a new proof")
+  assert.equal(ownerLabel(), "Unpublished")
+  library.current = fresh
   await service.check(fresh.handle.id, fresh.handle.generation)
   assert.deepEqual(service.publishedOrigins(), [origin], "a passing check after the failure restores it")
   assert.equal(ownerLabel(), "Verified")
