@@ -47,6 +47,10 @@ function yieldToEventLoop(): Promise<void> {
 
 async function runRefresh(scope: PersonScope, options: ReconcileOptions): Promise<ReconcileResult> {
   const total: ReconcileResult = { connections: 0, streams: 0 };
+  if (options.limit !== undefined) {
+    // One bounded step of the stated size: the caller sees how much work is left and asks again.
+    return await reconcilePersonalRetainedSize(scope, options);
+  }
   const budget = options.budget ?? workBudget({ milliseconds: REFRESH_RUN_MILLISECONDS, units: REFRESH_RUN_UNITS });
   await yieldToEventLoop();
   for (;;) {
@@ -223,7 +227,7 @@ export function personalDatasetReads(
     },
     reconcileDirtyDatasetSummaryRecordTimeBounds: async () => {
       // The same per-person job as every other refresh: a second pass beside it could publish old sums.
-      const result = await refreshStoredFigures();
+      const result = await refreshStoredFigures({ limit: 256 });
       return { deferred: 0, reconciled: result.streams, residual: result.residual ?? 0 };
     },
     reconcileDirtyRetainedSize: async () => ({ ...(await refreshStoredFigures()) }),
