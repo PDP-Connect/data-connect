@@ -84,6 +84,9 @@ eachBackend("repairing one person's connection leaves the other person's evidenc
   await addConnection(A_CONNECTION, "person_a");
   await addConnection(B_CONNECTION, "person_b");
   await reconcileConnectorSummaryEvidence(install(), null);
+  const dirtyCount = async () =>
+    Number((await query("SELECT COUNT(*) AS n FROM connector_summary_evidence WHERE dirty <> 0"))[0]?.n);
+  assert.equal(await dirtyCount(), 0, "premise: the repair left both people's evidence clean");
   // Both connections stay live, and both have evidence that needs repair.
   await markAllConnectorSummaryEvidenceDirty(install(), "test: both people's evidence needs repair");
   const rowOf = async (id: string) =>
@@ -99,11 +102,14 @@ eachBackend("repairing one person's connection leaves the other person's evidenc
      VALUES(?, 5, '{}', '1', '2026-01-01', '2026-01-01')`,
     [B_CONNECTION]
   );
+  // The install-wide mark is not swallowed when it is handed a person's scope, and a real one marks every row.
+  await assert.rejects(() => markAllConnectorSummaryEvidenceDirty(person("person_a") as never, "test: wrong scope"));
   const aBefore = await rowOf(A_CONNECTION);
   const bBefore = await rowOf(B_CONNECTION);
   const bChunkBefore = await chunkOf(B_CONNECTION);
   assert.equal(await isDirty(A_CONNECTION), 1, "premise: A's evidence needs repair");
   assert.equal(await isDirty(B_CONNECTION), 1, "premise: B's evidence needs repair");
+  assert.equal(await dirtyCount(), 2, "the install-wide mark reached every row");
   assert.notEqual(bChunkBefore, "[]", "premise: B has a scan checkpoint");
 
   // The install-wide repair acts on A's connection as A.

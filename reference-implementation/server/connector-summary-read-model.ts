@@ -48,6 +48,7 @@ import {
   type PersonScope,
   postgresPersonConnectionFilter,
   requireStorageScope,
+  requireSystemScope,
   type SystemScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
@@ -1089,9 +1090,11 @@ export async function markConnectorSummaryEvidenceDirty({
  * uses when it cannot scope the delta).
  */
 export async function markAllConnectorSummaryEvidenceDirty(system: SystemScope, reason: unknown) {
+  // A scope that is not install-wide is a caller bug, not a write failure: refuse it here, outside the best-effort
+  // write below, so it is never swallowed.
+  const store = createInstallWideSummaryStore(requireSystemScope(system));
   const sanitized = reason ? sanitizeProjectionError(reason) : null;
   try {
-    const store = createInstallWideSummaryStore(system);
     await store.markAllDirty({ sanitized });
   } catch {
     // Best-effort.
@@ -3866,6 +3869,7 @@ async function readPendingMaintenanceInstanceIdPage(
   limit: number,
   includeIncomplete: boolean
 ): Promise<readonly string[]> {
+  requireSystem(system);
   try {
     return await createInstallWideSummaryStore(system).listPendingMaintenanceInstanceIds({ includeIncomplete, limit });
   } catch {
@@ -3897,6 +3901,7 @@ async function readDirtyInstanceIdPage(
   afterId: string | null,
   limit: number
 ): Promise<readonly string[]> {
+  requireSystem(system);
   try {
     return await createInstallWideSummaryStore(system).listDirtyInstanceIds({ afterId, limit });
   } catch {
@@ -3917,6 +3922,7 @@ async function readDirtyInstanceIdPage(
  * requires of every telemetry read in this file.
  */
 async function readEligibleBacklogCount(system: SystemScope): Promise<number> {
+  requireSystem(system);
   try {
     return await createInstallWideSummaryStore(system).countDirty();
   } catch {
