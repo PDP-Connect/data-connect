@@ -18,6 +18,7 @@
 
 import { withConnectorInstanceWrite } from "./connector-instance-write-coordinator.ts";
 import { getDb } from "./db.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { postgresRepairRecordDerivedColumnsPage, recordDerivedColumnsStream } from "./postgres-records.ts";
 import {
   type BulkChunkBudget,
@@ -81,21 +82,28 @@ function toPending(row: PendingRow): PendingRepair {
 
 const DEFAULT_LIST_LIMIT = 1000;
 
-const LIST_SQL = `SELECT connector_instance_id, connector_id, stream, job_id, after_record_key, attempts
-  FROM record_derived_repair_pending
-  WHERE (next_attempt_at IS NULL OR next_attempt_at <= $1)
-    AND ($2::text IS NULL OR connector_id = $2)
-  ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
-  LIMIT $3`;
+// The repair queue is install-wide: a manifest publication queues one row per connection
+// of the connector, and a round works through whatever is queued, for every person.
+// Each entry takes a SystemScope; the work on one row is keyed by that row's connection.
 
 /** Pending repairs that are not serving a failure backoff, oldest first. */
 export async function listPendingRecordDerivedRepairs(
+  system: SystemScope,
   filter: { readonly connectorId?: string; readonly limit?: number; readonly nowIso?: string } = {}
 ): Promise<PendingRepair[]> {
+  requireSystemScope(system);
   const nowIso = filter.nowIso ?? new Date().toISOString();
   const limit = filter.limit ?? DEFAULT_LIST_LIMIT;
   if (isPostgresStorageBackend()) {
-    const result = await postgresQuery<PendingRow>(LIST_SQL, [nowIso, filter.connectorId ?? null, limit]);
+    const result = await postgresQuery<PendingRow>(
+      `SELECT connector_instance_id, connector_id, stream, job_id, after_record_key, attempts
+         FROM record_derived_repair_pending
+        WHERE (next_attempt_at IS NULL OR next_attempt_at <= $1)
+          AND ($2::text IS NULL OR connector_id = $2)
+        ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
+        LIMIT $3`,
+      [nowIso, filter.connectorId ?? null, limit]
+    );
     return result.rows.map(toPending);
   }
   const rows = getDb()
@@ -148,7 +156,8 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
   });
 }
 
-async function reloadPending(repair: PendingRepair): Promise<PendingRepair | null> {
+async function reloadPending(system: SystemScope, repair: PendingRepair): Promise<PendingRepair | null> {
+  requireSystemScope(system);
   const params = [repair.connectorInstanceId, repair.stream];
   if (isPostgresStorageBackend()) {
     const row = (
@@ -169,7 +178,8 @@ async function reloadPending(repair: PendingRepair): Promise<PendingRepair | nul
   return row ? toPending(row) : null;
 }
 
-async function completeRepair(repair: PendingRepair): Promise<boolean> {
+async function completeRepair(system: SystemScope, repair: PendingRepair): Promise<boolean> {
+  requireSystemScope(system);
   const params = [repair.connectorInstanceId, repair.stream, repair.jobId];
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
@@ -187,7 +197,8 @@ async function completeRepair(repair: PendingRepair): Promise<boolean> {
   );
 }
 
-async function recordFailure(repair: PendingRepair, error: unknown): Promise<void> {
+async function recordFailure(system: SystemScope, repair: PendingRepair, error: unknown): Promise<void> {
+  requireSystemScope(system);
   const message = error instanceof Error ? error.message : String(error);
   const nextAttemptAt = new Date(Date.now() + backoffMs(repair.attempts)).toISOString();
   const params = [repair.connectorInstanceId, repair.stream, repair.jobId, message, nextAttemptAt];
@@ -209,7 +220,13 @@ async function recordFailure(repair: PendingRepair, error: unknown): Promise<voi
 
 type RepairOutcome = "completed" | "incomplete" | "recontended";
 
-async function repairPostgresStream(repair: PendingRepair, deadline: number, signal?: AbortSignal): Promise<RepairOutcome> {
+async function repairPostgresStream(
+  system: SystemScope,
+  repair: PendingRepair,
+  deadline: number,
+  signal?: AbortSignal
+): Promise<RepairOutcome> {
+  requireSystemScope(system);
   const manifest = await registeredManifest(repair.connectorId);
   if (!manifest) {
     throw new Error("registered connector manifest is missing; record column repair retained");
@@ -217,7 +234,7 @@ async function repairPostgresStream(repair: PendingRepair, deadline: number, sig
   const streamDefinition = manifestStream(manifest, repair.stream);
   if (!streamDefinition) {
     // The stream left the manifest: there is nothing to derive against.
-    return (await completeRepair(repair)) ? "completed" : "recontended";
+    return (await completeRepair(system, repair)) ? "completed" : "recontended";
   }
   const budget: BulkChunkBudget = { chunkSize: 256 };
   let afterRecordKey = repair.afterRecordKey;
@@ -257,13 +274,18 @@ async function repairPostgresStream(repair: PendingRepair, deadline: number, sig
     });
     await repairHookForTest?.("after-page", repair);
     if (page.done) {
-      return (await completeRepair(repair)) ? "completed" : "recontended";
+      return (await completeRepair(system, repair)) ? "completed" : "recontended";
     }
     afterRecordKey = page.lastRecordKey;
   }
 }
 
-async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?: AbortSignal): Promise<RepairOutcome> {
+async function repairSqliteConnector(
+  system: SystemScope,
+  repairs: readonly PendingRepair[],
+  signal?: AbortSignal
+): Promise<RepairOutcome> {
+  requireSystemScope(system);
   const connectorId = repairs[0]?.connectorId;
   if (!connectorId) return "completed";
   const manifest = await registeredManifest(connectorId);
@@ -280,7 +302,7 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?:
   let recontended = false;
   for (const repair of repairs) {
     signal?.throwIfAborted();
-    if (!(await completeRepair(repair))) recontended = true;
+    if (!(await completeRepair(system, repair))) recontended = true;
   }
   return recontended ? "recontended" : "completed";
 }
@@ -319,6 +341,7 @@ function noop(): void {
  * its row with a backoff; the row stays queued.
  */
 export async function runRecordDerivedRepairRound(
+  system: SystemScope,
   options: {
     readonly connectorId?: string;
     readonly limit?: number;
@@ -334,11 +357,12 @@ export async function runRecordDerivedRepairRound(
     readonly stopGraceMs?: number;
   } = {}
 ): Promise<RecordDerivedRepairRoundResult> {
+  requireSystemScope(system);
   const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
   const cap = options.limit ?? DEFAULT_LIST_LIMIT;
   // List one row past the cap: seeing it means the cap cut the list and the
   // round is incomplete even if everything it did list succeeds.
-  const listed = await listPendingRecordDerivedRepairs({ ...options, limit: cap + 1 });
+  const listed = await listPendingRecordDerivedRepairs(system, { ...options, limit: cap + 1 });
   const pending = listed.slice(0, cap);
   for (const repair of pending) {
     await repairHookForTest?.("after-snapshot", repair);
@@ -362,7 +386,7 @@ export async function runRecordDerivedRepairRound(
       // Stopped before this group started: nothing ran, but the stop is recorded so it is visible.
       failed += group.length;
       for (const repair of group) {
-        await recordFailure(repair, options.signal.reason).catch(() => undefined);
+        await recordFailure(system, repair, options.signal.reason).catch(() => undefined);
       }
       continue;
     }
@@ -381,15 +405,15 @@ export async function runRecordDerivedRepairRound(
       // The snapshot may be stale by now: another round may have finished
       // the job, and a new publication may have queued a new one. Work only
       // on the job the row holds now, from its current cursor.
-      const current = await abortable(Promise.all(group.map(reloadPending)), options.signal);
+      const current = await abortable(Promise.all(group.map((repair) => reloadPending(system, repair))), options.signal);
       if (current.some((row, index) => row?.jobId !== group[index]?.jobId)) {
         incomplete = true;
         continue;
       }
       const fresh = current as PendingRepair[];
       repairing = isPostgresStorageBackend()
-        ? repairPostgresStream(fresh[0] as PendingRepair, deadline, options.signal)
-        : repairSqliteConnector(fresh, options.signal);
+        ? repairPostgresStream(system, fresh[0] as PendingRepair, deadline, options.signal)
+        : repairSqliteConnector(system, fresh, options.signal);
       const settledSignal: Promise<void> = repairing.then(noop, noop).then(() => {
         repairSettled = true;
         unsettledRepairs.delete(settledSignal);
@@ -415,7 +439,7 @@ export async function runRecordDerivedRepairRound(
       } else {
         failed += group.length;
         for (const repair of group) {
-          await recordFailure(repair, error).catch(() => undefined);
+          await recordFailure(system, repair, error).catch(() => undefined);
         }
       }
     } finally {

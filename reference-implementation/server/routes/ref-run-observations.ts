@@ -15,6 +15,7 @@
 // exports nothing: it returns the stored record to the owner session that
 // asked, and nothing else reads it.
 
+import { personScopeFromCheckedSubject } from "../person-scope.ts";
 import type { ConnectorObservationRunStore } from "../stores/connector-observation-store.ts";
 import {
   getDefaultConnectorObservationStore,
@@ -110,7 +111,12 @@ export function mountRefRunObservations(app: AppLike, ctx: MountRefRunObservatio
       }
 
       const store = ctx.store ?? getDefaultConnectorObservationStore();
-      const record = await store.get({ connectorId, connectorInstanceId, runId });
+      // The same owner the ownership check above compared against.
+      const record = await store.get(personScopeFromCheckedSubject(ownerSubjectId, "owner_session"), {
+        connectorId,
+        connectorInstanceId,
+        runId,
+      });
       if (record === null) {
         return ctx.pdppError(res, 404, "not_found", `Run observations not found: ${runId}`, "run_id");
       }

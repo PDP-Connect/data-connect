@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { type PersonScope, postgresPersonConnectionFilter } from "../server/person-scope.ts";
+import { type PersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import {
   isPostgresReadIndexValid,
   postgresQuery,
@@ -1434,6 +1434,8 @@ function spineInsertEventParams(event: NormalizedSpineEvent): unknown[] {
   ];
 }
 
+const RUN_HISTORY_PROJECTION_SCOPE = systemScope("project a run event into run history");
+
 function toRunHistorySpineEvent(event: NormalizedSpineEvent, rawData: unknown): RunHistorySpineEvent {
   const data =
     rawData && typeof rawData === "object" && !Array.isArray(rawData) ? (rawData as Record<string, unknown>) : {};
@@ -1487,7 +1489,7 @@ async function appendNormalizedPostgresSpineEventInTransaction(
   const result = await client.query<SpineEventRow>(SPINE_INSERT_EVENT_SQL, spineInsertEventParams(event));
   await hooks.afterEventInsert?.();
   if (isRunHistoryRelevantEventType(event.event_type)) {
-    await writePostgresRunHistoryForSpineEvent(client, toRunHistorySpineEvent(event, rawData));
+    await writePostgresRunHistoryForSpineEvent(RUN_HISTORY_PROJECTION_SCOPE, client, toRunHistorySpineEvent(event, rawData));
     await hooks.afterRunHistoryWrite?.();
   }
   return hydrate(result.rows[0]);
@@ -1515,7 +1517,7 @@ export async function postgresEmitSpineEventInTransaction(
   const event = normalize(input);
   const result = await client.query<SpineEventRow>(SPINE_INSERT_EVENT_SQL, spineInsertEventParams(event));
   if (isRunHistoryRelevantEventType(event.event_type)) {
-    await writePostgresRunHistoryForSpineEvent(client, toRunHistorySpineEvent(event, input.data));
+    await writePostgresRunHistoryForSpineEvent(RUN_HISTORY_PROJECTION_SCOPE, client, toRunHistorySpineEvent(event, input.data));
   }
   return hydrate(result.rows[0]);
 }

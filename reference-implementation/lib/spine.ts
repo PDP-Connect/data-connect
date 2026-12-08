@@ -3,7 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
-import { type PersonScope, sqlitePersonConnectionFilter } from "../server/person-scope.ts";
+import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
@@ -568,7 +568,7 @@ export function appendSqliteSpineEventInTransaction(
   execNamedOn(db, referenceQueries.spineInsertEvent, event);
   hooks.afterEventInsert?.();
   if (isRunHistoryRelevantEventType(event.event_type)) {
-    writeSqliteRunHistoryForSpineEventOn(toRunHistorySpineEvent(event, input.data), db);
+    writeSqliteRunHistoryForSpineEventOn(RUN_HISTORY_PROJECTION_SCOPE, toRunHistorySpineEvent(event, input.data), db);
     hooks.afterRunHistoryWrite?.();
   }
   return hydrateNormalizedEvent(event);
@@ -615,6 +615,8 @@ export function emitSqliteSpineEventSynchronously(
   assertRunStartedIsStamped(input);
   return insertSqliteSpineEvent(input, dbHandle);
 }
+
+const RUN_HISTORY_PROJECTION_SCOPE = systemScope("project a run event into run history");
 
 function toRunHistorySpineEvent(event: NormalizedSpineEvent, rawData: unknown): RunHistorySpineEvent {
   const data =
