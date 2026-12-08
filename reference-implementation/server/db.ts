@@ -1210,6 +1210,9 @@ CREATE TABLE IF NOT EXISTS people (
   person_id          TEXT PRIMARY KEY,
   subject_id         TEXT NOT NULL UNIQUE,
   name               TEXT NOT NULL,
+  -- Where the name came from: the placeholder ('default'), typed in DataConnect ('typed') or taken
+  -- from the sign-in service ('provider'). Only the first and last are replaced by a service's name.
+  name_source        TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'typed', 'provider')),
   sign_in_name       TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
   verifier_json      TEXT,
   recovery_code_hash TEXT,
@@ -1243,13 +1246,17 @@ CREATE TABLE IF NOT EXISTS people_oidc_config (
   tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
   tested_oidc_subject TEXT,
   tested_session_id_hash TEXT,
-  tested_until BIGINT
+  tested_until BIGINT,
+  tested_name TEXT,
+  tested_contact TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_identities (
   issuer TEXT NOT NULL,
   oidc_subject TEXT NOT NULL,
   person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  -- The service's email for this person, else its username. Shown under their name in People.
+  contact TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -7056,6 +7063,13 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  // Existing names were all chosen by someone, except the install owner's placeholder.
+  if (addColumnIfMissing(raw, "people", "name_source", "TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'typed', 'provider'))")) {
+    raw.exec("UPDATE people SET name_source = 'typed' WHERE name <> 'Admin'");
+  }
+  addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the

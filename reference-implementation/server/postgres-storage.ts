@@ -3016,6 +3016,7 @@ async function bootstrapPostgresSchemaOnce({
         person_id TEXT PRIMARY KEY,
         subject_id TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
+        name_source TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'typed', 'provider')),
         sign_in_name TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
         verifier_json TEXT,
         recovery_code_hash TEXT,
@@ -3028,6 +3029,19 @@ async function bootstrapPostgresSchemaOnce({
       );
       ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
+      -- Existing names were all chosen by someone, except the install owner's placeholder. Runs once,
+      -- when the column is added.
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'people' AND column_name = 'name_source'
+        ) THEN
+          ALTER TABLE people ADD COLUMN name_source TEXT NOT NULL DEFAULT 'default'
+            CHECK (name_source IN ('default', 'typed', 'provider'));
+          UPDATE people SET name_source = 'typed' WHERE name <> 'Admin';
+        END IF;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
@@ -3053,16 +3067,22 @@ async function bootstrapPostgresSchemaOnce({
         tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
         tested_oidc_subject TEXT,
         tested_session_id_hash TEXT,
-        tested_until BIGINT
+        tested_until BIGINT,
+        tested_name TEXT,
+        tested_contact TEXT
       );
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
 
       CREATE TABLE IF NOT EXISTS people_oidc_identities (
         issuer TEXT NOT NULL,
         oidc_subject TEXT NOT NULL,
         person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        contact TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
 
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
