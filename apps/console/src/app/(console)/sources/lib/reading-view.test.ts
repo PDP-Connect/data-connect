@@ -559,3 +559,25 @@ test("only the selected body field's Markdown declaration reaches the message", 
   assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMarkdown, true);
   assert.equal("markdown" in readingEntries(records, declared)[0]!, true);
 });
+
+test("shipped ChatGPT-shaped reading infers strong Markdown only when the body has no declared format", () => {
+  const streams = chatgptStreams();
+  const messages = streams.find(({ name }) => name === "messages");
+  const body = messages?.schema?.properties.content;
+  assert.ok(body);
+  assert.equal(body.contentMediaType, undefined);
+  const records = [
+    { id: "formatted", data: { content: "Use **this**:\n```js\nx()\n```", role: "assistant" } },
+    { id: "verbatim", data: { content: "a * b and a_c", role: "assistant" } },
+  ];
+  const inferred = readingViewEdge(streams as never, "conversations");
+  assert.ok(inferred);
+  const [formatted, verbatim] = readingEntries(records, inferred);
+  assert.ok(formatted?.kind === "message" && formatted.markdown === true);
+  assert.ok(verbatim?.kind === "message" && verbatim.markdown === undefined);
+  body.contentMediaType = "text/plain";
+  const declaredPlain = readingViewEdge(streams as never, "conversations");
+  assert.ok(declaredPlain);
+  const [literal] = readingEntries(records, declaredPlain);
+  assert.ok(literal?.kind === "message" && literal.markdown === undefined);
+});

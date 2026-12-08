@@ -3,6 +3,7 @@
 
 // Round-6 lead currency correction: units without a declared currency carry no symbol.
 import assert from "node:assert/strict";
+import { projectRecordPreviewText } from "./formatted-text-signs.ts";
 import test from "node:test";
 import { buildRecordPreview, rowPrimary } from "./record-preview.ts";
 
@@ -201,4 +202,15 @@ test("row names reject raw UUID and structured fallbacks but retain an authored 
   assert.equal(rowPrimary(null, '["pop","rock"]'), "Record");
   assert.equal(rowPrimary(null, "Saved post"), "Saved post");
   assert.equal(rowPrimary({kind: "titled", title: "Declared name"}, "Saved post"), "Declared name");
+});
+
+test("prose preview strips formatting marks, but a declared plain body remains unchanged", () => {
+  const roles = { content: "secondary", title: "primary-title" } as const;
+  const content = "Use **this**:\n```js\nx()\n```";
+  const data = { content, title: "Note" };
+  const inferred = projectRecordPreviewText(data, roles, {});
+  assert.equal(buildRecordPreview("message", inferred, undefined, roles)?.body, "Use this: x()");
+  const literal = projectRecordPreviewText(data, roles, { content: "text/plain" });
+  assert.equal(buildRecordPreview("message", literal, undefined, roles)?.body, "Use **this**: ```js x() ```");
+  assert.equal(data.content, content);
 });

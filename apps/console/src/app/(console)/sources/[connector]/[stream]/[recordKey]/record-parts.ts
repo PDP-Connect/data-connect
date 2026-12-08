@@ -7,6 +7,7 @@ import type {
 	StreamRecord,
 } from "../../../../lib/rs-client.ts";
 
+import { formattedRecordText } from "../../../../../../../../../reference-implementation/vendor/display/src/record/formatted-text-signs.ts";
 import type { ReadingStream } from "../../../lib/reading-view.ts";
 
 /** Discovery chooses requests; only the server's expansion authority may return child data. */
@@ -74,7 +75,7 @@ export function presentRecordParts(
 					value.trim() !== ""
 					? [{
 							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
-							...(properties?.[name]?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+							...(formattedRecordText(value, properties?.[name]?.contentMediaType) ? { markdown: true as const } : {}),
 						}]
 					: [];
 			});

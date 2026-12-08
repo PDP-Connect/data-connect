@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formattedRecordText } from "../../../../../../../reference-implementation/vendor/display/src/record/formatted-text-signs.ts";
 import { parseTimestampValue } from "@pdpp/display";
 import { undeclaredActorDisplayName } from "../../../../../../../reference-implementation/vendor/display/src/record/record-preview.ts";
 
@@ -73,8 +74,9 @@ export interface ReadingEdge {
   bodyField: string;
   /** The text encoding the manifest declares for the body, when it declares one. */
   bodyEncoding?: string;
-  /** Explicitly declared CommonMark body; bare strings are literal. */
+  /** Explicit CommonMark marker retained for callers; the original declaration governs inference. */
   bodyMarkdown?: true;
+  bodyContentMediaType?: unknown;
   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
   actorValues?: Record<string, ActorClass>;
   /** A present but unusable declaration must not fall back to exposing actor values. */
@@ -116,7 +118,8 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     ...(actorValues ? { actorValues } : actorValuesDeclared ? { actorValuesDeclared: true as const } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
-    ...(body?.contentMediaType === "text/markdown" ? { bodyMarkdown: true as const } : {}),
+    ...(body?.contentMediaType !== undefined ? { bodyContentMediaType: body.contentMediaType } : {}),
+    ...(body?.contentMediaType !== undefined && formattedRecordText("", body.contentMediaType) ? { bodyMarkdown: true as const } : {}),
     childStream: child.name,
     ...(eventTimeField ? { eventTimeField } : {}),
     foreignKey: relation.foreign_key,
@@ -250,7 +253,7 @@ export function readingEntries(
       const by = readingAuthorOf(edge.actorValues, actor, edge.actorValuesDeclared);
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(edge.bodyMarkdown ? { markdown: true as const } : {}) });
+      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(formattedRecordText(text, edge.bodyContentMediaType ?? (edge.bodyMarkdown ? "text/markdown" : undefined)) ? { markdown: true as const } : {}) });
     }
   }
   return items;

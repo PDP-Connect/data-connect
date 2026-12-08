@@ -405,6 +405,7 @@ export default async function RecordDetailPage({
         origin={updatedAt}
         sender={sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
         body={ownBody}
+        bodyFormat={ownBody && detail.bodyField && fieldProperties ? { contentMediaType: (fieldProperties[detail.bodyField] as { contentMediaType?: unknown } | undefined)?.contentMediaType } : undefined}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
         foldFields={Boolean(ownBody) || textPartCount > 0 || Boolean(reading)}

@@ -282,3 +282,16 @@ test("record-detail parts render the same text literally or as declared Markdown
   assert.ok(render(schema("text/plain")).includes(text));
   assert.match(render(schema("text/markdown")), /<em>important<\/em>/);
 });
+
+test("record-detail parts: undeclared text with a fenced block renders formatted, declared text/plain stays plain", () => {
+  const text = "Run this:\n\n```\nnpm test\n```\n";
+  const links = [{ stream: "bodies", relation: "body", href: "/b" }];
+  const expanded = { body: { ...body, data: { text } } };
+  const html = (childStreams: Parameters<typeof presentRecordParts>[4]) => {
+    const selected = presentRecordParts(links, capabilities, expanded, metadata, childStreams)[0]?.texts[0];
+    assert.ok(selected);
+    return renderToStaticMarkup(createElement(RecordBodyText, selected));
+  };
+  assert.match(html([]), /<pre>/);
+  assert.ok(!html([{ name: "bodies", schema: { properties: { text: { contentMediaType: "text/plain" } } } }]).includes("<pre>"));
+});
