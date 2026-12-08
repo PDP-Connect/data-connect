@@ -88,6 +88,17 @@ export function requirePersonScope(value: unknown): PersonScope {
   return value;
 }
 
+/** Refuses anything this module did not make, and person scopes. Install-wide stores call it on entry. */
+export function requireSystemScope(value: unknown): SystemScope {
+  if (!isStorageScope(value)) {
+    throw new TypeError("an install-wide scope is required: it is made by server/person-scope.ts");
+  }
+  if (value.kind !== "system") {
+    throw new TypeError("an install-wide scope is required, not one person's scope");
+  }
+  return value;
+}
+
 export function requireStorageScope(value: unknown): StorageScope {
   if (!isStorageScope(value)) {
     throw new TypeError("a storage scope is required: it is made by server/person-scope.ts");
