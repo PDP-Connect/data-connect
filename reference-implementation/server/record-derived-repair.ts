@@ -18,7 +18,7 @@
 
 import { withConnectorInstanceWrite } from "./connector-instance-write-coordinator.ts";
 import { getDb } from "./db.ts";
-import { requireStorageScope, type SystemScope } from "./person-scope.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { postgresRepairRecordDerivedColumnsPage, recordDerivedColumnsStream } from "./postgres-records.ts";
 import {
   type BulkChunkBudget,
@@ -140,12 +140,6 @@ function manifestStream(manifest: Record<string, unknown>, stream: string): Reco
   return streams.find((candidate) => candidate?.name === stream) ?? null;
 }
 
-function requireSystemScope(system: SystemScope): void {
-  if (requireStorageScope(system).kind !== "system") {
-    throw new TypeError("record-column repair runs under an install-wide scope");
-  }
-}
-
 class RepairRecontendedError extends Error {}
 
 /**
@@ -232,6 +226,7 @@ async function repairPostgresStream(
   deadline: number,
   signal?: AbortSignal
 ): Promise<RepairOutcome> {
+  requireSystemScope(system);
   const manifest = await registeredManifest(repair.connectorId);
   if (!manifest) {
     throw new Error("registered connector manifest is missing; record column repair retained");
@@ -290,6 +285,7 @@ async function repairSqliteConnector(
   repairs: readonly PendingRepair[],
   signal?: AbortSignal
 ): Promise<RepairOutcome> {
+  requireSystemScope(system);
   const connectorId = repairs[0]?.connectorId;
   if (!connectorId) return "completed";
   const manifest = await registeredManifest(connectorId);
@@ -361,6 +357,7 @@ export async function runRecordDerivedRepairRound(
     readonly stopGraceMs?: number;
   } = {}
 ): Promise<RecordDerivedRepairRoundResult> {
+  requireSystemScope(system);
   const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
   const cap = options.limit ?? DEFAULT_LIST_LIMIT;
   // List one row past the cap: seeing it means the cap cut the list and the

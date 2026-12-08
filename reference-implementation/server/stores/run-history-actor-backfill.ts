@@ -54,7 +54,7 @@
 // one bounded probe there too.
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
-import { requireStorageScope, requireSystemScope, type SystemScope } from "../person-scope.ts";
+import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 const DEFAULT_BATCH_SIZE = 200;
@@ -145,6 +145,7 @@ export function sqliteFillActorSql(system: SystemScope): string {
 }
 
 function sqliteRound(system: SystemScope, afterId: number, batchSize: number): RunHistoryActorBackfillRound {
+  requireSystemScope(system);
   // REVIEWED-DYNAMIC: fixed SQL, placeholders only; bounded by LIMIT ? and an
   // id range. A registered query cannot express the one-shot range update.
   const [bounds] = [
@@ -249,9 +250,7 @@ export function runRunHistoryActorBackfillRound(
   readonly batchSize?: number;
 }
 ): Promise<RunHistoryActorBackfillRound> {
-  if (requireStorageScope(system).kind !== "system") {
-    throw new TypeError("the actor backfill runs under an install-wide scope");
-  }
+  requireSystemScope(system);
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   return isPostgresStorageBackend()
     ? postgresRound(system, options.afterId, batchSize)
@@ -271,6 +270,7 @@ export async function runStartupRunHistoryActorBackfillToCompletion(
     readonly onRound?: (round: RunHistoryActorBackfillRound, index: number) => void;
   } = {}
 ): Promise<RunHistoryActorBackfillSummary> {
+  requireSystemScope(system);
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   const maxRounds = options.maxRounds ?? DEFAULT_MAX_ROUNDS;
   let afterId = 0;
