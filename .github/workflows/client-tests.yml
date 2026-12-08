@@ -211,6 +211,11 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
+          # Ubuntu 24.04's AppArmor denies unprivileged user namespaces, so bwrap cannot set up
+          # the sandbox's loopback there. Allow them, as the default runner image does.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           node --test e2e/owned-root-sandbox.test.mjs
 
       # Node-test suites that no other job reaches. The hosted runner is the isolation boundary, so
