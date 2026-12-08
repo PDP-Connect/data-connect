@@ -20,6 +20,7 @@ test("people roster renders identity, sign-in method, space and separate invitat
         canRestore: false,
         name: "Sam Rivera",
         signInName: "sam",
+        signInContact: null,
         signInMethod: "Password",
         role: "admin",
         state: "active",
@@ -30,7 +31,8 @@ test("people roster renders identity, sign-in method, space and separate invitat
         current: false,
         canRestore: false,
         name: "Maya Rivera",
-        signInName: "maya",
+        signInName: null,
+        signInContact: "maya@household.invalid",
         signInMethod: "Pocket ID",
         role: "person",
         state: "active",
@@ -42,6 +44,7 @@ test("people roster renders identity, sign-in method, space and separate invitat
         canRestore: true,
         name: "Jo Rivera",
         signInName: "jo",
+        signInContact: "jo",
         signInMethod: "Password",
         role: "person",
         state: "being removed",
@@ -63,6 +66,11 @@ test("people roster renders identity, sign-in method, space and separate invitat
   assert.equal(document.querySelector("h1")?.textContent, "People");
   assert.ok(document.body.textContent?.includes("6.40 GB"));
   assert.ok(document.body.textContent?.includes("Pocket ID"));
+  const jo = [...document.querySelectorAll("li")].find((item) => item.textContent?.includes("Jo Rivera"))?.textContent ?? "";
+  assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
+  const lines = [...document.querySelectorAll("li")].map((item) => item.textContent ?? "");
+  assert.ok(lines.some((line) => line.includes("Maya Rivera") && line.includes("maya@household.invalid")), "the service's email is under the name");
+  assert.ok(lines.some((line) => line.includes("Sam Rivera") && line.includes("sam") && !line.includes("@")), "a password person still shows the sign-in name");
   assert.ok(document.body.textContent?.includes("1.20 GB"));
   assert.equal(document.querySelector("h2")?.textContent, "Invitations");
   assert.ok(document.body.textContent?.includes("expires in 7 days"));

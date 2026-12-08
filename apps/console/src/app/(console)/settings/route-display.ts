@@ -4,6 +4,7 @@
 // already reports; it never creates publication, proof or cleanup claims.
 
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
+import { isQuickTest } from "./way-text.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -15,6 +16,8 @@ export type RouteDisplayInput = {
   /** The server's own end time for this route, when it reports one. */
   expiresAt?: Known<string>;
   handle?: { kind?: string };
+  /** The way this address runs through, from the host's start record. Null when the host does not know it. */
+  providerId?: string | null;
   /** What the relay library says is wrong. Only its id is read here; its text never reaches a person. */
   binding?: { remedy?: { id?: string } | null };
   /** True when the owner asked for a stop that settled. False when the host holds no such stop. Absent when it was not asked. */
@@ -190,13 +193,13 @@ export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.
 export const TEMPORARY_STOPPED_SENTENCE =
   "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
 
-/** The relay library's remedy ids that mean a temporary address stopped. Its text is never shown. */
-const TEMPORARY_STOPPED_REMEDIES: ReadonlySet<string> = new Set(["verify-trial", "reconnect-trial"]);
-
-/** True when the library says this route is a temporary address that stopped. */
+/**
+ * True when the address that stopped runs through a way whose address does not stay the same, whatever
+ * the relay library said about the cause. The way's data as the console receives it does not say whether
+ * its address stays the same, so this is the console's one test for it.
+ */
 export function isTemporaryStopped(route: RouteDisplayInput): boolean {
-  const id = route.binding?.remedy?.id;
-  return id !== undefined && TEMPORARY_STOPPED_REMEDIES.has(id);
+  return isQuickTest(route.providerId ?? "");
 }
 
 /** One sentence from the closed list: the cause when we know it, otherwise the plain one. */
