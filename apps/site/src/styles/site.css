@@ -30,7 +30,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--scale-16);
+  gap: var(--scale-8);
   min-height: var(--site-bar-height);
   padding-inline: max(var(--site-gutter), calc((var(--site-full) - var(--site-width-wide)) / 2 + var(--site-gutter)));
   background: var(--site-glass);
@@ -329,6 +329,7 @@
 
 .site-open {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: var(--scale-40);
   max-width: var(--site-width-wide);
@@ -338,6 +339,7 @@
 
 .site-open__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   max-width: var(--site-width);
   text-align: center;
@@ -381,14 +383,18 @@
 
 /* ---------------------------------------------------------------- The stage: tiles, threads, one card */
 
+/* Each grid here has one column as wide as its box, never as wide as its content. Left to size itself, Safari
+   makes the column as wide as the row of tabs, and the card runs past the painting. */
 .site-stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-16);
 }
 
 .site-stage__field {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: var(--scale-16);
 }
@@ -446,6 +452,7 @@
 
 .site-stage__card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: var(--site-full);
   max-width: var(--site-stage-card);
   background: var(--site-frame-fill);
@@ -560,6 +567,7 @@
 
 .site-proof {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   list-style: none;
 }
 
@@ -719,6 +727,7 @@
 
 .site-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--scale-16);
 }
@@ -732,6 +741,7 @@
 
 .site-areas {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-12);
   margin-top: var(--scale-40);
   list-style: none;
@@ -853,6 +863,7 @@
 
 .site-points {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-24);
   margin-top: var(--scale-40);
   list-style: none;
@@ -885,6 +896,7 @@
 
 .site-clients {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-12);
   margin-top: var(--scale-40);
 }
@@ -901,6 +913,7 @@
 
 .site-clients__title {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-4);
   font-size: var(--site-h3);
   line-height: var(--site-h3--line-height);
@@ -933,6 +946,7 @@
 
 .site-steps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-32);
   margin-top: var(--scale-48);
   list-style: none;
@@ -982,12 +996,14 @@
 
 .site-band__inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-32);
   padding: var(--scale-40) var(--scale-20);
 }
 
 .site-band__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--scale-16);
 }
@@ -1078,11 +1094,13 @@
 
 .site-trust {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-40);
 }
 
 .site-facts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-24);
   margin-top: var(--scale-32);
   list-style: none;
@@ -1095,6 +1113,7 @@
 
 .site-trust__picture {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   margin: 0;
   padding: var(--scale-24) var(--scale-16);
@@ -1151,6 +1170,7 @@
 
 .site-close__inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   padding: var(--scale-64) var(--scale-20);
   text-align: center;
@@ -1201,6 +1221,10 @@
 /* ---------------------------------------------------------------- 560 and up */
 
 @media (min-width: 560px) {
+  .site-bar {
+    gap: var(--scale-16);
+  }
+
   .site-bar__github span {
     display: inline;
   }

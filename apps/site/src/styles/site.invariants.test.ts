@@ -75,6 +75,30 @@ export function tsxViolations(source: string): string[] {
   return found;
 }
 
+/**
+ * The grids that leave their columns to size themselves: "line: selector". Safari sizes such a column from the
+ * widest thing in it (a row of tabs, a long word), so the grid grows past its box and the page is cut off on a
+ * phone. Chrome does not, so a check in Chrome alone misses it. Every grid names its columns, minmax(0, 1fr) for one.
+ */
+export function gridsWithoutColumns(source: string): string[] {
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+  const found: string[] = [];
+  for (const rule of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const [, selector = "", body = ""] = rule;
+    if (/(?:^|[;\s])display:\s*grid\s*(?:;|$)/.test(body) && !/grid-template(?:-columns)?\s*:/.test(body)) {
+      const line = stripped.slice(0, (rule.index ?? 0) + selector.length).split("\n").length;
+      found.push(`${line}: ${selector.trim().replace(/\s+/g, " ")}`);
+    }
+  }
+  return found;
+}
+
+test("every grid in the site CSS names its columns, so no column grows to fit its content", () => {
+  for (const file of siteFiles(/\.css$/)) {
+    assert.deepEqual(gridsWithoutColumns(readFileSync(file, "utf8")), [], relative(SRC, file));
+  }
+});
+
 test("site CSS outside site-tokens.css holds no raw colour, size, weight, radius, shadow or spacing", () => {
   for (const file of siteFiles(/\.css$/)) {
     assert.deepEqual(cssViolations(readFileSync(file, "utf8")), [], relative(SRC, file));
@@ -95,4 +119,7 @@ test("the scan catches what it is for", () => {
   assert.notDeepEqual(tsxViolations('<div className="p-[13px]" />'), []);
   assert.deepEqual(cssViolations(".a { padding: var(--scale-8); margin: 0; color: var(--foreground); }"), []);
   assert.deepEqual(cssViolations("@media (min-width: 560px) { .a { gap: var(--scale-8); } }"), []);
+  assert.notDeepEqual(gridsWithoutColumns(".a { display: grid; gap: var(--scale-8); }"), []);
+  assert.deepEqual(gridsWithoutColumns(".a { display: grid; grid-template-columns: minmax(0, 1fr); }"), []);
+  assert.deepEqual(gridsWithoutColumns(".a { display: inline-grid; place-items: center; }"), []);
 });
