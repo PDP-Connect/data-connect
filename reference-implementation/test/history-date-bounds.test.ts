@@ -4,6 +4,7 @@ import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { historyDates, type HistoryInput } from "../lib/history-query.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -77,7 +78,7 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     const seen:string[]=[];
     let cursor:string|undefined;
     for(let index=0;index<3;index++) {
-      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",subject_id:"owner_local",limit:1,...(cursor ? {cursor} : {})},backend,query);
+      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",scope:personScopeFromCheckedSubject("owner_local", "owner_session"),limit:1,...(cursor ? {cursor} : {})},backend,query);
       assert.equal(page.mode,"syncs");
       assert.equal(page.data.length,1);
       if(page.mode!=="syncs")throw Error("mode");
