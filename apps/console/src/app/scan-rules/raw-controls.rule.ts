@@ -139,8 +139,8 @@ export const rule: ScanRule = {
   extensions: [".tsx"],
   exempt: {
     [COMPONENTS + "button.tsx"]: "The shared button renders the native button.",
-    [COMPONENTS + "text-input.tsx"]: "The shared text control renders the native input.",
-    [COMPONENTS + "select-input.tsx"]: "The shared native select renders the options.",
+    "reference-implementation/vendor/operator-ui/src/ui/input.tsx": "The existing operator-ui Input renders the native input.",
+    "apps/console/src/components/ui/select.tsx": "The existing Console Select facade points to operator-ui’s native select.",
     [COMPONENTS + "open-external-link.tsx"]: "The existing external-link control renders the anchor.",
     [COMPONENTS + "copy-field.tsx"]: "The shared copy field owns the inline copy action.",
     [COMPONENTS + "file-picker.tsx"]: "The shared file picker owns the file input and label.",

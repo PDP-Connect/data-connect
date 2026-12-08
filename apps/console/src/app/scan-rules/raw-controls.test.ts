@@ -41,8 +41,8 @@ test("source: raw controls report real JSX and direct external navigation", () =
 test("source: shared controls, local anchors, comments, and native hidden and choice inputs remain valid", () => {
   for (const sample of [
     "<Button />",
-    "<TextInput type='search' />",
-    "<SelectInput />",
+    "<Input type='search' />",
+    "<Select />",
     "<Textarea />",
     "<OpenExternalLink href='https://example.com' />",
     "<input type='hidden' />",
@@ -60,4 +60,10 @@ test("source: shared controls, local anchors, comments, and native hidden and ch
   ]) {
     assert.deepEqual(rule.violations(sample, path), [], sample);
   }
+});
+
+test("source: the raw-control homes are the existing Input and Select", () => {
+  assert.ok(rule.exempt?.["reference-implementation/vendor/operator-ui/src/ui/input.tsx"]);
+  assert.ok(rule.exempt?.["apps/console/src/components/ui/select.tsx"]);
+  assert.ok(!Object.keys(rule.exempt ?? {}).some(file => /\/(?:text|select)-input\.tsx$/u.test(file)));
 });
