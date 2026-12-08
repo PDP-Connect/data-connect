@@ -51,7 +51,6 @@ const NOW = "2026-11-02T00:00:00.000Z";
 /** The person who owns every connection the harness seeds ("owner_local"). */
 const OWNER = personScopeFromCheckedSubject("owner_local", "owner_session");
 const PERSON_A = personScopeFromCheckedSubject("person_a", "owner_session");
-const PERSON_B = personScopeFromCheckedSubject("person_b", "owner_session");
 const CAP = CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR;
 const PRUNE_FAULT = /seeded prune fault/;
 const INSERT_FAULT = /seeded insert fault/;
