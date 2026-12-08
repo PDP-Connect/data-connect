@@ -1,0 +1,6 @@
+# Files in sources that still break "raw-controls". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/[stream]/columns-menu.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-confirmation.tsx
+apps/console/src/app/(console)/sources/add/local-connector-sources-panel.tsx
+apps/console/src/app/(console)/sources/add/retry-source-setup.tsx

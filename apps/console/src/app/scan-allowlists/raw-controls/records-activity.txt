@@ -1,0 +1,4 @@
+# Files in records-activity that still break "raw-controls". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/explore/explore-canvas.tsx
+apps/console/src/app/(console)/explore/over-time-chart.tsx
+apps/console/src/app/(console)/search/page.tsx
