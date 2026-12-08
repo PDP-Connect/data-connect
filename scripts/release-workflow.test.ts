@@ -626,6 +626,12 @@ describe("release workflow", () => {
     expect(build).toContain(
       "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
     )
+    // Pull requests compile the app's own crate with less optimization; the
+    // flag names that package only, so the dependency cache still matches.
+    expect(build).toContain(
+      "${{ github.event_name == 'pull_request' && ' -- --config profile.release.package.dataconnect.opt-level=1' || '' }}"
+    )
+    expect(build.trimEnd().endsWith("opt-level=1' || '' }}")).toBe(true)
     const prConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
     )
