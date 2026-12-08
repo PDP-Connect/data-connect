@@ -15,6 +15,7 @@ import {
   routeSentence,
   CHECKING_LINE,
   needsActionSentence,
+  routePortNote,
   STOPPED_SENTENCE,
   stoppedSentence,
   TEMPORARY_STOPPED_SENTENCE,
@@ -325,3 +326,14 @@ test("server presentation controls On even when the raw route and lifecycle say 
   assert.match(proofLine(route, Date.now()), /Not confirmed yet/);
   assert.equal(routeHeadline({ ...route, presentation: { label: "Verified", actions: [], reason: null } }, "verified", false), "On");
 });
+
+test("once a way is on, its route says whether the address has a port; without that the route says nothing", () => {
+  const note = "Made-up note the way wrote about its port.";
+  const withAddress = (address: unknown) => ({ ...staleRoute, properties: { address } });
+  assert.equal(routePortNote(withAddress({ portInAddress: true, portNote: note })), note);
+  assert.equal(routePortNote(withAddress({ portInAddress: false, portNote: null })), null);
+  assert.equal(routePortNote(withAddress({ portInAddress: true, portNote: null })), null, "the way wrote no note");
+  assert.equal(routePortNote(withAddress({ portInAddress: null, portNote: note })), undefined, "not known");
+  assert.equal(routePortNote(staleRoute), undefined, "facts absent");
+});
+

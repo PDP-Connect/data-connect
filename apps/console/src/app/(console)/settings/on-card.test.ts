@@ -1110,6 +1110,27 @@ test("a cause we have no sentence for reads the plain sentence, never the librar
   }, t);
 });
 
+// R23: a way whose port is chosen as it starts says nothing before it is on; once on, its route says.
+test("an address that is on shows the way's port note only when the address has a port", async (t) => {
+  const note = "Made-up note the way wrote about its port.";
+  const decidedAtStart = { ...provider, portInAddress: { known: false, reason: "decided-at-start" }, portNote: note };
+  const withPort = { ...provider, portInAddress: { known: true, value: true }, portNote: note };
+  const onWith = (route: unknown, row: unknown) => host({ "/catalog": ok({ ...catalog, providers: [row] }), "/state": () => onState(route as ReturnType<typeof routeAt>) });
+  const on = routeAt({ providerId: "localhost-run" });
+  const cases: [string, unknown, unknown, boolean][] = [
+    ["the route says the address has a port", { ...on, properties: { address: { portInAddress: true, portNote: note } } }, decidedAtStart, true],
+    ["the route says it has none", { ...on, properties: { address: { portInAddress: false, portNote: null } } }, withPort, false],
+    ["the route says nothing and the way always has a port", on, withPort, true],
+    ["the route says nothing and the port was chosen at start", on, decidedAtStart, false],
+  ];
+  for (const [name, route, row, shown] of cases) {
+    await withScreen(onWith(route, row), async ({ text }) => {
+      assert.match(text(), /Through /, name);
+      assert.equal(text().includes(note), shown, name);
+    }, t);
+  }
+});
+
 test("the cleanup advice is in the support details, not on the card", async (t) => {
   const route = {
     ...routeAt({ state: "released", expiresAt: null }),

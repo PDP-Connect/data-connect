@@ -8,7 +8,8 @@ import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { WAY_IDS, recommendedWay, wayList, wayRow } from "./choose-way.ts";
+import { WAY_IDS, lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
+import { stableAddressNeeded } from "./way-text.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
 import { tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
@@ -623,3 +624,55 @@ test("in Settings the temporary address stays in the list with the short line", 
   assert.equal(featured[0]!.providerId, "localhost-run");
   assert.equal(featured[0]!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
 });
+
+// R23 and R22a: facts a way states about itself. Absent means not known, and nothing is shown or reordered for it.
+const known = (value: boolean) => ({ known: true, value });
+const notKnown = (reason: string) => ({ known: false, reason });
+const madeUpNote = "Made-up note the way wrote about its port.";
+const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+
+test("a way whose address carries a port shows the way's own note, and only then", () => {
+  const rowFor = (over: Record<string, unknown>) => wayRow(inv({ providers: [way("cloudflare-named", over)] }).providers[0]!, caps);
+  assert.equal(rowFor({ portInAddress: known(true), portNote: madeUpNote }).portNote, madeUpNote);
+  assert.equal(rowFor({ portInAddress: known(false), portNote: null }).portNote, null, "no port");
+  assert.equal(rowFor({ portInAddress: known(false), portNote: madeUpNote }).portNote, null, "no port, whatever the note");
+  assert.equal(rowFor({ portInAddress: notKnown("decided-at-start"), portNote: madeUpNote }).portNote, null, "the port is chosen when the way starts");
+  assert.equal(rowFor({ portInAddress: known(true), portNote: null }).portNote, null, "the way wrote no note: the app writes none");
+  assert.equal(rowFor({}).portNote, null, "facts absent");
+});
+
+test("for an assistant, a ready way whose address has no port comes before a ready one whose address has a port", () => {
+  const catalog = (port: unknown, noPort: Record<string, unknown> = {}) => inv({ providers: [
+    way("localhost-run"),
+    way("cloudflare-named", { portInAddress: port, portNote: madeUpNote }),
+    way("ngrok-https-edge", { portInAddress: known(false), portNote: null, ...noPort }),
+  ] });
+  const assistant = { assistantReach: "internet" as const };
+  const order = (inventory: Inv, scope = {}) => allRows(inventory, scope).map((row) => row.providerId);
+  assert.equal(recommendedWay(catalog(known(true)), caps, {}, assistant)?.providerId, "ngrok-https-edge");
+  assert.deepEqual(order(catalog(known(true)), assistant), ["ngrok-https-edge", "cloudflare-named", "localhost-run"]);
+  // A port not known yet keeps the way's place.
+  for (const port of [notKnown("decided-at-start"), notKnown("not-declared"), undefined]) {
+    assert.equal(recommendedWay(catalog(port), caps, {}, assistant)?.providerId, "cloudflare-named");
+    assert.deepEqual(order(catalog(port), assistant), ["cloudflare-named", "ngrok-https-edge", "localhost-run"]);
+  }
+  // A way that is not ready does not move ahead of a ready one.
+  assert.equal(recommendedWay(catalog(known(true), notReady), caps, {}, assistant)?.providerId, "cloudflare-named");
+  assert.deepEqual(order(catalog(known(true), notReady), assistant), ["cloudflare-named", "ngrok-https-edge", "localhost-run"]);
+  // In Settings, with no assistant, the list keeps its order.
+  assert.deepEqual(order(catalog(known(true))), ["localhost-run", "cloudflare-named", "ngrok-https-edge"]);
+});
+
+test("the way the assistant step names gets \", with a free account\" only when its data says it needs an account and the account is free", () => {
+  const sentence = (account: Record<string, unknown>) =>
+    stableAddressNeeded("Made-up Assistant", lastingWayToSetUp(inv({ providers: [way("localhost-run"), way("cloudflare-named", { ...notReady, ...account })] }), caps));
+  const plain = "Made-up Assistant needs an address that stays the same. One way to get one: Cloudflare.";
+  assert.equal(sentence({ needsAccount: known(true), accountFree: known(true) }), "Made-up Assistant needs an address that stays the same. One way to get one: Cloudflare, with a free account.");
+  assert.equal(sentence({ needsAccount: known(true), accountFree: known(false) }), plain, "a paid account");
+  assert.equal(sentence({ needsAccount: known(true) }), plain, "free or not is absent");
+  assert.equal(sentence({ needsAccount: known(true), accountFree: notKnown("not-declared") }), plain);
+  assert.equal(sentence({ needsAccount: known(false), accountFree: notKnown("no-account") }), plain, "no account needed");
+  assert.equal(sentence({ accountFree: known(true) }), plain, "needs an account is absent");
+  assert.equal(sentence({}), plain, "facts absent");
+});
+

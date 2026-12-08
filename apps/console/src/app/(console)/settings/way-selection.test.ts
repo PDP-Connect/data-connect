@@ -835,6 +835,30 @@ test("with no way in the list that keeps its address, only the first sentence sh
   }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
 });
 
+test("beside a way whose address has a port, the way's own note shows; beside the others, none", async () => {
+  const note = "Made-up note the way wrote about its port.";
+  const catalog = { ...noTailscale, providers: [
+    way("localhost-run"),
+    way("cloudflare-named", { portInAddress: { known: true, value: true }, portNote: note }),
+    way("ngrok-https-edge", { portInAddress: { known: false, reason: "decided-at-start" }, portNote: note }),
+  ] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    const rows = [...container.querySelectorAll("label")].map((node) => node.textContent ?? "");
+    assert.equal(rows.filter((row) => row.includes(note)).length, 1);
+    assert.match(rows.find((row) => row.includes(note)) ?? "", /Cloudflare/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("the assistant step adds \", with a free account\" when the named way's data says its account is free", async () => {
+  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named", { ...notReady, needsAccount: { known: true, value: true }, accountFree: { known: true, value: true } })] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare, with a free account\./);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
 test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {
   await withScreen(host(() => noTailscale), async ({ container, settle }) => {
     await settle();
