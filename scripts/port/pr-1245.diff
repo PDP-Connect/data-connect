@@ -1,0 +1,3163 @@
+diff --git a/apps/console/src/app/(console)/history/current-source-words.test.ts b/apps/console/src/app/(console)/history/current-source-words.test.ts
+index 89cafd88bf..8b92ba8539 100644
+--- a/apps/console/src/app/(console)/history/current-source-words.test.ts
++++ b/apps/console/src/app/(console)/history/current-source-words.test.ts
+@@ -8,7 +8,7 @@ import {applyCurrentSourceWords} from "./current-source-words.ts";
+ import { currentStateAddsToFailure, oneSyncPractice } from "../syncs/[runId]/one-sync-model.ts";
+ test("stored collection gaps survive a successful last sync on the current history row",()=>{
+  const [base]=buildSourcesDemoSummaries("mixed");assert.ok(base);
+- const row={...base,collection_report:[{checkpoint:"unknown",collected:0,considered:"unknown" as const,coverage_condition:"retryable_gap" as const,forward_disposition:"resumable" as const,pending_detail_gaps:1,skipped:null,stream:"messages"}]};
++ const row={...base,stream_records:[{stream:"messages",record_count:2,count_state:"known" as const,last_updated:null}],collection_report:[{checkpoint:"unknown",collected:0,considered:"unknown" as const,coverage_condition:"retryable_gap" as const,forward_disposition:"resumable" as const,pending_detail_gaps:1,skipped:null,stream:"messages"}]};
+  const source={id:row.connector_instance_id || row.connection_id,connector:row.connector_id,name:"Northwind",currentState:"",currentProblem:false,kinds:[{name:"messages",display:{label:"Your messages"}}]};
+  applyCurrentSourceWords([row],[source]);
+  assert.equal(source.currentProblem,true);assert.ok(source.currentState.includes(sourceStatusWords(row,{now:new Date(),streams:source.kinds}).words));
+@@ -44,6 +44,6 @@ test("a finished sync keeps the outstanding retry on its own line", (t) => {
+   applyCurrentSourceWords([row], [source]);
+ 
+   assert.equal(model.outcome, "finished");
+-  assert.equal(source.currentState, "Now: Up to date. A few older items are still being copied.");
++  assert.match(source.currentState, /^Now: Last synced .* ago\.$/, "a small backlog is in Details, not in this line");
+   assert.equal(currentStateAddsToFailure(model.outcome, "", source.currentState), true);
+ });
+diff --git a/apps/console/src/app/(console)/lib/gap-reason-sentence.ts b/apps/console/src/app/(console)/lib/gap-reason-sentence.ts
+index add51ff292..f024715eeb 100644
+--- a/apps/console/src/app/(console)/lib/gap-reason-sentence.ts
++++ b/apps/console/src/app/(console)/lib/gap-reason-sentence.ts
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import { slowDownCause } from "./source-status-words.ts";
++import { midSentenceKind, singularNoun } from "./source-record-label.ts";
+ 
+ /** A recorded gap reason describes what happened during a sync. */
+ export function gapReasonSentence(reason: string | undefined, sourceName: string): string | null {
+@@ -46,28 +47,6 @@ export function gapSentence(
+ 
+ const SET_ASIDE_TAIL = "The rest keeps syncing.";
+ 
+-/** "messages" -> "message". Null when the plain word has no safe singular here. */
+-function singularNoun(plural: string): string | null {
+-  if (/ies$/i.test(plural)) return plural.replace(/ies$/i, "y");
+-  if (/[^s]s$/i.test(plural)) return plural.slice(0, -1);
+-  return null;
+-}
+-
+-/**
+- * A kind label as it reads after a number mid-sentence: "Your USAA transactions" -> "USAA transactions",
+- * "Your Google photos" on Google Takeout -> "Google photos", "Posts you liked on X" -> "posts you liked on X".
+- * A first word that is one of the service's own name words keeps the heading's spelling; another plain
+- * capitalized first word is lowered; the rest keeps its case.
+- */
+-function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
+-  const noun = label?.trim().replace(/^your\s+/i, "");
+-  if (!noun) return null;
+-  const [first = "", ...rest] = noun.split(" ");
+-  const own = source?.displayName.split(/\s+/u).find((word) => word.toLowerCase() === first.toLowerCase());
+-  const word = own ?? (/^\p{Lu}\p{Ll}*$/u.test(first) ? first.toLowerCase() : first);
+-  return [word, ...rest].join(" ");
+-}
+-
+ /**
+  * The owner's sentence for items DataConnect set aside after several failed
+  * tries (gap reason `quarantined`). `streamLabels` holds one entry per item:
+diff --git a/apps/console/src/app/(console)/lib/not-copied-words.ts b/apps/console/src/app/(console)/lib/not-copied-words.ts
+new file mode 100644
+index 0000000000..9d2d7e9abc
+--- /dev/null
++++ b/apps/console/src/app/(console)/lib/not-copied-words.ts
+@@ -0,0 +1,212 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { personDate, personDay, type PersonZone } from "../history/day-cut.ts";
++import { streamSingularLabel, type StreamManifestEntry } from "@pdpp/display";
++import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client.ts";
++import { joinHuman } from "./join-human.ts";
++import { sourceKindLine } from "./source-kind-line.ts";
++import { midSentenceKind, singularNoun, sourceRecordLabel } from "./source-record-label.ts";
++
++/** Coverage conditions that say some of a kind did not come. */
++export const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
++
++/** A kind is a real share missing when more than 1 in 100 of it is. */
++const REAL_SHARE = 0.01;
++/** A try that still has not worked after this long is "not copied since", not "being tried". */
++const STALE_DAYS = 30;
++
++type Words = { readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
++const DAY_MS = 86_400_000;
++const n = (count: number) => count.toLocaleString("en-US");
++
++function missingItems(entry: RefCollectionReportEntry): { waiting: number; permanent: number } {
++  return { waiting: entry.pending_detail_gaps ?? 0, permanent: entry.permanent_items ?? entry.set_aside_items ?? 0 };
++}
++
++/** A count that came from a bounded read is a floor: it is not said, rather than said as if it were a count. */
++function isFloor(entry: RefCollectionReportEntry): boolean {
++  return entry.pending_detail_gaps_is_floor === true || entry.permanent_items_is_floor === true;
++}
++
++/** 1,243 -> "About 1,200"; a figure under 100 is exact. */
++function roughly(count: number): string {
++  if (count < 100) return n(count);
++  const digits = 10 ** (Math.floor(Math.log10(count)) - 1);
++  const rounded = Math.round(count / digits) * digits;
++  return `${rounded === count ? "" : "About "}${n(rounded)}`;
++}
++
++/**
++ * The kind as a noun after a number. One item: the stream's declared singular label, else the display helper's
++ * singular of its label, with "Your" dropped and the first word lowered (the service's own name keeps its case).
++ * Several: the plural label the same way.
++ */
++export function countNoun(name: string, count: number, words: Words): string {
++  const service = words.serviceName ? { displayName: words.serviceName } : undefined;
++  const entry = words.streams?.find(stream => stream.name === name);
++  if (count === 1 && entry) {
++    const singular = midSentenceKind(streamSingularLabel(entry) ?? null, service)?.replace(/^the\s+/i, "");
++    if (singular) return singular;
++  }
++  const plural = (midSentenceKind(sourceRecordLabel(name, words.streams), service) ?? name).replace(/^the\s+/i, "");
++  return count === 1 ? singularNoun(plural) ?? "item" : plural;
++}
++
++export interface MainKinds {
++  /** Kinds proven empty: a held count of zero, with some of it not copied. */
++  readonly whole: readonly string[];
++  /** Kinds with more than 1 in 100 missing: the exact missing count, and held plus missing. */
++  readonly share: readonly { readonly stream: string; readonly missing: number; readonly total: number }[];
++}
++
++/**
++ * The kinds whose gap is big enough for the main line: none of it held (a measured zero, never an unknown count),
++ * or missing / (held + missing) over 1 in 100. A kind whose held count is unknown makes no claim.
++ */
++export function mainLineKinds(source: RefConnectorSummary): MainKinds {
++  const whole: string[] = [];
++  const share: { stream: string; missing: number; total: number }[] = [];
++  for (const entry of source.collection_report ?? []) {
++    if (!GAP_CONDITIONS.includes(entry.coverage_condition)) continue;
++    const { held, copied } = sourceKindLine(source, entry.stream);
++    // Only a measured held count can be a denominator; a receipt's tally of one attempt contradicting a measured zero makes no claim.
++    if (held === null) continue;
++    if (held === 0) { if (copied === 0) whole.push(entry.stream); continue; }
++    const { waiting, permanent } = missingItems(entry);
++    const missing = waiting + permanent;
++    if (isFloor(entry)) continue;
++    if (missing > 0 && missing / (held + missing) > REAL_SHARE) share.push({ stream: entry.stream, missing, total: held + missing });
++  }
++  return { whole: [...new Set(whole)], share };
++}
++
++export function allGapKinds(source: RefConnectorSummary): string[] {
++  return [...new Set((source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition)).map(entry => entry.stream))];
++}
++
++/** "About 1,200 of your 12,643 attachments are not copied yet." Both numbers are exact counts; only the first is rounded. */
++export function shareSentence({ stream, missing, total }: MainKinds["share"][number], words: Words): string {
++  const label = sourceRecordLabel(stream, words.streams);
++  const owner = /^your\s/i.test(label) ? "your" : "the";
++  return `${roughly(missing)} of ${owner} ${n(total)} ${countNoun(stream, 2, words)} ${missing === 1 ? "is" : "are"} not copied yet.`;
++}
++
++/** Why an item could not be copied, only for a reason code whose meaning the gap store documents; anything else says nothing. */
++function permanentReasonWords(reason: string | null, service: string, count: number): string | null {
++  const them = count === 1 ? "it" : "them";
++  switch (reason) {
++    case "not_found":
++    case "gone":
++      return `${service} no longer has ${them}.`;
++    case "permanent_forbidden":
++      return `${service} does not let DataConnect copy ${them}.`;
++    case "too_large":
++      return `${count === 1 ? "It is" : "They are"} too large to copy.`;
++    default:
++      return null;
++  }
++}
++
++/** The kinds whose "About N of your M ..." sentence is in the text the page actually shows as its main line. */
++export function shareKindsSaid(source: RefConnectorSummary, words: Words, mainLineTexts: readonly string[]): ReadonlySet<string> {
++  const shown = mainLineTexts.join(" ");
++  return new Set(mainLineKinds(source).share.filter(item => shown.includes(shareSentence(item, words))).map(item => item.stream));
++}
++
++/** One sentence about a kind, and whether it says something the main line did not: a reason, a date or a try. */
++type Said = { readonly text: string; readonly adds: boolean };
++
++const isTime = (at: string | null | undefined): at is string => typeof at === "string" && Number.isFinite(Date.parse(at));
++
++/**
++ * Everything about what did not copy that the main line did not say: one sentence per cause, with counts.
++ * Each kind is worded once, here. When its "About N of M" sentence is on the main line (`said`), Details adds only
++ * what that sentence left out (a reason, a date, a try, or the split between waiting and lost); a sentence that would
++ * only repeat the count is dropped. When the main line did not say the kind, Details carries its count too.
++ * Waiting items are grouped by what is known of them before any word is chosen: a try is promised only for a valid
++ * last attempt within 30 days; unknown evidence gets the neutral sentence, with dates only when they are known.
++ * Dates are the owner's days (`zone`). A count with no exact count behind it is not said.
++ */
++export function gapDetailSentences(
++  source: RefConnectorSummary,
++  words: Words & { readonly now: Date; readonly zone: PersonZone; readonly said?: ReadonlySet<string> }
++): string[] {
++  const service = words.serviceName ?? "The service";
++  const said = words.said ?? new Set(mainLineKinds(source).share.map(item => item.stream));
++  const entries = [...(source.collection_report ?? [])].sort((a, b) => a.stream.localeCompare(b.stream));
++  const permanent: string[] = [];
++  const neutral: { at: string; text: string }[] = [];
++  const tried: { count: number; noun: (count: number) => string }[] = [];
++  const stale: string[] = [];
++  const thisYear = personDay(words.now.getTime(), words.zone).slice(0, 4);
++  const date = (at: string) => personDate(at, words.zone, personDay(at, words.zone).slice(0, 4) !== thisYear);
++  const now = words.now.getTime();
++  const recent = (at: string | null | undefined) => isTime(at) && now - Date.parse(at) <= STALE_DAYS * DAY_MS;
++  for (const entry of entries) {
++    const noun = (count: number) => countNoun(entry.stream, count, words);
++    const lines: Said[] = [];
++    const lost = missingItems(entry).permanent;
++    const waiting = entry.pending_detail_gaps ?? 0;
++    if (lost > 0 && entry.permanent_items_is_floor !== true) {
++      const buckets = entry.permanent_reasons ?? [{ reason: null, count: lost }];
++      const worded = buckets.filter(({ reason }) => permanentReasonWords(reason, service, 2) !== null);
++      const unknown = buckets.filter(bucket => !worded.includes(bucket)).reduce((sum, { count }) => sum + count, 0);
++      for (const { reason, count } of worded) lines.push({ adds: true, text: `${n(count)} ${noun(count)} could not be copied. ${permanentReasonWords(reason, service, count)}` });
++      if (unknown > 0) lines.push({ adds: false, text: `${n(unknown)} ${noun(unknown)} could not be copied.` });
++    }
++    const neutralLines: { at: string; line: Said }[] = [];
++    const triedNow: number[] = [];
++    const staleLines: Said[] = [];
++    if (waiting > 0 && entry.pending_detail_gaps_is_floor !== true) {
++      const rows = entry.waiting_items ?? [];
++      if (rows.length < waiting) {
++        // The rows read do not cover every waiting item, so they cannot say how many were tried or on which days.
++        neutralLines.push({ at: "", line: { adds: false, text: `${n(waiting)} ${noun(waiting)} ${waiting === 1 ? "was" : "were"} not copied.` } });
++      } else {
++        const unknownEvidence: string[] = [];
++        let unknownCount = 0;
++        const staleGroups = { quiet: [] as string[], retried: [] as string[] };
++        let beingTried = 0;
++        for (const row of rows) {
++          if (row.tried === true && recent(row.last_attempt_at)) {
++            if (isTime(row.first_failed_at) && now - Date.parse(row.first_failed_at) > STALE_DAYS * DAY_MS) staleGroups.retried.push(row.first_failed_at);
++            else beingTried += 1;
++          } else if (row.tried === true && isTime(row.last_attempt_at)) {
++            // A try is on record, but not lately: the item has not copied since it first failed.
++            if (isTime(row.first_failed_at)) staleGroups.quiet.push(row.first_failed_at);
++            else { unknownCount += 1; }
++          } else {
++            unknownCount += 1;
++            if (isTime(row.first_failed_at)) unknownEvidence.push(row.first_failed_at);
++          }
++        }
++        if (unknownCount > 0) {
++          const sorted = [...unknownEvidence].sort();
++          const dated = sorted.length === unknownCount && sorted.length > 0;
++          const when = !dated ? "" : personDay(sorted[0]!, words.zone) === personDay(sorted[sorted.length - 1]!, words.zone)
++            ? ` on ${date(sorted[0]!)}`
++            : ` between ${date(sorted[0]!)} and ${date(sorted[sorted.length - 1]!)}`;
++          neutralLines.push({ at: sorted[0] ?? "", line: { adds: when !== "", text: `${n(unknownCount)} ${noun(unknownCount)} ${unknownCount === 1 ? "was" : "were"} not copied${when}.` } });
++        }
++        if (beingTried > 0) triedNow.push(beingTried);
++        for (const [group, promise] of [[staleGroups.quiet, ""], [staleGroups.retried, " DataConnect still tries now and then."]] as const) {
++          if (group.length === 0) continue;
++          const since = [...group].sort()[0]!;
++          staleLines.push({ adds: true, text: `${n(group.length)} ${noun(group.length)} ${group.length === 1 ? "has" : "have"} not copied since ${date(since)}.${promise}` });
++        }
++      }
++    }
++    const all = [...lines, ...neutralLines.map(({ line }) => line), ...(triedNow.length > 0 ? [{ adds: true, text: "" }] : []), ...staleLines];
++    // On the main line already, and nothing here but the same count again: say nothing twice.
++    if (said.has(entry.stream) && all.length === 1 && !all[0]!.adds) continue;
++    permanent.push(...lines.map(({ text }) => text));
++    for (const { at, line } of neutralLines) neutral.push({ at, text: line.text });
++    if (triedNow.length > 0) tried.push({ count: triedNow[0]!, noun });
++    stale.push(...staleLines.map(({ text }) => text));
++  }
++  const beingTried = tried.length > 0
++    ? [`${joinHuman(tried.map(({ count, noun }) => `${n(count)} ${noun(count)}`))} ${tried.reduce((sum, { count }) => sum + count, 0) === 1 ? "is" : "are"} still being tried.`]
++    : [];
++  return [...permanent, ...neutral.sort((a, b) => a.at.localeCompare(b.at)).map(({ text }) => text), ...beingTried, ...stale];
++}
+diff --git a/apps/console/src/app/(console)/lib/ref-client.ts b/apps/console/src/app/(console)/lib/ref-client.ts
+index add95f0f68..e50dd06a4a 100644
+--- a/apps/console/src/app/(console)/lib/ref-client.ts
++++ b/apps/console/src/app/(console)/lib/ref-client.ts
+@@ -615,6 +615,17 @@ export interface RefCollectionReportEntry {
+   detail_gap_retry?: "pending" | "exhausted";
+   /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
+   set_aside_items?: number;
++  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none. */
++  permanent_items?: number;
++  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
++  permanent_reasons?: readonly { count: number; reason: string | null }[];
++  /** True when `permanent_items` came from a bounded read: it is a floor, not a count. */
++  permanent_items_is_floor?: boolean;
++  /**
++   * Open retryable items, one per gap row read, oldest first: when each first failed and the try evidence its
++   * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
++   */
++  waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];
+   /** Count of pending recoverable detail gaps for this stream. */
+   pending_detail_gaps: number;
+   /** True when the pending-gap count is a floor from a bounded read. */
+diff --git a/apps/console/src/app/(console)/lib/source-kind-line.test.ts b/apps/console/src/app/(console)/lib/source-kind-line.test.ts
+index 1c907ff47c..c459e9b92b 100644
+--- a/apps/console/src/app/(console)/lib/source-kind-line.test.ts
++++ b/apps/console/src/app/(console)/lib/source-kind-line.test.ts
+@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
+ import test from "node:test";
+ import {kindPlacement, sourceKindLine} from "./source-kind-line.ts";
+ import {agreementPractice} from "../sources/[connector]/agreement-practice.ts";
+-for(const [state,line] of [["zero-summary-positive-tally","1 record"],["retry-partial","207 records so far. Some are not copied."],["archived-partial","428 records so far. Some are not copied."]] as const) { test(`kind count and line: ${state}`,()=>{
++for(const [state,line] of [["zero-summary-positive-tally","1 record"],["retry-partial","207 records"],["archived-partial","428 records"]] as const) { test(`kind count and line: ${state}`,()=>{
+  const model=agreementPractice(state);assert.ok(model);const {source}=model;
+  const [kind]=source.streams;assert.ok(kind);assert.equal(sourceKindLine(source,kind).line,line);
+ }); }
+@@ -12,7 +12,7 @@ test("a kind without records always has a line, with and without a last-sync gap
+  const model=agreementPractice("maintainer-failure");assert.ok(model);const {source}=model;
+  const partial=agreementPractice("retry-partial");assert.ok(partial);const [report]=partial.source.collection_report ?? [];assert.ok(report);
+  assert.equal(sourceKindLine(source,"empty").line,"Nothing yet");
+- assert.equal(sourceKindLine({...source,collection_report:[{...report,stream:"empty",collected:0}]},"empty").line,"Not copied.");
++ assert.equal(sourceKindLine({...source,collection_report:[{...report,stream:"empty",collected:0}]},"empty").line,"Nothing yet","a row says what is held, not what is missing");
+ });
+ 
+ test("the latest sync's receipt prevents a false empty kind even without a current report",()=>{
+@@ -21,19 +21,19 @@ test("the latest sync's receipt prevents a false empty kind even without a curre
+  assert.equal(sourceKindLine(source,"profile").line,"1 record");
+ });
+ 
+-test("a kind that did not come says 'Not copied.' and then the cause the first-sync page would give",()=>{
++test("a kind that did not come still says only what is held; the cause is on the main line",()=>{
+  const model=agreementPractice("maintainer-failure");assert.ok(model);const {source}=model;
+  const partial=agreementPractice("retry-partial");assert.ok(partial);const [report]=partial.source.collection_report ?? [];assert.ok(report);
+  const withGap={...source,connector_display_name:"Venmo",collection_report:[{...report,stream:"empty",collected:0}],last_run:{...source.last_run,known_gaps:[{stream:"empty",code:"session_expired"}]}} as unknown as Parameters<typeof sourceKindLine>[0];
+- assert.equal(sourceKindLine(withGap,"empty").line,"Not copied. Venmo asked for a new sign-in.");
++ assert.deepEqual(sourceKindLine(withGap,"empty"),{count:null,held:null,copied:0,line:"Nothing yet",missing:true});
+ });
+ 
+ test("no count for a kind says 'Nothing yet' and keeps the count null; a measured zero says 'None'",()=>{
+  const model=agreementPractice("maintainer-failure");assert.ok(model);
+  const base={...model.source,collection_report:[],stream_records:[],last_run:{...model.source.last_run,known_gaps:[],collection_facts:undefined}} as unknown as Parameters<typeof sourceKindLine>[0];
+- assert.deepEqual(sourceKindLine(base,"empty"),{count:null,line:"Nothing yet",missing:false});
++ assert.deepEqual(sourceKindLine(base,"empty"),{count:null,held:null,copied:0,line:"Nothing yet",missing:false});
+  const zero={...base,stream_records:[{stream:"empty",record_count:0,retained_record_count:0,count_state:"known_zero" as const,last_updated:null}]};
+- assert.deepEqual(sourceKindLine(zero,"empty"),{count:0,line:"None",missing:false});
++ assert.deepEqual(sourceKindLine(zero,"empty"),{count:0,held:0,copied:0,line:"None",missing:false});
+ });
+ 
+ test("only a measured zero is empty; an unknown count makes no claim of emptiness", () => {
+diff --git a/apps/console/src/app/(console)/lib/source-kind-line.ts b/apps/console/src/app/(console)/lib/source-kind-line.ts
+index bcede39be1..990b312f30 100644
+--- a/apps/console/src/app/(console)/lib/source-kind-line.ts
++++ b/apps/console/src/app/(console)/lib/source-kind-line.ts
+@@ -2,7 +2,6 @@
+ // SPDX-License-Identifier: Apache-2.0
+ import type {RefConnectorSummary} from "./ref-client.ts";
+ import {sourceStreamRecordCount} from "./source-record-count.ts";
+-import {resolveSyncCause} from "./sync-cause.ts";
+ import {joinHuman} from "./join-human.ts";
+ import {recordCountLabel} from "./record-count-label.ts";
+ /** `count` is null when no count is known (the line says "Nothing yet"); a measured zero is 0 (the line says "None"). A held count is distinct from records copied by one attempt (which may repeat records). */
+@@ -15,14 +14,10 @@ export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|
+   let knownCount:number|null=count;
+   if ((knownCount ?? 0) === 0 && copied > 0) { knownCount=copied; }
+   const missing=Boolean(report && ["retryable_gap","terminal_gap","gaps","partial"].includes(report.coverage_condition)) || Boolean(source.last_run?.known_gaps?.some(gap=>typeof gap === "object" && gap !== null && "stream" in gap && gap.stream===kind));
+-  const gaps=(Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : []).filter(gap=>typeof gap === "object" && gap !== null && "stream" in gap && gap.stream===kind);
+-  const cause=gaps.length>0 ? resolveSyncCause({connector_error:gaps},source.connector_display_name || "The service") : null;
+-  const because=cause?.known ? ` ${cause.sentence}` : "";
+-  // No count is "Nothing yet", never "Not counted yet": a kind with no saved record has nothing to show. A measured zero is "None".
+-  let line=knownCount === null ? "Nothing yet" : "None";
+-  if (knownCount !== null && knownCount>0) { line=`${recordCountLabel(knownCount)}${missing ? ` so far. Some are not copied.${because}` : ""}`; }
+-  else if(missing) { line=`Not copied.${because}`; }
+-  return {count:knownCount,line,missing};
++  // A row says what is held, never what is missing: a gap is worded once, on the page's main line or in its Details.
++  const line=knownCount === null ? "Nothing yet" : knownCount>0 ? recordCountLabel(knownCount) : "None";
++  // `held` is the measured held count alone: a receipt's tally of what one attempt copied is never a share's denominator.
++  return {count:knownCount,held:count,copied,line,missing};
+ }
+ 
+ /** One closing line for the kinds that hold nothing, so they do not each take a row. Null when none are empty. */
+diff --git a/apps/console/src/app/(console)/lib/source-record-label.test.ts b/apps/console/src/app/(console)/lib/source-record-label.test.ts
+index 5ee0b6ea4f..c6b66b819e 100644
+--- a/apps/console/src/app/(console)/lib/source-record-label.test.ts
++++ b/apps/console/src/app/(console)/lib/source-record-label.test.ts
+@@ -22,6 +22,18 @@ test("local collector bookkeeping uses the same predicate on every owner surface
+ // Round 10 (F17): a record kind inside a sentence drops its capital, by this one function.
+ test("a record kind inside a sentence is lower-cased when it opens with a common word", () => {
+   const streams = [{ name: "friends", display: { label: "Your Steam friends" } }] as never;
+-  assert.equal(sourceRecordLabelInSentence("friends", streams), "your Steam friends");
++  assert.equal(sourceRecordLabelInSentence("friends", streams, { displayName: "Steam" }), "your Steam friends");
+   assert.equal(sourceRecordLabelInSentence("transactions"), "transactions");
+ });
++
++test("a kind's first word is lowered whatever it is, except the service's own name", () => {
++  const streams = [
++    { name: "message_bodies", display: { label: "The text of your emails" } },
++    { name: "transactions", display: { label: "Your USAA transactions" } },
++    { name: "plays", display: { label: "Steam games" } },
++  ] as never;
++  assert.equal(sourceRecordLabelInSentence("message_bodies", streams, { displayName: "Gmail" }), "the text of your emails");
++  assert.equal(sourceRecordLabelInSentence("transactions", streams, { displayName: "USAA" }), "your USAA transactions");
++  assert.equal(sourceRecordLabelInSentence("plays", streams, { displayName: "Steam" }), "Steam games");
++  assert.equal(sourceRecordLabelInSentence("plays", streams, { displayName: "Other" }), "steam games");
++});
+diff --git a/apps/console/src/app/(console)/lib/source-record-label.ts b/apps/console/src/app/(console)/lib/source-record-label.ts
+index 3f472ade9d..fdff8cd334 100644
+--- a/apps/console/src/app/(console)/lib/source-record-label.ts
++++ b/apps/console/src/app/(console)/lib/source-record-label.ts
+@@ -14,14 +14,34 @@ export function sourceRecordLabel(name: string, streams: readonly StreamManifest
+   return declared && declared !== name ? declared : humanizeFieldLabel(name);
+ }
+ 
++/** "messages" -> "message". Null when the plain word has no safe singular here. */
++export function singularNoun(plural: string): string | null {
++  if (/ies$/i.test(plural)) return plural.replace(/ies$/i, "y");
++  if (/[^s]s$/i.test(plural)) return plural.slice(0, -1);
++  return null;
++}
++
++/**
++ * A kind label as it reads after a number mid-sentence: "Your USAA transactions" -> "USAA transactions",
++ * "The text of your emails" -> "the text of your emails", "Posts you liked on X" -> "posts you liked on X".
++ * A first word that is one of the service's own name words keeps the heading's spelling; another plain
++ * capitalized first word is lowered; the rest keeps its case. The one casing rule for a kind in a sentence.
++ */
++export function midSentenceKind(label: string | null, source?: { displayName: string }): string | null {
++  const noun = label?.trim().replace(/^your\s+/i, "");
++  if (!noun) return null;
++  const [first = "", ...rest] = noun.split(" ");
++  const own = source?.displayName.split(/\s+/u).find((word) => word.toLowerCase() === first.toLowerCase());
++  const word = own ?? (/^\p{Lu}\p{Ll}*$/u.test(first) ? first.toLowerCase() : first);
++  return [word, ...rest].join(" ");
++}
++
+ /**
+- * The same name inside a sentence ("Not copied: your Steam friends."). A name that opens with a
+- * common word ("Your Steam friends", or a plain "Friends") drops its capital; one that opens with
+- * a service or product name ("Steam games") keeps it.
++ * The same name inside a sentence ("Not copied: your Steam friends."): "your" when the label has it, the
++ * rest cased by `midSentenceKind`. A label with no "your" ("The text of your emails") reads whole.
+  */
+-export function sourceRecordLabelInSentence(name: string, streams: readonly StreamManifestEntry[] = []): string {
++export function sourceRecordLabelInSentence(name: string, streams: readonly StreamManifestEntry[] = [], source?: { displayName: string }): string {
+   const label = sourceRecordLabel(name, streams);
+-  const first = /^[A-Z][a-z]+/.exec(label)?.[0] ?? "";
+-  const declared = streams.some((stream) => stream.name === name && streamDisplayLabel(name, stream) !== name);
+-  return first && (first === "Your" || !declared) && !/^[A-Z][a-z]+[A-Z]/.test(label) ? `${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
++  const kind = midSentenceKind(label, source) ?? label;
++  return /^your\s/i.test(label) ? `your ${kind}` : kind;
+ }
+diff --git a/apps/console/src/app/(console)/lib/source-status-words.test.ts b/apps/console/src/app/(console)/lib/source-status-words.test.ts
+index e02faa4eed..d33085d791 100644
+--- a/apps/console/src/app/(console)/lib/source-status-words.test.ts
++++ b/apps/console/src/app/(console)/lib/source-status-words.test.ts
+@@ -6,6 +6,8 @@ import test from "node:test";
+ import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
+ import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
+ import { formatLocalTime } from "../settings/plain-text.ts";
++import { readFileSync } from "node:fs";
++import { countNoun, gapDetailSentences } from "./not-copied-words.ts";
+ import { CUT_OFF_BY_CLOSE, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
+ 
+ const NOW = new Date("2026-11-24T12:00:00.000Z");
+@@ -72,7 +74,15 @@ function verdict(label: RefRenderedVerdict["pill"]["label"] = "Healthy", actions
+   };
+ }
+ 
+-function source(overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
++// A fixture that lists streams in its collection report and no record counts holds nothing of them: a measured zero.
++function heldNothing(overrides: Partial<RefConnectorSummary>): Partial<RefConnectorSummary> {
++  if (overrides.stream_records || !overrides.collection_report) return overrides;
++  const stream_records = overrides.collection_report.map(({ stream }) => ({ stream, record_count: 0, retained_record_count: 0, count_state: "known_zero" as const, last_updated: null }));
++  return { ...overrides, stream_records };
++}
++
++function source(rawOverrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
++  const overrides = heldNothing(rawOverrides);
+   return {
+     connection_health: health(),
+     connection_id: "source-test-id",
+@@ -278,7 +288,7 @@ test("pending detail work uses one shared sentence for rows 19 and 20", () => {
+   for (const row of [19, 20] as const) {
+     assert.equal(
+       sourceStateSentence(fixture(row), { now: NOW, name: "Example source", pendingDetails: true }).text,
+-      "Synced 2 hours ago. Still checking a few things."
++      "Last synced 2 hours ago."
+     );
+   }
+ });
+@@ -895,7 +905,7 @@ test("stalled local work and partial scope never offer a remote sync", () => {
+ function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary {
+   const entry = {
+     checkpoint: "committed",
+-    collected: 2,
++    collected: 5000,
+     considered: "unknown",
+     coverage_condition: retry === "pending" ? "retryable_gap" : "terminal_gap",
+     forward_disposition: retry === "pending" ? "resumable" : "terminal",
+@@ -921,12 +931,13 @@ function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary
+ test("an older gap with a scheduled retry stays out of Needs you", () => {
+   const value = sourceWithOlderGap("pending");
+   const answer = sourceAnswer(value, { now: NOW });
+-  assert.equal(answer.words, "Up to date. A few older items are still being copied.");
++  assert.equal(answer.words, "Last synced 2 hours ago.", "a small backlog is in Details once, not on the main line");
+   assert.equal(answer.sentence.text, answer.words);
++  assert.equal(answer.row, 12);
+   assert.equal(answer.tone, "plain");
+   assert.equal(answer.needsYou, false);
+   assert.equal(answer.action, null);
+-  assert.notEqual(sourceAnswer(value, { now: NOW, scheduleConfirmed: false }).words, answer.words);
++  assert.notEqual(sourceAnswer(value, { now: NOW, scheduleConfirmed: false }).row, 12, "an unconfirmed schedule does not promise the retry");
+ });
+ 
+ // A recorded gap reason is DataConnect's own retry: it explains a pending gap, it never asks the person for anything.
+@@ -967,20 +978,20 @@ test("an older quarantined gap offers Try again and needs the person", () => {
+   assert.equal(sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW }).words, "Some older items could not be copied.");
+ });
+ 
+-test("a past dispatch time leaves an older item pending without promising recovery", () => {
++test("a past dispatch time leaves a waiting older item off the main line", () => {
+   const value = sourceWithOlderGap("pending");
+   const { schedule } = value;
+   assert.ok(schedule);
+   const answer = sourceAnswer({ ...value, schedule: { ...schedule, next_due_at: SUCCESS } }, { now: NOW, scheduleConfirmed: true });
+-  assert.equal(answer.words, "A few older items have not been copied yet.");
++  assert.equal(answer.words, "Last synced 2 hours ago.", "a waiting older item is in Details, not on the main line");
+   assert.equal(answer.tone, "plain");
+   assert.equal(answer.needsYou, false);
+   assert.equal(answer.action, null);
+ });
+ 
+-test("a failed fresh schedule read leaves an older item pending despite a saved future dispatch", () => {
++test("a failed fresh schedule read leaves a waiting older item off the main line", () => {
+   const answer = sourceAnswer(sourceWithOlderGap("pending"), { now: NOW, scheduleConfirmed: false });
+-  assert.equal(answer.words, "A few older items have not been copied yet.");
++  assert.equal(answer.words, "Last synced 2 hours ago.", "a waiting older item is in Details, not on the main line");
+   assert.equal(answer.tone, "plain");
+   assert.equal(answer.needsYou, false);
+   assert.equal(answer.action, null);
+@@ -994,7 +1005,7 @@ test("an explicit owner retry remains actionable until a future retry is confirm
+   assert.equal(unconfirmed.needsYou, true);
+   assert.ok(unconfirmed.action);
+   const scheduled = sourceAnswer(value, { now: NOW, scheduleConfirmed: true });
+-  assert.equal(scheduled.words, "Up to date. A few older items are still being copied.");
++  assert.equal(scheduled.words, "Last synced 2 hours ago.");
+   assert.equal(scheduled.needsYou, false);
+   assert.equal(scheduled.action, null);
+ });
+@@ -1286,3 +1297,260 @@ test("a finished sync keeps a real sign-in action and a local-device control", (
+   assert.equal(device.needsYou, true);
+   assert.doesNotMatch(device.sentence.text, STOP_WORDS);
+ });
++
++// What did not copy: the main line says it only for a whole kind, a real share (more than 1 in 100) or a step for the
++// person; everything else is one sentence per cause in the Details fold. Real shipped manifests, real-shaped gap facts.
++function shippedStreams(connector: string) {
++  const url = new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${connector}/manifest.json`, import.meta.url);
++  return JSON.parse(readFileSync(url, "utf8")).streams as never[];
++}
++
++type Entry = Record<string, unknown>;
++function gapEntry(stream: string, coverage_condition: string, extra: Entry = {}) {
++  return { checkpoint: "committed", collected: 5, considered: "unknown", coverage_condition, forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra } as unknown as NonNullable<RefConnectorSummary["collection_report"]>[number];
++}
++function records(counts: Record<string, number>): RefConnectorSummary["stream_records"] {
++  return Object.entries(counts).map(([stream, record_count]) => ({ stream, record_count, last_updated: SUCCESS, count_state: record_count === 0 ? "known_zero" as const : "known" as const }));
++}
++function finishedSource(name: string, collection_report: NonNullable<RefConnectorSummary["collection_report"]>, counts: Record<string, number> | null, extra: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
++  return source({
++    connector_display_name: name,
++    collection_report,
++    ...(counts ? { stream_records: records(counts) } : { stream_records: [] }),
++    last_run: succeededRun(),
++    last_successful_run: succeededRun(),
++    owner_state: { ...healthyState, resolver: "system_degraded" },
++    rendered_verdict: verdict("Missing data"),
++    ...extra,
++  });
++}
++const GMAIL_COUNTS = { messages: 120_000, message_bodies: 118_000, attachments: 11_400, threads: 90_000 };
++/** A waiting item as the report carries it: when it first failed, its last try, and whether a try is recorded. */
++const wait = (first_failed_at: string, tried: boolean | null, last_attempt_at: string | null = tried ? "2026-11-20T00:00:00.000Z" : null) => ({ first_failed_at, last_attempt_at, tried });
++function gmailCase(tried: boolean, bodiesSince = "2026-09-05T08:00:00.000Z"): RefConnectorSummary {
++  return finishedSource("Gmail", [
++    gapEntry("attachments", "terminal_gap", { permanent_items: 3, set_aside_items: 3, permanent_reasons: [{ reason: null, count: 3 }] }),
++    gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", tried)] }),
++    gapEntry("message_bodies", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(bodiesSince, tried)] }),
++  ], GMAIL_COUNTS);
++}
++const detailAt = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail", zone: number | string = 0, now = NOW, said?: ReadonlySet<string>) => gapDetailSentences(value, { now, serviceName: name, streams: shippedStreams(manifest), zone, ...(said ? { said } : {}) });
++const detailWords = (value: RefConnectorSummary, name = "Gmail", manifest = "gmail") => detailAt(value, name, manifest);
++
++test("Gmail with 3 attachments lost and 2 items waiting says only when it last synced, and the rest sits in Details", () => {
++  const value = gmailCase(false);
++  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
++  assert.equal(answer.sentence.text, "Last synced 2 hours ago.");
++  assert.equal(answer.words, "Last synced 2 hours ago.");
++  assert.equal(answer.needsYou, false);
++  assert.equal(answer.problem, false);
++  assert.equal(answer.action, null);
++  assert.deepEqual(detailWords(value), [
++    "3 attachments could not be copied.",
++    "1 text of your email was not copied on 5 Sept.",
++    "1 message was not copied on 17 Nov.",
++  ]);
++});
++
++test("items with a recorded try within 30 days are still being tried; none is promised before a try", () => {
++  const sentences = detailWords(gmailCase(true, "2026-11-01T08:00:00.000Z"));
++  assert.deepEqual(sentences.slice(1), ["1 text of your email and 1 message are still being tried."]);
++  assert.ok(!detailWords(gmailCase(false)).some((sentence) => /still being tried|still tries/.test(sentence)));
++});
++
++test("a tried item still failing after more than 30 days says since when, and is not counted as being tried", () => {
++  assert.deepEqual(detailWords(gmailCase(true)), [
++    "3 attachments could not be copied.",
++    "1 message is still being tried.",
++    "1 text of your email has not copied since 5 Sept. DataConnect still tries now and then.",
++  ]);
++});
++
++test("the 30-day line is crossed only after 30 days, and 'still tries' needs a try within them", () => {
++  const stale = (first: string, last: string | null, tried: boolean | null = true) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait(first, tried, last)] })], GMAIL_COUNTS);
++  // NOW is 2026-11-24T12:00Z: 30 days back is 2026-10-25T12:00Z.
++  assert.deepEqual(detailWords(stale("2026-10-25T12:00:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message is still being tried."], "exactly 30 days is not more than 30");
++  assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25 Oct. DataConnect still tries now and then."]);
++  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z")), ["1 message has not copied since 1 Sept."], "no try in 30 days: no promise");
++  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message was not copied on 1 Sept."], "a try with no time is unknown evidence: the neutral sentence, no promise");
++});
++
++test("a row with no try evidence is not called never tried or tried", () => {
++  const unknown = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], GMAIL_COUNTS);
++  assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17 Nov."]);
++});
++
++test("never-tried items are one sentence per kind: one day, several days, or no dates when the rows read do not cover the count", () => {
++  const kind = (rows: ReturnType<typeof wait>[], pending = rows.length, extra: Entry = {}) =>
++    finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
++  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17 Nov."]);
++  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17 Nov."]);
++  const week = Array.from({ length: 7 }, (_, index) => wait(`2026-11-${String(10 + index).padStart(2, "0")}T12:00:00.000Z`, false));
++  assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10 Nov and 16 Nov."], "no list of days, only the range");
++  assert.deepEqual(detailWords(kind(week, 51)), ["51 messages were not copied."], "the rows read cannot see the whole range, so no dates are given");
++  assert.deepEqual(detailWords(kind(week, 51, { pending_detail_gaps_is_floor: true })), [], "a count that is only a floor is not said");
++});
++
++test("waiting days are the owner's days, not UTC days", () => {
++  const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
++  assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31 Oct."]);
++  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30 Oct and 31 Oct."], "07:15Z is the evening before at UTC-8");
++  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30 Oct and 31 Oct."], "a named zone cuts the same days");
++});
++
++test("Up to date is never said while anything is still waiting", () => {
++  const healthy = (pending: number) => source({
++    owner_state: healthyState,
++    rendered_verdict: verdict("Healthy"),
++    connection_health: health({ lateness: { state: "on_time" } }),
++    collection_report: [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items: pending ? [wait("2026-11-17T09:12:00.000Z", false)] : [] })],
++    stream_records: records({ messages: 500_000 }),
++  });
++  assert.match(sourceAnswer(healthy(0), { now: NOW }).sentence.text, /^Up to date/, "control: a source with nothing waiting can say it");
++  for (const pending of [1, 2_000]) {
++    const answer = sourceAnswer(healthy(pending), { now: NOW });
++    assert.doesNotMatch(answer.sentence.text, /Up to date/, `${pending} waiting`);
++    assert.doesNotMatch(answer.words, /Up to date/, `${pending} waiting`);
++    assert.match(answer.sentence.text, /^Last synced 2 hours ago\.$/, `${pending} waiting`);
++  }
++});
++
++test("every recorded reason keeps its own sentence; unworded reasons share the plain one", () => {
++  const permanent = (permanent_reasons: { reason: string | null; count: number }[], extra: Entry = {}) =>
++    finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: permanent_reasons.reduce((sum, { count }) => sum + count, 0), permanent_reasons, ...extra })], GMAIL_COUNTS);
++  assert.deepEqual(detailWords(permanent([{ reason: "permanent_forbidden", count: 3 }])), ["3 attachments could not be copied. Gmail does not let DataConnect copy them."]);
++  assert.deepEqual(detailWords(permanent([{ reason: "not_found", count: 1 }])), ["1 attachment could not be copied. Gmail no longer has it."]);
++  assert.deepEqual(detailWords(permanent([{ reason: "a_code_with_no_words", count: 2 }, { reason: null, count: 1 }])), ["3 attachments could not be copied."]);
++  assert.deepEqual(detailWords(permanent([{ reason: "not_found", count: 2 }, { reason: "too_large", count: 1 }, { reason: null, count: 4 }])), [
++    "2 attachments could not be copied. Gmail no longer has them.",
++    "1 attachment could not be copied. It is too large to copy.",
++    "4 attachments could not be copied.",
++  ]);
++  assert.deepEqual(detailWords(permanent([{ reason: null, count: 3 }], { permanent_items_is_floor: true })), [], "a bounded count with no exact count behind it is not said");
++});
++
++test("a kind with none of it held is the main line, lower-cased; an unknown held count makes no claim", () => {
++  const value = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { collected: 0, permanent_items: 3 })], { ...GMAIL_COUNTS, attachments: 0 });
++  assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).sentence.text, "Not copied: your attachments. Last synced 2 hours ago.");
++  const bodies = finishedSource("Gmail", [gapEntry("message_bodies", "terminal_gap", { collected: 0 })], { ...GMAIL_COUNTS, message_bodies: 0 });
++  assert.equal(sourceAnswer(bodies, { now: NOW, streams: shippedStreams("gmail") }).sentence.text, "Not copied: the text of your emails. Last synced 2 hours ago.");
++  const unknown = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { collected: 0, permanent_items: 3 })], null);
++  assert.equal(sourceAnswer(unknown, { now: NOW, streams: shippedStreams("gmail") }).sentence.text, "Last synced 2 hours ago.", "an unknown count is not an empty kind");
++});
++
++test("the share is missing out of held plus missing, from exact counts; a count that is only a floor says nothing", () => {
++  const share = (missing: number, extra: Entry = {}, held = 11_400) => sourceAnswer(finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: missing, ...extra })], { ...GMAIL_COUNTS, attachments: held }), { now: NOW, streams: shippedStreams("gmail") }).sentence.text;
++  assert.equal(share(228), "About 230 of your 11,628 attachments are not copied yet. Last synced 2 hours ago.");
++  assert.equal(share(1_243), "About 1,200 of your 12,643 attachments are not copied yet. Last synced 2 hours ago.", "1,243 missing of 12,643");
++  assert.equal(share(150), "150 of your 11,550 attachments are not copied yet. Last synced 2 hours ago.");
++  assert.equal(share(1, {}, 99), "Last synced 2 hours ago.", "1 in 100 is not more than 1 in 100");
++  assert.equal(share(2, {}, 98), "2 of your 100 attachments are not copied yet. Last synced 2 hours ago.", "the total includes what is missing");
++  assert.equal(share(57), "Last synced 2 hours ago.");
++  assert.equal(share(1_243, { pending_detail_gaps_is_floor: true }), "Last synced 2 hours ago.");
++  assert.equal(share(0, { permanent_items: 300, permanent_items_is_floor: true }), "Last synced 2 hours ago.");
++});
++
++test("a sign-in the person can redo keeps the action line and the Needs you entry", () => {
++  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 2 })], GMAIL_COUNTS, {
++    last_run: succeededRun({ status: "succeeded_with_gaps", known_gaps: [{ kind: "skip_result", stream: "attachments", reason: "session_expired" }] }),
++  });
++  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
++  assert.equal(answer.sentence.text, "Not copied: your attachments. Gmail asked for a new sign-in.");
++  assert.equal(answer.action?.label, "Sign in again");
++  assert.equal(answer.needsYou, true);
++});
++
++test("one USAA transaction that could not be copied goes to Details only, and the name keeps USAA", () => {
++  const value = finishedSource("USAA", [gapEntry("transactions", "terminal_gap", { permanent_items: 1, permanent_reasons: [{ reason: "not_found", count: 1 }] })], { transactions: 4_800 });
++  const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("usaa") });
++  assert.equal(answer.sentence.text, "Last synced 2 hours ago.");
++  assert.equal(answer.needsYou, false);
++  assert.deepEqual(detailWords(value, "USAA", "usaa"), ["1 USAA transaction could not be copied. USAA no longer has it."]);
++  const many = finishedSource("USAA", [gapEntry("transactions", "terminal_gap", { permanent_items: 4 })], { transactions: 4_800 });
++  assert.deepEqual(detailWords(many, "USAA", "usaa"), ["4 USAA transactions could not be copied."]);
++});
++
++test("no gap fact makes no Details sentence", () => {
++  assert.deepEqual(detailWords(finishedSource("Gmail", [gapEntry("messages", "complete")], GMAIL_COUNTS)), []);
++});
++
++test("Details dates use the source page's date helper, with the year only when it is not this year", () => {
++  const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
++  assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sept 2025."]);
++  const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
++  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sept."]);
++});
++
++test("a count noun is the declared singular label, else the display helper's singular, without Your and lower-cased", () => {
++  const noun = (connector: string, name: string, count: number, service: string) => countNoun(name, count, { serviceName: service, streams: shippedStreams(connector) });
++  assert.equal(noun("gmail", "messages", 1, "Gmail"), "message");
++  assert.equal(noun("gmail", "attachments", 1, "Gmail"), "attachment");
++  assert.equal(noun("gmail", "attachments", 3, "Gmail"), "attachments");
++  assert.equal(noun("gmail", "message_bodies", 1, "Gmail"), "text of your email");
++  assert.equal(noun("usaa", "transactions", 1, "USAA"), "USAA transaction");
++  assert.equal(noun("usaa", "transactions", 2, "USAA"), "USAA transactions");
++  assert.equal(noun("chase", "transactions", 1, "Chase"), "Chase transaction");
++  // The stream exactly as the connectors declare it: singular_label beside display (data-connectors fix/stream-singular-label-1207).
++  const { stream } = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8"));
++  assert.equal(countNoun("photos", 1, { serviceName: "Apple Photos", streams: [stream] }), "exported photo or video");
++  assert.equal(countNoun("photos", 2, { serviceName: "Apple Photos", streams: [stream] }), "exported photos and videos");
++});
++
++test("waiting items are grouped by what is known of each before any word is chosen", () => {
++  const entry = (rows: ReturnType<typeof wait>[]) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: rows.length, waiting_items: rows })], { ...GMAIL_COUNTS, messages: 500_000 });
++  // One of two old items was tried lately: only that one carries "still tries"; the other says since when, without the promise.
++  assert.deepEqual(
++    detailWords(entry([wait("2026-09-01T00:00:00.000Z", true, "2026-11-20T00:00:00.000Z"), wait("2026-09-02T00:00:00.000Z", true, "2026-10-01T00:00:00.000Z")])),
++    ["1 message has not copied since 2 Sept.", "1 message has not copied since 1 Sept. DataConnect still tries now and then."]
++  );
++  // A try with no time, and a row with no evidence at all, are unknown: the neutral sentence, never "still being tried".
++  assert.deepEqual(detailWords(entry([wait("2026-11-17T09:12:00.000Z", true, null), wait("2026-11-17T10:00:00.000Z", null)])), ["2 messages were not copied on 17 Nov."]);
++  // An unreadable first-failure time is no day: no date is invented.
++  assert.deepEqual(detailWords(entry([wait("not a time", null), wait("2026-11-17T10:00:00.000Z", false)])), ["2 messages were not copied."]);
++  assert.ok(!detailWords(entry([wait("2026-11-10T00:00:00.000Z", true, null)])).some(sentence => /still being tried/.test(sentence)));
++});
++
++test("a kind said once on the main line is not repeated in Details, and is worded in Details when another status wins", () => {
++  // Gmail: 30 attachments held, 1 waiting. The main line says "1 of your 31 attachments is not copied yet."
++  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
++  const main = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
++  assert.match(main.words, /^1 of your 31 attachments is not copied yet\./);
++  assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17 Nov."], "the date is new; the count is not said again as a count alone");
++  const undated = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items: [wait("not a time", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
++  assert.match(sourceAnswer(undated, { now: NOW, streams: shippedStreams("gmail") }).words, /^1 of your 31 attachments is not copied yet\./);
++  assert.deepEqual(detailWords(undated), [], "no reason, no date, no split: nothing new, so nothing repeated");
++  // Another status won the main line, so it never said the count: Details carries it, with its date.
++  assert.deepEqual(detailAt(value, "Gmail", "gmail", 0, NOW, new Set()), ["1 attachment was not copied on 17 Nov."]);
++  // Said on the main line, one item lost for a reason: the reason is new, so Details keeps it.
++  const lost = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: 1, permanent_reasons: [{ reason: "not_found", count: 1 }] })], { ...GMAIL_COUNTS, attachments: 30 });
++  assert.deepEqual(detailWords(lost), ["1 attachment could not be copied. Gmail no longer has it."]);
++  // The split between waiting and lost is new too.
++  const split = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, permanent_items: 1, permanent_reasons: [{ reason: null, count: 1 }], waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
++  assert.equal(detailWords(split).length, 2);
++});
++
++test("a small backlog the person cannot act on never says more than when it last synced, whichever status path it takes", () => {
++  const entries = [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 2, detail_gap_retry: "pending", waiting_items: [wait("2026-11-17T09:12:00.000Z", null), wait("2026-11-17T09:13:00.000Z", null)] })];
++  const retrying = { ...healthyState, resolver: "system_degraded" as const };
++  const arming = { schedule: { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-25T12:00:00.000Z" } as RefConnectorSummary["schedule"] };
++  for (const label of ["Missing optional data", "Some records stuck", "Missing data"] as const) {
++    const value = finishedSource("Gmail", entries, GMAIL_COUNTS, { rendered_verdict: verdict(label), owner_state: retrying, ...arming });
++    const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
++    assert.match(answer.words, /^Last synced /, label);
++    assert.equal(answer.needsYou, false, label);
++    assert.equal(answer.action, null, label);
++  }
++});
++
++test("a receipt's tally of one attempt is never a share's denominator", () => {
++  const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, collected: 30 })], null, {
++    last_run: { ...succeededRun(), collection_facts: { streams: [{ stream: "attachments", collected: 30 }] } } as RefConnectorSummary["last_run"],
++  });
++  assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).words.includes("not copied yet"), false);
++  assert.equal(sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") }).words.startsWith("Not copied"), false);
++});
++
++test("an authored singular label is used even when the stream declares no display label", () => {
++  const stream = { name: "photos", singular_label: "exported photo" } as unknown as Parameters<typeof countNoun>[2]["streams"] extends readonly (infer T)[] | undefined ? T : never;
++  assert.equal(countNoun("photos", 1, { serviceName: "Apple Photos", streams: [stream] }), "exported photo");
++});
+diff --git a/apps/console/src/app/(console)/lib/source-status-words.ts b/apps/console/src/app/(console)/lib/source-status-words.ts
+index 3537bcc0f1..6b8bf48d28 100644
+--- a/apps/console/src/app/(console)/lib/source-status-words.ts
++++ b/apps/console/src/app/(console)/lib/source-status-words.ts
+@@ -12,6 +12,7 @@ import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuff
+ import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
+ import type { StreamManifestEntry } from "@pdpp/display";
+ import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
++import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
+ import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
+ import { isConnectorNotInstalled } from "./connector-implementation.ts";
+ import { projectSourceActionability } from "./source-actionability.ts";
+@@ -164,8 +165,10 @@ export function newestSyncFinished(source: Pick<RefConnectorSummary, "last_run">
+ /** What is true of a source whose newest sync finished but that the server marks as having a problem: which kinds were not copied, else only when it last synced. Existing wording only. */
+ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOptions): string {
+   const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+-  const kinds = notCopiedKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams));
+-  if (kinds.length > 0) return `Not copied: ${joinNames(kinds)}.${when ? ` Last synced ${when}.` : ""}`;
++  const lines = notCopiedSentences(source, options);
++  if (lines.length > 0) return `${lines.join(" ")}${when ? ` Last synced ${when}.` : ""}`;
++  // Items still missing but too few to say on this line are in the Details fold; this line says only when it last synced.
++  if (when && allGapKinds(source).length > 0) return `Last synced ${when}.`;
+   return `Synced${when ? ` ${when}` : ""}.`;
+ }
+ 
+@@ -177,7 +180,7 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
+ function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
+   const words = finishedSyncWords(source, options);
+   if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
+-  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedKinds(source).length > 0 };
++  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
+ }
+ 
+ export function sourceNeverConnected(source: RefConnectorSummary): boolean {
+@@ -452,7 +455,9 @@ function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boole
+ 
+ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false, cause?: string): MatchedStatus {
+   if (olderItems) {
+-    const words = "Up to date. A few older items are still being copied.";
++    // A small backlog is in Details once; the line says only when it last synced.
++    const synced = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
++    const words = synced ? `Last synced ${synced}.` : "Synced.";
+     return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+   }
+   const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+@@ -542,15 +547,28 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
+   return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+ }
+ 
+-const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
+-
+ /** "Friends", "Friends and Games", "Friends, Games and Level". */
+ function joinNames(names: readonly string[]): string {
+   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+ }
+ 
+-function notCopiedKinds(source: RefConnectorSummary): string[] {
+-  return [...new Set((source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition)).map(entry => entry.stream))];
++function serviceNameOf(source: RefConnectorSummary): string {
++  return stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
++}
++
++/**
++ * The main-line sentences for what did not copy: a kind with none of it ("Not copied: your attachments."), and a kind
++ * with more than 1 in 100 missing ("About 1,200 of your 11,400 attachments are not copied yet."). Nothing else
++ * reaches the main line; the rest is in the Details fold (`gapDetailSentences`).
++ */
++function notCopiedSentences(source: RefConnectorSummary, options: SourceStatusOptions): string[] {
++  const { whole, share } = mainLineKinds(source);
++  const service = { displayName: serviceNameOf(source) };
++  const words = { streams: options.streams, serviceName: service.displayName };
++  return [
++    ...(whole.length > 0 ? [`Not copied: ${joinNames(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []),
++    ...share.map(item => shareSentence(item, words)),
++  ];
+ }
+ 
+ /**
+@@ -559,7 +577,7 @@ function notCopiedKinds(source: RefConnectorSummary): string[] {
+  * A whole-run cause (a timeout, a restart) is stop language, which a finished sync never uses; the gap is named by `Not copied`.
+  */
+ function partialCause(source: RefConnectorSummary, name: string): SyncCause | null {
+-  const kinds = notCopiedKinds(source);
++  const kinds = allGapKinds(source);
+   const gaps = (Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : [])
+     .filter(gap => typeof gap === "object" && gap !== null && "stream" in gap && kinds.includes(String((gap as { stream: unknown }).stream)));
+   const cause = gaps.length > 0 ? resolveSyncCause({ connector_error: gaps }, name) : null;
+@@ -569,15 +587,20 @@ function partialCause(source: RefConnectorSummary, name: string): SyncCause | nu
+ 
+ /** Some record kinds did not come at the last sync: which ones, why when known, and what happens next. */
+ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
+-  const kinds = notCopiedKinds(source);
+-  if (kinds.length === 0) {
++  const known = partialCause(source, name);
++  // A sign-in the person must redo names every kind that did not come, whatever its size. Otherwise only a kind
++  // with none of it, or a real share missing, reaches the main line.
++  const asksForPerson = known?.needsPerson === true && known.action === "Sign in again";
++  const service = { displayName: serviceNameOf(source) };
++  const lines = asksForPerson
++    ? allGapKinds(source).length > 0 ? [`Not copied: ${joinNames(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []
++    : notCopiedSentences(source, options);
++  if (lines.length === 0) {
+     return null;
+   }
+-  const labels = kinds.map(kind => sourceRecordLabelInSentence(kind, options.streams));
+-  const known = partialCause(source, name);
+-  const head = `Not copied: ${joinNames(labels)}.`;
++  const head = lines.join(" ");
+   const words = known ? `${head} ${known.sentence}` : head;
+-  if (known?.needsPerson && known.action === "Sign in again") {
++  if (asksForPerson && known) {
+     const savedKey = savedKeyRejected(source, options, known);
+     return { needsOwner: true, row: 16, words, tone: "attention", action: canStartSync(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
+   }
+@@ -619,12 +642,31 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
+     if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
+       return retryingStatus(source, options, name, true);
+     }
+-    const words = "A few older items have not been copied yet.";
+-    return { row: 16, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+   }
+   return null;
+ }
+ 
++/**
++ * A newest sync that finished, with some items still missing but too few for the main line, and nothing the person
++ * can do about them: no run failed, no sign-in or wait is asked for, no older-items retry is offered. Its line says
++ * only when it last synced; the items are in Details once.
++ */
++function smallUnattendedBacklog(source: RefConnectorSummary, name: string): boolean {
++  if (!newestSyncFinished(source) || allGapKinds(source).length === 0) return false;
++  const { whole, share } = mainLineKinds(source);
++  if (whole.length > 0 || share.length > 0) return false;
++  if ((source.collection_report ?? []).some(entry => entry.detail_gap_retry === "exhausted")) return false;
++  if (source.rendered_verdict?.required_actions.some(item => item.audience === "owner")) return false;
++  const cause = partialCause(source, name);
++  return !(cause?.needsPerson || cause?.slowDown || cause?.unavailable);
++}
++
++function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
++  const synced = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
++  const text = synced ? `Last synced ${synced}.` : "Synced.";
++  return { row: 20, words: text, tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
++}
++
+ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
+   const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+   const projection = projectSourceActionability(source);
+@@ -685,6 +727,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
+   }
+   if (automaticRetry(source)) {
+     // The partial sync's recognized cause, when it has one, is the answer; a gap-less retry is the generic one.
++    if (!gap && smallUnattendedBacklog(source, name)) return lastSyncedStatus(source, options);
+     return gap ?? retryingStatus(source, options, name);
+   }
+   if (resolver === "system_degraded" && source.rendered_verdict?.pill.label === "Needs refresh") {
+@@ -704,6 +747,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
+     if (gap && partialCause(source, name)) {
+       return gap;
+     }
++    const degradedLabel = source.rendered_verdict?.pill.label;
++    if ((degradedLabel === "Missing optional data" || degradedLabel === "Some records stuck") && !gap && smallUnattendedBacklog(source, name)) {
++      return lastSyncedStatus(source, options);
++    }
+     let base = unknownSyncStop(name);
+     const unexplained = label !== "Missing optional data" && label !== "Some records stuck";
+     if (label === "Missing optional data") {
+@@ -722,7 +769,8 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
+   }
+   if (resolver === "healthy") {
+     if (options.pendingDetails || source.connection_health.detail_gap_backlog?.pending || source.collection_report?.some(entry=>entry.pending_detail_gaps>0)) {
+-      const text=`Synced${when ? ` ${when}` : ""}. Still checking a few things.`;
++      // Items still waiting are in the Details fold, once; the line says only when it last synced.
++      const text=when ? `Last synced ${when}.` : "Synced.";
+       return {row:20,words:text,tone:"plain",action:null,sentence:{text,slot:null},problem:false};
+     }
+     if (source.rendered_verdict?.pill.label === "Import complete") {
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-detail-demo-data.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-detail-demo-data.test.ts
+index f32d92bd8f..6759e549ea 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-detail-demo-data.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-detail-demo-data.test.ts
+@@ -66,7 +66,7 @@ test("pending details replace up-to-date wording on rows 19 and 20", () => {
+     const visibleText = html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+ 
+     // Brief decision 5: pending details use the plain sentence and never conflict with “Up to date”.
+-    assert.match(visibleText, /^Synced .*\. Still checking a few things\.$/);
++    assert.match(visibleText, /^Last synced .*\.$/);
+     assert.doesNotMatch(visibleText, /Up to date|next in|has not checked this against the source/);
+   }
+ });
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+index b226867286..d5a4e3e1c4 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
++++ b/apps/console/src/app/(console)/sources/[connector]/source-detail-render.test.ts
+@@ -339,8 +339,8 @@ test("every practice state obeys the words and folds contract", async (t) => {
+ 
+ test("practice states cover partial copies, missing kinds, settings, accounts and each confirmation", async () => {
+   const cases = [
+-    ["partly-more-coming", /24 records so far\. Some are not copied\./],
+-    ["partly-some-lost", /24 records so far\. Some are not copied\./],
++    ["partly-more-coming", /3 of the 27 messages are not copied yet\./],
++    ["partly-some-lost", /3 of the 27 messages are not copied yet\./],
+     ["didnt-come", /Not copied: messages\./],
+     ["settings-choices", /Settings[\s\S]*Increase this to copy older messages\./],
+     ["settings-question", /Awaiting your confirmation/],
+@@ -633,7 +633,7 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
+   assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
+   assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
+   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
+-  assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
++  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
+ });
+ 
+ test("short service names stay in sentences and other accounts exclude this source", async () => {
+@@ -780,7 +780,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
+     const dom = await renderDemo(state);
+     const row = dom.window.document.querySelector('a[href$="stream=messages"]');
+     assert.doesNotMatch(row?.textContent ?? "", /Didn't come at the last sync/);
+-    if (state === "partly-some-lost") assert.match(row?.textContent ?? "", /Some are not copied/);
++    assert.doesNotMatch(row?.textContent ?? "", /Some are not copied/);
+   }
+ });
+ 
+@@ -1025,18 +1025,22 @@ async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
+   return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null })));
+ }
+ 
+-const SET_ASIDE_SENTENCE = /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./;
++const GONE_WORDS = /could not be copied after several tries|set (it|them) aside|keeps syncing/;
++/** The one-sentence-per-cause lines in the page's Details fold. */
++const detailSentences = (dom: JSDOM) => [...dom.window.document.querySelectorAll('[data-testid="gap-details"] li')].map((item) => item.textContent);
+ 
+-test("a set-aside sentence stays on the source page and ordinary gaps have their own Raw report", async () => {
++test("a set-aside item is worded once, in the Details fold, and ordinary gaps have their own Raw report", async () => {
+   const { SourceTechnicalDetails } = await import("./source-page.tsx");
+   const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
+   const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
+   const model = buildRecoveryDemoModel(16, true);
+   model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+   model.latestKnownGaps = [setAside];
+-  const main = (await sourcePage(model)).window.document;
+-  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), SET_ASIDE_SENTENCE);
+-  assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
++  const page = await sourcePage(model);
++  const main = page.window.document;
++  assert.doesNotMatch(visibleOutsideDetails(page), /could not be copied\./, "not in the main area");
++  assert.doesNotMatch(main.body.textContent ?? "", new RegExp(`${GONE_WORDS.source}|quarantined|not_retriable`));
++  assert.deepEqual(detailSentences(page), ["1 message could not be copied."]);
+   const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+   const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
+   assert.equal(aloneFold?.querySelector("summary")?.textContent, "Items set aside", "not 'What went wrong' for a set-aside item alone");
+@@ -1058,24 +1062,26 @@ test("a source with set-aside items and older items a retry can copy says both",
+     reportEntry("messages", { detail_gap_retry: "exhausted" }),
+     reportEntry("photos", { set_aside_items: 2 }),
+   ] as never;
+-  const text = visibleOutsideDetails(await sourcePage(model as never));
+-  assert.match(text, /Some older .* could not be copied\./);
+-  assert.match(text, /2 items could not be copied after several tries, so DataConnect set them aside\. The rest keeps syncing\./);
++  const page = await sourcePage(model as never);
++  assert.match(visibleOutsideDetails(page), /Some older .* could not be copied\./);
++  assert.doesNotMatch(visibleOutsideDetails(page), GONE_WORDS);
++  assert.equal(detailSentences(page).length, 1);
++  assert.match(detailSentences(page)[0] ?? "", /^2 .* could not be copied\.$/);
+ });
+ 
+-test("the set-aside line follows the open rows, not the latest run", async () => {
++test("the set-aside sentence in Details follows the open rows, not the latest run", async () => {
+   const model = buildRecoveryDemoModel(16, true);
+   const setAside = { kind: "detail_gap", reason: "quarantined", stream: "messages" };
+   // Run 1 set the item aside.
+   model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+   model.latestKnownGaps = [setAside];
+-  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
++  assert.deepEqual(detailSentences(await sourcePage(model)), ["1 message could not be copied."]);
+   // Run 2 is clean and reports no gap, but the row is still open.
+   model.latestKnownGaps = [];
+-  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
++  assert.deepEqual(detailSentences(await sourcePage(model)), ["1 message could not be copied."]);
+   // Run 3 recovers it: the row is no longer open.
+   model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
+-  assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
++  assert.deepEqual(detailSentences(await sourcePage(model)), []);
+ });
+ 
+ test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
+@@ -1089,17 +1095,20 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
+   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
+ });
+ 
+-test("the source set-aside copy uses the display name from the heading", async () => {
++test("the Details sentence names a kind as its heading does, keeping the service's own name", async () => {
+   const model = buildRecoveryDemoModel(16, true);
+   model.connectorId = "usaa";
+   model.source.connector_id = "usaa";
+   model.source.display_name = "USAA";
+   model.source.connector_display_name = "USAA";
+-  model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
+-  for (const [count, noun, pronoun] of [[1, "transaction", "it"], [2, "transactions", "them"]] as const) {
++  // The vendored shipped USAA manifest, as installed.
++  const usaa = JSON.parse(readFileSync(new URL("../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/usaa/manifest.json", import.meta.url), "utf8"));
++  model.manifest = { ...model.manifest, streams: usaa.streams };
++  for (const [count, noun] of [[1, "transaction"], [2, "transactions"]] as const) {
+     model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
+-    const document = (await sourcePage(model)).window.document;
+-    assert.match(document.querySelector("h1")?.textContent ?? "", /^USAA/);
+-    assert.equal(document.querySelector('[data-testid="set-aside-items"]')?.textContent, `${count} USAA ${noun} could not be copied after several tries, so DataConnect set ${pronoun} aside. The rest keeps syncing.`);
++    model.source.stream_records = [{ stream: "transactions", record_count: 4_800, count_state: "known", last_updated: null }];
++    const page = await sourcePage(model);
++    assert.match(page.window.document.querySelector("h1")?.textContent ?? "", /^USAA/);
++    assert.deepEqual(detailSentences(page), [`${count} USAA ${noun} could not be copied.`]);
+   }
+ });
+diff --git a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+index 892a11b962..ceec04e5f2 100644
+--- a/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
++++ b/apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+@@ -105,7 +105,8 @@ import {
+   projectSourceActionability,
+   type SourceStreamOwnerActionAvailability,
+ } from "../../lib/source-actionability.ts";
+-import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
++import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
++import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
+ import { setAsideGaps } from "../../lib/run-gaps.ts";
+ import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+ import { resolveSyncCause } from "../../lib/sync-cause.ts";
+@@ -889,14 +890,10 @@ export function ConnectorPageView({
+   const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
+   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+-  // The open set-aside rows per stream, read with the source's collection report (one read for
+-  // the page), so the line stays while an item is missing and goes when its row recovers.
+-  const setAsideLine = setAsideItemsSentence(
+-    (source.collection_report ?? []).flatMap((entry) =>
+-      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
+-    ),
+-    { displayName: serviceName }
+-  );
++  // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
++  // Each kind is worded once: Details leaves out a count the main line above already said.
++  const gapWords = { serviceName, streams: statusOptions.streams };
++  const gapDetails = gapDetailSentences(source, { ...gapWords, now: renderedAt, said: shareKindsSaid(source, gapWords, [sourceStatus.words, stateSentence.text]), zone });
+   const pageStatusAction = sourceStatus.action;
+   const uploadLabel = source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export";
+   const lastRun = source.last_run;
+@@ -949,10 +946,10 @@ export function ConnectorPageView({
+           <>
+             {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
+             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+-            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
+             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+           </>
+         }
++        technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
+         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
+         title={displayName}
+         trail={navTrail("/data-sources", { label: displayName })}
+diff --git a/packages/collector-runtime/artifact.json b/packages/collector-runtime/artifact.json
+index 6596072c57..109da7baf5 100644
+--- a/packages/collector-runtime/artifact.json
++++ b/packages/collector-runtime/artifact.json
+@@ -3,11 +3,11 @@
+   "artifact_sha1": "27f5aa6ac5a4ce61ef01fff4e72cbacb1df62a82",
+   "artifact_sha256": "8a81dc8787a272b311796782a66f05e86cf2c247608edb09c528742b154b2469",
+   "artifact_sha512": "0d510fc495661437fbe4938ceae0819e5bb4b21a0ee6d982e1838b353950eba218a86b710e1568e9aec207a056c6de9899b2e080d79c45a299bd894f27e8c531",
+-  "connector_protocol_declarations_sha256": "4f095e798a3b75b0af6c4f638270e5ed2cf31350840d45bae55a0bf3456cacc6",
+-  "connector_protocol_source_inputs_sha256": "5dab12a11c9fc5b5d4b82d4498f4ed0b48182923237e09b1da8fb133b536193e",
++  "connector_protocol_declarations_sha256": "e32a0dd23d347119ba4dc77265603dbf25607e0114aae67a26da41a6c00d7669",
++  "connector_protocol_source_inputs_sha256": "2480275c0d28080b3a1cdf35df13bfd0b508409ac598cfa198e454e6e9191055",
+   "declarations_sha256": "61462d34d80090dcd575d781cbc50eb16119e5ed99d5ae5f652c043beb5ac0ee",
+   "metadata_version": 1,
+   "package_name": "@pdpp/collector-runtime",
+   "package_version": "0.0.1",
+-  "source_inputs_sha256": "9a6b14a144c57de6e2f403138cb27d1f2744e3624023a19fcb9dfa76c98c187b"
++  "source_inputs_sha256": "36f94b67b49404aa4a6060dd6e937e0c68155982569c781a089f21eb8cf0b82d"
+ }
+diff --git a/packages/connector-protocol/artifact.json b/packages/connector-protocol/artifact.json
+index 68102251b2..e03fb5c7da 100644
+--- a/packages/connector-protocol/artifact.json
++++ b/packages/connector-protocol/artifact.json
+@@ -1,11 +1,11 @@
+ {
+   "artifact_filename": "pdpp-connector-protocol-0.0.1.tgz",
+-  "artifact_sha1": "1efe545daed7d7bba539b4581b0fd2a068b02acc",
+-  "artifact_sha256": "86477df02a1979e5725d7b7a0a073d4e070a9c45c0d05350de6c728d10d9dbc8",
+-  "artifact_sha512": "6dfea14359e8c6e9ba6fd2fc0cfe4cf36635b3fdce0844062c65515e573f9be019e5bd8d7d14183ce67cf10fbc514d14b862cefc75c33261d5c747203858342c",
+-  "declarations_sha256": "4f095e798a3b75b0af6c4f638270e5ed2cf31350840d45bae55a0bf3456cacc6",
++  "artifact_sha1": "adb3dd6e1546a53d33b7077921777f66c096c435",
++  "artifact_sha256": "9c4949a4ac134d5ffc0cbb338f98f8cbb66079262312ca1713ca513dfe43cb04",
++  "artifact_sha512": "1c8a78bc27adfdd2a2993645dd85ceff3e140d9766b55496144451a52726315d6a3a7aff04918950476951b56eea5f40ea4de5a9366f9ce0a9d714abd37b2b77",
++  "declarations_sha256": "e32a0dd23d347119ba4dc77265603dbf25607e0114aae67a26da41a6c00d7669",
+   "metadata_version": 1,
+   "package_name": "@pdpp/connector-protocol",
+   "package_version": "0.0.1",
+-  "source_inputs_sha256": "5dab12a11c9fc5b5d4b82d4498f4ed0b48182923237e09b1da8fb133b536193e"
++  "source_inputs_sha256": "2480275c0d28080b3a1cdf35df13bfd0b508409ac598cfa198e454e6e9191055"
+ }
+diff --git a/packages/connector-protocol/src/index.ts b/packages/connector-protocol/src/index.ts
+index 8bbbe70460..0d5bad5566 100644
+--- a/packages/connector-protocol/src/index.ts
++++ b/packages/connector-protocol/src/index.ts
+@@ -110,6 +110,7 @@ export {
+   type FeedRole,
+   type FeedStream,
+   parseFeedRole,
++  parseStreamSingularLabel,
+   streamBelongsTo,
+   streamFeedRole,
+   streamTitleFromChild,
+diff --git a/packages/connector-protocol/src/stream-display.test.ts b/packages/connector-protocol/src/stream-display.test.ts
+index 7d55930f59..66fe2a023a 100644
+--- a/packages/connector-protocol/src/stream-display.test.ts
++++ b/packages/connector-protocol/src/stream-display.test.ts
+@@ -110,3 +110,12 @@ test("a titled stream takes an empty title from its first titled child, through
+     titleField: "subject",
+   });
+ });
++
++test("manifest singular labels are optional, nonblank strings", async () => {
++  const streamDisplay = await import("./stream-display.ts");
++  assert.equal(streamDisplay.parseStreamSingularLabel?.("Calendar entry"), "Calendar entry");
++  assert.equal(streamDisplay.parseStreamSingularLabel?.(undefined), undefined);
++  for (const value of [null, 0, {}, "", "  "]) {
++    assert.throws(() => streamDisplay.parseStreamSingularLabel?.(value), /singular_label/u);
++  }
++});
+diff --git a/packages/connector-protocol/src/stream-display.ts b/packages/connector-protocol/src/stream-display.ts
+index f433e1b838..239c7b9ddf 100644
+--- a/packages/connector-protocol/src/stream-display.ts
++++ b/packages/connector-protocol/src/stream-display.ts
+@@ -6,12 +6,14 @@ export type FeedRole = "row" | "part" | "facet" | "account";
+ 
+ export interface FeedStream {
+   cursor_field?: unknown;
+-  display?: { feed_role?: unknown };
++  display?: { feed_role?: unknown; label?: string };
+   name: string;
+   parent_streams?: unknown;
+   query?: { expand?: Array<{ name: string }> };
+   relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
+   schema?: { properties?: Record<string, unknown> };
++  /** What one record of the stream is called ("Your exported photo or video"). Top-level, beside `display`. */
++  singular_label?: string;
+ }
+ 
+ export function parseFeedRole(value: unknown): FeedRole | undefined {
+@@ -24,6 +26,17 @@ export function parseFeedRole(value: unknown): FeedRole | undefined {
+   throw new Error("display.feed_role must be row, part, facet or account");
+ }
+ 
++/** Validate the optional authored singular label without changing its words. */
++export function parseStreamSingularLabel(value: unknown): string | undefined {
++  if (value === undefined) {
++    return undefined;
++  }
++  if (typeof value !== "string" || value.trim().length === 0) {
++    throw new Error("singular_label must be a non-empty string");
++  }
++  return value;
++}
++
+ export function streamFeedRole(stream: FeedStream, streams: readonly FeedStream[] = []): FeedRole {
+   const explicit = parseFeedRole(stream.display?.feed_role);
+   if (explicit) {
+diff --git a/reference-implementation/server/collection-report-gap-details.ts b/reference-implementation/server/collection-report-gap-details.ts
+new file mode 100644
+index 0000000000..bcf20a0295
+--- /dev/null
++++ b/reference-implementation/server/collection-report-gap-details.ts
+@@ -0,0 +1,137 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++/**
++ * Per-stream facts about items that did not copy, read from gap rows the summary already
++ * holds (no extra query). The console words them in its Details fold; nothing here is worded
++ * and nothing here is grouped by day: the day is the owner's, so the console cuts it.
++ */
++
++import { type OpenGapCountRow, QUARANTINED_GAP_REASON } from "./stores/connector-detail-gap-store.ts";
++
++/** One open retryable item that did not copy: when it first failed and the try evidence the row holds. */
++export interface WaitingItem {
++  /** `created_at` of the gap row (ISO): when the item first failed. */
++  readonly first_failed_at: string;
++  /** The row's `last_attempt_at` (ISO), or null when it holds none. */
++  readonly last_attempt_at: string | null;
++  /**
++   * True when a try is recorded after the first failure, false when the row records none
++   * (`attempt_count = 0`, no `last_attempt_at`), null when the row carries no try evidence at all.
++   */
++  readonly tried: boolean | null;
++}
++
++/** Items that cannot be copied, by the reason the row records; `reason: null` holds every row with none worded (set aside, or no reason). */
++export interface PermanentReasonBucket {
++  readonly count: number;
++  readonly reason: string | null;
++}
++
++interface GapRowLike {
++  readonly attempt_count?: unknown;
++  readonly created_at?: unknown;
++  readonly last_attempt_at?: unknown;
++  readonly reason?: unknown;
++  readonly retryable?: unknown;
++  readonly status?: unknown;
++  readonly stream?: unknown;
++}
++
++export interface StreamGapDetails {
++  /** Pending rows that can never be retried (`retryable = false`). */
++  permanent: GapRowLike[];
++  waiting: WaitingItem[];
++}
++
++/** SQLite stores `YYYY-MM-DD HH:MM:SS` in UTC; Postgres and the runtime store ISO. */
++function isoOf(value: unknown): string | null {
++  if (typeof value !== "string" || value === "") {
++    return null;
++  }
++  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(" ", "T")}Z`;
++  const ms = Date.parse(iso);
++  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
++}
++
++/** A terminal row that is set aside (`quarantined`) or lost at the source (`retryable = false`). */
++export function isPermanentTerminalRow(row: GapRowLike): boolean {
++  return row.status === "terminal" && (row.reason === QUARANTINED_GAP_REASON || row.retryable === false);
++}
++
++/** One bucket per recorded reason, plus one (`reason: null`) for rows with none worded. Nothing is dropped when reasons mix. */
++export function permanentReasonBuckets(rows: readonly GapRowLike[]): PermanentReasonBucket[] {
++  const counts = new Map<string | null, number>();
++  for (const row of rows) {
++    const reason = typeof row.reason === "string" && row.reason !== "" && row.reason !== QUARANTINED_GAP_REASON ? row.reason : null;
++    counts.set(reason, (counts.get(reason) ?? 0) + 1);
++  }
++  return [...counts].map(([reason, count]) => ({ count, reason }));
++}
++
++/** Add `more` into `into`, summing buckets that share a reason. */
++export function mergeReasonBuckets(into: readonly PermanentReasonBucket[], more: readonly PermanentReasonBucket[]): PermanentReasonBucket[] {
++  const counts = new Map<string | null, number>();
++  for (const { reason, count } of [...into, ...more]) counts.set(reason, (counts.get(reason) ?? 0) + count);
++  return [...counts].map(([reason, count]) => ({ count, reason }));
++}
++
++function tryEvidence(row: GapRowLike): boolean | null {
++  if ((typeof row.attempt_count === "number" && row.attempt_count > 0) || (typeof row.last_attempt_at === "string" && row.last_attempt_at !== "")) {
++    return true;
++  }
++  return row.attempt_count === 0 ? false : null;
++}
++
++/** Permanent rows and still-waiting items per stream from the pending rows already read, oldest first. */
++export function pendingGapDetailsByStream(pending: readonly GapRowLike[]): Map<string, StreamGapDetails> {
++  const result = new Map<string, StreamGapDetails>();
++  for (const row of pending) {
++    if (!row || typeof row !== "object" || row.status !== "pending" || typeof row.stream !== "string" || !row.stream) {
++      continue;
++    }
++    const details = result.get(row.stream) ?? { permanent: [], waiting: [] };
++    result.set(row.stream, details);
++    if (row.retryable === false) {
++      details.permanent.push(row);
++      continue;
++    }
++    const first = isoOf(row.created_at);
++    if (first !== null) {
++      details.waiting.push({ first_failed_at: first, last_attempt_at: isoOf(row.last_attempt_at), tried: tryEvidence(row) });
++    }
++  }
++  for (const details of result.values()) {
++    details.waiting.sort((a, b) => a.first_failed_at.localeCompare(b.first_failed_at));
++  }
++  return result;
++}
++
++/** Exact per-stream totals from one `GROUP BY` over a connection's open gap rows. */
++export interface OpenGapStreamCounts {
++  /** Pending rows that can be retried. */
++  pending: number;
++  /** Rows that cannot be copied: set aside, or lost at the source (terminal or pending with `retryable = false`). */
++  permanentItems: number;
++  permanentReasons: PermanentReasonBucket[];
++  /** Terminal rows set aside after repeated tries. */
++  setAside: number;
++}
++
++export function openGapCountsByStream(rows: readonly OpenGapCountRow[]): Map<string, OpenGapStreamCounts> {
++  const result = new Map<string, OpenGapStreamCounts>();
++  for (const row of rows) {
++    const counts = result.get(row.stream) ?? { pending: 0, permanentItems: 0, permanentReasons: [], setAside: 0 };
++    result.set(row.stream, counts);
++    const quarantined = row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON;
++    const permanent = row.retryable === false || quarantined;
++    if (row.status === "pending" && !permanent) {
++      counts.pending += row.count;
++    } else if (permanent) {
++      counts.permanentItems += row.count;
++      counts.permanentReasons = mergeReasonBuckets(counts.permanentReasons, [{ count: row.count, reason: quarantined ? null : row.reason }]);
++    }
++    if (quarantined) counts.setAside += row.count;
++  }
++  return result;
++}
+diff --git a/reference-implementation/server/connector-manifest-validation.ts b/reference-implementation/server/connector-manifest-validation.ts
+index e96465dda0..d92db73029 100644
+--- a/reference-implementation/server/connector-manifest-validation.ts
++++ b/reference-implementation/server/connector-manifest-validation.ts
+@@ -1,4 +1,4 @@
+-import { parseFeedRole } from "@pdpp/connector-protocol";
++import { parseFeedRole, parseStreamSingularLabel } from "@pdpp/connector-protocol";
+ 
+ import { BindingDeclarationError, normalizeBindingDeclarations } from "../runtime/binding-declarations.ts";
+ import { collectionProfileDeclarationProblem } from "../runtime/collection-profile-support.ts";
+@@ -2096,6 +2096,11 @@ function validateManifestStream({
+   } catch {
+     throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
+   }
++  try {
++    parseStreamSingularLabel(streamObj.singular_label);
++  } catch {
++    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' singular_label must be a non-empty string`, code);
++  }
+   validateStreamAvailabilityDeclaration(streamObj, code);
+   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));
+ 
+diff --git a/reference-implementation/server/index.ts b/reference-implementation/server/index.ts
+index c9974f1a55..898c728e4e 100644
+--- a/reference-implementation/server/index.ts
++++ b/reference-implementation/server/index.ts
+@@ -401,6 +401,8 @@ import {
+   teardownConnectionSearchProjection,
+ } from "./records.ts";
+ import {
++  type ConnectorSummaryRead,
++  LEGACY_CONNECTOR_SUMMARY_READ,
+   collectRecordsTimelineEntries,
+   getConnectorAttentionProjection,
+   getConnectorDetail,
+@@ -6172,11 +6174,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
+       ),
+     emitSpineEvent,
+     ensureRequestId,
+-    getConnectorDetail: (id: string) => getConnectorDetail(id, controller),
+-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
++    getConnectorDetail: (id: string, read: ConnectorSummaryRead = LEGACY_CONNECTOR_SUMMARY_READ) => getConnectorDetail(id, controller, read),
++    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly read?: ConnectorSummaryRead }) =>
+       getConnectorSummaryForRoute(routeId, controller, options),
+-    getFleetHealthVerdict: async () => {
+-      const ownerSubjectId = ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
++    getFleetHealthVerdict: async (read: ConnectorSummaryRead = LEGACY_CONNECTOR_SUMMARY_READ) => {
++      const ownerSubjectId = read.kind === "person" ? read.scope.personId : (ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID);
+       // Inventory and summaries consume one owner-visible snapshot. This
+       // boundary removes internal rows before reconciliation and preserves
+       // the configured owner subject instead of falling back to owner_local.
+@@ -6185,6 +6187,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+         includeRunSummaries: "singleton-active",
+         ownerSubjectId,
+         visibleConnections: inventory,
++        read,
+       });
+       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
+         referenceRevision,
+@@ -6198,6 +6201,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+       });
+     },
+     getOwnerSubjectId,
++    ownerPersonScope,
+     getRuntimeStatus,
+     getSchedule: async (connectorId: string, options: unknown) =>
+       controller
+@@ -6214,7 +6218,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
+         limit: number;
+         profile?: ConnectorSummaryPageProfile;
+         sourcesVisibility?: boolean;
+-      }
++      },
++      read: ConnectorSummaryRead = LEGACY_CONNECTOR_SUMMARY_READ
+     ) => {
+       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
+       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
+@@ -6229,6 +6234,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+           includeRunSummaries: "singleton-active",
+           limit: page.limit,
+           ownerSubjectId,
++          read,
+         });
+         return envelope;
+       }
+@@ -6253,6 +6259,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+           includeRunSummaries: "singleton-active",
+           limit: page.limit,
+           ownerSubjectId,
++          read,
+           profile: page.profile,
+         });
+       } else if (page.profile === "retained_count_summary") {
+@@ -6262,6 +6269,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+           includeRunSummaries: "singleton-active",
+           limit: page.limit,
+           ownerSubjectId,
++          read,
+           profile: page.profile,
+         });
+       } else {
+@@ -6271,6 +6279,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
+           includeRunSummaries: "singleton-active",
+           limit: page.limit,
+           ownerSubjectId,
++          read,
+         });
+       }
+       const { inventory, ...envelope } = summaryPage;
+diff --git a/reference-implementation/server/ref-control.ts b/reference-implementation/server/ref-control.ts
+index 10dd60f837..a01fcb5781 100644
+--- a/reference-implementation/server/ref-control.ts
++++ b/reference-implementation/server/ref-control.ts
+@@ -13,12 +13,14 @@
+ // not depend on the response shape.
+ 
+ import { labelsForConnectionBindings } from "./account-labels.ts";
++import type { PersonScope } from "./person-scope.ts";
+ import { projectBindingForWire } from "./connection-identity.ts";
+ import { isIP } from "node:net";
+ import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
+ // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
+ import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
+ import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
++import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
+ import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
+ import { redirectHost } from "../lib/app-access.ts";
+ import { isNullish } from "../lib/nullish.ts";
+@@ -221,6 +223,7 @@ import { getDefaultProviderInvalidationProofStore } from "./stores/provider-inva
+ import {
+   getDefaultConnectorDetailGapStore,
+   type LatestPendingGapReason,
++  type OpenGapCountRow,
+   QUARANTINED_GAP_REASON,
+   TERMINAL_REQUEUE_REASON_ALLOWLIST,
+ } from "./stores/connector-detail-gap-store.ts";
+@@ -694,6 +697,8 @@ export interface PendingDetailGapSummary {
+    */
+   readonly attempt_count?: unknown;
+   readonly connector_instance_id?: unknown;
++  /** `connector_detail_gaps.created_at`: when the gap first failed. Read by the collection report's waiting-items grouping. */
++  readonly created_at?: unknown;
+   /**
+    * Durable `connector_detail_gaps.detail_locator_json`, as parsed by
+    * `rowToGap`. Optional/`unknown` because not every gap projection populates
+@@ -724,6 +729,11 @@ interface TerminalGapStreamEvidence {
+   readonly retryExhausted: boolean;
+   /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
+   readonly setAside: number;
++  /** Open terminal items that cannot be copied: set aside, or lost for good. */
++  readonly permanentItems: number;
++  readonly permanentReasons: readonly PermanentReasonBucket[];
++  /** The terminal read stopped at its row cap, so these counts are a floor. */
++  readonly capped: boolean;
+ }
+ 
+ interface DetailGapProjection {
+@@ -756,6 +766,11 @@ interface DetailGapProjection {
+    */
+   readonly terminal: number | null;
+   readonly terminalByStream: ReadonlyMap<string, number> | null;
++  /**
++   * Exact open-gap totals per stream from one GROUP BY, or null when that count could not be read (the
++   * store lacks it or it failed): the report then carries floors and the console says nothing about totals.
++   */
++  readonly openGapCounts: ReadonlyMap<string, OpenGapStreamCounts> | null;
+   /** Durable terminal-row evidence, or null when the read was unavailable. */
+   readonly terminalGapEvidence: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
+   readonly unreliable: boolean;
+@@ -766,6 +781,11 @@ export interface ConnectorDetailGapStoreLike {
+     connectorId: string,
+     options: { status: string; connectorInstanceId?: string | null }
+   ) => Promise<readonly { stream?: unknown; count?: unknown }[]> | readonly { stream?: unknown; count?: unknown }[];
++  /** Exact open (pending and terminal) gap counts by stream, status, reason and retryable flag, per connection. */
++  countOpenGapsByStreamForConnectorInstanceIds?: (
++    scope: PersonScope,
++    connectorInstanceIds: readonly string[]
++  ) => Promise<Map<string, readonly OpenGapCountRow[]>> | Map<string, readonly OpenGapCountRow[]>;
+   countGapsByStatusByStreamForConnectorInstanceIds?: (
+     connectorInstanceIds: readonly string[],
+     options: { status: string }
+@@ -2032,7 +2052,17 @@ export async function getConnectorAttentionProjection(
+  */
+ const DETAIL_GAP_PROJECTION_LIMIT = 100;
+ 
++/** Production reads carry a checked person. Existing install-local callers
++ * that have no person credential can retain legacy projections but never get
++ * a person-scoped open-gap count. */
++export type ConnectorSummaryRead =
++  | { readonly kind: "person"; readonly scope: PersonScope }
++  | { readonly kind: "legacy-no-person" };
++
++export const LEGACY_CONNECTOR_SUMMARY_READ = { kind: "legacy-no-person" } as const satisfies ConnectorSummaryRead;
++
+ async function getConnectorDetailGapProjection(
++  read: ConnectorSummaryRead,
+   connectorId: string,
+   connectorInstanceId?: string
+ ): Promise<DetailGapProjection> {
+@@ -2068,6 +2098,9 @@ async function getConnectorDetailGapProjection(
+       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
+       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
+       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
++      openGapCounts: connectorInstanceId && read.kind === "person"
++        ? await getOpenGapCounts(store, read.scope, connectorInstanceId)
++        : null,
+       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
+       unreliable: false,
+     };
+@@ -2079,12 +2112,30 @@ async function getConnectorDetailGapProjection(
+       recovered: null,
+       terminal: null,
+       terminalByStream: null,
++      openGapCounts: null,
+       terminalGapEvidence: null,
+       unreliable: true,
+     };
+   }
+ }
+ 
++/** Exact open-gap totals for one connection, or null when the count cannot be read: no floor is ever invented in its place. */
++async function getOpenGapCounts(
++  store: ConnectorDetailGapStoreLike,
++  scope: PersonScope,
++  connectorInstanceId: string
++): Promise<ReadonlyMap<string, OpenGapStreamCounts> | null> {
++  if (typeof store.countOpenGapsByStreamForConnectorInstanceIds !== "function") {
++    return null;
++  }
++  try {
++    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds(scope, [connectorInstanceId]));
++    return openGapCountsByStream(read.get(connectorInstanceId) ?? []);
++  } catch {
++    return null;
++  }
++}
++
+ /**
+  * The reason on each stream's latest pending retryable gap, or `[]` when the
+  * store cannot say (no method, or the read failed): the owner then sees no
+@@ -2228,13 +2279,13 @@ async function getTerminalGapEvidence(
+     return null;
+   }
+   try {
+-    return terminalGapEvidenceFromRows(
+-      await Promise.resolve(
+-        store.listTerminalGapsForConnector(connectorId, {
+-          connectorInstanceId: connectorInstanceId ?? null,
+-        })
+-      )
++    const rows = await Promise.resolve(
++      store.listTerminalGapsForConnector(connectorId, {
++        connectorInstanceId: connectorInstanceId ?? null,
++      })
+     );
++    // The store reads at most this many rows and says nothing when it stops there.
++    return terminalGapEvidenceFromRows(rows, rows.length >= TERMINAL_GAP_READ_ROWS);
+   } catch {
+     return null;
+   }
+@@ -2254,7 +2305,10 @@ async function getTerminalGapEvidence(
+  * proven-only prefix claim `true` for a stream whose unproven row was past the
+  * cap, so both callers must refuse to call it on a partial read.
+  */
+-function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): ReadonlyMap<string, TerminalGapStreamEvidence> {
++/** The default row cap of `listTerminalGapsForConnector`. */
++const TERMINAL_GAP_READ_ROWS = 500;
++
++function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[], capped = false): ReadonlyMap<string, TerminalGapStreamEvidence> {
+   const byStream = new Map<string, PendingDetailGapSummary[]>();
+   for (const row of rows) {
+     const stream = typeof row?.stream === "string" ? row.stream : "";
+@@ -2292,6 +2346,9 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]):
+         row.reason !== QUARANTINED_GAP_REASON
+       ),
+       setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
++      permanentItems: group.filter(isPermanentTerminalRow).length,
++      permanentReasons: permanentReasonBuckets(group.filter(isPermanentTerminalRow)),
++      capped,
+     });
+   }
+   return result;
+@@ -3719,6 +3776,17 @@ export interface CollectionReportEntry {
+   readonly detail_gap_retry?: "pending" | "exhausted";
+   /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
+   readonly set_aside_items?: number;
++  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none or unmeasured. */
++  readonly permanent_items?: number;
++  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
++  readonly permanent_reasons?: readonly PermanentReasonBucket[];
++  /** True when a bounded read produced `permanent_items`, so it is a floor, not a count. */
++  readonly permanent_items_is_floor?: boolean;
++  /**
++   * Open retryable items, one per gap row read, oldest first, with when each first failed and the try
++   * evidence its row holds. The owner's day is cut by the reader. Rows read are bounded, so this can understate.
++   */
++  readonly waiting_items?: readonly WaitingItem[];
+   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
+   readonly pending_detail_gaps: number;
+   readonly pending_detail_gaps_is_floor: boolean;
+@@ -3951,6 +4019,10 @@ export function buildCollectionReport(input: {
+    */
+   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
+   readonly pendingDetailGapsReadLimit?: number | null;
++  /** Exact pending (retryable) counts per stream from one count query; replaces the bounded-row count and clears the floor. */
++  readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
++  /** The exact count was asked for and could not be read: row and run counts are floors, never totals. */
++  readonly pendingGapCountUnavailable?: boolean;
+   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
+   /**
+    * Per-stream unfillable-accounted verdict (§10-A / `unfillableAccounted`),
+@@ -4081,7 +4153,9 @@ interface IndexedCollectionReportInputs {
+   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
+   readonly pendingGapCountByStream: ReadonlyMap<string, number>;
+   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
+-  readonly pendingGapReadHitLimit: boolean;
++  readonly pendingGapCountIsFloor: boolean;
++  /** The pending counts are the exact current counts: they alone decide the number, zero included. */
++  readonly pendingGapCountsExact: boolean;
+   readonly requiredCoverageEvidenceAuthoritative: boolean;
+   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
+   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
+@@ -4101,6 +4175,8 @@ function indexCollectionReportInputs(input: {
+   readonly requiredCoverageEvidenceAuthoritative?: boolean;
+   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
+   readonly pendingDetailGapsReadLimit?: number | null;
++  readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
++  readonly pendingGapCountUnavailable?: boolean;
+   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
+   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
+ }): IndexedCollectionReportInputs {
+@@ -4113,7 +4189,8 @@ function indexCollectionReportInputs(input: {
+     input.pendingDetailGapsReadLimit > 0
+       ? Math.floor(input.pendingDetailGapsReadLimit)
+       : null;
+-  const pendingGapCountByStream = pendingDetailGapCountsByStream(pendingDetailGaps);
++  const exactPending = input.exactPendingGapCountByStream ?? null;
++  const pendingGapCountByStream = exactPending ?? pendingDetailGapCountsByStream(pendingDetailGaps);
+   const permanentGapCountByStream = pendingDetailGapCountsByStream(pendingDetailGaps, true);
+   const terminalGapCountByStream = input.terminalDetailGapsByStream ?? new Map<string, number>();
+   return {
+@@ -4131,7 +4208,10 @@ function indexCollectionReportInputs(input: {
+     manifestByStream,
+     pendingGapCountByStream,
+     permanentGapCountByStream,
+-    pendingGapReadHitLimit: pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit,
++    pendingGapCountIsFloor:
++      exactPending === null &&
++      (input.pendingGapCountUnavailable === true || (pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit)),
++    pendingGapCountsExact: exactPending !== null,
+     requiredCoverageEvidenceAuthoritative: input.requiredCoverageEvidenceAuthoritative !== false,
+     terminalGapCountByStream,
+     unfillableAccountedByStream: input.unfillableAccountedByStream ?? new Map<string, boolean>(),
+@@ -4155,7 +4235,8 @@ function buildCollectionReportEntry(input: {
+   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
+   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
+   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
+-  readonly pendingGapReadHitLimit: boolean;
++  readonly pendingGapCountIsFloor: boolean;
++  readonly pendingGapCountsExact: boolean;
+   readonly requiredCoverageEvidenceAuthoritative: boolean;
+   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
+   readonly freshness: FreshnessAxis;
+@@ -4206,7 +4287,7 @@ function buildCollectionReportEntry(input: {
+     forward_disposition: forwardDisposition,
+     freshness_strategy: readFreshnessEvidenceStrategy(manifestStream),
+     pending_detail_gaps: effectiveFact.pending_detail_gaps,
+-    pending_detail_gaps_is_floor: effectiveFact.pending_detail_gaps > 0 && input.pendingGapReadHitLimit,
++    pending_detail_gaps_is_floor: effectiveFact.pending_detail_gaps > 0 && input.pendingGapCountIsFloor,
+     required: isRequiredStream(manifestStream),
+     skipped: effectiveFact.skipped,
+     stream: input.stream,
+@@ -4229,6 +4310,7 @@ function deriveCollectionReportEntryCoverage(input: {
+   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
+   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
+   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
++  readonly pendingGapCountsExact: boolean;
+   readonly requiredCoverageEvidenceAuthoritative: boolean;
+ }): CollectionReportEntryCoverage {
+   const effective = input.factByStream.get(input.stream);
+@@ -4248,7 +4330,11 @@ function deriveCollectionReportEntryCoverage(input: {
+   );
+   const fact: RuntimeCollectionFact = {
+     ...baseFact,
+-    pending_detail_gaps: Math.max(baseFact.pending_detail_gaps, input.pendingGapCountByStream.get(input.stream) ?? 0),
++    // The exact current count alone decides the number, zero included: a stale run that said
++    // 200 never outvotes a current 0. Without it, run and row counts stay floors (see the entry).
++    pending_detail_gaps: input.pendingGapCountsExact
++      ? input.pendingGapCountByStream.get(input.stream) ?? 0
++      : Math.max(baseFact.pending_detail_gaps, input.pendingGapCountByStream.get(input.stream) ?? 0),
+     ...(permanentGaps > 0 ? { permanent_detail_gaps: permanentGaps } : {}),
+   };
+   const manifestStream = input.manifestByStream.get(input.stream);
+@@ -4383,6 +4469,8 @@ export function projectCollectionReport(input: {
+   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
+   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
+   readonly terminalGapEvidence?: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
++  /** Exact open-gap totals per stream; when present they replace the bounded-read counts and no floor is flagged. */
++  readonly openGapCounts?: ReadonlyMap<string, OpenGapStreamCounts> | null;
+   readonly refreshPolicy: unknown;
+   readonly schedule?: { readonly enabled: boolean } | null;
+   /**
+@@ -4411,6 +4499,11 @@ export function projectCollectionReport(input: {
+     manifestStreams: input.manifestStreams,
+     pendingDetailGaps: input.pendingDetailGaps ?? [],
+     pendingDetailGapsReadLimit: input.pendingDetailGapsReadLimit ?? null,
++    // Only a positive count enters the map (a present key means "pending"); absence is an exact zero.
++    exactPendingGapCountByStream: input.openGapCounts
++      ? new Map([...input.openGapCounts].filter(([, counts]) => counts.pending > 0).map(([stream, counts]) => [stream, counts.pending]))
++      : null,
++    pendingGapCountUnavailable: input.openGapCounts === null,
+     refresh: buildRefreshEvidence(input.refreshPolicy),
+     requiredCoverageEvidenceAuthoritative:
+       input.requiredCoverageEvidenceAuthoritative ??
+@@ -4422,14 +4515,34 @@ export function projectCollectionReport(input: {
+       ? new Map([...input.terminalGapEvidence].map(([stream, evidence]) => [stream, evidence.unfillableAccounted]))
+       : input.unfillableAccountedByStream ?? null,
+   });
++  const pendingDetails = pendingGapDetailsByStream(input.pendingDetailGaps ?? []);
++  const pendingReadLimit = input.pendingDetailGapsReadLimit ?? null;
++  const pendingReadHitLimit = pendingReadLimit !== null && pendingReadLimit > 0 && (input.pendingDetailGaps ?? []).length >= pendingReadLimit;
+   return report.map(entry => {
+     const evidence = input.terminalGapEvidence?.get(entry.stream);
+-    const setAside = evidence?.setAside ?? 0;
++    // One exact count when the count query ran; otherwise the bounded rows, flagged as a floor where they stopped.
++    const exact = input.openGapCounts ? input.openGapCounts.get(entry.stream) ?? null : undefined;
++    const countUnavailable = input.openGapCounts === null;
++    const setAside = exact !== undefined ? exact?.setAside ?? 0 : countUnavailable ? 0 : evidence?.setAside ?? 0;
+     const withRetry =
+       entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
+         ? { ...entry, detail_gap_retry: "exhausted" as const }
+         : entry;
+-    return setAside > 0 ? { ...withRetry, set_aside_items: setAside } : withRetry;
++    const pending = pendingDetails.get(entry.stream);
++    const terminalPermanent = evidence?.permanentItems ?? 0;
++    const pendingPermanent = pending?.permanent.length ?? 0;
++    const permanent = exact !== undefined ? exact?.permanentItems ?? 0 : terminalPermanent + pendingPermanent;
++    const permanentReasons = exact !== undefined
++      ? exact?.permanentReasons ?? []
++      : mergeReasonBuckets(evidence?.permanentReasons ?? [], permanentReasonBuckets(pending?.permanent ?? []));
++    const permanentIsFloor = exact === undefined && (countUnavailable || (terminalPermanent > 0 && evidence?.capped === true) || (pendingPermanent > 0 && pendingReadHitLimit));
++    return {
++      ...withRetry,
++      ...(setAside > 0 ? { set_aside_items: setAside } : {}),
++      ...(permanent > 0 ? { permanent_items: permanent, permanent_reasons: permanentReasons } : {}),
++      ...(permanent > 0 && permanentIsFloor ? { permanent_items_is_floor: true } : {}),
++      ...(pending && pending.waiting.length > 0 ? { waiting_items: pending.waiting } : {}),
++    };
+   });
+ }
+ 
+@@ -4968,7 +5081,7 @@ export async function getConnectorOutboxAxis(
+  * bounded route to accidentally enumerate an owner or borrow a sibling's
+  * connector-id facts.
+  */
+-async function loadPageProductEvidence(connectorInstanceIds: readonly string[]): Promise<{
++async function loadPageProductEvidence(read: ConnectorSummaryRead, connectorInstanceIds: readonly string[]): Promise<{
+   readonly product: PageProductEvidence;
+   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
+ }> {
+@@ -4982,6 +5095,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
+     recovered,
+     terminal,
+     terminalByStream,
++    openGapRows,
+     attention,
+     acquisition,
+     credentials,
+@@ -5007,6 +5121,9 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
+     Promise.resolve(detailStore.countGapsByStatusByStreamForConnectorInstanceIds?.(ids, { status: "terminal" })).catch(
+       () => null
+     ),
++    read.kind === "person"
++       ? Promise.resolve(detailStore.countOpenGapsByStreamForConnectorInstanceIds?.(read.scope, ids)).catch(() => null)
++       : null,
+     getDefaultConnectorAttentionStore()
+       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
+       .catch(() => null),
+@@ -5042,6 +5159,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
+               recovered: recovered.get(id) ?? 0,
+               terminal: terminal.get(id) ?? 0,
+               terminalByStream: terminalByStream.get(id) ?? new Map(),
++              // One exact GROUP BY for the page; null (unmeasured) when it could not be read.
++              openGapCounts: openGapRows ? openGapCountsByStream(openGapRows.get(id) ?? []) : null,
+               // The per-stream unfillable verdict needs the terminal-gap ROWS,
+               // not the counts the line above reads, so this path takes its own
+               // batched row read (`listTerminalGapsByConnectorInstanceIds`) and
+@@ -6291,6 +6410,7 @@ export interface ListConnectorSummariesOptions {
+   readonly onInFlightChange?: (inFlight: number) => void;
+   /** Owner whose configured, owner-visible connections are projected. */
+   readonly ownerSubjectId?: string;
++  readonly read?: ConnectorSummaryRead;
+   /**
+    * A previously read owner-visible inventory. Supplying it makes inventory
+    * reconciliation and summary projection consume one exact visibility set.
+@@ -6329,7 +6449,7 @@ export function decideConnectorSummariesCacheRead(
+ function shouldCacheConnectorSummaries(options: ListConnectorSummariesOptions): boolean {
+   // Coalesce only the all-list path. Hook/concurrency calls are explicit
+   // diagnostics that must observe real worker behavior.
+-  return isNullish(options.concurrency) && isNullish(options.onInFlightChange) && isNullish(options.visibleConnections);
++  return options.read?.kind !== "person" && isNullish(options.concurrency) && isNullish(options.onInFlightChange) && isNullish(options.visibleConnections);
+ }
+ 
+ function connectorSummariesCacheStorageKey(): string {
+@@ -7051,6 +7171,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
+     schedule: localDeviceBacked ? null : normalizeScheduleEvidence(schedule),
+     terminalDetailGapsByStream: detailGaps.terminalByStream,
+     terminalGapEvidence: detailGaps.terminalGapEvidence,
++    openGapCounts: detailGaps.openGapCounts,
+   });
+   const collectionReport = terminalCoverage
+     ? baseCollectionReport.map((entry) => {
+@@ -7920,6 +8041,7 @@ async function projectConnectorSummaryForInstance(
+   options: {
+     readonly activeVisibleConnectionCount?: number;
+     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
++    readonly read?: ConnectorSummaryRead;
+   } = {}
+ ): Promise<ConnectorSummary | null> {
+   const {
+@@ -8043,11 +8165,16 @@ async function projectConnectorSummaryForInstance(
+             recovered: null,
+             terminal: null,
+             terminalByStream: null,
++            openGapCounts: null,
+             terminalGapEvidence: null,
+             unreliable: true,
+           }
+         )
+-      : getConnectorDetailGapProjection(connectorId, connectorInstanceId),
++      : getConnectorDetailGapProjection(
++          options.read ?? LEGACY_CONNECTOR_SUMMARY_READ,
++          connectorId,
++          connectorInstanceId
++        ),
+     pageProductEvidence
+       ? Promise.resolve(
+           pageProductEvidence.outboxByInstanceId?.get(connectorInstanceId) ?? {
+@@ -8704,7 +8831,9 @@ async function listAllConnectorSummariesByPaging(
+   controller: ControllerLike | null | undefined,
+   options: ListConnectorSummariesOptions = {}
+ ): Promise<ConnectorSummary[]> {
+-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
++  const ownerSubjectId = options.read?.kind === "person"
++    ? options.read.scope.personId
++    : options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+   const includeRunSummaries: ConnectorRunSummaryInclusion = options.includeRunSummaries ?? true;
+   if (options.visibleConnections) {
+     if (options.visibleConnections.some((row) => row.ownerSubjectId !== ownerSubjectId)) {
+@@ -8716,6 +8845,7 @@ async function listAllConnectorSummariesByPaging(
+       const page = await projectConnectorSummaryIdentityPage(controller, {
+         includeRunSummaries,
+         ownerSubjectId,
++        read: options.read ?? LEGACY_CONNECTOR_SUMMARY_READ,
+         rows: options.visibleConnections.slice(offset, offset + CONNECTOR_SUMMARY_PAGE_LIMIT_MAX),
+       });
+       summaries.push(...page);
+@@ -8732,6 +8862,7 @@ async function listAllConnectorSummariesByPaging(
+       includeRunSummaries,
+       limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
+       ownerSubjectId,
++      read: options.read ?? LEGACY_CONNECTOR_SUMMARY_READ,
+     });
+     summaries.push(...page.data);
+     if (!(page.has_more && page.next_cursor)) {
+@@ -9121,7 +9252,9 @@ async function projectConnectorSummaryIdentityPage(
+     onProjectedSummary,
+     ownerSubjectId,
+     rows,
++    read,
+   }: {
++    readonly read: ConnectorSummaryRead;
+     readonly includeRunSummaries: ConnectorRunSummaryInclusion;
+     readonly onProjectedSummary?: (input: {
+       readonly canonicalEvidenceRevision: string;
+@@ -9132,9 +9265,13 @@ async function projectConnectorSummaryIdentityPage(
+     readonly rows: readonly ConnectorInstanceRow[];
+   }
+ ): Promise<readonly ConnectorSummary[]> {
++  const subject = read.kind === "person" ? read.scope.personId : ownerSubjectId;
++  if (read.kind === "person" && rows.some((row) => row.ownerSubjectId !== subject)) {
++    throw new Error("Visible connector page contains a connection for a different owner.");
++  }
+   const pageIds = rows.map((row) => row.connectorInstanceId);
+   const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
+-    loadPageProductEvidence(pageIds),
++    loadPageProductEvidence(read, pageIds),
+     loadConnectorSummaryProjectionDeps(controller, {
+       connectorIds: rows.map((row) => row.connectorId),
+       connectorInstanceIds: pageIds,
+@@ -9145,7 +9282,7 @@ async function projectConnectorSummaryIdentityPage(
+     // for that aggregate directly; never walk the owner's full inventory.
+     Promise.resolve(
+       getConnectorInstanceStore().countActiveByOwnerConnectorIds(
+-        ownerSubjectId,
++        subject,
+         rows.map((row) => row.connectorId)
+       )
+     ),
+@@ -9174,6 +9311,7 @@ async function projectConnectorSummaryIdentityPage(
+       let runtime: EphemeralBrowserRuntimeProjection | null = null;
+       const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
+         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
++        read,
+         onRuntimeProjected: (projectedRuntime) => {
+           runtime = projectedRuntime;
+         },
+@@ -9227,6 +9365,7 @@ interface ListConnectorSummaryPageOptions {
+   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
+   readonly limit: number;
+   readonly ownerSubjectId: string;
++  readonly read?: ConnectorSummaryRead;
+   /**
+    * Named semantic profile (Fable ruling §8). `undefined` = the full
+    * (`detail`-shaped) response, unchanged. `identity_inventory` = R8.1's
+@@ -9269,26 +9408,29 @@ export async function listConnectorSummaryPage(
+     limit,
+     ownerSubjectId,
+     profile,
++    read = LEGACY_CONNECTOR_SUMMARY_READ,
+   }: ListConnectorSummaryPageOptions
+ ): Promise<
+   | ListConnectorSummaryPageResult<ConnectorSummary>
+   | ListConnectorSummaryPageResult<ConnectorIdentityInventorySummary>
+   | ListConnectorSummaryPageResult<ConnectorRetainedCountSummary>
+ > {
+-  const identityPage = await listOwnerVisibleConnectorInstancePage(ownerSubjectId, { after, connectorId, limit });
++  const subject = read.kind === "person" ? read.scope.personId : ownerSubjectId;
++  const identityPage = await listOwnerVisibleConnectorInstancePage(subject, { after, connectorId, limit });
+   let data:
+     | readonly ConnectorSummary[]
+     | readonly ConnectorIdentityInventorySummary[]
+     | readonly ConnectorRetainedCountSummary[];
+   if (profile === "identity_inventory") {
+-    data = await projectConnectorIdentityInventoryPage(identityPage.rows, ownerSubjectId, !after && !identityPage.hasMore);
++    data = await projectConnectorIdentityInventoryPage(identityPage.rows, subject, !after && !identityPage.hasMore);
+   } else if (profile === "retained_count_summary") {
+     data = await projectConnectorRetainedCountSummaryPage(identityPage.rows);
+   } else {
+     data = await projectConnectorSummaryIdentityPage(controller, {
+       includeRunSummaries,
+-      ownerSubjectId,
++      ownerSubjectId: subject,
+       rows: identityPage.rows,
++      read,
+     });
+   }
+   const last = identityPage.rows.at(-1);
+@@ -9308,7 +9450,7 @@ export async function listConnectorSummaryPage(
+               connectorInstanceId: last.connectorInstanceId,
+               createdAt: last.createdAt,
+             },
+-            ownerSubjectId,
++            subject,
+             undefined,
+             connectorId
+           )
+@@ -9336,21 +9478,25 @@ export async function listConnectorSourcesSummaryPage(
+     includeRunSummaries = "singleton-active",
+     limit,
+     ownerSubjectId,
++    read = LEGACY_CONNECTOR_SUMMARY_READ,
+   }: {
++    readonly read?: ConnectorSummaryRead;
+     readonly after?: ConnectorIdentityPageBoundary | null;
+     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
+     readonly limit: number;
+     readonly ownerSubjectId: string;
+   }
+ ): Promise<ListConnectorSummaryPageResult<ConnectorSummary>> {
+-  const identityPage = await listSourcesVisibleConnectorInstancePage(ownerSubjectId, { after, limit });
++  const subject = read.kind === "person" ? read.scope.personId : ownerSubjectId;
++  const identityPage = await listSourcesVisibleConnectorInstancePage(subject, { after, limit });
+   const data = await projectConnectorSummaryIdentityPage(controller, {
+     includeRunSummaries,
+-    ownerSubjectId,
++    ownerSubjectId: subject,
+     rows: identityPage.rows,
++    read,
+   });
+   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
+-  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
++  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(subject, [...serviceNames.keys()]);
+   const labels = summaryAccountLabels(bindings, serviceNames);
+   const last = identityPage.rows.at(-1);
+   return {
+@@ -9368,7 +9514,7 @@ export async function listConnectorSourcesSummaryPage(
+               connectorInstanceId: last.connectorInstanceId,
+               createdAt: last.createdAt,
+             },
+-            ownerSubjectId,
++            subject,
+             undefined,
+             null,
+             true
+@@ -9427,7 +9573,8 @@ function resolveUnambiguousConnectionForConnectorId(
+  * merely to resolve one id — the same "read everything to find one thing"
+  * anti-pattern the gate rejected for the unscoped list route.
+  */
+-async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<ConnectorIdResolution> {
++async function resolveOwnerVisibleConnectionForRoute(routeId: string, read: ConnectorSummaryRead): Promise<ConnectorIdResolution> {
++  const subject = read.kind === "person" ? read.scope.personId : REFERENCE_OWNER_SUBJECT_ID;
+   const store = getConnectorInstanceStore();
+   const exact = await Promise.resolve(store.get(routeId));
+   // The exact-id fast path bypasses the paged listing query entirely, so it
+@@ -9435,7 +9582,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
+   // enforces (terminal-gate revision, 2026-07-29 fallout fix): a `revoked`
+   // browser-enrollment-shell/static-secret-draft/manual-upload-draft row is
+   // hidden from every owner-visible read surface, not just the list.
+-  if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {
++  if (exact && exact.ownerSubjectId === subject && isOwnerVisibleConnectorInstance(exact)) {
+     // A grouped fragment's own source-detail route resolves to its canonical
+     // sibling's row (one logical account, one detail page) rather than
+     // rendering the fragment's own identity/evidence — mirrors the Sources
+@@ -9443,14 +9590,14 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
+     // typed `/sources/<fragment-id>` URL lands on the same connection Sources
+     // shows, instead of a page Sources never links to.
+     const groups = isPostgresStorageBackend()
+-      ? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)
+-      : loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);
++      ? await loadOwnerConnectorInstanceGroupsPostgres(subject)
++      : loadOwnerConnectorInstanceGroupsSqlite(subject);
+     const canonicalId = resolveCanonicalConnectorInstanceId(exact.connectorInstanceId, groups);
+     if (canonicalId !== exact.connectorInstanceId) {
+       const canonical = await Promise.resolve(store.get(canonicalId));
+       if (
+         canonical &&
+-        canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&
++        canonical.ownerSubjectId === subject &&
+         isOwnerVisibleConnectorInstance(canonical)
+       ) {
+         return { match: canonical as unknown as ConnectorInstanceRow, matchCount: 1 };
+@@ -9462,7 +9609,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
+   // never leak a match across owners). Fall back to the connector_id page,
+   // filtered to exactly this id: bounded by however many connections share
+   // this one connector_id (typically 0 or 1), never by fleet size.
+-  const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {
++  const page = await listOwnerVisibleConnectorInstancePage(subject, {
+     connectorId: routeId,
+     limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
+   });
+@@ -9476,24 +9623,25 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
+ export function getConnectorSummaryForRoute(
+   routeId: string,
+   controller: ControllerLike | null | undefined,
+-  options: { readonly profile: "identity_inventory" }
++  options: { readonly profile: "identity_inventory"; readonly read?: ConnectorSummaryRead }
+ ): Promise<ConnectorIdentityInventorySummary | null>;
+ export function getConnectorSummaryForRoute(
+   routeId: string,
+   controller: ControllerLike | null | undefined,
+-  options: { readonly profile: "retained_count_summary" }
++  options: { readonly profile: "retained_count_summary"; readonly read?: ConnectorSummaryRead }
+ ): Promise<ConnectorRetainedCountSummary | null>;
+ export function getConnectorSummaryForRoute(
+   routeId: string,
+   controller?: ControllerLike | null,
+-  options?: { readonly profile?: ConnectorSummaryPageProfile }
++  options?: { readonly profile?: ConnectorSummaryPageProfile; readonly read?: ConnectorSummaryRead }
+ ): Promise<ConnectorSummary | null>;
+ export async function getConnectorSummaryForRoute(
+   routeId: string,
+   controller?: ControllerLike | null,
+-  options: { readonly profile?: ConnectorSummaryPageProfile } = {}
++  options: { readonly profile?: ConnectorSummaryPageProfile; readonly read?: ConnectorSummaryRead } = {}
+ ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
+-  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId);
++  const read = options.read ?? LEGACY_CONNECTOR_SUMMARY_READ;
++  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, read);
+   if (match === null) {
+     return null;
+   }
+@@ -9516,12 +9664,13 @@ export async function getConnectorSummaryForRoute(
+   // store call `listConnectorSummaryPage` already uses for every connector_id
+   // on its page, never a fleet-wide in-memory count.
+   const activeConnectionCounts = await Promise.resolve(
+-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
++    getConnectorInstanceStore().countActiveByOwnerConnectorIds(match.ownerSubjectId, [match.connectorId])
+   );
+   // Plain active sibling cardinality, ungated: `match` is a connection the owner
+   // already created and this route addressed it directly, so catalog listability
+   // is not a factor in either including the row or counting its siblings.
+   return projectConnectorSummaryForInstance(match, deps, {
++    read: options.read ?? LEGACY_CONNECTOR_SUMMARY_READ,
+     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
+   });
+ }
+@@ -9591,7 +9740,8 @@ function buildUnresolvedConnectorDetail(
+ 
+ export async function getConnectorDetail(
+   connectorId: string,
+-  controller?: ControllerLike | null
++  controller?: ControllerLike | null,
++  read: ConnectorSummaryRead = LEGACY_CONNECTOR_SUMMARY_READ
+ ): Promise<ConnectorDetail> {
+   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
+   if (!manifest) {
+@@ -9604,7 +9754,7 @@ export async function getConnectorDetail(
+   // resolver rather than a divergent connector-wide read — bounded to a
+   // point lookup plus (at most) one connector_id-filtered page, never the
+   // full owner fleet.
+-  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId);
++  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, read);
+   if (match === null) {
+     return buildUnresolvedConnectorDetail(connectorId, manifest, matchCount === 0 ? "unresolved" : "ambiguous");
+   }
+@@ -9619,9 +9769,10 @@ export async function getConnectorDetail(
+   // `status === "active"` sibling cardinality, which is exactly what this store
+   // aggregate counts. Never a fleet-wide in-memory count.
+   const activeVisibleConnectionCounts = await Promise.resolve(
+-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
++    getConnectorInstanceStore().countActiveByOwnerConnectorIds(match.ownerSubjectId, [match.connectorId])
+   );
+   const summary = await projectConnectorSummaryForInstance(match, deps, {
++    read,
+     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
+   });
+   if (isNullish(summary)) {
+diff --git a/reference-implementation/server/routes/ref-connectors.ts b/reference-implementation/server/routes/ref-connectors.ts
+index 72a8cdbb51..8e5aa34262 100644
+--- a/reference-implementation/server/routes/ref-connectors.ts
++++ b/reference-implementation/server/routes/ref-connectors.ts
+@@ -22,6 +22,8 @@
+ // `resolveOwnerConnectorNamespace` so the substrate lookup stays a single
+ // implementation.
+ 
++import type { PersonScope } from "../person-scope.ts";
++import type { ConnectorSummaryRead } from "../ref-control.ts";
+ import type { BrowserProfilePurger, BrowserProfilePurgeResult } from "../browser-profile-purge.ts";
+ import {
+   executeRefConnectorScheduleGet,
+@@ -194,20 +196,22 @@ export interface MountRefConnectorsContext {
+   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
+   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
+   ensureRequestId: (res: RouteResponse) => string;
+-  getConnectorDetail: (connectorId: string) => Promise<Record<string, unknown> | null>;
++  getConnectorDetail: (connectorId: string, read?: ConnectorSummaryRead) => Promise<Record<string, unknown> | null>;
+   getConnectorSummaryForRoute: (
+     routeId: string,
+-    options?: { readonly profile?: ConnectorSummaryPageProfile }
++    options?: { readonly profile?: ConnectorSummaryPageProfile; readonly read?: ConnectorSummaryRead }
+   ) => Promise<unknown | null> | unknown | null;
+-  getFleetHealthVerdict: () => Promise<FleetHealthVerdict> | FleetHealthVerdict;
++  getFleetHealthVerdict: (read?: ConnectorSummaryRead) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
+   getOwnerSubjectId: (req: unknown) => string;
++  ownerPersonScope?: (req: unknown) => PersonScope;
+   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
+   getSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<unknown> | unknown;
+   handleError: (res: unknown, err: unknown) => void;
+   invalidateConnectorSummariesCache?: () => void;
+   listConnectorSummaryPage?: (
+     ownerSubjectId: string,
+-    request: ConnectorSummaryPageRequest
++    request: ConnectorSummaryPageRequest,
++    read?: ConnectorSummaryRead
+   ) =>
+     | Promise<{
+         readonly data: readonly unknown[];
+@@ -434,16 +438,20 @@ async function sendConnectionScopedConnectorSummary(
+     );
+   }
+   const profile = rawProfile as ConnectorSummaryPageProfile | undefined;
++  const scope = ctx.ownerPersonScope?.(req);
++  const read = scope ? { kind: "person", scope } as const : undefined;
+   const envelope = await executeRefConnectorsList({
+     getRuntimeStatus: ctx.getRuntimeStatus,
+     listConnectorSummaries: async () => {
+       let summary: unknown;
+       if (profile === "identity_inventory") {
+-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile });
++        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(read ? { read } : {}) });
+       } else if (profile === "retained_count_summary") {
+-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile });
++        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile, ...(read ? { read } : {}) });
+       } else {
+-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector);
++        summary = read
++          ? await ctx.getConnectorSummaryForRoute(connectionSelector, { read })
++          : await ctx.getConnectorSummaryForRoute(connectionSelector);
+       }
+       if (summary === null || summary === undefined) {
+         return [];
+@@ -504,7 +512,9 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
+           );
+           return;
+         }
+-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
++        const scope = ctx.ownerPersonScope?.(req);
++        const ownerSubjectId = scope?.personId ?? ctx.getOwnerSubjectId(req);
++        const read = scope ? { kind: "person", scope } as const : undefined;
+         // Non-null: `parseConnectorSummaryPageRequest` returns null only when
+         // none of limit/cursor/connector_id are present, and `limit` is
+         // already confirmed present above. A repeated `connector_id` SET
+@@ -536,7 +546,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
+           getRuntimeStatus: ctx.getRuntimeStatus,
+           listConnectorSummaries: () => [],
+           listConnectorSummariesPage: () =>
+-            listConnectorSummaryPage(ownerSubjectId, pageRequest) as unknown as RefConnectorsListPage,
++            (read ? listConnectorSummaryPage(ownerSubjectId, pageRequest, read) : listConnectorSummaryPage(ownerSubjectId, pageRequest)) as unknown as RefConnectorsListPage,
+         });
+         res.json(envelope);
+       } catch (err) {
+@@ -570,9 +580,10 @@ export function mountRefFleetHealth(app: AppLike, ctx: MountRefConnectorsContext
+     "/_ref/fleet-health",
+     { contract: "refGetFleetHealth" },
+     ctx.requireOwnerSession,
+-    async (_req: RouteRequest, res: RouteResponse) => {
++    async (req: RouteRequest, res: RouteResponse) => {
+       try {
+-        res.json(await ctx.getFleetHealthVerdict());
++        const scope = ctx.ownerPersonScope?.(req);
++        res.json(await ctx.getFleetHealthVerdict(scope ? { kind: "person", scope } : undefined));
+       } catch (err) {
+         ctx.handleError(res, err);
+       }
+@@ -601,7 +612,8 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
+           {
+             getConnectorDetail: async (id) => {
+               try {
+-                const detail = await ctx.getConnectorDetail(id);
++                const scope = ctx.ownerPersonScope?.(req);
++                const detail = await ctx.getConnectorDetail(id, scope ? { kind: "person", scope } : undefined);
+                 if (!detail) {
+                   return null;
+                 }
+diff --git a/reference-implementation/server/stores/connector-detail-gap-store.ts b/reference-implementation/server/stores/connector-detail-gap-store.ts
+index 343fd6d416..2ff7a6e17e 100644
+--- a/reference-implementation/server/stores/connector-detail-gap-store.ts
++++ b/reference-implementation/server/stores/connector-detail-gap-store.ts
+@@ -191,6 +191,7 @@ import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransac
+ import { DEFAULT_QUARANTINE_POLICY } from "../../runtime/recovery-quarantine.ts";
+ import { getDb } from "../db.ts";
+ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
++import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+ import {
+   getStorageBackendKind,
+   isPostgresStorageBackend,
+@@ -719,6 +720,43 @@ function chunked<T>(values: readonly T[], size: number): T[][] {
+   return chunks;
+ }
+ 
++/**
++ * One group of open gap rows for a connection: how many rows hold this stream, status (`pending` or
++ * `terminal`), reason and retryable flag. The exact count the collection report words its totals from.
++ */
++export interface OpenGapCountRow {
++  readonly count: number;
++  readonly reason: string | null;
++  /** `connector_detail_gaps.retryable`: true, false, or null for a row written before the column. */
++  readonly retryable: boolean | null;
++  readonly status: "pending" | "terminal";
++  readonly stream: string;
++}
++
++interface OpenGapCountSqlRow {
++  connector_instance_id: string;
++  gap_count: number | string;
++  reason: string | null;
++  retryable: number | boolean | null;
++  status: string;
++  stream: string;
++}
++
++function addOpenGapCountRow(result: Map<string, OpenGapCountRow[]>, row: OpenGapCountSqlRow): void {
++  if (row.status !== "pending" && row.status !== "terminal") {
++    return;
++  }
++  const rows = result.get(row.connector_instance_id) ?? [];
++  rows.push({
++    count: coerceCount(row.gap_count),
++    reason: typeof row.reason === "string" && row.reason !== "" ? row.reason : null,
++    retryable: row.retryable === null || row.retryable === undefined ? null : row.retryable === true || row.retryable === 1,
++    status: row.status,
++    stream: row.stream,
++  });
++  result.set(row.connector_instance_id, rows);
++}
++
+ // One SQLite bind-limited chunk of the `countGapsByStatusByStreamForConnectorInstanceIds`
+ // aggregate: queries a single chunk of connector-instance ids and merges its
+ // stream-count rows into the caller-owned accumulator. Carries no lease/CAS
+@@ -1636,6 +1674,42 @@ export function createSqliteConnectorDetailGapStore() {
+       return rows.map((row) => ({ count: coerceCount(row.gap_count ?? 0), stream: row.stream }));
+     },
+ 
++    // Exact count of a connection's open gaps (pending and terminal) by stream, status, reason and
++    // retryable flag. Counts logical items: one row per (connection, stream, record key or locator) across grants
++    // and parent streams, and never the collector-runner gaps (local-collector streams or locator kind
++    // local_collector_gap) that ref-control keeps out of the data streams.
++    countOpenGapsByStreamForConnectorInstanceIds(
++      scope: PersonScope,
++      connectorInstanceIds: readonly (string | null | undefined)[]
++    ): Promise<Map<string, OpenGapCountRow[]>> {
++      const { personId } = requirePersonScope(scope);
++      const ids = exactConnectorInstanceIds(connectorInstanceIds);
++      const result = new Map<string, OpenGapCountRow[]>();
++      for (const chunk of chunked(ids, SQLITE_BATCH_INSTANCE_ID_CHUNK_SIZE)) {
++        const placeholders = chunk.map(() => "?").join(", ");
++        for (const row of iterateDynamicSqlAcknowledged<OpenGapCountSqlRow>(
++          `SELECT connector_instance_id, stream, status, reason, retryable, COUNT(*) AS gap_count FROM (
++             SELECT connector_instance_id, stream, status, reason, retryable,
++                    ROW_NUMBER() OVER (
++                      PARTITION BY connector_instance_id, stream,
++                        CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END
++                      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, gap_id
++                    ) AS item_rank
++             FROM connector_detail_gaps
++             WHERE connector_instance_id IN (${placeholders}) AND status IN ('pending', 'terminal')
++               AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = ?)
++               AND substr(stream, 1, 16) NOT IN ('local-collector/', 'local_collector/')
++               AND ifnull(CASE WHEN json_valid(detail_locator_json) THEN json_extract(detail_locator_json, '$.kind') END, '') <> 'local_collector_gap'
++           ) WHERE item_rank = 1
++           GROUP BY connector_instance_id, stream, status, reason, retryable`,
++          [...chunk, personId]
++        )) {
++          addOpenGapCountRow(result, row);
++        }
++      }
++      return Promise.resolve(result);
++    },
++
+     countGapsByStatusByStreamForConnectorInstanceIds(
+       connectorInstanceIds: readonly (string | null | undefined)[],
+       { status }: { status: string }
+@@ -2403,6 +2477,39 @@ export function createPostgresConnectorDetailGapStore() {
+       }));
+     },
+ 
++    async countOpenGapsByStreamForConnectorInstanceIds(
++      scope: PersonScope,
++      connectorInstanceIds: readonly (string | null | undefined)[]
++    ): Promise<Map<string, OpenGapCountRow[]>> {
++      const { personId } = requirePersonScope(scope);
++      const ids = exactConnectorInstanceIds(connectorInstanceIds);
++      const result = new Map<string, OpenGapCountRow[]>();
++      if (!ids.length) {
++        return result;
++      }
++      const query = await postgresQuery<OpenGapCountSqlRow>(
++        `SELECT connector_instance_id, stream, status, reason, retryable, COUNT(*) AS gap_count FROM (
++           SELECT connector_instance_id, stream, status, reason, retryable,
++                  ROW_NUMBER() OVER (
++                    PARTITION BY connector_instance_id, stream,
++                      CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END
++                    ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, gap_id
++                  ) AS item_rank
++           FROM connector_detail_gaps
++           WHERE connector_instance_id = ANY($1::text[]) AND status IN ('pending', 'terminal')
++               AND connector_instance_id IN (SELECT owned.connector_instance_id FROM connector_instances AS owned WHERE owned.owner_subject_id = $2)
++             AND left(stream, 16) NOT IN ('local-collector/', 'local_collector/')
++             AND COALESCE(detail_locator_json->>'kind', '') <> 'local_collector_gap'
++         ) AS open_items WHERE item_rank = 1
++         GROUP BY connector_instance_id, stream, status, reason, retryable`,
++        [ids, personId]
++      );
++      for (const row of query.rows) {
++        addOpenGapCountRow(result, row);
++      }
++      return result;
++    },
++
+     async countGapsByStatusByStreamForConnectorInstanceIds(
+       connectorInstanceIds: readonly (string | null | undefined)[],
+       { status }: { status: string }
+diff --git a/reference-implementation/test/collection-report-projection.test.ts b/reference-implementation/test/collection-report-projection.test.ts
+index 43ed670dfa..5d294dcd69 100644
+--- a/reference-implementation/test/collection-report-projection.test.ts
++++ b/reference-implementation/test/collection-report-projection.test.ts
+@@ -1,6 +1,7 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
++import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+ import assert from "node:assert/strict";
+ import { readFileSync } from "node:fs";
+ import test from "node:test";
+@@ -2633,3 +2634,163 @@ test("a set-aside item stays in the report across clean runs and leaves when its
+   const run3 = await project([], "run_3");
+   assert.equal(run3.find((entry) => entry.stream === "messages")?.set_aside_items, undefined, "recovered or removed rows leave the report");
+ });
++
++// What did not copy, per stream, from the gap rows the summary already reads: items that cannot be copied (by
++// recorded reason) and the open retryable items with when each first failed and the try evidence its row holds.
++test("a Gmail source reports permanent items by reason and each waiting item with its try evidence", async () => {
++  const gmail = readShippedManifests().find((entry) => entry.file === "gmail.json");
++  assert.ok(gmail, "gmail is a shipped manifest");
++  const connection = "cin_gmail_gap_details";
++  const evidence = await getTerminalGapEvidenceForInstanceIds(
++    batchGapStore({
++      gapsByConnectorInstanceId: new Map([[connection, [
++        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
++        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
++        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
++      ]]]),
++      truncatedConnectorInstanceIds: new Set(),
++    }),
++    [connection]
++  );
++  const entries = projectCollectionReport({
++    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
++    lastRun: null,
++    manifestStreams: (gmail.manifest as { streams: never[] }).streams,
++    pendingDetailGaps: [
++      { stream: "message_bodies", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-09-05 08:00:00" },
++      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 2, last_attempt_at: "2026-11-20T00:00:00.000Z", created_at: "2026-11-17T21:00:00.000Z" },
++      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T09:12:00.000Z" },
++      { stream: "messages", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-18T09:12:00.000Z" },
++      { stream: "labels", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
++    ],
++    refreshPolicy: SCHEDULABLE_REFRESH,
++    schedule: { enabled: true },
++    terminalDetailGapsByStream: new Map([["attachments", 3]]),
++    terminalGapEvidence: evidence?.get(connection) ?? null,
++  });
++  assert.equal(entryFor(entries, "attachments").permanent_items, 3);
++  assert.deepEqual(entryFor(entries, "attachments").permanent_reasons, [{ reason: null, count: 3 }], "the set-aside code is not a reason");
++  assert.equal(entryFor(entries, "attachments").permanent_items_is_floor, undefined);
++  assert.deepEqual(entryFor(entries, "message_bodies").waiting_items, [{ first_failed_at: "2026-09-05T08:00:00.000Z", last_attempt_at: null, tried: false }]);
++  assert.deepEqual(entryFor(entries, "messages").waiting_items, [
++    { first_failed_at: "2026-11-17T09:12:00.000Z", last_attempt_at: null, tried: false },
++    { first_failed_at: "2026-11-17T21:00:00.000Z", last_attempt_at: "2026-11-20T00:00:00.000Z", tried: true },
++    { first_failed_at: "2026-11-18T09:12:00.000Z", last_attempt_at: null, tried: null },
++  ], "each row keeps its own times; a row with no try evidence at all is unknown, not never tried");
++  assert.equal(entryFor(entries, "labels").permanent_items, 1, "a pending row that can never be retried is a permanent item");
++  assert.deepEqual(entryFor(entries, "labels").permanent_reasons, [{ reason: "not_found", count: 1 }]);
++  assert.equal(entryFor(entries, "labels").waiting_items, undefined);
++});
++
++test("permanent items keep every recorded reason, and a capped read says its count is a floor", async () => {
++  const connection = "cin_reasons";
++  const project = async (rows: Record<string, unknown>[]) => {
++    const evidence = await getTerminalGapEvidenceForInstanceIds(
++      batchGapStore({ gapsByConnectorInstanceId: new Map([[connection, rows]]), truncatedConnectorInstanceIds: new Set() }),
++      [connection]
++    );
++    return entryFor(projectCollectionReport({
++      connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
++      lastRun: null,
++      manifestStreams: [],
++      pendingDetailGaps: [],
++      refreshPolicy: SCHEDULABLE_REFRESH,
++      schedule: { enabled: true },
++      terminalDetailGapsByStream: new Map([["transactions", rows.length]]),
++      terminalGapEvidence: evidence?.get(connection) ?? null,
++    }), "transactions");
++  };
++  const same = await project([
++    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
++    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
++  ]);
++  assert.equal(same.permanent_items, 2);
++  assert.deepEqual(same.permanent_reasons, [{ reason: "not_found", count: 2 }]);
++  const mixed = await project([
++    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
++    { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
++    { stream: "transactions", status: "terminal", reason: "quarantined" },
++    { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
++  ]);
++  assert.equal(mixed.permanent_items, 4);
++  assert.deepEqual(
++    [...(mixed.permanent_reasons ?? [])].sort((a, b) => b.count - a.count || String(a.reason).localeCompare(String(b.reason))),
++    [{ reason: "too_large", count: 2 }, { reason: "not_found", count: 1 }, { reason: null, count: 1 }],
++    "no cause is dropped when one stream mixes reasons"
++  );
++  assert.equal(mixed.permanent_items_is_floor, undefined, "the batch read withholds a truncated instance, so a read that arrives is whole");
++  // A pending read that stops at its limit cannot say how many permanent pending rows there are.
++  const capped = projectCollectionReport({
++    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
++    lastRun: null,
++    manifestStreams: [],
++    pendingDetailGaps: [
++      { stream: "transactions", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
++      { stream: "transactions", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-01T00:00:00.000Z" },
++    ],
++    pendingDetailGapsReadLimit: 2,
++    refreshPolicy: SCHEDULABLE_REFRESH,
++    schedule: { enabled: true },
++  });
++  assert.equal(entryFor(capped, "transactions").permanent_items, 1);
++  assert.equal(entryFor(capped, "transactions").permanent_items_is_floor, true);
++});
++
++test("an exact open-gap count replaces the bounded read: 1,243 waiting is 1,243, never a floor", () => {
++  const rows = Array.from({ length: 100 }, (_, index) => ({
++    stream: "attachments",
++    status: "pending",
++    reason: "temporary_unavailable",
++    attempt_count: 0,
++    created_at: `2026-11-${String(1 + (index % 20)).padStart(2, "0")}T12:00:00.000Z`,
++  }));
++  const base = {
++    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
++    lastRun: null,
++    manifestStreams: [],
++    pendingDetailGaps: rows,
++    pendingDetailGapsReadLimit: 100,
++    refreshPolicy: SCHEDULABLE_REFRESH,
++    schedule: { enabled: true },
++  };
++  const exact = entryFor(projectCollectionReport({
++    ...base,
++    openGapCounts: new Map([["attachments", { pending: 1_243, permanentItems: 3, permanentReasons: [{ count: 3, reason: null }], setAside: 3 }]]),
++  }), "attachments");
++  assert.equal(exact.pending_detail_gaps, 1_243);
++  assert.equal(exact.pending_detail_gaps_is_floor, false);
++  assert.equal(exact.permanent_items, 3);
++  assert.equal(exact.set_aside_items, 3);
++  assert.equal(exact.permanent_items_is_floor, undefined);
++  assert.equal(exact.waiting_items?.length, 100, "the bounded rows still carry the per-item detail");
++  // No count query (store lacks it, or it failed): the bounded read is a floor and says so.
++  const bounded = entryFor(projectCollectionReport(base), "attachments");
++  assert.equal(bounded.pending_detail_gaps, 100);
++  assert.equal(bounded.pending_detail_gaps_is_floor, true);
++});
++
++test("the exact current count is the only authority: a stale run's 200 never outvotes an exact 0, and no count means no total", () => {
++  const stale = makeRun({
++    collection_facts: { streams: [fact({ collected: 5, considered: 12_643, covered: 12_643, pending_detail_gaps: 200, stream: "attachments" })] },
++    finished_at: "2026-05-19T12:00:00.000Z",
++    last_at: "2026-05-19T12:00:00.000Z",
++    run_id: "run_stale",
++    status: "succeeded",
++  });
++  const base = {
++    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
++    lastRun: stale,
++    manifestStreams: [{ coverage_strategy: "checkpoint_window", freshness_strategy: "scheduled_window", name: "attachments" } as const],
++    refreshPolicy: SCHEDULABLE_REFRESH,
++    schedule: { enabled: true },
++  };
++  const zero = entryFor(projectCollectionReport({ ...base, openGapCounts: new Map() }), "attachments");
++  assert.equal(zero.pending_detail_gaps, 0, "an exact zero, whatever the old run said");
++  assert.equal(zero.pending_detail_gaps_is_floor, false);
++  const exact = entryFor(projectCollectionReport({ ...base, openGapCounts: new Map([["attachments", { pending: 7, permanentItems: 0, permanentReasons: [], setAside: 0 }]]) }), "attachments");
++  assert.equal(exact.pending_detail_gaps, 7, "the current count, not the larger old one");
++  // The count could not be read: the old run's number is history, kept only as a floor the page never says.
++  const unavailable = entryFor(projectCollectionReport({ ...base, openGapCounts: null }), "attachments");
++  assert.equal(unavailable.pending_detail_gaps_is_floor, true);
++  assert.equal(unavailable.set_aside_items, undefined);
++});
+diff --git a/reference-implementation/test/connector-detail-gap-permanent-store.test.ts b/reference-implementation/test/connector-detail-gap-permanent-store.test.ts
+index 2c35ab473b..30e45a4068 100644
+--- a/reference-implementation/test/connector-detail-gap-permanent-store.test.ts
++++ b/reference-implementation/test/connector-detail-gap-permanent-store.test.ts
+@@ -30,7 +30,10 @@ import { mkdtempSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+-import { closeDb, initDb } from "../server/db.ts";
++import { openGapCountsByStream } from "../server/collection-report-gap-details.ts";
++import { closeDb, getDb, initDb } from "../server/db.ts";
++import { personScopeFromOwnerSession } from "../server/person-scope.ts";
++import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+ import {
+   createPostgresConnectorDetailGapStore,
+@@ -49,6 +52,7 @@ interface Backend {
+ 
+ interface BackendContext {
+   readonly connectorId: string;
++  readonly seedCountConnections: () => Promise<void>;
+   /** Drops the `retryable` column and re-runs schema bootstrap, simulating a pre-field database. */
+   readonly downgradeThenReopen: () => Promise<void>;
+   /** Re-opens the store without altering data (persist/reopen). */
+@@ -58,6 +62,12 @@ interface BackendContext {
+ 
+ const NOW = "2026-10-15T00:00:00.000Z";
+ const LATER = "2026-12-31T00:00:00.000Z";
++const COUNT_OWNER = "fixture_gap_store_owner";
++const COUNT_IDS = ["cin_perm_store_main", "cin_perm_store_other"] as const;
++const countScope = () => personScopeFromOwnerSession({}, COUNT_OWNER);
++const countInstances = (connectorId: string) => COUNT_IDS.map(connectorInstanceId => ({
++  connectorId, connectorInstanceId, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", ownerSubjectId: COUNT_OWNER, sourceBindingKey: connectorInstanceId,
++}));
+ 
+ let backendSequence = 0;
+ function uniqueConnectorId(prefix: string): string {
+@@ -71,8 +81,15 @@ const sqliteBackend: Backend = {
+     const dir = mkdtempSync(join(tmpdir(), "pdpp-permanent-gap-store-"));
+     const dbPath = join(dir, "pdpp.sqlite");
+     initDb(dbPath);
++    const connectorId = uniqueConnectorId("perm_store_sqlite");
+     const ctx: BackendContext = {
+-      connectorId: uniqueConnectorId("perm_store_sqlite"),
++      connectorId,
++      seedCountConnections: () => {
++        getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
++        const instances = createSqliteConnectorInstanceStore();
++        for (const row of countInstances(connectorId)) assert.ok(instances.upsert(row));
++        return Promise.resolve();
++      },
+       downgradeThenReopen: () => {
+         closeDb();
+         const raw = new Database(dbPath);
+@@ -114,6 +131,13 @@ const postgresBackend: Backend = {
+     const connectorId = uniqueConnectorId("perm_store_pg");
+     const ctx: BackendContext = {
+       connectorId,
++      seedCountConnections: async () => {
++        await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2)", [connectorId, "{}"]);
++        const instances = createPostgresConnectorInstanceStore();
++        const [first, second] = countInstances(connectorId);
++        assert.ok(await instances.upsert(first!));
++        assert.ok(await instances.upsert(second!));
++      },
+       downgradeThenReopen: async () => {
+         await postgresQuery("ALTER TABLE connector_detail_gaps DROP COLUMN IF EXISTS retryable");
+         await closePostgresStorage();
+@@ -131,6 +155,8 @@ const postgresBackend: Backend = {
+       await fn(ctx);
+     } finally {
+       await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [ctx.connectorId]);
++      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [ctx.connectorId]);
++      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [ctx.connectorId]);
+       await closePostgresStorage();
+       closeDb();
+     }
+@@ -141,6 +167,9 @@ const BACKENDS: readonly Backend[] = POSTGRES_URL ? [sqliteBackend, postgresBack
+ 
+ interface SeedInput {
+   readonly connectorInstanceId?: string;
++  readonly grantId?: string;
++  readonly locatorKind?: string;
++  readonly stream?: string;
+   readonly now?: string;
+   readonly reason: string;
+   readonly recordKey: string;
+@@ -151,13 +180,13 @@ function seed(ctx: BackendContext, input: SeedInput) {
+   return ctx.store.upsertPendingGap({
+     connectorId: ctx.connectorId,
+     connectorInstanceId: input.connectorInstanceId ?? "cin_perm_store_main",
+-    detailLocator: { item: input.recordKey, kind: "test.item" },
+-    grantId: "grant_1",
++    detailLocator: { item: input.recordKey, kind: input.locatorKind ?? "test.item" },
++    grantId: input.grantId ?? "grant_1",
+     now: input.now ?? NOW,
+     reason: input.reason,
+     recordKey: input.recordKey,
+     ...(input.retryable === undefined ? {} : { retryable: input.retryable }),
+-    stream: "messages",
++    stream: input.stream ?? "messages",
+   });
+ }
+ 
+@@ -178,6 +207,48 @@ function ids(gaps: readonly { gap_id: string }[]): string[] {
+ }
+ 
+ for (const backend of BACKENDS) {
++  test(`[${backend.name}] the count counts logical items once across grants, and leaves out collector-runner gaps`, async () => {
++    await backend.run(async (ctx) => {
++      await ctx.seedCountConnections();
++      // The same item under two grants is one item; a different item is another.
++      await seed(ctx, { grantId: "grant_1", reason: "temporary_unavailable", recordKey: "same", retryable: true });
++      await seed(ctx, { grantId: "grant_2", reason: "temporary_unavailable", recordKey: "same", retryable: true });
++      await seed(ctx, { grantId: "grant_2", reason: "temporary_unavailable", recordKey: "other", retryable: true });
++      // Collector-runner conditions are not a data kind: by stream prefix, or by the locator's discriminator.
++      await seed(ctx, { reason: "temporary_unavailable", recordKey: "r1", retryable: true, stream: "local-collector/outbox" });
++      await seed(ctx, { reason: "temporary_unavailable", recordKey: "r2", retryable: true, stream: "local_collector/outbox" });
++      await seed(ctx, { locatorKind: "local_collector_gap", reason: "temporary_unavailable", recordKey: "r3", retryable: true, stream: "demo" });
++      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), ["cin_perm_store_main"]);
++      const rows = read.get("cin_perm_store_main") ?? [];
++      assert.deepEqual(rows.map((row) => `${row.stream}:${row.count}`), ["messages:2"]);
++    });
++  });
++
++  test(`[${backend.name}] one GROUP BY counts a connection's open gaps exactly, by status, reason and retryable flag`, async () => {
++    await backend.run(async (ctx) => {
++      await ctx.seedCountConnections();
++      for (const key of ["a", "b", "c"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key, retryable: true });
++      for (const key of ["d", "e"]) await seed(ctx, { reason: "temporary_unavailable", recordKey: key });
++      await seed(ctx, { reason: "not_found", recordKey: "lost", retryable: false });
++      await seed(ctx, { connectorInstanceId: "cin_perm_store_other", reason: "temporary_unavailable", recordKey: "elsewhere", retryable: true });
++      const stuck = await seed(ctx, { reason: "temporary_unavailable", recordKey: "stuck", retryable: true });
++      assert.ok(stuck);
++      assert.ok(await ctx.store.markGapQuarantined(stuck.gap_id, "pending", stuck.attempt_count, { reason: "quarantined" }));
++      const read = await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), ["cin_perm_store_main", "cin_perm_store_other"]);
++      const key = (row: { reason: string | null; retryable: boolean | null; status: string }) => `${row.status}/${row.reason}/${row.retryable}`;
++      assert.deepEqual(
++        Object.fromEntries((read.get("cin_perm_store_main") ?? []).map((row) => [key(row), row.count])),
++        { "pending/temporary_unavailable/true": 3, "pending/temporary_unavailable/null": 2, "pending/not_found/false": 1, "terminal/quarantined/true": 1 }
++      );
++      assert.deepEqual((read.get("cin_perm_store_other") ?? []).map((row) => row.count), [1], "another connection is counted on its own");
++      assert.deepEqual(
++        openGapCountsByStream(read.get("cin_perm_store_main") ?? []).get("messages"),
++        { pending: 5, permanentItems: 2, permanentReasons: [{ count: 1, reason: "not_found" }, { count: 1, reason: null }], setAside: 1 }
++      );
++      assert.equal((await ctx.store.countOpenGapsByStreamForConnectorInstanceIds(countScope(), [])).size, 0);
++    });
++  });
++
+   test(`[${backend.name}] retryable round-trips and the default recovery selection excludes only explicit false`, async () => {
+     await backend.run(async (ctx) => {
+       const permanent = await seed(ctx, { reason: "source_unrepresentable", recordKey: "p", retryable: false });
+diff --git a/reference-implementation/test/connector-detail-gap-store.test.ts b/reference-implementation/test/connector-detail-gap-store.test.ts
+index d78dcacfea..4384ee43c6 100644
+--- a/reference-implementation/test/connector-detail-gap-store.test.ts
++++ b/reference-implementation/test/connector-detail-gap-store.test.ts
+@@ -19,7 +19,8 @@ import {
+   createSqliteConnectorDetailGapStore,
+   sanitizeDetailGapMetadata,
+ } from "../server/stores/connector-detail-gap-store.ts";
+-import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
++import { personScopeFromOwnerSession } from "../server/person-scope.ts";
++import { createSqliteConnectorInstanceStore, makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+ 
+ // `runtime/index.ts` (the ambient signature for the still-JS runtime
+ // entrypoint) does not yet declare `detailGapStore` — the runtime itself
+@@ -71,6 +72,34 @@ function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
+   };
+ }
+ 
++test(
++  "open gap counts stay with each owning person",
++  withTempDb(async () => {
++    const instances = createSqliteConnectorInstanceStore();
++    const gaps = createSqliteConnectorDetailGapStore();
++    const connectorId = "fixture_scope_connector";
++    // Count queries require durable owned connections; their connector is a schema FK.
++    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, "{}");
++    const now = "2026-07-29T12:00:00.000Z";
++    const firstOwner = "fixture_person_one";
++    const secondOwner = "fixture_person_two";
++    const first = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: firstOwner, now });
++    const second = instances.ensureDefaultAccountConnection({ connectorId, ownerSubjectId: secondOwner, now });
++    const seed = (connectorInstanceId: string, stream: string) => gaps.upsertPendingGap({
++      connectorId, connectorInstanceId, now, reason: "other", recordKey: "fixture-item", stream,
++    });
++    assert.ok(await seed(first.connectorInstanceId, "files"));
++    assert.ok(await seed(second.connectorInstanceId, "messages"));
++    const selected = [first.connectorInstanceId, second.connectorInstanceId];
++    const count = async (owner: string) => {
++      const counts = await gaps.countOpenGapsByStreamForConnectorInstanceIds(personScopeFromOwnerSession({}, owner), selected);
++      return [...counts].map(([connection, rows]) => [connection, rows.map(({ stream, count }) => ({ stream, count }))]);
++    };
++    assert.deepEqual(await count(firstOwner), [[first.connectorInstanceId, [{ stream: "files", count: 1 }]]]);
++    assert.deepEqual(await count(secondOwner), [[second.connectorInstanceId, [{ stream: "messages", count: 1 }]]]);
++  })
++);
++
+ type DetailGapStoreForTest = ReturnType<typeof createSqliteConnectorDetailGapStore>;
+ // `DetailGap` is a module-private interface in the source store — redeclared
+ // here structurally via the store's own narrowed return type so this file
+diff --git a/reference-implementation/test/connector-manifest-validation.test.ts b/reference-implementation/test/connector-manifest-validation.test.ts
+index ea025cce88..da9de6d9bb 100644
+--- a/reference-implementation/test/connector-manifest-validation.test.ts
++++ b/reference-implementation/test/connector-manifest-validation.test.ts
+@@ -65,6 +65,7 @@ const UNKNOWN_CAPABILITY_PATTERN = /protocol_capabilities must be an array of kn
+  *   - validateBlobRefSchemaDeclaration required shape + typed rejections.
+  */
+ 
++import { readFileSync } from "node:fs";
+ import assert from "node:assert/strict";
+ import test from "node:test";
+ import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+@@ -942,3 +943,22 @@ test("id-only malformed identities are refused even without a connector_key comp
+     );
+   }
+ });
++
++// The shape the connectors declare (data-connectors fix/stream-singular-label-1207): `singular_label` is a
++// top-level stream field beside `display`, not inside it.
++const SINGULAR_FIXTURE = JSON.parse(
++  readFileSync(new URL("./fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8")
++).stream as { display: unknown; singular_label: string };
++
++test("streams accept a top-level singular label as the connectors declare it and reject blank or non-string singulars", () => {
++  const { display, singular_label } = SINGULAR_FIXTURE;
++  assert.equal(singular_label, "Your exported photo or video");
++  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display, singular_label })));
++  assert.doesNotThrow(() => validateConnectorManifest(manifestWithStream({ display })));
++  for (const bad of [null, 1, {}, "", "  "]) {
++    assert.throws(
++      () => validateConnectorManifest(manifestWithStream({ display, singular_label: bad })),
++      /singular_label/u
++    );
++  }
++});
+diff --git a/reference-implementation/test/fixtures/singular-label/apple-photos-photos.json b/reference-implementation/test/fixtures/singular-label/apple-photos-photos.json
+new file mode 100644
+index 0000000000..08106073bc
+--- /dev/null
++++ b/reference-implementation/test/fixtures/singular-label/apple-photos-photos.json
+@@ -0,0 +1,162 @@
++{
++	"source": "PDP-Connect/data-connectors fix/stream-singular-label-1207 connectors/apple_photos/manifest.json streams[name=photos]",
++	"stream": {
++		"name": "photos",
++		"required": true,
++		"description": "File-level metadata AND hydrated bytes for images and videos exported from Photos.app, within a configured size cap. Uses the same shared local-media blob hydration module as google_takeout's photos stream (src/local-media-blob-hydration.ts) — bounded local read, sha256 content hash, MIME-by-extension, and upload through the runtime's reference-blob-uploader when blob-upload bindings are configured. A record's `id` is derived from content_sha256 alone, so the same photo present in more than one Photos.app export collapses to one record rather than duplicating.",
++		"singular_label": "Your exported photo or video",
++		"display": {
++			"label": "Your exported photos and videos",
++			"detail": "Filename, size, content hash, MIME type, file-modified timestamp, and (within the size cap) hydrated bytes for each file found in the Photos.app export directory. hydration_status/hydration_error explain when bytes are absent (oversized or unreadable) without dropping the record. EXIF/XMP fields (taken date, GPS, camera) are present in the schema but not populated in this cut — a bounded, explicit omission, not silently missing coverage."
++		},
++		"semantics": "append_only",
++		"schema": {
++			"type": "object",
++			"properties": {
++				"id": {
++					"type": "string"
++				},
++				"filename": {
++					"type": "string"
++				},
++				"content_type": {
++					"type": "string"
++				},
++				"size_bytes": {
++					"type": [
++						"integer",
++						"null"
++					]
++				},
++				"content_sha256": {
++					"type": [
++						"string",
++						"null"
++					]
++				},
++				"hydration_status": {
++					"type": "string",
++					"enum": [
++						"failed",
++						"hydrated",
++						"skipped_too_large",
++						"unavailable"
++					]
++				},
++				"hydration_error": {
++					"type": [
++						"string",
++						"null"
++					]
++				},
++				"blob_ref": {
++					"type": [
++						"object",
++						"null"
++					],
++					"properties": {
++						"blob_id": {
++							"type": "string"
++						},
++						"mime_type": {
++							"type": "string"
++						},
++						"sha256": {
++							"type": "string"
++						},
++						"size_bytes": {
++							"type": "integer"
++						}
++					},
++					"required": [
++						"blob_id",
++						"mime_type",
++						"sha256",
++						"size_bytes"
++					]
++				},
++				"taken_at": {
++					"type": [
++						"string",
++						"null"
++					],
++					"format": "date-time"
++				},
++				"file_modified_at": {
++					"type": "string",
++					"format": "date-time",
++					"x_pdpp_role": "event-time"
++				},
++				"latitude": {
++					"type": [
++						"number",
++						"null"
++					]
++				},
++				"longitude": {
++					"type": [
++						"number",
++						"null"
++					]
++				},
++				"camera_make": {
++					"type": [
++						"string",
++						"null"
++					]
++				},
++				"camera_model": {
++					"type": [
++						"string",
++						"null"
++					]
++				}
++			},
++			"required": [
++				"id",
++				"filename",
++				"content_type",
++				"hydration_status",
++				"file_modified_at"
++			]
++		},
++		"primary_key": [
++			"id"
++		],
++		"cursor_field": "file_modified_at",
++		"consent_time_field": "file_modified_at",
++		"selection": {
++			"fields": true,
++			"resources": true
++		},
++		"incremental": true,
++		"query": {
++			"range_filters": {
++				"file_modified_at": [
++					"gte",
++					"gt",
++					"lte",
++					"lt"
++				],
++				"taken_at": [
++					"gte",
++					"gt",
++					"lte",
++					"lt"
++				]
++			},
++			"aggregations": {
++				"count": true,
++				"group_by_time": [
++					"file_modified_at",
++					"taken_at"
++				],
++				"group_by": [
++					"content_type"
++				]
++			}
++		},
++		"coverage_strategy": "snapshot_import_receipt",
++		"freshness_strategy": "manual_as_of"
++	}
++}
+\ No newline at end of file
+diff --git a/reference-implementation/vendor/display/src/identity/stream-display.test.ts b/reference-implementation/vendor/display/src/identity/stream-display.test.ts
+new file mode 100644
+index 0000000000..11fd63630b
+--- /dev/null
++++ b/reference-implementation/vendor/display/src/identity/stream-display.test.ts
+@@ -0,0 +1,42 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import test from "node:test";
++import * as streamDisplay from "./stream-display.ts";
++
++test("only the last word of a declared label follows the ordered noun rules", () => {
++  const fixtures = [
++    ["Your Garmin HRV status", "Your Garmin HRV status"],
++    ["Your readiness", "Your readiness"],
++    ["Mailing address", "Mailing address"],
++    ["Current progress", "Current progress"],
++    ["Calendar entries", "Calendar entry"],
++    ["Business addresses", "Business address"],
++    ["Evening classes", "Evening class"],
++    ["Notion databases", "Notion database"],
++    ["Recent purchases", "Recent purchase"],
++    ["Survey responses", "Survey response"],
++    ["Travel expenses", "Travel expense"],
++    ["Work boxes", "Work box"],
++    ["Saved searches", "Saved search"],
++    ["Saved wishes", "Saved wish"],
++    ["Orders", "Order"],
++    ["Reading history", "Reading history"],
++    ["Entries and orders", "Entries and order"],
++  ] as const;
++  for (const [label, expected] of fixtures) {
++    assert.equal(streamDisplay.streamSingularLabel?.({ display: { label }, name: "unrelated_code" }), expected, label);
++  }
++});
++
++test("an explicit top-level singular, as the connectors declare it, wins over the derived one and leaves the plural alone", () => {
++  const { stream } = JSON.parse(
++    readFileSync(new URL("../../../../test/fixtures/singular-label/apple-photos-photos.json", import.meta.url), "utf8")
++  );
++  assert.equal(streamDisplay.streamDisplayLabel("photos", stream), "Your exported photos and videos");
++  assert.equal(streamDisplay.streamSingularLabel?.(stream), "Your exported photo or video");
++  assert.equal(streamDisplay.streamSingularLabel?.({ ...stream, singular_label: undefined }), "Your exported photos and video", "derived only when none is declared");
++  assert.equal(streamDisplay.streamSingularLabel?.({ name: "events" }), undefined);
++});
+diff --git a/reference-implementation/vendor/display/src/identity/stream-display.ts b/reference-implementation/vendor/display/src/identity/stream-display.ts
+index e8b7c50de9..dbff6bdd88 100644
+--- a/reference-implementation/vendor/display/src/identity/stream-display.ts
++++ b/reference-implementation/vendor/display/src/identity/stream-display.ts
+@@ -17,6 +17,8 @@ export interface StreamManifestEntry {
+     label?: string;
+   };
+   name: string;
++  /** What one record of the stream is called, beside `display`. */
++  singular_label?: string;
+   [k: string]: unknown;
+ }
+ 
+@@ -24,6 +26,27 @@ export function streamDisplayLabel(streamName: string, streamDecl: StreamManifes
+   return streamDecl?.display?.label ?? streamName;
+ }
+ 
++/** A manifest-authored record noun, or the declared kind label with only its last word adjusted. */
++export function streamSingularLabel(streamDecl: StreamManifestEntry | undefined): string | undefined {
++  const display = streamDecl?.display;
++  const singular = typeof streamDecl?.singular_label === "string" ? streamDecl.singular_label.trim() : "";
++  if (singular) {
++    return singular;
++  }
++  const label = typeof display?.label === "string" ? display.label.trim() : "";
++  if (!label) {
++    return undefined;
++  }
++  return label.replace(/\S+$/u, (word) => {
++    if (/(?:ss|us)$/iu.test(word)) return word;
++    if (/ies$/iu.test(word)) return word.slice(0, -3) + (word.endsWith("IES") ? "Y" : "y");
++    if (/sses$/iu.test(word)) return word.slice(0, -2);
++    if (/ses$/iu.test(word)) return word.slice(0, -1);
++    if (/(?:xes|ches|shes)$/iu.test(word)) return word.slice(0, -2);
++    return /s$/iu.test(word) ? word.slice(0, -1) : word;
++  });
++}
++
+ export function streamDisplayDetail(streamDecl: StreamManifestEntry | undefined): string | undefined {
+   return streamDecl?.display?.detail;
+ }
+diff --git a/reference-implementation/vendor/display/src/index.ts b/reference-implementation/vendor/display/src/index.ts
+index 6e61ea556b..cabddd1b0c 100644
+--- a/reference-implementation/vendor/display/src/index.ts
++++ b/reference-implementation/vendor/display/src/index.ts
+@@ -66,7 +66,7 @@ export {
+   stripConnectorPackageSuffix,
+ } from "./identity/connector-display.ts";
+ export type { StreamManifestEntry } from "./identity/stream-display.ts";
+-export { streamDisplayDetail, streamDisplayLabel } from "./identity/stream-display.ts";
++export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
+ export type {
+   ClientDisplayInput,
+   GrantLabelInput,
