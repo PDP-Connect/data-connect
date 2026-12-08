@@ -1652,12 +1652,12 @@ test("runCollectorConnector.onMessage errors are swallowed and never break the r
   }
 });
 
-test("plain outbox checkpoints write A, B, and fresh A across runs", async () => {
+async function assertPlainCheckpointRecurrence(sameRun: boolean) {
   const harness = await startCollectorHarness({ connectorInstanceId: "", priorState: {} });
   try {
     const queuePath = await tempQueuePath();
     const capture = join(await createTempDir("pdpp-checkpoint-recurrence-"), "start.json");
-    const run = async (runId: string, cursor?: string) => {
+    const run = async (runId: string, cursor?: string, checkpointOperationId?: string) => {
       const fixture = await writeFixtureConnector({
         script: `
           const fs = await import("node:fs/promises");
@@ -1674,6 +1674,7 @@ test("plain outbox checkpoints write A, B, and fresh A across runs", async () =>
       });
       return runCollectorConnector({
         baseUrl: harness.url,
+        ...(checkpointOperationId === undefined ? {} : { checkpointOperationId }),
         connector: {
           args: [fixture],
           command: "node",
@@ -1690,22 +1691,37 @@ test("plain outbox checkpoints write A, B, and fresh A across runs", async () =>
         sourceInstanceId: "src-1",
       });
     };
-    await run("checkpoint-run-a", "A");
-    await run("checkpoint-run-a", "A"); // Exact retry of this run and payload.
-    await run("checkpoint-run-b", "B");
-    const third = await run("checkpoint-run-fresh-a", "A");
+    const runA = "checkpoint-run-a";
+    await run(runA, "A", "original-a-operation");
+    const immediateRetry = await run(runA, "A", "original-a-operation");
+    await run(sameRun ? runA : "checkpoint-run-b", "B");
+    const lateRetry = await run(runA, "A", "original-a-operation");
+    assert.deepEqual(lateRetry.priorState, { messages: "B" });
+    const third = await run(sameRun ? runA : "checkpoint-run-fresh-a", "A");
     assert.deepEqual(third.priorState, { messages: "B" });
     assert.deepEqual(third.flushedState, { messages: "A" });
     const next = await run("checkpoint-run-reader");
     assert.deepEqual(next.priorState, { messages: "A" });
     assert.equal(JSON.parse(await readFile(capture, "utf8")).state.messages, "A");
-    assert.deepEqual(harness.stateOps.filter((op) => op.method === "PUT").map((op) =>
-      (op.body as PutSourceInstanceStateRequest).state), [{ messages: "A" }, { messages: "B" }, { messages: "A" }]);
+    const writes = harness.stateOps
+      .filter((op) => op.method === "PUT")
+      .map((op) => (op.body as PutSourceInstanceStateRequest).state);
+    assert.deepEqual(writes, [{ messages: "A" }, { messages: "B" }, { messages: "A" }]);
+    assert.equal(immediateRetry.flushedState, null);
+    assert.equal(lateRetry.flushedState, null);
     assert.equal(harness.terminalCommits.length, 0);
     assert.equal(harness.ingestedBatches.length, 0);
   } finally {
     await harness.close();
   }
+}
+
+test("plain outbox checkpoints write fresh A after B under the same run ID", async () => {
+  await assertPlainCheckpointRecurrence(true);
+});
+
+test("plain outbox checkpoints write fresh A after B across run IDs", async () => {
+  await assertPlainCheckpointRecurrence(false);
 });
 
 test("runCollectorConnector rejects failed terminal DONE, preserves records, and leaves a durable recovery gap", async () => {

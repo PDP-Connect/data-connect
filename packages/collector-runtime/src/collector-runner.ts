@@ -694,6 +694,15 @@ export interface CollectorRunConfig {
   baseUrl: string;
   batchSize?: number;
   /**
+   * Stable identity of this plain checkpoint operation, scoped to the source,
+   * connector and caller-supplied run ID. A supervisor reconstructing the same
+   * pass must reuse this ID; a genuinely new scan must use a fresh one. If
+   * omitted, each invocation starts a new pass. Transport retries of an
+   * enqueued operation always use the existing durable row, even on restart.
+   * The configured outbox retention bounds retries of acknowledged rows.
+   */
+  checkpointOperationId?: string;
+  /**
    * Stable identifier for the runner instance holding outbox leases. When
    * omitted, a fresh UUID is generated per invocation. Tests and host
    * supervisors that need predictable lease holders (e.g. for assertions
@@ -769,7 +778,8 @@ export interface CollectorRunResult {
    * Map of stream → cursor for STATE messages flushed to the server this pass.
    * Null when STATE was buffered but the flush was skipped because the
    * outbox still held undrained record work, or when no in-scope STATE
-   * was emitted.
+   * was emitted. An already acknowledged plain checkpoint from an explicitly
+   * replayed operation is not a fresh flush and also returns null.
    */
   flushedState: Readonly<Record<string, unknown>> | null;
   /**
@@ -2078,10 +2088,17 @@ async function maybeCommitCheckpoint(input: {
   const kind = terminalCommitIdentity ? "terminal_run_commit" : "checkpoint";
   const checkpointId = buildLocalDeviceOutboxId({
     kind,
-    parts: terminalCommitIdentity ? [commitId] : [input.config.connector.connector_id, runId, input.bufferedState],
+    parts: terminalCommitIdentity
+      ? [commitId]
+      : [
+          "operation-v1",
+          input.config.connector.connector_id,
+          input.config.runId ?? null,
+          input.config.checkpointOperationId ?? randomUUID(),
+        ],
     sourceInstanceId: input.config.sourceInstanceId,
   });
-  input.outbox.enqueue({
+  const queuedCheckpoint = input.outbox.enqueue({
     id: checkpointId,
     kind,
     payload: terminalCommitIdentity
@@ -2096,6 +2113,9 @@ async function maybeCommitCheckpoint(input: {
         } satisfies CheckpointPayload),
     sourceInstanceId: input.config.sourceInstanceId,
   });
+  if (kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
+    return { flushedState: null, statePutFailed: false };
+  }
 
   const checkpointDrain = await drainCollectorOutbox({
     ...(input.config.abortSignal ? { abortSignal: input.config.abortSignal } : {}),
