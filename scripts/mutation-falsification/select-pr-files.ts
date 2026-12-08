@@ -845,6 +845,9 @@ export function escapesCohortRoot(testPath: SelectedFile, testSource: string): b
   return false
 }
 
+/** The only folder whose imports `importsEscapingCohortRoot` follows. */
+const TEST_HELPER_PREFIX = "test/"
+
 /**
  * Whether a test imports, through relative imports, a helper that escapes the
  * cohort root.
@@ -858,16 +861,15 @@ export function escapesCohortRoot(testPath: SelectedFile, testSource: string): b
  * which no `ignorePatterns` entry can fill; the ERR_MODULE_NOT_FOUND failed the
  * initial test run and rejected the baseline of PR #1342.
  *
- * Only relative imports into the test's own top-level directory are followed
- * (`test/`), each helper is judged by its own path
- * (the climb budget is its own depth), and `readSource` returns `undefined` for
- * a path that is not a readable file, which ends that branch.
+ * Only relative imports that land under `test/` are followed. Each helper is
+ * judged by its own path (the climb budget is its own depth), and `readSource`
+ * returns `undefined` for a path that is not a readable file, which ends that
+ * branch.
  */
 export function importsEscapingCohortRoot(
   testPath: SelectedFile,
   readSource: (path: SelectedFile) => string | undefined
 ): boolean {
-  const testHelperPrefix = `${testPath.split("/")[0]}/`
   const seen = new Set<string>([testPath])
   const queue: string[] = [testPath]
   while (queue.length > 0) {
@@ -877,22 +879,27 @@ export function importsEscapingCohortRoot(
       continue
     }
     const directory = current.split("/").slice(0, -1)
-    for (const [, specifier] of source.matchAll(
-      /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)["'`](\.{1,2}\/[^"'`\n]+)["'`]/gm
-    )) {
+    // The import specifiers the parser finds, so a path quoted in a comment or
+    // a string is not mistaken for one.
+    for (const { fileName: specifier } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+        continue
+      }
       const resolved: string[] = []
+      let aboveCohortRoot = false
       for (const segment of [...directory, ...specifier.split("/")]) {
         if (segment === "..") {
-          resolved.pop()
+          aboveCohortRoot = resolved.pop() === undefined || aboveCohortRoot
         } else if (segment !== "." && segment !== "") {
           resolved.push(segment)
         }
       }
       const helper = resolved.join("/")
-      // Test helpers only. Production modules also climb with `import.meta.url`
-      // for paths they read on demand, so judging them here would withhold tests
-      // that run in the sandbox without trouble.
-      if (!helper.startsWith(testHelperPrefix) || seen.has(helper)) {
+      // Test helpers only, and only those inside the cohort. Production modules
+      // also climb with `import.meta.url` for paths they read on demand, so
+      // judging them here would withhold tests that run in the sandbox without
+      // trouble; an import that leaves the cohort is not a file the sandbox has.
+      if (aboveCohortRoot || !helper.startsWith(TEST_HELPER_PREFIX) || seen.has(helper)) {
         continue
       }
       seen.add(helper)

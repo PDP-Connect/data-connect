@@ -709,6 +709,31 @@ const CONSOLE_LIB = new URL("../../../../apps/console/src/app/(console)/lib/", i
     expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
   })
 
+  it("follows import specifiers, not paths quoted in comments or strings", () => {
+    const read = files({
+      "test/a.test.ts": `// e.g. import { x } from "./helpers/leaky.ts"
+const example = 'import("./helpers/leaky.ts")'
+/* export * from "./helpers/leaky.ts" */`,
+      "test/helpers/leaky.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
+    const real = files({
+      "test/a.test.ts": `import type { Leak } from "./helpers/leaky.ts"`,
+      "test/helpers/leaky.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", real)).toBe(true)
+  })
+
+  it("follows only imports that land under test/, not production modules or paths above the root", () => {
+    const read = files({
+      "test/a.test.ts": `import { x } from "../server/reads.ts"
+import { y } from "../../elsewhere/test/helpers/leaky.ts"`,
+      "server/reads.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+      "elsewhere/test/helpers/leaky.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
+  })
+
   it("ignores package imports, missing files and import cycles", () => {
     const read = files({
       "test/a.test.ts": `import ts from "typescript"
