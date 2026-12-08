@@ -223,7 +223,7 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
           }
         }
 
-        // After the index is valid, a cursor opened before it is refused with a reload message (never a silent page).
+        // After the index is valid, a cursor opened before it is refused with the typed invalid_cursor error (never a silent page).
         await runPostgresRunHistoryIndexMaintenance();
         forgetPostgresReadIndexValidity();
         await refused(executeExploreTimeline({ ...input, cursor: page1.next_cursor }, deps().deps));
