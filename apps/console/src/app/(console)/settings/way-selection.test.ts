@@ -784,3 +784,41 @@ for (const initialFailure of [false, true]) test(`setup polling survives ${initi
     assert.equal(container.querySelector('[aria-label="Sign in to Tailscale"]'), null);
   }, /Tailscale · public address/);
 });
+
+// R19: an assistant on the internet keeps the address it was given, and the temporary address changes within minutes.
+const checkedWay = (container: Element) =>
+  [...container.querySelectorAll("label")].find((node) => node.querySelector<HTMLInputElement>("input")?.checked)?.textContent ?? null;
+
+test("for an assistant on the internet the page selects a ready way that keeps its address, never the temporary address", async () => {
+  await withScreen(host(() => tailscaleReady), async ({ calls, container, settle }) => {
+    await settle();
+    assert.match(checkedWay(container) ?? "", /Tailscale · public address/);
+    assert.ok(!calls.some((call) => call.url === "/drafts" && call.body?.providerId === "localhost-run"), "the temporary address is never prepared");
+    assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same/);
+    // It is still offered, last, under the folded Other ways, with the line for an assistant.
+    const other = [...container.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent === "Other ways");
+    assert.ok(other, "an Other ways fold");
+    const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
+    assert.match(rows.at(-1) ?? "", /Temporary address/);
+    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes, and you then have to add a new one to ChatGPT\./);
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("for an assistant on the internet with no ready way that keeps its address, the page says so and selects nothing", async () => {
+  const catalog = { ...noTailscale, providers: noTailscale.providers.filter((item) => item.providerId === "localhost-run" || item.providerId === "tailscale-funnel") };
+  await withScreen(host(() => catalog), async ({ calls, container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /ChatGPT needs an address that stays the same\. Tailscale gives you one with a free account\./);
+    assert.equal(checkedWay(container), null);
+    assert.ok(!calls.some((call) => call.url === "/drafts"), "nothing is prepared until the person chooses");
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {
+  await withScreen(host(() => noTailscale), async ({ container, settle }) => {
+    await settle();
+    assert.match(checkedWay(container) ?? "", /Temporary address/);
+    assert.match(container.textContent ?? "", /Free\. No account\. For a quick test only: the address can stop working within minutes\./);
+    assert.doesNotMatch(container.textContent ?? "", /DataConnect restarts|needs an address that stays the same/);
+  });
+});
