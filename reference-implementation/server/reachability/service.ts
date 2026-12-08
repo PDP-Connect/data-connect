@@ -770,6 +770,20 @@ export class ReachabilityService {
     scope.acknowledgment = request;
     return { acknowledged: true, origin: request.origin, handle: { id: request.handle.id, generation: request.handle.generation }, attemptId: request.attemptId };
   }
+  /**
+   * The exact origins of the routes this process holds that are usable and verified right now.
+   * Discovery and sign-in may name these instead of the loopback address. A route that stops,
+   * is lost or loses its proof leaves this list with its next observed state.
+   */
+  publishedOrigins(): string[] {
+    const origins: string[] = [];
+    for (const route of this.routes.values()) {
+      if (route.ownership !== "gozar-owned" || route.state !== "usable" || route.verification.status !== "verified") continue;
+      const origin = route.published ? URL.parse(route.published) : null;
+      if (origin?.protocol === "https:") origins.push(origin.origin);
+    }
+    return origins;
+  }
   approvesChallengeAuthority(authority: string): boolean {
     const origins = [
       this.applying?.origin,

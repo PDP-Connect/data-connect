@@ -71,27 +71,48 @@ test("a configured authorization server wins over the desktop console URL", asyn
   }
 });
 
-// Remote access on a desktop install: the relay delivers each request to the
-// console, which forwards it to the reference server from loopback with the
-// public host. The active address lives in the reachability service the host
-// injects, never in the startup environment, so this stands in for a service
-// holding a route at RELAY_ORIGIN and nothing else.
-const RELAY_ORIGIN = "https://relay.example";
+// Remote access on a desktop install through a route the server holds itself:
+// "Temporary address" (localhost.run) and "Tailscale · public address" (Funnel).
+// Neither restarts the server, so its startup configuration still names only the
+// console's loopback address. Each request travels relay -> Gozar gate -> console
+// -> reference server. The gate keeps the Host it received, removes any
+// X-Forwarded-Host and passes X-Forwarded-Proto on (gozar 0.5.11 gate.mjs). The
+// console forwards that Host as x-forwarded-host from loopback.
+// - localhost.run delivers `Host: <id>.app.lhr.life` and no X-Forwarded-Proto
+//   (observed through a live nokey tunnel on 2026-12-08), so the console sees http.
+// - Tailscale Serve/Funnel sets the outgoing Host to the client's Host, which for
+//   Funnel's 8443 listener carries the port, and sets X-Forwarded-Proto: https
+//   (tailscale ipn/ipnlocal/serve.go: `r.Out.Host = r.In.Host`, addProxyForwardedHeaders).
 const RESOURCE_METADATA_PARAM_RE = /resource_metadata="([^"]+)"/;
 type ServerOptions = NonNullable<Parameters<typeof startServer>[0]>;
 
-function relayReachability(activeOrigin: string): NonNullable<ServerOptions["reachability"]> {
-  const activeHost = new URL(activeOrigin).host;
-  const service = {
-    approvesChallengeAuthority: (authority: string) => authority === activeHost,
-    reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
-  };
-  return { service } as unknown as NonNullable<ServerOptions["reachability"]>;
+interface RelayShape {
+  readonly name: string;
+  /** The route's published origin. */
+  readonly origin: string;
+  /** The URL the console's route handler sees for the request. */
+  readonly consoleBase: string;
+  readonly headers: Readonly<Record<string, string>>;
 }
+const LOCALHOST_RUN: RelayShape = {
+  name: "localhost.run",
+  origin: "https://fixture.app.lhr.life",
+  consoleBase: "http://fixture.app.lhr.life",
+  headers: {},
+};
+const TAILSCALE_FUNNEL: RelayShape = {
+  name: "tailscale-funnel",
+  origin: "https://fixture.tail0000.ts.net:8443",
+  consoleBase: "http://fixture.tail0000.ts.net:8443",
+  headers: { "x-forwarded-proto": "https" },
+};
 
 type DiscoveryResult = { label: string; status: number; body: string; challenge: string | null };
 
-async function readDiscoveryThroughConsole(publicOrigin: string): Promise<DiscoveryResult[]> {
+async function readDiscoveryThroughConsole(
+  consoleBase: string,
+  headers: Readonly<Record<string, string>> = {}
+): Promise<DiscoveryResult[]> {
   const resourceRoute = "../../apps/console/src/app/well-known/oauth-protected-resource/[[...path]]/route.ts";
   const authorizationRoute = "../../apps/console/src/app/well-known/oauth-authorization-server/route.ts";
   const mcpRoute = "../../apps/console/src/app/mcp/route.ts";
@@ -106,35 +127,62 @@ async function readDiscoveryThroughConsole(publicOrigin: string): Promise<Discov
   });
   return [
     await read("protected resource", await resourceGet(
-      new Request(`${publicOrigin}/.well-known/oauth-protected-resource`),
+      new Request(`${consoleBase}/.well-known/oauth-protected-resource`, { headers }),
       { params: Promise.resolve({ path: [] }) }
     )),
     await read("MCP protected resource", await resourceGet(
-      new Request(`${publicOrigin}/.well-known/oauth-protected-resource/mcp`),
+      new Request(`${consoleBase}/.well-known/oauth-protected-resource/mcp`, { headers }),
       { params: Promise.resolve({ path: ["mcp"] }) }
     )),
     await read("authorization server", await authorizationGet(
-      new Request(`${publicOrigin}/.well-known/oauth-authorization-server`)
+      new Request(`${consoleBase}/.well-known/oauth-authorization-server`, { headers })
     )),
-    await read("MCP without a token", await mcpPost(new Request(`${publicOrigin}/mcp`, {
+    await read("MCP without a token", await mcpPost(new Request(`${consoleBase}/mcp`, {
       body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "initialize", params: {} }),
-      headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
+      headers: { ...headers, accept: "application/json, text/event-stream", "content-type": "application/json" },
       method: "POST",
     }))),
   ];
 }
 
-async function withRemoteAccessDesktop(run: () => Promise<void>): Promise<void> {
+// Every address the four answers publish, so a test can say which origin they name.
+function publishedAddresses([resource, mcpResource, authorization, mcp]: DiscoveryResult[]): string[] {
+  const addresses: string[] = [];
+  for (const doc of [resource, mcpResource]) {
+    assert.equal(doc?.status, 200, `${doc?.label}: ${doc?.body}`);
+    const metadata = JSON.parse(doc?.body ?? "{}") as { resource: string; authorization_servers: string[] };
+    addresses.push(metadata.resource, ...metadata.authorization_servers);
+  }
+  assert.equal(authorization?.status, 200, `${authorization?.label}: ${authorization?.body}`);
+  const asMetadata = JSON.parse(authorization?.body ?? "{}") as Record<string, unknown>;
+  addresses.push(String(asMetadata.issuer));
+  for (const [key, value] of Object.entries(asMetadata)) {
+    if (key.endsWith("_endpoint") && typeof value === "string") addresses.push(value);
+  }
+  assert.equal(mcp?.status, 401, `${mcp?.label}: ${mcp?.body}`);
+  const metadataUrl = RESOURCE_METADATA_PARAM_RE.exec(mcp?.challenge ?? "")?.[1];
+  assert.ok(metadataUrl, `the MCP challenge names its metadata document: ${mcp?.challenge}`);
+  addresses.push(metadataUrl);
+  return addresses;
+}
+
+// A desktop-shaped server whose reachability service holds routes at `held`
+// (mutable: clearing it is the route stopping).
+async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>): Promise<void> {
   const names = ["CONSOLE_PUBLIC_URL", "PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL", "PDPP_AS_URL", "PDPP_RS_URL"];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   // What the desktop app starts the server with: the console's loopback
   // address, and no published origin.
   process.env.CONSOLE_PUBLIC_URL = "http://127.0.0.1:7664";
   for (const name of ["PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL"]) delete process.env[name];
+  const service = {
+    publishedOrigins: () => held,
+    reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
+  };
   const server = await startServer({
     asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true, ignoreAmbientPublicUrls: false,
     ...TEST_INTROSPECTION_SERVER_OPTS,
-    reachability: relayReachability(RELAY_ORIGIN),
+    reachability: { service } as unknown as NonNullable<ServerOptions["reachability"]>,
   });
   try {
     process.env.PDPP_AS_URL = `http://127.0.0.1:${server.asPort}`;
@@ -149,36 +197,52 @@ async function withRemoteAccessDesktop(run: () => Promise<void>): Promise<void> 
   }
 }
 
-test("with remote access on, discovery and the MCP challenge name the active address", async () => {
-  await withRemoteAccessDesktop(async () => {
-    const [resource, mcpResource, authorization, mcp] = await readDiscoveryThroughConsole(RELAY_ORIGIN);
-    const origins: string[] = [];
-    for (const doc of [resource, mcpResource]) {
-      assert.equal(doc?.status, 200, `${doc?.label}: ${doc?.body}`);
-      const metadata = JSON.parse(doc?.body ?? "{}") as { resource: string; authorization_servers: string[] };
-      origins.push(metadata.resource, ...metadata.authorization_servers);
-    }
-    assert.equal(authorization?.status, 200, `${authorization?.label}: ${authorization?.body}`);
-    const asMetadata = JSON.parse(authorization?.body ?? "{}") as Record<string, unknown>;
-    origins.push(String(asMetadata.issuer));
-    for (const [key, value] of Object.entries(asMetadata)) {
-      if (key.endsWith("_endpoint") && typeof value === "string") origins.push(value);
-    }
-    assert.equal(mcp?.status, 401, `${mcp?.label}: ${mcp?.body}`);
-    const metadataUrl = RESOURCE_METADATA_PARAM_RE.exec(mcp?.challenge ?? "")?.[1];
-    assert.ok(metadataUrl, `the MCP challenge names its metadata document: ${mcp?.challenge}`);
-    origins.push(metadataUrl);
-    for (const url of origins) {
-      assert.equal(new URL(url).origin, RELAY_ORIGIN, `${url} is not the active address`);
+for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
+  test(`with remote access on through ${shape.name}, discovery and the MCP challenge name the active address`, async () => {
+    await withRemoteAccessDesktop([shape.origin], async () => {
+      const results = await readDiscoveryThroughConsole(shape.consoleBase, shape.headers);
+      for (const url of publishedAddresses(results)) {
+        assert.equal(new URL(url).origin, shape.origin, `${url} is not the active address`);
+      }
+      for (const result of results) {
+        assert.ok(!`${result.body} ${result.challenge ?? ""}`.includes("127.0.0.1"), `${result.label} names the loopback address`);
+      }
+    });
+  });
+}
+
+test("with remote access on, this computer's own apps still see the loopback address", async () => {
+  await withRemoteAccessDesktop([LOCALHOST_RUN.origin], async () => {
+    for (const url of publishedAddresses(await readDiscoveryThroughConsole("http://127.0.0.1:7664"))) {
+      assert.equal(new URL(url).origin, "http://127.0.0.1:7664", `${url} is not the loopback address`);
     }
   });
 });
 
-test("with remote access on, a host that is not the active address is never echoed back", async () => {
-  await withRemoteAccessDesktop(async () => {
-    for (const result of await readDiscoveryThroughConsole("https://chosen-by-caller.example")) {
-      assert.ok(!result.body.includes("chosen-by-caller.example"), `${result.label} body echoes the caller's host`);
-      assert.ok(!(result.challenge ?? "").includes("chosen-by-caller.example"), `${result.label} challenge echoes the caller's host`);
+test("with remote access on, a host that is not the active address gets 421 and is never echoed back", async () => {
+  await withRemoteAccessDesktop([LOCALHOST_RUN.origin, TAILSCALE_FUNNEL.origin], async () => {
+    for (const [consoleBase, host] of [
+      ["https://chosen-by-caller.example", "chosen-by-caller.example"],
+      // The active host on another port, and the Funnel host without its port, are other addresses.
+      ["http://fixture.app.lhr.life:8080", "fixture.app.lhr.life:8080"],
+      ["http://fixture.tail0000.ts.net", "fixture.tail0000.ts.net"],
+    ] as const) {
+      for (const result of await readDiscoveryThroughConsole(consoleBase)) {
+        assert.equal(result.status, 421, `${result.label} for ${host}: ${result.body}`);
+        assert.ok(!result.body.includes(host), `${result.label} body echoes the caller's host`);
+        assert.ok(!(result.challenge ?? "").includes(host), `${result.label} challenge echoes the caller's host`);
+      }
+    }
+  });
+});
+
+test("when the route stops, its address stops counting at once", async () => {
+  const held = [LOCALHOST_RUN.origin];
+  await withRemoteAccessDesktop(held, async () => {
+    assert.equal((await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase))[0]?.status, 200);
+    held.length = 0;
+    for (const result of await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase)) {
+      assert.equal(result.status, 421, `${result.label}: ${result.body}`);
     }
   });
 });

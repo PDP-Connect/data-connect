@@ -229,6 +229,8 @@ test("a provider-chosen address: the challenge refuses unacknowledged Hosts whil
     await fixture.gate.reached
     assert.equal(await fixture.ask("anything.invalid"), 404)
     assert.equal(await fixture.ask("fixture.invalid"), 200)
+    // An origin still being proven is not one discovery may name.
+    assert.deepEqual(service.publishedOrigins(), [])
     const acknowledged = fixture.acknowledgment()
     assert.ok(acknowledged)
     for (const request of [
@@ -240,11 +242,13 @@ test("a provider-chosen address: the challenge refuses unacknowledged Hosts whil
     const started = await applying
     assert.equal(started.verification.status, "verified")
     assert.equal(started.published, ORIGIN)
+    assert.deepEqual(service.publishedOrigins(), [ORIGIN])
     assert.equal(await fixture.ask("other.invalid"), 404)
     assert.equal(await fixture.ask("fixture.invalid"), 404)
     await assert.rejects(service.acknowledgeOrigin(acknowledged), { code: "origin_acknowledgment_scope_mismatch" })
     await service.stop(started.handle.id, started.handle.generation, true)
     assert.equal(await fixture.ask("fixture.invalid"), 404)
+    assert.deepEqual(service.publishedOrigins(), [])
   })
 })
 
@@ -288,6 +292,29 @@ test("a recovered unverified view grants no challenge authority", async () => {
   })
   await service.reconcileKnownHandle(route.handle, false)
   assert.equal(service.approvesChallengeAuthority(new URL(route.origin!).host), false)
+  assert.deepEqual(service.publishedOrigins(), [])
+})
+
+// Discovery names a held route's address only while the route is usable and
+// verified. The next observed state of a lost route removes it.
+test("a held route's origin is published while it is verified and withdrawn once it is lost", async () => {
+  const { fakeRouteScenarios } = await import("@tnunamak/gozar/testing")
+  const verified = fakeRouteScenarios().find(route =>
+    route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
+  let current: typeof verified = verified
+  const service = new ReachabilityService({ routeStatus: async () => current } as never, {
+    identity: { instanceId: "fixture-instance", bootId: "fixture-boot" },
+    hostCapabilities: {},
+    query: { home: "/fixture", owner: "fixture-owner", schemaVersion: 1, target: "127.0.0.1:18765", requirements: {
+      reach: "internet", transport: "https", address: "any", payloadAccess: "allow-provider", setup: "allow", protocols: [],
+    } },
+    prepare: async () => {}, acknowledgeDisconnect: async () => {},
+  })
+  await service.reconcileKnownHandle(verified.handle, false)
+  assert.deepEqual(service.publishedOrigins(), [new URL(verified.published!).origin])
+  current = { ...verified, state: "lost", published: null, verification: { ...verified.verification, status: "unverified" } }
+  await service.check(verified.handle.id, verified.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [])
 })
 
 test("an own-address route: after a restart its origin is still approved and recovery leaves the route alone", realLibrary, async () => {
@@ -310,6 +337,7 @@ test("an own-address route: after a restart its origin is still approved and rec
     // The service approves the origin but does not own the route: it holds nothing
     // to list, stop or clean up, and shutting it down leaves the route published.
     assert.equal(after.state().routes.length, 0)
+    assert.deepEqual(after.publishedOrigins(), [], "a route this service does not hold is never published by it")
     await after.shutdown(100, { requestStop: async () => {}, recordRecovered: async () => {}, recordCleanupUnconfirmed: async () => {} } as never)
     assert.equal(await fixture.ask("fixture.invalid"), 200)
   })
