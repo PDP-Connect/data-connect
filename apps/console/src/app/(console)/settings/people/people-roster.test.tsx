@@ -71,3 +71,12 @@ test("people roster renders identity, sign-in method, space and separate invitat
   assert.ok(document.body.textContent?.includes("Bring back"));
   assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
 });
+
+test("the Remove step says what stops now and that the data is kept for 7 days", async () => {
+  const { confirmationWords } = await import("./people-roster.tsx");
+  assert.equal(
+    confirmationWords("remove", "Maya Rivera"),
+    "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back."
+  );
+  assert.match(confirmationWords("pause", "Maya Rivera"), /^Maya Rivera can’t sign in, their sources stop syncing/);
+});
