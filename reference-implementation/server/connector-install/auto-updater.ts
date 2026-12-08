@@ -8,7 +8,6 @@
  *
  *   idle --check--> held                       (the classifier would not install it unattended)
  *   idle --check--> [intent] --> verifying-first-sync
- *   verifying-first-sync --a source's first run ok--> idle
  *   verifying-first-sync --a source's first run failed, that source synced before--> rollback
  *        rollback ok  --> verifying-rollback-sync
  *             a source's first run ok --> idle, the update's digest is skipped for good
@@ -123,16 +122,19 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     let learned = false;
     for (const [sourceId, run] of seen) {
       // Evidence is written once per source and never replaced.
-      if (!evidence[sourceId]) {
+      if (!Object.hasOwn(evidence, sourceId)) {
         evidence[sourceId] = run;
         learned = true;
       }
     }
-    const sources = new Set([...Object.keys(phase.previousSucceeded), ...Object.keys(evidence)]);
-    const succeeded = Object.values(evidence).some((run) => run.status === "succeeded");
-    const blamable = Object.entries(evidence).some(([sourceId, run]) => run.status === "failed" && phase.previousSucceeded[sourceId] === true);
-    const hasEvidence = Object.keys(evidence).length > 0;
-    const allSettled = hasEvidence && (windowEnded || [...sources].every((sourceId) => evidence[sourceId]));
+    const previouslyWorking = Object.keys(phase.previousSucceeded).filter((id) => phase.previousSucceeded[id] === true);
+    const checkingRollback = phase.name === "verifying-rollback-sync";
+    const affected = checkingRollback
+      ? phase.affectedSourceIds ?? []
+      : previouslyWorking.filter((id) => evidence[id]?.status === "failed").sort();
+    const sources = checkingRollback ? affected : previouslyWorking;
+    const hasEvidence = checkingRollback ? sources.some((id) => Object.hasOwn(evidence, id)) : Object.keys(evidence).length > 0;
+    const allSettled = hasEvidence && (windowEnded || sources.every((id) => Object.hasOwn(evidence, id)));
     const settleWith = async (next: (fresh: ConnectorAutoUpdateState) => ConnectorAutoUpdateState) => {
       await deps.state.mutate(connectorId, (fresh) =>
         fresh.phase?.digest === phase.digest && fresh.phase.name === phase.name && fresh.phase.since === phase.since && !fresh.intent
@@ -149,8 +151,8 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       await settleWith((fresh) => ({ ...fresh, phase: undefined }));
       return { connectorId, outcome: "skipped", why: "first sync window expired" };
     }
-    if (phase.name === "verifying-rollback-sync") {
-      if (succeeded) {
+    if (checkingRollback) {
+      if (affected.some((id) => evidence[id]?.status === "succeeded")) {
         await settleWith((fresh) => ({
           ...fresh,
           phase: undefined,
@@ -166,21 +168,33 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
           ...fresh,
           attempts: {
             ...fresh.attempts,
-            [phase.fromDigest]: { awaitingOldSuccess: true, count: fresh.attempts?.[phase.fromDigest]?.count ?? 1, olderFailed: true, since: now() },
+            [phase.fromDigest]: {
+              affectedSourceIds: affected,
+              awaitingOldSuccess: true,
+              count: fresh.attempts?.[phase.fromDigest]?.count ?? 1,
+              olderFailed: true,
+              since: now(),
+            },
           },
           phase: undefined,
         }));
         return { connectorId, outcome: "skipped", why: "rollback settled" };
       }
     } else {
-      if (succeeded) {
-        await settleWith((fresh) => ({ ...fresh, phase: undefined }));
-        return { connectorId, outcome: "skipped", why: "first sync settled" };
-      }
-      if (blamable) {
+      // A previously working source's failure decides before any unrelated success.
+      if (affected.length > 0) {
         if (!state.previous) {
           await settleWith((fresh) => ({ ...fresh, phase: undefined }));
           return { connectorId, outcome: "skipped", why: "first sync settled" };
+        }
+        // Persist the failure set before the lifecycle swap. A restart or a
+        // temporarily unavailable install lock must not lose attribution.
+        if (learned || !isDeepStrictEqual(phase.affectedSourceIds, affected)) {
+          const recorded = await deps.state.compareAndWrite(connectorId, version, {
+            ...state,
+            phase: { ...phase, evidence, affectedSourceIds: affected },
+          });
+          if (!recorded) return { connectorId, outcome: "skipped", why: "rollback waits: pending" };
         }
         try {
           await deps.rollback(connectorId, phase.digest);
@@ -206,18 +220,21 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     return { connectorId, outcome: "skipped", why: "no sync since" };
   }
 
-  /** After a rollback whose old version also failed: a retry of that digest waits for a sync of the old version to succeed. */
+  /** An unattended retry waits for the affected sources to recover on the restored version. */
   async function releaseRetryGates(record: ConnectorInstallRecord, state: ConnectorAutoUpdateState): Promise<void> {
-    const waiting = Object.entries(state.attempts ?? {}).filter(([, attempt]) => attempt.awaitingOldSuccess && attempt.since);
+    const waiting = Object.entries(state.attempts ?? {}).filter(([, attempt]) => attempt.awaitingOldSuccess && attempt.since && attempt.affectedSourceIds?.length);
     if (!waiting.length) return;
     const runs = await deps.settledRuns(record.connectorId, waiting.map(([, attempt]) => attempt.since as string).sort()[0] ?? null, { latestSuccess: true });
     await deps.state.mutate(record.connectorId, (fresh) => {
       const attempts = { ...fresh.attempts };
       let touched = false;
       for (const [digest, attempt] of Object.entries(attempts)) {
-        if (!attempt.awaitingOldSuccess || !attempt.since) continue;
+        // Legacy gates have no trustworthy source attribution; only explicit manual updates bypass them.
+        if (!attempt.awaitingOldSuccess || !attempt.since || !attempt.affectedSourceIds?.length) continue;
         const since = Date.parse(attempt.since);
-        if (runs.some((run) => run.status === "succeeded" && Date.parse(run.startedAt) >= since)) {
+        if (attempt.affectedSourceIds.every((id) =>
+          runs.some((run) => run.sourceId === id && run.status === "succeeded" && Date.parse(run.startedAt) >= since)
+        )) {
           attempts[digest] = { ...attempt, awaitingOldSuccess: false };
           touched = true;
         }

@@ -1644,6 +1644,7 @@ export function createConnectorInstallService(options: {
         }
         if (await options.hasActiveRun?.(connectorId)) throw new UnattendedSwapRefusedError("sync_running");
         const intent: SwapIntent = {
+          affectedSourceIds: phase.affectedSourceIds,
           fromDigest: current.digest,
           kind: "rollback",
           previousSucceeded: phase.previousSucceeded,
@@ -1679,7 +1680,7 @@ export function createConnectorInstallService(options: {
       lock.release();
     }
   };
-  /** The rollback is activated: the intent becomes the rollback phase. A second rollback of one digest skips it for good. */
+  /** The rollback intent becomes the verification phase; a known two-try limit is not evidence of a bad release. */
   const finishRollback = async (
     intent: SwapIntent,
     restored: ConnectorInstallRecord,
@@ -1691,6 +1692,7 @@ export function createConnectorInstallService(options: {
       ...state,
       intent: undefined,
       phase: {
+        affectedSourceIds: intent.affectedSourceIds,
         digest: restored.digest,
         evidence: {},
         fromDigest: intent.fromDigest,
@@ -1702,8 +1704,8 @@ export function createConnectorInstallService(options: {
       },
       previous: undefined,
       skipped:
-        rollbackCount >= 2 && !isSkippedDigest(state, intent.fromDigest)
-          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? at, cause: state.attempts?.[intent.fromDigest]?.olderFailed ? ("two_tries" as const) : ("stopped_sync" as const), digest: intent.fromDigest, version: state.phase?.version ?? null }]
+        rollbackCount >= 2 && state.attempts?.[intent.fromDigest]?.olderFailed && !isSkippedDigest(state, intent.fromDigest)
+          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? at, cause: "two_tries" as const, digest: intent.fromDigest, version: state.phase?.version ?? null }]
           : state.skipped,
       updatedAt: at,
       updatedVersion: restored.version,

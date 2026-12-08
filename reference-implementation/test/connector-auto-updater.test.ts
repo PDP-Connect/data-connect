@@ -157,7 +157,11 @@ function build(w: World, failRollback = false, allowUninstall = false) {
     settledRuns: (connectorId, sinceIso, selection) =>
       w.readDbRuns ? settledRunsOfConnector(connectorId, sinceIso, selection) : Promise.resolve(
         [...w.syncs]
-          .filter((run) => sinceIso === null || Date.parse(run.startedAt) >= Date.parse(sinceIso))
+          .filter((run) =>
+            (sinceIso === null || Date.parse(run.startedAt) >= Date.parse(sinceIso)) &&
+            (selection?.before === undefined || Date.parse(run.startedAt) < Date.parse(selection.before)) &&
+            (!selection?.latestSuccess || run.status === "succeeded")
+          )
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
       ),
     state: service.autoUpdateState!,
@@ -364,6 +368,103 @@ test("rollback: the first sync after an update fails where the one before worked
     assert.equal(w.calls.update, 1);
   }));
 
+async function beginTwoWorkingSources(w: World) {
+  const parts = await installedV1ThenPublish(w);
+  w.syncs.push(run(w, w.clock - 1_800_000, "succeeded", "other"));
+  assert.deepEqual(whys(await parts.updater.runOnce()), ["installed"]);
+  return parts;
+}
+
+test("an early success does not hide a previously working sibling's later failure", () =>
+  withWorld(async (w) => {
+    const { service, state, updater } = await beginTwoWorkingSources(w);
+    sync(w, "succeeded", "main");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).phase?.name, "verifying-first-sync");
+    sync(w, "failed", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    assert.deepEqual((await state.connector(ID)).phase?.affectedSourceIds, ["other"]);
+  }));
+
+test("when failure comes first, the rollback remembers its source and ignores a later sibling success", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await beginTwoWorkingSources(w);
+    sync(w, "failed", "other");
+    // The old code already rolled back here; it did not retain attribution.
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    assert.deepEqual((await state.connector(ID)).phase?.affectedSourceIds, ["other"]);
+    sync(w, "succeeded", "main");
+    await updater.runOnce();
+    const next = await state.connector(ID);
+    assert.equal(next.phase?.name, "verifying-rollback-sync");
+    assert.equal(next.skipped, undefined);
+  }));
+
+test("a previously working failure takes precedence over a sibling success in the same poll", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await beginTwoWorkingSources(w);
+    sync(w, "succeeded", "main");
+    sync(w, "failed", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    assert.deepEqual((await state.connector(ID)).phase?.affectedSourceIds, ["other"]);
+  }));
+
+test("only an affected source recovering on the restored release can mark the update bad", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await beginTwoWorkingSources(w);
+    sync(w, "failed", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    sync(w, "succeeded", "main");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).skipped, undefined);
+    sync(w, "succeeded", "other");
+    await updater.runOnce();
+    const proved = await state.connector(ID);
+    assert.equal(proved.phase, undefined);
+    assert.deepEqual(proved.skipped?.map(({ cause, digest }) => [digest, cause]), [[digestOf(2), "stopped_sync"]]);
+  }));
+
+test("reconciling a rollback after activation preserves the affected sources in its intent", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await beginTwoWorkingSources(w);
+    const firstPhase = (await state.connector(ID)).phase;
+    assert.ok(firstPhase);
+    sync(w, "failed", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    const rollback = (await state.connector(ID)).phase;
+    assert.ok(rollback?.name === "verifying-rollback-sync");
+    const intent: SwapIntent = {
+      kind: "rollback", fromDigest: digestOf(2), toDigest: digestOf(1), toVersion: "1.0.0",
+      startedAt: rollback.since, previousSucceeded: firstPhase.previousSucceeded, affectedSourceIds: ["other"],
+    };
+    // Reconstruct the durable boundary of an interrupted rollback: v1 is
+    // active, but the ledger still holds the first phase and rollback intent.
+    await state.mutate(ID, (fresh) => ({ ...fresh, phase: firstPhase, intent }));
+    const reopened = build(w);
+    await reopened.service.reconcileAutoUpdate!();
+    const recovered = await reopened.state.connector(ID);
+    assert.equal(recovered.intent, undefined);
+    assert.deepEqual(recovered.phase?.affectedSourceIds, ["other"]);
+    assert.equal((await reopened.service.status())[0]?.digest, digestOf(1));
+  }));
+
+test("legacy rollback phases without affected-source evidence expire without marking the digest bad", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await beginTwoWorkingSources(w);
+    sync(w, "failed", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    const phase = (await state.connector(ID)).phase;
+    assert.ok(phase);
+    await state.mutate(ID, (fresh) => ({ ...fresh, phase: { ...phase, affectedSourceIds: undefined } }));
+    sync(w, "succeeded", "main");
+    w.clock = Date.parse(phase.since) + FIRST_SYNC_WINDOW_MS;
+    await updater.runOnce();
+    const expired = await state.connector(ID);
+    assert.equal(expired.phase, undefined);
+    assert.equal(expired.skipped, undefined);
+  }));
+
 test("rollback, then the older version's sync works: the digest is skipped for good, by every path, and a newer one is still tried", () =>
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w);
@@ -431,9 +532,12 @@ test("rollback, then the older version's sync fails too: no blame, one more unat
     assert.equal(w.calls.update, 1);
     // The old version syncs ok: one more try is allowed.
     sync(w, "succeeded");
+    // The completed recovery is strictly before the next plan's pre-swap cutoff.
+    w.clock += 1;
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
     assert.equal(w.calls.update, 2);
     assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.count, 2);
+    assert.equal((await state.connector(ID)).phase?.previousSucceeded.main, true);
     // It fails again where the old version worked: rolled back a second time, and the digest is skipped.
     sync(w, "failed");
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
@@ -443,6 +547,27 @@ test("rollback, then the older version's sync fails too: no blame, one more unat
     for (let i = 0; i < 3; i += 1) await updater.runOnce();
     assert.equal(w.calls.update, 2, "never a third unattended install of one digest");
     assert.equal((await service.status())[0]?.version, "1.0.0");
+  }));
+
+test("an unattended retry waits for the failed source, not a healthy sibling", () =>
+  withWorld(async (w) => {
+    const { state, updater } = await beginTwoWorkingSources(w);
+    sync(w, "failed", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["rolled-back"]);
+    sync(w, "failed", "other");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).phase, undefined);
+
+    sync(w, "succeeded", "main");
+    assert.deepEqual(whys(await updater.runOnce()), ["attempt limit"]);
+    const gated = (await state.connector(ID)).attempts?.[digestOf(2)];
+    assert.equal(gated?.awaitingOldSuccess, true);
+    assert.deepEqual(gated?.affectedSourceIds, ["other"]);
+    assert.equal(w.calls.update, 1);
+
+    sync(w, "succeeded", "other");
+    assert.deepEqual(whys(await updater.runOnce()), ["installed"]);
+    assert.equal(w.calls.update, 2);
   }));
 
 test("rollback that itself fails: the update may be the cause; nothing is retried", () =>
@@ -769,7 +894,7 @@ test("first runs: per source, the first settled run after the swap decides; a fa
     assert.equal((await service.status())[0]?.digest, digestOf(1));
   }));
 
-test("first runs: one source succeeding keeps the update; a run before the swap is not evidence", () =>
+test("first runs: a pre-swap failure and an unrelated success do not decide the update", () =>
   withWorld(async (w) => {
     const { state, updater } = await installedV1ThenPublish(w);
     await updater.runOnce();
@@ -777,6 +902,9 @@ test("first runs: one source succeeding keeps the update; a run before the swap 
     w.syncs.push(run(w, Date.parse((await state.connector(ID)).phase!.since) - 1000, "failed", "main"));
     assert.deepEqual(whys(await updater.runOnce()), ["no sync since"]);
     sync(w, "succeeded", "other");
+    await updater.runOnce();
+    assert.equal((await state.connector(ID)).phase?.name, "verifying-first-sync");
+    sync(w, "succeeded", "main");
     await updater.runOnce();
     assert.equal((await state.connector(ID)).phase, undefined);
     assert.equal(w.calls.rollback, 0);

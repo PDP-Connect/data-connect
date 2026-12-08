@@ -56,6 +56,8 @@ export interface FirstRunEvidence {
 
 /** A swap that was started and has not been finished. Written before the install is activated. */
 export interface SwapIntent {
+  /** Sources whose first run failed on the updated release, captured before rollback. */
+  readonly affectedSourceIds?: readonly string[] | undefined;
   readonly fromDigest: string;
   readonly kind: "auto" | "rollback";
   /** The sync before the swap, per source: did it succeed. A failed first sync blames the update only if it did. */
@@ -68,6 +70,8 @@ export interface SwapIntent {
 }
 
 export interface AutoUpdatePhase {
+  /** Absent on older rows and on rollbacks without source-specific evidence. */
+  readonly affectedSourceIds?: readonly string[] | undefined;
   readonly digest: string;
   readonly evidence: Readonly<Record<string, FirstRunEvidence>>;
   /** The digest this phase's swap replaced. For a first-sync phase, the one rollback goes back to. */
@@ -83,7 +87,7 @@ export interface AutoUpdatePhase {
 
 export interface ConnectorAutoUpdateState {
   /** Unattended installs per digest. At most two. The second waits until the version before it synced successfully again. */
-  attempts?: Readonly<Record<string, { readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
+  attempts?: Readonly<Record<string, { /** Sources whose restored sync must recover before an unattended retry. */ readonly affectedSourceIds?: readonly string[]; readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
   /** Updates whose automatic install failed (not one postponed by a held lock). Settings says so until that version or a newer one installs. */
   failedAttempt?: { readonly at: string; readonly digest: string; readonly fromDigest?: string; readonly version: string | null } | undefined;
   /** The update held for the owner: the one the classifier would not install on its own. */
@@ -182,16 +186,18 @@ const previousRecord = fields({
 const causeFields = { at: date, digest };
 const candidateFields = { ...causeFields, fromDigest: optional(digest), version: versionString };
 const connectorFields: Readonly<Record<string, Validator>> = {
-  attempts: optional(eachValue(fields({ awaitingOldSuccess: bool, count, olderFailed: optional(bool), since: optional(date) }))),
+  attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), since: optional(date) }))),
   blocked: optional(fields({ at: date, reason: text })),
   failedAttempt: optional(fields(candidateFields)),
   held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
   intent: optional(fields({
+    affectedSourceIds: optional(arrayOf(text)),
     fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
     replaced: optional(previousRecord), startedAt: date, toDigest: digest, toVersion: versionString,
   })),
   maybeCause: optional(fields(causeFields)),
   phase: optional(fields({
+    affectedSourceIds: optional(arrayOf(text)),
     digest, evidence: eachValue(fields({
       runId: (value) => value === null || text(value), startedAt: date, status: oneOf("failed", "succeeded"),
     })),
