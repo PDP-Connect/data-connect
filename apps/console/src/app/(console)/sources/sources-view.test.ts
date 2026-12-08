@@ -501,3 +501,15 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   assert.match(requiredButton, /data-tone="filled"/);
   assert.doesNotMatch(requiredButton, /disabled/);
 });
+
+
+test("one record count follows the status inside the row's responsive detail group", () => {
+  const { instances } = seededViews("healthy");
+  const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
+  assert.ok(source);
+  const html = renderSourcesView([{ ...source, recordsLabel: "7,431", totalRecords: 7431 }]);
+  assert.equal((html.match(/7,431 records/g) ?? []).length, 1);
+  assert.match(html, /rr-g-row__details[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-g-row__time[^>]*>7,431 records<\/span>/);
+  assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
+  assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /data-time-flow/);
+});

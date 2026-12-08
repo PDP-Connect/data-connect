@@ -47,3 +47,24 @@ test("phone source rows keep words whole and record titles use two lines", async
   assert.match(phoneTitle ?? "", /-webkit-line-clamp:\s*2/);
   assert.match(phoneTitle ?? "", /white-space:\s*normal/);
 });
+
+
+test("source: the 600px layout puts the one count in the status flow without a second grid column", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const phone = css.split("/* R6: Data sources only */")[1] ?? "";
+  assert.match(phone, /@media \(max-width: 600px\)/);
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\]\s*\{[^}]*grid-template-columns:\s*var\(--row-mark\) minmax\(0,\s*1fr\)/);
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap/);
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
+});
+
+test("source: update and source notices put words across the full phone width before their actions", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const phone = css.split("/* R6: Data sources only */")[1] ?? "";
+  assert.match(phone, /\.rr-s-update-notice\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(phone, /\.rr-s-update-notice > \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
+  for (const selector of [".rr-s-banner > .rr-s-notice__link", ".rr-s-row__toast > a", ".rr-s-update-read-failed > a", ".rr-s-sync-started > a"]) {
+    assert.ok(phone.includes(selector), selector);
+  }
+  assert.match(phone, /\.rr-s-sync-started > a\s*\{[^}]*display:\s*block/);
+});
